@@ -160,7 +160,6 @@ impl schemars::JsonSchema for PageId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::own_id;
 
     #[test]
     fn it_reads_as_it_was_written_and_takes_only_a_name() {

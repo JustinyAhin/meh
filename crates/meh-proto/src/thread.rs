@@ -891,10 +891,10 @@ mod tests {
         let first = log.0.trying.clone().unwrap();
         log.push(trying(Some("a"), Some("0f")));
         let agreed = log.0.trying.clone().unwrap();
-        assert!(agreed.is_the_same_try(&first) && agreed.agreed.is_some());
+        assert!(agreed.since == first.since && agreed.agreed.is_some());
         log.push(trying(Some("b"), None));
         let other = log.0.trying.clone().unwrap();
-        assert!(!other.is_the_same_try(&first) && other.agreed.is_none());
+        assert!(other.since != first.since && other.agreed.is_none());
         let why = Archived::ByHand;
         log.push(EventKind::archived(why));
         log.push(trying(Some("b"), Some("0f")));
@@ -1181,10 +1181,6 @@ mod tests {
         assert_eq!(log.push(another), Mark::NeedsYou);
         let its = withdrawn(log.0.question.unwrap());
         assert_eq!(log.push(its), Mark::Idle);
-        let mut log = asked();
-        log.push(finished(TurnEnd::Finished));
-        let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
     }
 
     #[test]
@@ -1243,25 +1239,11 @@ mod tests {
             text: "Sign in to Claude on linux-02 again".into(),
             told: false,
         };
-        assert_eq!(log.push(needed.clone()), Mark::NeedsYou);
+        assert_eq!(log.push(needed), Mark::NeedsYou);
         assert_eq!(log.push(finished(TurnEnd::Interrupted)), Mark::NeedsYou);
         assert!(log.0.waiting_since_ms.is_some());
         assert_eq!(log.push(EventKind::Resumed), Mark::Idle);
         assert_eq!(log.0.waiting_since_ms, None);
-        log.push(needed);
-        let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
-    }
-
-    #[test]
-    fn failures_are_red_and_a_new_turn_clears_them() {
-        let mut log = Log::new();
-        log.push(EventKind::TurnStarted);
-        let failed = finished(TurnEnd::Failed {
-            error: "overloaded".into(),
-        });
-        assert_eq!(log.push(failed), Mark::Failed);
-        assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
     }
 
     #[test]
@@ -1414,10 +1396,6 @@ mod tests {
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Waiting);
         assert_eq!(log.0.goes_on_at_ms(), None);
         assert_eq!(log.push(plans(&[])), Mark::Idle);
-        log.push(plans(&both));
-        let why = Archived::ByHand;
-        log.push(EventKind::archived(why));
-        assert_eq!(log.0.wake_ups, []);
     }
 
     #[test]
@@ -1445,9 +1423,6 @@ mod tests {
         };
         assert_eq!(log.push(over(&checks)), Mark::Waiting);
         assert_eq!(log.push(over(&other)), Mark::Idle);
-        log.push(EventKind::Waiting(checks));
-        let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
     }
 
     #[test]

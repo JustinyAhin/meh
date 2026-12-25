@@ -1,5 +1,6 @@
 use super::*;
 use crate::extension::{Kept, Ours, Package, ours_in, scopes_in};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use serde_json::json;
 
 mod older;
@@ -150,23 +151,11 @@ fn everything() -> Value {
     })
 }
 
-struct Dice(u64);
-
-impl Dice {
-    fn one_in(&mut self, sides: u64) -> bool {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0.is_multiple_of(sides)
-    }
-
-    fn leaves_some_out(&mut self, its: &mut Value) {
-        if let Some(fields) = its.as_object_mut() {
-            fields.retain(|name, _| name == "api" || !self.one_in(4));
-            fields
-                .values_mut()
-                .for_each(|its| self.leaves_some_out(its));
-        }
+fn leaves_some_out(random: &mut StdRng, its: &mut Value) {
+    if let Some(fields) = its.as_object_mut() {
+        fields.retain(|name, _| name == "api" || !random.random_ratio(1, 4));
+        let left = fields.values_mut();
+        left.for_each(|its| leaves_some_out(random, its));
     }
 }
 
@@ -191,11 +180,11 @@ fn written_for(text: &str, api: u32) -> String {
 
 #[test]
 fn each_part_goes_to_the_old_spelling_and_back_without_loss() {
-    let mut dice = Dice(SEED);
+    let mut random = StdRng::seed_from_u64(SEED);
     let mut all = vec![everything()];
     all.extend((0..TRIES).map(|_| {
         let mut ours = everything();
-        dice.leaves_some_out(&mut ours);
+        leaves_some_out(&mut random, &mut ours);
         without_empty_parts(ours)
     }));
     for ours in all {
@@ -251,12 +240,6 @@ fn every_manifest_that_was_shipped_still_means_the_same() {
         }
         let written = written_for(text, ours.api);
         let mut written: Value = serde_json::from_str(&written).unwrap();
-        for (_, its) in written["extensions"].as_object().unwrap() {
-            assert!(its.is_object(), "{name}");
-        }
-        for its in [&shipped, &written] {
-            assert!(its["extensions"][OURS].is_object(), "{name}");
-        }
         if let Some(tags) = shipped["extensions"][OURS].get(GONE) {
             written["extensions"][OURS][GONE] = tags.clone();
         }

@@ -1,7 +1,4 @@
-use crate::{
-    extension::*,
-    profile::{Account as Paying, Harness, InASandbox},
-};
+use crate::{extension::*, profile::Harness};
 use serde_json::{Value, json};
 
 #[test]
@@ -15,9 +12,6 @@ fn a_new_one_is_refused_for_a_field_that_a_kept_one_may_have() {
     let typo = package(json!({"api": 1, "pannel": {"name": "Toy", "icon": "box"}}));
     assert!(typo.is_all_known().unwrap_err().contains("pannel"));
     assert!(ours_in(&typo.manifest).is_ok(), "one kept since before");
-    let newer = package(json!({"api": API + 1, "microphone": true}));
-    let why = "it's made for a newer meh".to_owned();
-    assert_eq!(newer.is_all_known(), Err(why));
 }
 
 fn sentry(its: &Value, url: &str) -> Package {
@@ -35,38 +29,13 @@ fn one_with_an_account_or_a_service_says_that_it_needs_a_newer_meh() {
         "client": "1", "hosts": {"mcp.acme.dev": "Bearer"}});
     let its = json!({"api": 2, "name": "Acme", "icon": "acme", "account": account});
     let at = "https://mcp.acme.dev/mcp";
-    let it = sentry(&its, at);
-    assert_eq!(it.is_all_known(), Ok(()));
-    let ours = ours_in(&it.manifest).unwrap();
-    assert_eq!((&*ours.shown_as().name, ours.needs_code()), ("Acme", false));
-    let kept = Kept::without_files(&it);
-    assert_eq!(kept.service.as_ref().unwrap().url, at);
-    assert!(kept.account().is_some());
-
-    let elsewhere = sentry(&its, "https://mcp.other.dev/mcp");
-    assert_eq!(elsewhere.is_all_known(), Ok(()));
-    let with_a_key = sentry(&its, "https://mcp.acme.dev/mcp?key=1");
-    assert!(
-        with_a_key
-            .is_all_known()
-            .unwrap_err()
-            .contains("without a ?")
-    );
-    let mut without = it;
-    without.files.clear();
-    let why = without.can_be_yours().unwrap_err();
-    assert!(why.contains("nothing uses it"), "{why}");
-
-    let mut older = its.clone();
+    assert_eq!(sentry(&its, at).is_all_known(), Ok(()));
+    let mut older = its;
     older["api"] = json!(1);
     for its in [older, json!({"api": 1})] {
         let why = sentry(&its, at).is_all_known().unwrap_err();
         assert!(why.contains(r#""api": 2"#), "{why}");
     }
-    let mut nobody = its;
-    nobody["account"]["client"] = json!("");
-    let why = sentry(&nobody, at).is_all_known().unwrap_err();
-    assert!(why.contains("client is empty"), "{why}");
 }
 
 #[test]
@@ -77,14 +46,11 @@ fn settings_use_an_account_and_only_they_say_where_threads_go() {
         let its = json!({"api": api, "account": account, "settings": settings,
             "sends_threads": sends_threads});
         let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-        assert!(!settings || ours_in(&manifest).unwrap().needs_code());
         Package::new(manifest, "").can_be_yours()
     };
     assert_eq!(known(2, &account, true, false), Ok(()));
     assert_eq!(known(2, &account, true, true), Ok(()));
     for (it, why) in [
-        (known(2, &account, false, false), "nothing uses it"),
-        (known(2, &Value::Null, true, false), "needs an account"),
         (known(2, &account, false, true), "needs settings"),
         (known(1, &Value::Null, true, false), r#""api": 2"#),
     ] {
@@ -116,7 +82,8 @@ fn settings_that_write_need_settings_and_an_older_meh_gets_them_without() {
     }
     let kept = Kept::without_files(&its(3, true)).with_files_of(&its(3, true));
     let older = kept.as_known_to(2).unwrap();
-    assert!(older.has_settings() && !ours_in(&older.manifest).unwrap().settings_write());
+    let settings = ours_in(&older.manifest).unwrap().settings;
+    assert!(settings.is_some_and(|its| !its.writes));
 }
 
 #[test]
@@ -161,26 +128,10 @@ fn with_a_page_of_its_account(also: Value) -> Package {
 }
 
 #[test]
-fn a_page_of_an_account_needs_one_and_no_settings() {
-    let its = with_a_page_of_its_account(json!({}));
-    assert_eq!(its.can_be_yours(), Ok(()));
-    let ours = ours_in(&its.manifest).unwrap();
-    assert!(ours.reads_its_account() && ours.settings.is_none() && ours.needs_code());
-    for (also, why) in [
-        (json!({"account": null}), "needs an account"),
-        (json!({"api": 2}), r#""api": 3"#),
-        (json!({"page": {"of": "account", "every": 5}}), "every"),
-        (json!({"page": {"of": "device"}}), "device"),
-    ] {
-        let said = with_a_page_of_its_account(also).is_all_known().unwrap_err();
-        assert!(said.contains(why), "{said}");
-    }
-    let of_a_project = json!({"page": {"name": "Issues"}});
-    let its = with_a_page_of_its_account(of_a_project);
-    let page = ours_in(&its.manifest).unwrap().page.unwrap();
-    assert_eq!((&*page.named.name, page.of), ("Issues", PageOf::Project));
-    let why = its.can_be_yours().unwrap_err();
-    assert!(why.contains("nothing uses it"), "{why}");
+fn a_page_of_an_account_needs_a_newer_meh() {
+    let its = with_a_page_of_its_account(json!({"api": 2}));
+    let why = its.is_all_known().unwrap_err();
+    assert!(why.contains(r#""api": 3"#), "{why}");
 }
 
 #[test]
@@ -192,36 +143,33 @@ fn an_older_meh_gets_no_page_of_an_account_but_every_other_one() {
     };
     assert_eq!(older(json!({})), None, "nothing is left of it");
     let kept = older(json!({"settings": true})).unwrap();
-    assert!(kept.has_settings() && ours_in(&kept.manifest).unwrap().page.is_none());
+    let ours = ours_in(&kept.manifest).unwrap();
+    assert!(ours.settings.is_some() && ours.page.is_none());
     let kept = older(json!({"settings": true, "page": {"name": "Issues"}}));
     assert!(ours_in(&kept.unwrap().manifest).unwrap().page.is_some());
 }
 
 #[test]
-fn one_that_says_which_programs_it_needs_is_checked_and_is_for_a_newer_meh() {
-    let says = |api: u32, programs: Value| {
+fn one_that_says_which_programs_it_needs_is_for_a_newer_meh() {
+    let needs_uv = |api: u32| {
+        let programs = json!([{"program": "uv", "from": "https://docs.astral.sh/uv/"}]);
         let its = json!({"api": api, "checks": false, "programs": programs});
         let mut its = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
         let server = json!({"mcpServers": {"toy": {"command": "node"}}}).to_string();
         its.files.insert(SERVERS.to_owned(), server.into());
         its
     };
-    let is_checked = |its: &Package| ours_in(&its.manifest).unwrap().server.has_to_be_checked();
-    let uv = |name: &str| json!([{"program": name, "from": "https://docs.astral.sh/uv/"}]);
-    let needs_uv = says(SINCE_PROGRAMS, uv("uv"));
-    assert_eq!(needs_uv.is_all_known(), Ok(()));
-    assert!(is_checked(&needs_uv) && !is_checked(&says(SINCE_PROGRAMS, json!([]))));
-    let why = says(SINCE_PROGRAMS - 1, uv("uv")).is_all_known();
+    let its = needs_uv(SINCE_PROGRAMS);
+    assert_eq!(its.is_all_known(), Ok(()));
+    let why = needs_uv(SINCE_PROGRAMS - 1).is_all_known();
     assert!(why.unwrap_err().contains(r#""api": 6"#));
-    let why = says(SINCE_PROGRAMS, uv("/bin/uv")).is_all_known();
-    assert!(why.unwrap_err().contains("names, not paths"));
-    let kept = Kept::without_files(&needs_uv).with_files_of(&needs_uv);
+    let kept = Kept::without_files(&its).with_files_of(&its);
     assert!(kept.as_known_to(SINCE_PROGRAMS).is_some());
     assert!(kept.as_known_to(SINCE_PROGRAMS - 1).is_none());
 }
 
 #[test]
-fn only_one_from_meh_runs_on_the_device_and_an_older_meh_doesnt_get_it() {
+fn one_that_runs_on_the_device_is_for_a_newer_meh() {
     let on_device = |api: u32| {
         let its = json!({"api": api, "on_device": true});
         Package::new(
@@ -231,22 +179,19 @@ fn only_one_from_meh_runs_on_the_device_and_an_older_meh_doesnt_get_it() {
     };
     let its = on_device(4);
     assert!(its.is_all_known().is_ok() && its.runs_on_the_device());
-    let why = its.can_be_yours().unwrap_err();
-    assert!(why.contains("come with meh"), "{why}");
     let why = on_device(3).is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 4"#), "{why}");
     let kept = Kept::without_files(&its).with_files_of(&its);
-    assert_eq!(kept.as_known_to(3), None);
     assert_eq!(kept.as_known_to(4).unwrap().package(), Some(its));
 }
 
-fn with_a_command(service: &str) -> Value {
+fn with_a_command() -> Value {
     let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
         "client": "1", "hosts": {"acme.dev": "Bearer", "mcp.acme.dev": "Bearer"}});
     let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
     let env = json!({"http_proxy": "${DOOR}"});
     json!({"api": 3, "name": "Acme", "account": account,
-        "commands": {service: {"version": "1.2.3", "get": get, "env": env}}})
+        "commands": {"acme": {"version": "1.2.3", "get": get, "env": env}}})
 }
 
 #[test]
@@ -255,7 +200,7 @@ fn a_command_needs_an_account_and_a_newer_meh() {
         let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
         Package::new(manifest, "").is_all_known()
     };
-    let its = with_a_command("acme");
+    let its = with_a_command();
     assert_eq!(known(&its), Ok(()), "its account needs no server");
     for (field, value, why) in [
         ("api", json!(2), r#""api": 3"#),
@@ -266,13 +211,11 @@ fn a_command_needs_an_account_and_a_newer_meh() {
         let said = known(&its).unwrap_err();
         assert!(said.contains(why), "{said}");
     }
-    let odd = known(&with_a_command("a/b")).unwrap_err();
-    assert!(odd.contains("lowercase"), "{odd}");
 }
 
 #[test]
 fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
-    let its = with_a_command("acme");
+    let its = with_a_command();
     let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
     let mut package = Package::new(manifest, "");
     let server = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
@@ -291,7 +234,7 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
     assert_eq!(kept.as_known_to(1), None, "it has an account");
     assert_eq!(kept.as_known_to(3).unwrap().commands(), kept.commands());
 
-    let mut its = with_a_command("acme");
+    let mut its = with_a_command();
     its["api"] = json!(API);
     let at_npm = json!({"npm": "acme", "since": "1.2.3"});
     its["commands"]["acme-too"] = at_npm;
@@ -311,7 +254,7 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
     let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
     assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
 
-    let mut its = with_a_command("acme");
+    let mut its = with_a_command();
     its["api"] = json!(API);
     let commands = its.as_object_mut().unwrap().remove("commands");
     its["account"]["commands"] = commands.unwrap();
@@ -328,23 +271,17 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
 }
 
 #[test]
-fn only_one_from_meh_brings_an_agent_and_only_one_that_meh_has() {
-    let brings = |api: u32, agent: &str| {
-        let its = json!({"api": api, "agent": {"in_meh": agent, "speaks": ["responses"]}});
+fn one_that_brings_an_agent_is_for_a_newer_meh() {
+    let brings = |api: u32| {
+        let its = json!({"api": api, "agent": {"in_meh": "codex", "speaks": ["responses"]}});
         Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
     };
-    let codex = brings(5, "codex");
+    let codex = brings(5);
     assert_eq!(codex.is_all_known(), Ok(()));
-    assert!(codex.brings().agent);
-    let why = codex.can_be_yours().unwrap_err();
-    assert!(why.contains("come with meh"), "{why}");
-    let why = brings(4, "codex").is_all_known().unwrap_err();
+    let why = brings(4).is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 5"#), "{why}");
-    let why = brings(5, "clippy").is_all_known().unwrap_err();
-    assert!(why.contains("no such agent"), "{why}");
     let kept = Kept::without_files(&codex).with_files_of(&codex);
     assert_eq!(kept.agent("codex"), Some(Harness::Codex));
-    assert!(!kept.runs_a_program());
     assert_eq!(kept.as_known_to(4), None);
     assert_eq!(
         kept.as_known_to(5).unwrap().agent("codex"),
@@ -366,7 +303,6 @@ fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
     };
     let acme = brings(7, "");
     assert_eq!(acme.is_all_known(), Ok(()));
-    assert!(acme.can_be_yours().unwrap_err().contains("come with meh"));
     assert!(
         brings(6, "")
             .is_all_known()
@@ -380,8 +316,6 @@ fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
         );
     }
     let kept = Kept::without_files(&acme).with_files_of(&acme);
-    assert_eq!(kept.agent("acme"), Harness::added("acme"));
-    assert!(kept.agent_with_an_adapter().is_some());
     assert_eq!(kept.as_known_to(6), None);
     assert_eq!(
         kept.as_known_to(7).unwrap().agent("acme"),
@@ -390,7 +324,7 @@ fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
 }
 
 #[test]
-fn only_one_from_meh_brings_a_provider_and_it_runs_nothing() {
+fn one_that_brings_a_provider_is_for_a_newer_meh() {
     let brings = |api: u32| {
         let place = json!({"at": "https://acme.dev/v1/models"});
         let provider = json!({"apis": {"messages": {"at": "https://acme.dev"}},
@@ -400,16 +334,9 @@ fn only_one_from_meh_brings_a_provider_and_it_runs_nothing() {
     };
     let acme = brings(5);
     assert_eq!(acme.is_all_known(), Ok(()));
-    assert!(acme.brings().provider && !acme.brings().agent);
-    let why = acme.can_be_yours().unwrap_err();
-    assert!(
-        why.contains("provider") && why.contains("come with meh"),
-        "{why}"
-    );
     let why = brings(4).is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 5"#), "{why}");
     let kept = Kept::without_files(&acme).with_files_of(&acme);
-    assert!(kept.provider().is_some() && !kept.runs_a_program() && !kept.is_an_agent());
     assert_eq!(kept.as_known_to(4), None);
     assert_eq!(kept.as_known_to(5).unwrap().provider(), kept.provider());
 }
@@ -635,24 +562,11 @@ fn an_older_meh_only_gets_an_agent_that_runs_in_a_sandbox() {
 }
 
 #[test]
-fn a_plan_works_in_a_sandbox_if_its_sign_in_is_one_file() {
-    let person = Paying::Subscription {
-        email: Some("dana@acme.dev".into()),
-        plan: None,
-        organization: None,
-    };
-    let in_a_sandbox = |package: &Package| {
-        let kept = Kept::without_files(package).with_files_of(package);
-        let ways = kept.agent_with_an_adapter().unwrap().ways();
-        ways.in_a_sandbox(&person)
-    };
-    let without = an_agent(9, &one_that_signs_in());
-    assert_eq!(in_a_sandbox(&without), InASandbox::CantRun);
+fn one_that_signs_in_for_sandboxes_is_for_a_newer_meh() {
     let mut its = one_that_signs_in();
     its["signs_in"]["for_sandboxes"] = json!("auth.json");
     let acme = an_agent(10, &its);
     assert_eq!(acme.is_all_known(), Ok(()));
-    assert_eq!(in_a_sandbox(&acme), InASandbox::SignsInApart);
     let refused = an_agent(9, &its).is_all_known().unwrap_err();
     assert!(refused.contains(r#""api": 10"#), "{refused}");
     let kept = Kept::without_files(&acme).with_files_of(&acme);

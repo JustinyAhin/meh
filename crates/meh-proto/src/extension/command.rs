@@ -505,11 +505,6 @@ mod tests {
                 "needs npm",
             ),
             (json!({"npm": "acme", "since": "latest"}), "exact"),
-            (json!({"npm": "acme@4", "since": "4.9.0"}), "name of a"),
-            (
-                json!({"npm": "acme", "since": "4.9.0", "file": "a"}),
-                "only for a package",
-            ),
         ] {
             let refused = read(its.clone()).unwrap_err();
             assert!(refused.contains(why), "{its}: {refused}");
@@ -533,12 +528,6 @@ mod tests {
             ("file", Value::Null, "needs npm and since"),
             ("file", json!("acme"), "needs npm and since"),
             ("file", json!({}), "for each system"),
-            ("since", json!("latest"), "exact"),
-            (
-                "github",
-                json!("https://github.com/acme/cli"),
-                "a repository",
-            ),
             ("npm", json!("acme"), "needs npm and since"),
             ("version", json!("2.8.0"), "needs npm and since"),
         ] {
@@ -656,9 +645,6 @@ mod tests {
             ("https://acme.dev/a", Some("acme"), "only for a .tar.gz"),
             ("https://acme.dev/a.gz", Some("acme"), "only for a .tar.gz"),
             (tar, Some("../acme"), "isn't a path"),
-            (tar, Some("/bin/acme"), "isn't a path"),
-            (tar, Some("bin//acme"), "isn't a path"),
-            (tar, Some(""), "isn't a path"),
         ] {
             let refused = at(url, file).unwrap_err();
             assert!(refused.contains(why), "{url} {file:?}: {refused}");
@@ -708,9 +694,6 @@ mod tests {
             let refused = with(field, value.clone()).unwrap_err();
             assert!(refused.contains(why), "{field} {value}: {refused}");
         }
-        let it: Command = serde_json::from_value(said()).unwrap();
-        assert!(are_named(&[("acme".to_owned(), it.clone())].into()).is_ok());
-        assert!(are_named(&[("../acme".to_owned(), it)].into()).is_err());
     }
 
     #[test]

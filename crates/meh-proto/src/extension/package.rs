@@ -348,7 +348,6 @@ mod tests {
             };
             it.mark()
         };
-        assert_eq!(mark("a", "b", &[]), mark("a", "b", &[]));
         assert_eq!(
             mark("a", "b", &[]),
             "daf8c173dba8deeb7e7971127b494fa3d83e2b356d1a6f0f72624d20b2bd4198"

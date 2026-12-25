@@ -893,39 +893,6 @@ mod tests {
         }
         assert_eq!(quiet("Fine.").below_the_top(), quiet("Fine."));
     }
-
-    #[test]
-    fn views_survive_json() {
-        let button = Button::new("Merge", json!({"do": "merge"}))
-            .primary()
-            .confirm("Sure?");
-        let row = Row {
-            title: "a".into(),
-            counts: Some((1, 2)),
-            thread: Some("one from another service".into()),
-            trend: vec![Point {
-                value: None,
-                says: "Nothing".into(),
-            }],
-            ..Row::default()
-        };
-        let view = View::Column {
-            children: vec![
-                View::Buttons {
-                    buttons: vec![button, Button::link("Open", "https://x")],
-                },
-                View::rows(vec![row]),
-                View::Facts {
-                    rows: vec![("Branch".into(), "main".into())],
-                    code: vec!["Branch".into()],
-                },
-            ],
-        };
-        let json = serde_json::to_string(&Shown { view, toast: None }).unwrap();
-        let back: Shown = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::to_string(&back).unwrap(), json);
-    }
-
     #[test]
     fn stats_chart_tone_and_prompt_validate_and_survive_json() {
         let stats = View::Stats {

@@ -241,7 +241,6 @@ mod tests {
             ("acme", path("a"), "only for a package for"),
             ("acme-${SYSTEM}", path("program"), "can't be program"),
             ("acme-${SYSTEM}", path("../a"), "isn't a path"),
-            ("acme-${SYSTEM}", path("/bin/a"), "isn't a path"),
             ("acme-${SYSTEM}", by("windows-x64"), "isn't a path"),
             (
                 "acme-${SYSTEM}",

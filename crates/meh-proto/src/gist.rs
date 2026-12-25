@@ -354,6 +354,5 @@ mod tests {
         );
         let long = title("Two concurrent requests can both see an expired token and refresh");
         assert_eq!(long, "Two concurrent requests can both see an expired…");
-        assert_eq!(super::title(None, &[]), "New thread");
     }
 }

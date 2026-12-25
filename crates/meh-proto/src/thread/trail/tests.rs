@@ -87,8 +87,7 @@ fn over() -> EventKind {
 fn each_thing_somebody_asked_has_what_came_of_it() {
     let mut log = Log::default();
     let queued = asks(2, "And the docs", true);
-    let two = queued.clone();
-    let EventKind::UserMessage { id, .. } = two else {
+    let EventKind::UserMessage { id, .. } = queued else {
         unreachable!()
     };
     log.at(1, asks(1, "Fix **it**\n\nplease", false))
