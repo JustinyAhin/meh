@@ -104,7 +104,7 @@ impl Agent {
 
     pub fn ways(&self) -> Ways {
         let in_meh = self.in_meh.as_ref();
-        let of = in_meh.and_then(|slug| Harness::IN_MEH.into_iter().find(|of| of.slug() == slug));
+        let of = in_meh.and_then(|slug| self.harness(slug));
         of.and_then(Ways::as_built)
             .unwrap_or_else(|| self.ways_it_says())
     }

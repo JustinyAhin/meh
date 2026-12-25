@@ -1,12 +1,11 @@
 use super::{command::is_a_path, program::is_exact_version};
-use crate::system::System;
+use crate::{remote::is_plain, system::System};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const SITE: &str = "https://github.com/";
 const DOWNLOADS: &str = "/releases/download/";
 const VERSION: &str = "${VERSION}";
-const LONGEST: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AtGitHub {
@@ -16,13 +15,8 @@ pub struct AtGitHub {
 }
 
 fn is_a_repository(name: &str) -> bool {
-    let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.');
-    let is_a_part = |part: &str| {
-        let is_a_place = part.bytes().all(|byte| byte == b'.');
-        (1..=LONGEST).contains(&part.len()) && !is_a_place && part.bytes().all(is_fine)
-    };
     let parts = name.split_once('/');
-    parts.is_some_and(|(owner, name)| is_a_part(owner) && is_a_part(name))
+    parts.is_some_and(|(owner, name)| is_plain(owner) && is_plain(name))
 }
 
 fn is_a_file(name: &str) -> bool {

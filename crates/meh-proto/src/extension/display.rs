@@ -1,9 +1,4 @@
-use super::spelling::display_in;
-use serde_json::Value;
-
-pub fn display(manifest: &str) -> Value {
-    display_in(manifest)
-}
+use super::spelling::display;
 
 pub fn is_experimental(manifest: &str) -> bool {
     display(manifest)["experimental"] == true
@@ -13,7 +8,7 @@ pub fn is_experimental(manifest: &str) -> bool {
 mod tests {
     use super::*;
     use crate::extension::{API, Package};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn how_one_is_shown_never_decides_whether_it_works() {

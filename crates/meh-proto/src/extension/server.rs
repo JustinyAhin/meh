@@ -4,7 +4,6 @@ pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
 
 use super::Named;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,10 +43,6 @@ impl AroundServer {
 }
 
 impl Needs {
-    pub fn named(name: &str) -> Option<Self> {
-        serde_json::from_value(Value::from(name)).ok()
-    }
-
     pub fn words(self) -> &'static str {
         match self {
             Self::Mac => "Needs a Mac",
@@ -77,7 +72,7 @@ impl Needs {
 mod tests {
     use super::*;
     use crate::extension::{API, Kept, Package, SERVERS, ours_in, ready_tag, tags_which};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn package(server: &Value) -> Package {
         let its = json!({"api": API, "server": server});
@@ -97,10 +92,6 @@ mod tests {
         let mac = said(&json!({"platform": "mac"})).unwrap();
         assert_eq!(mac.platform, Some(Needs::Mac));
         assert!(Needs::Mac.fits("macos") && !Needs::Mac.fits("linux"));
-        assert_eq!(
-            (Needs::named("mac"), Needs::named("toaster")),
-            (Some(Needs::Mac), None)
-        );
         assert!(said(&json!({"platform": "toaster"})).is_err());
     }
 

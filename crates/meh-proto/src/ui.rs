@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 pub const EXTENSION_PAGE: &str = "meh://extension/";
 
-fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
+pub fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(from).map(Some)
 }
 

@@ -2,6 +2,7 @@ pub mod frame;
 
 use crate::{id::BlobId, words::capital};
 use frame::Hosts;
+use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -499,32 +500,11 @@ impl Block {
             _ => return None,
         })
     }
-
-    pub fn stands_alone(&self) -> bool {
-        !matches!(self, Self::Text { .. } | Self::Structured { .. })
-    }
 }
 
 fn decode(text: &str) -> String {
-    let mut bytes = vec![];
-    let mut rest = text.as_bytes();
-    while let [first, more @ ..] = rest {
-        let hex = more.get(..2).and_then(|hex| std::str::from_utf8(hex).ok());
-        match hex
-            .filter(|_| *first == b'%')
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        {
-            Some(byte) => {
-                bytes.push(byte);
-                rest = &more[2..];
-            }
-            None => {
-                bytes.push(*first);
-                rest = more;
-            }
-        }
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
+    let decoded = percent_decode_str(text).decode_utf8();
+    decoded.map_or_else(|_| text.to_owned(), Into::into)
 }
 
 #[cfg(test)]
@@ -560,10 +540,6 @@ mod tests {
         let blocks: Vec<_> = items.iter().filter_map(Block::from_mcp).collect();
         assert_eq!(blocks.len(), 3);
         assert_eq!(blocks[0], Block::text("hi"));
-        assert_eq!(
-            blocks.iter().map(Block::stands_alone).collect::<Vec<_>>(),
-            [false, true, true]
-        );
     }
 
     #[test]

@@ -311,7 +311,6 @@ impl Account {
             (Self::ApiKey { ends: a, .. }, Self::ApiKey { ends: b, .. }) => a == b && !a.is_empty(),
             (Self::Provider { key: a, .. }, Self::Provider { key: b, .. }) => a == b,
             (Self::ChatGpt { id: a, .. }, Self::ChatGpt { id: b, .. }) => a == b,
-            (Self::ApiKey { .. }, _) | (_, Self::ApiKey { .. }) => false,
             _ => self == other,
         }
     }

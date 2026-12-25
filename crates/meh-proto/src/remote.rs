@@ -2,6 +2,8 @@ use std::{fmt, num::NonZeroU16, str::FromStr};
 
 const GITHUB: &str = "github.com";
 const ON_GITHUB: &str = "https://github.com/";
+const OVER_THE_WEB: [&str; 2] = ["https", "http"];
+const KNOWN: [&str; 6] = ["https", "http", "ssh", "git", "git+ssh", "ssh+git"];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Repository {
@@ -115,7 +117,6 @@ pub fn is_on_github(link: &str) -> bool {
 }
 
 pub fn without_a_user(remote: &str) -> &str {
-    const KNOWN: [&str; 6] = ["https", "http", "ssh", "git", "git+ssh", "ssh+git"];
     let (rest, ends_a_host): (_, &[char]) = match remote.split_once("://") {
         Some((scheme, rest)) if KNOWN.contains(&&*scheme.to_ascii_lowercase()) => {
             (rest, &['/', '?', '#', '\\'])
@@ -129,8 +130,6 @@ pub fn without_a_user(remote: &str) -> &str {
     }
 }
 
-const OVER_THE_WEB: [&str; 2] = ["https", "http"];
-
 pub fn web_address(remote: &str) -> Option<String> {
     let remote = remote.trim().split(['?', '#']).next()?;
     if remote.matches('@').count() > 1 {
@@ -141,7 +140,7 @@ pub fn web_address(remote: &str) -> Option<String> {
     let web = scheme.as_deref().filter(|its| OVER_THE_WEB.contains(its));
     let place = without_a_user(remote);
     let (host, path) = match scheme.as_deref() {
-        Some("https" | "http" | "ssh" | "git" | "git+ssh" | "ssh+git") => place.split_once('/')?,
+        Some(its) if KNOWN.contains(&its) => place.split_once('/')?,
         Some(_) => return None,
         None => place.split_once(':')?,
     };

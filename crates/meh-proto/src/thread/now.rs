@@ -7,7 +7,6 @@ pub struct Now {
     pub needs: Option<Need>,
     pub doing: Doing,
     pub failed: bool,
-    has_background: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,15 +65,8 @@ impl Now {
         matches!(self.doing, Doing::Working(Work::Turn | Work::HeldUp))
     }
 
-    pub fn work(self) -> Option<Work> {
-        match self.doing {
-            Doing::Working(work) => Some(work),
-            _ => None,
-        }
-    }
-
     pub fn is_running(self) -> bool {
-        self.work().is_some() || self.has_background
+        matches!(self.doing, Doing::Working(_))
     }
 }
 
@@ -91,7 +83,6 @@ impl Summary {
             needs,
             doing: self.doing(needs),
             failed: self.failed,
-            has_background: self.archived.is_none() && self.waits_for_its_background(),
         }
     }
 

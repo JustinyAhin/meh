@@ -40,18 +40,8 @@ pub fn clock(ms: u64) -> String {
 }
 
 fn format_clock(at: &ZonedDateTime, is_24_hour: bool) -> String {
-    if is_24_hour {
-        at.strftime("%H:%M").to_string()
-    } else {
-        let hour = at.hour();
-        let (hour12, period) = match hour {
-            0 => (12, "AM"),
-            1..=11 => (hour, "AM"),
-            12 => (12, "PM"),
-            _ => (hour - 12, "PM"),
-        };
-        format!("{hour12}:{:02} {period}", at.minute())
-    }
+    let written = if is_24_hour { "%H:%M" } else { "%-I:%M %p" };
+    at.strftime(written).to_string()
 }
 
 pub fn when(ms: u64, now: u64) -> String {

@@ -213,10 +213,6 @@ impl Kept {
         ours_in(&self.manifest).ok()?.account
     }
 
-    pub fn has_settings(&self) -> bool {
-        ours_in(&self.manifest).is_ok_and(|ours| ours.settings.is_some())
-    }
-
     pub fn options(&self) -> Options {
         ours_in(&self.manifest).map_or_else(|_| Options::new(), |ours| ours.options)
     }

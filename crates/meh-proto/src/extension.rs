@@ -41,7 +41,7 @@ pub use database::{
     MAX_MIGRATION_SIZE, MAX_MIGRATIONS, Migration, collect_migrations, is_migration_path,
     migration_name_in, migration_number, validate_migrations,
 };
-pub use display::{display, is_experimental};
+pub use display::is_experimental;
 pub use folder::{
     Brought, InFolder, MOST_FILES, READ_FIRST, Reported, SampledPage, Tried, check_size,
     package_of, shortened, too_big, too_many_files,
@@ -69,7 +69,7 @@ use account::WithCommands;
 #[cfg(feature = "schema")]
 pub use schema::schema;
 use spelling::{Manifest, Spelled};
-pub use spelling::{ONE_SHAPE, as_written};
+pub use spelling::{ONE_SHAPE, as_written, display};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
@@ -521,9 +521,8 @@ impl Ours {
             self.use_git_of_their_account(),
             self.agent.as_ref().map_or(Ok(()), Agent::is_all_known),
         ];
-        let is_known = parts.into_iter().collect::<Result<Vec<_>, _>>();
-        is_known.map_err(|why| format!("{MANIFEST}: {why}"))?;
-        Ok(())
+        let is_known = parts.into_iter().collect::<Result<(), _>>();
+        is_known.map_err(|why| format!("{MANIFEST}: {why}"))
     }
 
     fn use_git_of_their_account(&self) -> Result<(), String> {
@@ -584,23 +583,21 @@ mod tests {
         };
         let known = package(json!({"api": API, "scopes": {}, "server": {"check": true}}));
         assert_eq!(known.is_all_known(), Ok(()));
-        for (typo, its) in [
+        for (typo, mut its) in [
             ("pannel", json!({"pannel": {"name": "Toy", "icon": "box"}})),
             ("glances", json!({"panel": {"glances": true}})),
             ("write", json!({"settings": {"write": true}})),
             ("tags", json!({"tags": ["ready"]})),
         ] {
-            let mut its = its;
             its["api"] = json!(API);
             let why = package(its).is_all_known().unwrap_err();
             assert!(why.contains(typo), "{typo}: {why}");
         }
-        for newer in [
+        for mut newer in [
             json!({"microphone": true}),
             json!({"server": {"timeout": 3}}),
             json!({"scopes": {"microphone": true}}),
         ] {
-            let mut newer = newer;
             newer["api"] = json!(API + 1);
             let why = "it's made for a newer meh".to_owned();
             assert_eq!(package(newer).is_all_known(), Err(why));

@@ -11,7 +11,7 @@ use meh_proto::{
     id::{ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     readable::in_an_app,
-    ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, View},
+    ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, View, that_is_there},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -40,10 +40,6 @@ pub fn mark_of(what: &impl Serialize) -> String {
     let mut mark = hex(Sha256::new().chain_update(said));
     mark.truncate(SHORT);
     mark
-}
-
-fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(from).map(Some)
 }
 
 pub(super) fn if_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Place>>, D::Error> {

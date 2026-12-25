@@ -101,7 +101,7 @@ pub struct Status {
     pub your_message_goes_out_ms: Option<u64>,
 }
 
-fn is_usual<T: Default + PartialEq>(it: &T) -> bool {
+pub(super) fn is_usual<T: Default + PartialEq>(it: &T) -> bool {
     *it == T::default()
 }
 

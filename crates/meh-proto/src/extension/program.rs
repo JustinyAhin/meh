@@ -149,7 +149,8 @@ impl Program {
         if self.words().len() > LONGEST {
             return Err(format!("the command is over {LONGEST} characters"));
         }
-        if let Some(package) = self.fetched().find(|package| !is_exact(package)) {
+        let mut fetched = self.fetched().into_iter();
+        if let Some(package) = fetched.find(|package| !is_exact(package)) {
             return Err(format!(
                 "{package} needs an exact version, such as {package}@1.2.3"
             ));
@@ -162,18 +163,15 @@ impl Program {
         std::iter::once(self.command.as_str()).chain(args)
     }
 
-    fn fetched(&self) -> impl Iterator<Item = &str> {
+    fn fetched(&self) -> Vec<&str> {
         let fetches = |word: &str| THAT_FETCH.contains(&word.rsplit('/').next().unwrap_or(word));
         let words: Vec<_> = self.all().collect();
         let after = words.iter().enumerate().filter(|(_, word)| fetches(word));
-        let package = |(at, _)| {
+        let packages = after.map(|(at, word)| {
             let mut rest = words[at + 1..].iter();
-            rest.find(|word| !word.starts_with('-')).copied()
-        };
-        after
-            .map(|(at, word)| package((at, word)).unwrap_or(word))
-            .collect::<Vec<_>>()
-            .into_iter()
+            *rest.find(|word| !word.starts_with('-')).unwrap_or(word)
+        });
+        packages.collect()
     }
 
     pub fn files(&self) -> impl Iterator<Item = &str> {

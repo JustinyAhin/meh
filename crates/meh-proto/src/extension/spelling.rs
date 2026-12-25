@@ -362,7 +362,7 @@ pub fn its_provider_says(text: &str, what: &str) -> Option<String> {
     says(&anything_in(text), &format!("/provider/{what}"))
 }
 
-pub fn display_in(text: &str) -> Value {
+pub fn display(text: &str) -> Value {
     let ours = anything_in(text);
     ours.get("display").cloned().unwrap_or_default()
 }

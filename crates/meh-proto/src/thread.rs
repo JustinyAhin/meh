@@ -9,7 +9,7 @@ pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
 pub use pace::{Pace, Rest, UnderWay};
 pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
 pub use stored::Stored;
-pub use trail::{Ask, Did, Helper, Now as TrailNow, Part, Span, Spent, Trail};
+pub use trail::{Ask, Did, Helper, Part, Span, Spent, Trail};
 
 use crate::{
     event::{
@@ -26,8 +26,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     NeedsYou,
     Running,
@@ -180,12 +179,6 @@ pub struct Trying {
     pub since: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agreed: Option<String>,
-}
-
-impl Trying {
-    pub fn is_the_same_try(&self, other: &Self) -> bool {
-        (&self.folder, self.since) == (&other.folder, other.since)
-    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

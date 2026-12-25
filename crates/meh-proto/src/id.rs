@@ -33,8 +33,7 @@ fn generate(now_ms: u64) -> u128 {
 pub const THREAD_LINK: &str = "meh://thread/";
 
 macro_rules! ids {
-    ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
-        $(#[$doc])*
+    ($($name:ident),+ $(,)?) => {$(
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Id", type = "string"))]
         pub struct $name(u128);

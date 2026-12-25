@@ -1,3 +1,4 @@
+use super::status::is_usual;
 use crate::{
     event::{
         BackgroundTask, Event, EventKind, FileChange, PlanItem, PlanStatus, Step, StepKind,
@@ -24,7 +25,7 @@ const A_MOMENT_MS: u64 = 30_000;
 pub struct Trail {
     pub seq: u64,
     pub made_by: u32,
-    #[serde(skip_serializing_if = "is_none")]
+    #[serde(skip_serializing_if = "is_usual")]
     pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<Ask>,
@@ -88,7 +89,7 @@ pub struct Part {
     pub from_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_ms: Option<u64>,
-    #[serde(skip_serializing_if = "is_none")]
+    #[serde(skip_serializing_if = "is_usual")]
     pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Did>,
@@ -124,7 +125,7 @@ pub struct Helper {
     pub to_ms: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
-    #[serde(skip_serializing_if = "is_none")]
+    #[serde(skip_serializing_if = "is_usual")]
     pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Did>,
@@ -146,14 +147,6 @@ pub struct Span {
     pub from_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_ms: Option<u64>,
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference"
-)]
-fn is_none(many: &u32) -> bool {
-    *many == 0
 }
 
 impl Did {
@@ -430,8 +423,7 @@ impl Trail {
             }
             return;
         }
-        let mut parts = self.asks.iter_mut().rev().flat_map(|ask| &mut ask.parts);
-        let is_known = parts.any(|part| part.sees_more_of(step, at_ms));
+        let is_known = self.parts_mut().any(|part| part.sees_more_of(step, at_ms));
         if is_known {
             return;
         }
@@ -492,8 +484,7 @@ impl Trail {
             ..Helper::default()
         };
         let id = part.unwrap_or_else(|| self.part(seq, at_ms).id);
-        let mut parts = self.asks.iter_mut().rev().flat_map(|ask| &mut ask.parts);
-        let part = parts.find(|part| part.id == id);
+        let part = self.parts_mut().find(|part| part.id == id);
         let part = part.expect("it was just there");
         part.helpers.push(helper);
         let last = part.helpers.len() - 1;
