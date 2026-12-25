@@ -2,7 +2,6 @@ name: Meh
 options:
   deploymentTarget:
     iOS: "18.4"
-  generateEmptyDirectories: false
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -14,7 +13,6 @@ settings:
     INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
     INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
     INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
-    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: NO
     INFOPLIST_KEY_NSCameraUsageDescription: meh scans the code that Add device shows on your computer, to pair.
     INFOPLIST_KEY_NSFaceIDUsageDescription: meh checks that it's you before it opens.
@@ -22,7 +20,6 @@ settings:
     INFOPLIST_KEY_NSMicrophoneUsageDescription: meh turns what you say into text, on this device.
     INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: meh turns what you say into text, on this device.
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: Apple Development
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Bridge
@@ -100,12 +97,10 @@ targets:
     templates: [App]
     dependencies:
       - target: MehPush
-        embed: true
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Meh/Meh.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: $(MEH_BUNDLE)
-        TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: >-
           UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
           UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
@@ -141,7 +136,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(MEH_BUNDLE).push
         CODE_SIGN_ENTITLEMENTS: MehPush/MehPush.entitlements
-        TARGETED_DEVICE_FAMILY: "1,2"
         OTHER_LDFLAGS: ""
         SWIFT_INCLUDE_PATHS: ""
         LIBRARY_SEARCH_PATHS: ""
@@ -156,7 +150,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(MEH_BUNDLE).uitests
         TEST_TARGET_NAME: Meh
-        TARGETED_DEVICE_FAMILY: "1,2"
         OTHER_LDFLAGS: ""
         SWIFT_INCLUDE_PATHS: ""
         LIBRARY_SEARCH_PATHS: ""
