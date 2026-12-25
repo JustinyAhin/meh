@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_proto::content::Size;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 const ACROSS: usize = 640;
 const FINER: usize = 2;
@@ -350,12 +350,10 @@ fn pictures(glb: &Glb) -> HashMap<usize, Small> {
         let both = [surface, material.emissive_texture.as_ref()];
         both.map(|its| its.and_then(|its| source(glb, its)))
     };
+    let used = glb.model.materials.iter().flat_map(covers).flatten();
+    let used: BTreeSet<_> = used.collect();
     let mut all = HashMap::new();
-    let mut tried = std::collections::BTreeSet::new();
-    for at in glb.model.materials.iter().flat_map(covers).flatten() {
-        if !tried.insert(at) {
-            continue;
-        }
+    for at in used {
         let view = glb.model.images.get(at).and_then(|its| its.buffer_view);
         let bytes = view.and_then(|view| glb.view(view));
         let bytes = bytes.filter(|bytes| Size::of_image(bytes).is_some());

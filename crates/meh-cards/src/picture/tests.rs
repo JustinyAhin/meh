@@ -168,9 +168,11 @@ fn a_profile_goes_along() {
 
 #[test]
 fn what_is_too_big_or_broken_says_so_without_being_opened() {
-    let mut huge = file(&picture(1000, 1000), ImageFormat::Png);
-    huge[16..24].copy_from_slice(&[0, 0, 0x40, 0, 0, 0, 0x40, 0]);
-    assert!(make("image/png", &huge).is_err());
+    let huge = b"GIF89a\xFF\xFF\xFF\xFF\0\0\0,,";
+    assert!(matches!(
+        make("image/gif", huge),
+        Err(CantMake::TooManyPixels(4294))
+    ));
     let whole = file(&picture(1500, 1000), ImageFormat::Png);
     assert!(make("image/png", &whole[..whole.len() / 2]).is_err());
     assert!(matches!(

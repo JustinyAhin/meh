@@ -255,9 +255,35 @@ struct Glb<'a> {
 
 impl<'a> Glb<'a> {
     fn checked(bytes: &'a [u8]) -> Result<Self, String> {
-        check(bytes)?;
-        let (model, binary) = read(bytes).ok_or("is damaged")?;
-        Ok(Self { model, binary })
+        let glb = read(bytes).ok_or("is damaged, or isn't glTF 2.0")?;
+        let model = &glb.model;
+        if let Some(needed) = model.needs_what_isnt_drawn() {
+            return Err(format!(
+                "needs {needed}, which can't be shown. Export it without that, such as with no \
+                 compression"
+            ));
+        }
+        if model.leads_to_other_files() {
+            return Err("needs other files. Export it as one .glb with everything in it".into());
+        }
+        let triangles = model.triangles();
+        if triangles == 0 {
+            return Err("has nothing in it to show".into());
+        }
+        if triangles > MOST_TRIANGLES {
+            return Err(format!(
+                "has {triangles} triangles, and at most {MOST_TRIANGLES} can be shown. Decimate \
+                 a copy"
+            ));
+        }
+        if glb.texture_pixels() > MOST_TEXTURE_PIXELS {
+            let side = MOST_TEXTURE_PIXELS.isqrt();
+            return Err(format!(
+                "has larger textures than can be shown, which is {side} × {side} pixels for all of \
+                 them together. Make them smaller in a copy"
+            ));
+        }
+        Ok(glb)
     }
 
     fn view(&self, at: usize) -> Option<&'a [u8]> {
@@ -269,6 +295,13 @@ impl<'a> Glb<'a> {
         let end = view.byte_offset.checked_add(view.byte_length)?;
         self.binary.get(view.byte_offset..end)
     }
+
+    fn texture_pixels(&self) -> u64 {
+        let size = |image: &Linked| Size::of_image(self.view(image.buffer_view?)?);
+        let pixels = |size: Size| u64::from(size.width) * u64::from(size.height);
+        let all = self.model.images.iter().filter_map(size).map(pixels);
+        all.fold(0, u64::saturating_add)
+    }
 }
 
 pub fn is_one(bytes: &[u8]) -> bool {
@@ -276,36 +309,10 @@ pub fn is_one(bytes: &[u8]) -> bool {
 }
 
 pub fn check(bytes: &[u8]) -> Result<(), String> {
-    let (model, binary) = read(bytes).ok_or("is damaged, or isn't glTF 2.0")?;
-    if let Some(needed) = model.needs_what_isnt_drawn() {
-        return Err(format!(
-            "needs {needed}, which can't be shown. Export it without that, such as with no \
-             compression"
-        ));
-    }
-    if model.leads_to_other_files() {
-        return Err("needs other files. Export it as one .glb with everything in it".into());
-    }
-    let triangles = model.triangles();
-    if triangles == 0 {
-        return Err("has nothing in it to show".into());
-    }
-    if triangles > MOST_TRIANGLES {
-        return Err(format!(
-            "has {triangles} triangles, and at most {MOST_TRIANGLES} can be shown. Decimate a copy"
-        ));
-    }
-    if model.texture_pixels(binary) > MOST_TEXTURE_PIXELS {
-        let side = MOST_TEXTURE_PIXELS.isqrt();
-        return Err(format!(
-            "has larger textures than can be shown, which is {side} × {side} pixels for all of \
-             them together. Make them smaller in a copy"
-        ));
-    }
-    Ok(())
+    Glb::checked(bytes).map(drop)
 }
 
-fn read(bytes: &[u8]) -> Option<(Model, &[u8])> {
+fn read(bytes: &[u8]) -> Option<Glb<'_>> {
     let is_right =
         is_one(bytes) && word(bytes, 4)? == VERSION && word(bytes, 8)? as usize == bytes.len();
     if !is_right {
@@ -314,7 +321,7 @@ fn read(bytes: &[u8]) -> Option<(Model, &[u8])> {
     let about = chunk(bytes, HEADER, *b"JSON")?;
     let model = serde_json::from_slice(&bytes[about.clone()]).ok()?;
     let binary = chunk(bytes, about.end, *b"BIN\0").map_or(&[][..], |at| &bytes[at]);
-    Some((model, binary))
+    Some(Glb { model, binary })
 }
 
 fn chunk(bytes: &[u8], at: usize, kind: [u8; 4]) -> Option<Range<usize>> {
@@ -371,17 +378,6 @@ impl Model {
         all.fold(0, |sum: u64, corners| {
             sum.saturating_add(corners.div_ceil(3))
         })
-    }
-
-    fn texture_pixels(&self, binary: &[u8]) -> u64 {
-        let size = |image: &Linked| {
-            let view = self.buffer_views.get(image.buffer_view?)?;
-            let end = view.byte_offset.checked_add(view.byte_length)?;
-            Size::of_image(binary.get(view.byte_offset..end)?)
-        };
-        let pixels = |size: Size| u64::from(size.width) * u64::from(size.height);
-        let all = self.images.iter().filter_map(size).map(pixels);
-        all.fold(0, u64::saturating_add)
     }
 }
 

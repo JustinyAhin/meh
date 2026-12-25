@@ -4,7 +4,7 @@ use image::{
     ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation,
 };
 use meh_proto::content::Size;
-use png::{BitDepth, Transformations};
+use png::Transformations;
 use std::io::Cursor;
 
 const MEGAPIXEL: u64 = 1_000_000;
@@ -48,10 +48,7 @@ fn by_rows(bytes: &[u8], fits: impl Fn(Size) -> Size) -> Result<Option<Opened>, 
     };
     has_few_pixels(size)?;
     let profile = info.icc_profile.as_deref().and_then(kept);
-    let (colour, depth) = reader.output_color_type();
-    if depth != BitDepth::Eight {
-        return Ok(None);
-    }
+    let (colour, _) = reader.output_color_type();
     let mut shrinks = Shrinks::new(size, fits(size), Colours::of(colour.samples()));
     while let Some(row) = reader.next_row()? {
         shrinks.row(row.data());

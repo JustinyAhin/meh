@@ -164,7 +164,7 @@ impl Shrinks {
     }
 
     fn ends_a_row(&mut self) {
-        if self.is_full() || self.weight <= 0. {
+        if self.is_full() {
             return;
         }
         let weight = self.weight;
@@ -207,8 +207,6 @@ impl Shrinks {
 
     pub fn done(mut self) -> Small {
         self.ends_a_row();
-        self.rgba
-            .resize(self.to.width as usize * self.to.height as usize * 4, 255);
         Small {
             size: self.to,
             rgba: self.rgba,
