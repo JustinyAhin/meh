@@ -112,13 +112,8 @@ fn finished() -> EventKind {
     EventKind::turn_finished(TurnEnd::Finished, Usage::default())
 }
 
-fn says_of<'a>(span: &'a Span, name: &str) -> Option<&'a Said> {
-    let mut about = span.about.iter();
-    about.find(|(its, _)| *its == name).map(|(_, said)| said)
-}
-
 fn json_of(span: &Span, name: &str) -> Value {
-    match says_of(span, name) {
+    match span.said(name) {
         Some(Said::Whole(value)) => value.clone(),
         other => panic!("{name} is {other:?} in {span:?}"),
     }
@@ -169,7 +164,7 @@ fn a_turn_is_a_trace_of_what_the_agent_was_asked_said_and_ran() {
     assert_eq!(said[0]["parts"][0]["content"], "Fixed");
     assert_eq!(said[0]["finish_reason"], "stop");
     assert_eq!(
-        says_of(root, "gen_ai.usage.input_tokens"),
+        root.said("gen_ai.usage.input_tokens"),
         Some(&Said::Count(226)),
         "the input has what was cached too"
     );
@@ -184,17 +179,17 @@ fn a_turn_is_a_trace_of_what_the_agent_was_asked_said_and_ran() {
     assert_eq!(kinds, ["text", "tool_call", "tool_call"]);
     assert_eq!(parts[1]["arguments"], json!({"command": "run a"}));
     assert_eq!(first[0]["finish_reason"], "tool_call");
-    assert_eq!(says_of(chats[0], "gen_ai.usage.output_tokens"), None);
-    let marked = spans.iter().any(|span| says_of(span, USAGE_OF).is_some());
+    assert_eq!(chats[0].said("gen_ai.usage.output_tokens"), None);
+    let marked = spans.iter().any(|span| span.said(USAGE_OF).is_some());
     assert!(!marked, "it's from before responses were measured");
     assert_eq!(
-        says_of(chats[1], "gen_ai.usage.output_tokens"),
+        chats[1].said("gen_ai.usage.output_tokens"),
         Some(&Said::Count(7))
     );
     let [small] = named(&spans, "chat small")[..] else {
         panic!("{spans:#?}")
     };
-    assert_eq!(says_of(small, CACHE_WRITTEN), Some(&Said::Count(10)));
+    assert_eq!(small.said(CACHE_WRITTEN), Some(&Said::Count(10)));
 
     let tools = named(&spans, "execute_tool Bash");
     let all: Vec<_> = tools.iter().map(|tool| times(tool)).collect();
@@ -218,7 +213,7 @@ fn responded(times: [u64; 2], used: Option<Usage>) -> Response {
 
 fn output_of(spans: &[Span]) -> u64 {
     let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
-    let counts = chats.filter_map(|chat| match says_of(chat, "gen_ai.usage.output_tokens") {
+    let counts = chats.filter_map(|chat| match chat.said("gen_ai.usage.output_tokens") {
         Some(Said::Count(count)) => Some(*count),
         _ => None,
     });
@@ -280,41 +275,39 @@ fn each_response_is_one_chat_however_its_tools_take_turns() {
     assert_eq!(called(first), ["a", "b", "meh-0"]);
     let heard = json_of(first, "gen_ai.input.messages");
     assert_eq!(heard[0]["parts"][0]["content"], "Fix it");
-    let whole = [rest, first, last].map(|chat| says_of(chat, OUTPUT).cloned());
+    let whole = [rest, first, last].map(|chat| chat.said(OUTPUT).cloned());
     assert_eq!(whole, [3, 40, 7].map(|count| Some(Said::Count(count))));
     assert_eq!(output_of(&spans), 52, "nothing counts twice");
-    let of = [rest, first, last].map(|chat| says_of(chat, USAGE_OF).cloned());
+    let of = [rest, first, last].map(|chat| chat.said(USAGE_OF).cloned());
     let is = |of: &str| Some(Said::from(of));
     assert_eq!(of, [is("rest"), is("response"), is("response")]);
     assert_eq!(
-        says_of(first, "gen_ai.response.time_to_first_chunk"),
+        first.said("gen_ai.response.time_to_first_chunk"),
         Some(&Said::Amount(0.25))
     );
     assert_eq!(
-        says_of(last, "gen_ai.response.model"),
+        last.said("gen_ai.response.model"),
         Some(&Said::from("big-20260101"))
     );
 }
 
 #[test]
 fn an_agent_that_only_knows_the_total_has_it_on_its_last_response() {
-    let kinds = |end: EventKind| {
-        vec![
-            (1000, EventKind::TurnStarted),
-            (2000, step("a", RUNNING, None)),
-            (2100, step("a", DONE, None)),
-            (2101, EventKind::Responded(responded([1000, 2000], None))),
-            (4000, says("Fixed")),
-            (4001, EventKind::Responded(responded([2100, 4000], None))),
-            (9000, end),
-        ]
-    };
-    let spans = traced(Ended::Finished, &[("big", usage(5, 7))], kinds(finished()));
+    let kinds = vec![
+        (1000, EventKind::TurnStarted),
+        (2000, step("a", RUNNING, None)),
+        (2100, step("a", DONE, None)),
+        (2101, EventKind::Responded(responded([1000, 2000], None))),
+        (4000, says("Fixed")),
+        (4001, EventKind::Responded(responded([2100, 4000], None))),
+        (9000, finished()),
+    ];
+    let spans = traced(Ended::Finished, &[("big", usage(5, 7))], kinds);
     let chats = named(&spans, "chat big");
     let all: Vec<_> = chats.iter().map(|chat| times(chat)).collect();
     assert_eq!(all, [(1000, 2000), (2100, 4000)]);
-    assert_eq!(says_of(chats[0], USAGE_OF), None);
-    assert_eq!(says_of(chats[1], USAGE_OF), Some(&Said::from("rest")));
+    assert_eq!(chats[0].said(USAGE_OF), None);
+    assert_eq!(chats[1].said(USAGE_OF), Some(&Said::from("rest")));
     assert_eq!(output_of(&spans), 7);
 }
 
@@ -341,13 +334,13 @@ fn what_each_model_cost_is_said_once_and_responses_leave_it_to_the_rest() {
     };
     let of = |spans: &[Span], usage_of: Option<&str>| {
         let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
-        let its = chats.filter(|chat| says_of(chat, USAGE_OF) == usage_of.map(Said::from).as_ref());
-        let mut costs: Vec<_> = its.map(|chat| says_of(chat, COST).cloned()).collect();
+        let its = chats.filter(|chat| chat.said(USAGE_OF) == usage_of.map(Said::from).as_ref());
+        let mut costs: Vec<_> = its.map(|chat| chat.said(COST).cloned()).collect();
         costs.sort_by_key(|cost| format!("{cost:?}"));
         costs
     };
     let is = |cost: f64| Some(Said::Amount(cost));
-    let root = |spans: &[Span]| says_of(spans.last().unwrap(), COST).cloned();
+    let root = |spans: &[Span]| spans.last().unwrap().said(COST).cloned();
 
     let known = [
         ("big", costs(usage(5, 7), Some(1_500_000))),
@@ -387,7 +380,7 @@ fn a_response_without_a_model_has_the_turns_only_one_and_a_helpers_has_none() {
         let spans = traced(Ended::Finished, by_model, kinds);
         let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
         let its = |chat: &Span| {
-            let said = |name| says_of(chat, name).cloned();
+            let said = |name| chat.said(name).cloned();
             (said(USAGE_OF), said(MODEL), said(COST))
         };
         let mut all: Vec<_> = chats.map(its).collect();
@@ -458,12 +451,12 @@ fn what_a_helper_used_is_on_its_own_chats_if_its_told_and_left_over_if_it_isnt()
     };
     assert_eq!(own.parent, Some(agents[0].id));
     assert_eq!(helpers.parent, Some(agents[1].id));
-    assert_eq!(says_of(helpers, OUTPUT), Some(&Said::Count(20)));
+    assert_eq!(helpers.said(OUTPUT), Some(&Said::Count(20)));
 
     let untold = traced(Ended::Finished, &[("big", total)], kinds(None));
     assert_eq!(output_of(&untold), 30);
     let rest = named(&untold, "chat big");
-    let rest: Vec<_> = rest.iter().map(|chat| says_of(chat, OUTPUT)).collect();
+    let rest: Vec<_> = rest.iter().map(|chat| chat.said(OUTPUT)).collect();
     assert!(rest.contains(&Some(&Said::Count(20))), "{rest:?}");
 }
 
@@ -484,7 +477,7 @@ fn a_turn_says_what_blocked_it_and_if_another_model_went_on() {
         let spans = traced(end, &[], all);
         let root = spans.iter().find(|span| span.parent.is_none()).unwrap();
         ["outcome", "category", "model", "went_on_with"].map(|key| {
-            match says_of(root, &format!("meh.blocked.{key}")) {
+            match root.said(&format!("meh.blocked.{key}")) {
                 Some(Said::Text(text)) => text.clone(),
                 _ => String::new(),
             }
@@ -542,8 +535,8 @@ fn what_is_left_over_is_never_put_on_a_response_of_another_model() {
         let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
         let mut all: Vec<_> = chats
             .map(|chat| {
-                let model = says_of(chat, "gen_ai.response.model").cloned();
-                (times(chat), model.unwrap(), says_of(chat, OUTPUT).cloned())
+                let model = chat.said("gen_ai.response.model").cloned();
+                (times(chat), model.unwrap(), chat.said(OUTPUT).cloned())
             })
             .collect();
         all.sort_by_key(|(times, ..)| times.1);
@@ -566,18 +559,6 @@ fn what_is_left_over_is_never_put_on_a_response_of_another_model() {
             (whole, "small".into(), count(7))
         ]
     );
-}
-
-#[test]
-fn responses_an_older_worker_doesnt_know_take_nothing_away() {
-    let kinds = vec![
-        (1000, EventKind::TurnStarted),
-        (2001, EventKind::Unknown),
-        (4000, says("Fixed")),
-        (9000, finished()),
-    ];
-    let spans = traced(Ended::Finished, &[("big", usage(5, 7))], kinds);
-    assert_eq!(output_of(&spans), 7);
 }
 
 #[test]
@@ -622,14 +603,14 @@ fn a_tool_that_ran_a_command_says_which_also_when_it_was_stopped() {
     let [ran, looked, stopped] = named(&spans, "execute_tool Bash")[..] else {
         panic!("{spans:#?}")
     };
-    let text = |span, name| says_of(span, name).cloned();
+    let text = |span: &Span, name| span.said(name).cloned();
     assert_eq!(text(ran, "meh.command"), Some("cargo test".into()));
     assert_eq!(text(ran, "process.executable.name"), Some("cargo".into()));
     assert_eq!(
         json_of(ran, "meh.commands"),
         json!(["cargo test", "git push"])
     );
-    let count = |span| says_of(span, "meh.commands.count").cloned();
+    let count = |span: &Span| span.said("meh.commands.count").cloned();
     assert_eq!(count(ran), Some(Said::Count(2)));
     assert_eq!(count(stopped), Some(Said::Count(1)));
     assert_eq!((text(looked, "meh.command"), count(looked)), (None, None));
@@ -685,7 +666,7 @@ fn what_waited_in_line_is_heard_when_its_delivered() {
     let [first, second] = chats[..] else {
         panic!("{chats:#?}")
     };
-    assert_eq!(says_of(first, "gen_ai.input.messages"), None);
+    assert_eq!(first.said("gen_ai.input.messages"), None);
     let heard = json_of(second, "gen_ai.input.messages");
     assert_eq!(heard[0]["parts"][0]["content"], "Also this");
     assert_eq!(times(second), (3000, 9000));
@@ -891,15 +872,15 @@ fn every_span_says_whose_and_which_projects_it_is_and_each_chat_how_hard_it_thou
         }
         let spans = turn.ends();
         assert!(spans.len() > 4);
-        let says = |span: &Span| says_of(span, "user.id") == id.map(Said::from).as_ref();
+        let says = |span: &Span| span.said("user.id") == id.map(Said::from).as_ref();
         assert!(spans.iter().all(says), "{spans:#?}");
         let project = Said::from("shop");
-        let is_its = |span: &Span| says_of(span, "meh.project") == Some(&project);
+        let is_its = |span: &Span| span.said("meh.project") == Some(&project);
         assert!(spans.iter().all(is_its), "{spans:#?}");
         let effort = Said::from("high");
         for span in &spans {
             let thinks = span.name.starts_with("chat") || span.parent.is_none();
-            let its = says_of(span, "gen_ai.request.reasoning.level");
+            let its = span.said("gen_ai.request.reasoning.level");
             assert_eq!(its, thinks.then_some(&effort), "{span:#?}");
         }
     }

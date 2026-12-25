@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub(super) use tokens::told_by_response;
 use tokens::{cost_of, is_credible, knows_what_each_model_cost, left_over, only_model, which};
-use words::{arguments, message, output, parts, result, tool_call};
+use words::{arguments, output, parts, result, tool_call};
 
 const MODEL: &str = "gen_ai.response.model";
 const EFFORT: &str = "gen_ai.request.reasoning.level";
@@ -211,7 +211,7 @@ impl Turn {
             EventKind::AgentMessage { content, .. } => self.says(content, at_ms),
             EventKind::Step(step) => self.step(step, at_ms),
             EventKind::Responded(response) => self.responded(response),
-            EventKind::Blocked(blocked) => self.was_blocked(blocked),
+            EventKind::Blocked(blocked) => self.blocked.push(blocked.clone()),
             EventKind::Paused { cut_off, .. } => self.stops(
                 match cut_off {
                     Some(CutOff::Agent) => "agent_stopped",
@@ -293,10 +293,6 @@ impl Turn {
         self.may_respond_since_ms = ended_ms;
     }
 
-    fn was_blocked(&mut self, blocked: &Blocked) {
-        self.blocked.push(blocked.clone());
-    }
-
     fn says_what_blocked_it(&mut self, span: &mut Span) {
         let has_failed = self.about.used.end == meh_link::api::usage::Ended::Failed;
         let mut all = std::mem::take(&mut self.blocked);
@@ -326,9 +322,9 @@ impl Turn {
         self.meh_calls = later;
     }
 
-    fn hears(&mut self, heard: &[Value], at_ms: u64) {
-        let heard = heard.iter().map(|parts| message("user", parts));
-        self.unheard.extend(heard);
+    fn hears(&mut self, heard: &[Vec<Value>], at_ms: u64) {
+        let said = |parts: &Vec<Value>| json!({"role": "user", "parts": parts});
+        self.unheard.extend(heard.iter().map(said));
         if self.is_running && !self.is_using_a_tool() && !self.tells_each_response {
             if self.chat.as_ref().is_some_and(|it| !it.parts.is_empty()) {
                 self.ends_chat(at_ms);
@@ -339,11 +335,8 @@ impl Turn {
 
     fn says(&mut self, content: &[Block], at_ms: u64) {
         let said = parts(content);
-        self.said = said.as_array().cloned().unwrap_or_default();
-        let chat = self.chat(at_ms);
-        chat.parts
-            .extend(said.as_array().cloned().unwrap_or_default());
-        chat.span.end_ms = at_ms;
+        self.chat(at_ms).parts.extend(said.iter().cloned());
+        self.said = said;
     }
 
     fn is_using_a_tool(&self) -> bool {
@@ -394,9 +387,6 @@ impl Turn {
                 true => self.may_respond_since_ms,
                 false => at_ms,
             };
-            if !self.tells_each_response {
-                self.lets_go_of_the_last_chat();
-            }
             self.chat = Some(Chat {
                 span: self.next_chat(since_ms),
                 input: vec![],
@@ -548,11 +538,9 @@ impl Turn {
             tool.fails(why, None);
             self.done.push(tool);
         }
-        if let Some(mut chat) = self.chat.take() {
-            chat.span.end_ms = at_ms;
+        if let Some(chat) = &mut self.chat {
             chat.span.fails(why, None);
-            self.lets_go_of_the_last_chat();
-            self.last_chat = Some(chat);
+            self.ends_chat(at_ms);
         } else if let Some(last) = &mut self.last_chat
             && std::mem::take(&mut last.was_cut_off)
         {

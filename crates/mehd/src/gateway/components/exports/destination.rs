@@ -12,6 +12,7 @@ use crate::{
         shared::sign_ins,
     },
     internet::at_most,
+    mcp::Hidden,
     now_ms,
 };
 use meh_link::{
@@ -32,7 +33,6 @@ pub(super) struct Sender {
     http: keyed::Sender,
     to: Destination,
     key: Option<String>,
-    host: String,
     pub(super) dialect: Dialect,
 }
 
@@ -89,7 +89,6 @@ impl Sender {
         };
         Ok(Self {
             http,
-            host: its.address.host_str().unwrap_or_default().to_owned(),
             to: its,
             key,
             dialect: match to {
@@ -100,7 +99,7 @@ impl Sender {
     }
 
     pub(super) async fn post(&self, body: Vec<u8>) -> Result<(), Trouble> {
-        let host = &self.host;
+        let host = self.to.address.host_str().unwrap_or_default();
         let key = self.to.key_in.clone().zip(self.key.clone());
         let keyed = self.http.with(&self.to.address, key);
         let keyed = keyed.map_err(|error| for_now(error.to_string()))?;
@@ -156,10 +155,7 @@ impl Sender {
     }
 
     fn without_the_key(&self, said: &str) -> String {
-        let key = self.key.as_deref().unwrap_or_default();
-        let has_a_scheme = key.contains(' ');
-        let parts = key.split_whitespace().skip(usize::from(has_a_scheme));
-        parts.fold(said.to_owned(), |said, part| said.replace(part, "[key]"))
+        Hidden::new(&self.key, None).out_of(said)
     }
 
     fn took(&self, said: &[u8]) {

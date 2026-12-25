@@ -446,7 +446,7 @@ async fn a_test_goes_the_same_way_and_says_what_went_wrong() {
         .sets(with_a_key, Some("Acme key-of-acme team=7"))
         .unwrap();
     receiver.says(Some((StatusCode::BAD_REQUEST, "x")));
-    let why = "127.0.0.1 refused a turn: 400 no team has Acme [key] [key] here";
+    let why = "127.0.0.1 refused a turn: 400 no team has ••• here";
     assert_eq!(tries().await.unwrap_err(), why);
     let removes = super::requests::remove_export(gateway.clone(), you(), RemoveExport::default());
     at_once(removes).unwrap();

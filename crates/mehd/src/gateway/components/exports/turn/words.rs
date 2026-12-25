@@ -7,10 +7,6 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::iter;
 
-pub(super) fn message(role: &str, parts: &Value) -> Value {
-    json!({"role": role, "parts": parts})
-}
-
 pub(super) fn output(parts: &[Value], finish: &str) -> Value {
     json!({"role": "assistant", "parts": parts, "finish_reason": finish})
 }
@@ -19,7 +15,7 @@ pub(super) fn tool_call(id: &str, name: &str, arguments: &Value) -> Value {
     json!({"type": "tool_call", "id": id, "name": name, "arguments": arguments})
 }
 
-pub(super) fn parts(content: &[Block]) -> Value {
+pub(super) fn parts(content: &[Block]) -> Vec<Value> {
     let all = content.iter().flat_map(|block| {
         let its = block.card().into_iter().flat_map(files);
         iter::once(part(block)).chain(its)
