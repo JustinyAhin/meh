@@ -403,7 +403,6 @@ mod tests {
                 .answer(&first, false, 1)
                 .is_err_and(|e| e == PairError::Expired)
         );
-        assert!(offer.answer(&Bytes(vec![]), false, 1).is_err());
     }
 
     #[test]

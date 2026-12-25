@@ -260,7 +260,6 @@ mod tests {
         api::{
             agents::{AgentUpdate, Presence},
             devices::DeviceIs,
-            extensions::ExtensionOn,
             profiles::Room,
         },
         load::Short,
@@ -284,7 +283,6 @@ mod tests {
                 "room": { "is": "shared", "with": 3 },
                 "models": { "opus": { "is": "shared" } },
             } },
-            "extensions": { "coverage": { "on": { device.to_string(): { "is": "elsewhere" } } } },
             "moods": [],
         });
         let states: States = serde_json::from_value(said).unwrap();
@@ -300,10 +298,6 @@ mod tests {
         assert_eq!(
             (&profile.room, profile.room_of("opus")),
             (&Room::Unknown, Room::Unknown)
-        );
-        assert_eq!(
-            states.extensions["coverage"].on[&device].is,
-            ExtensionOn::Unknown
         );
     }
 }

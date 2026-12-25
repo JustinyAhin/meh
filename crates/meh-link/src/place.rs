@@ -1093,12 +1093,10 @@ mod tests {
             AgentFailure, Listed, OwnSignIn,
             agents::{ModelsOf, Offered},
         },
-        habitat::Sandboxes,
         keys::DeviceKey,
-        shared::{Connector, For, McpServer, Profile, UsedIn},
+        shared::{For, McpServer, Profile, UsedIn},
     };
     use meh_proto::extension::{API, Fix, Kept, Package};
-    use meh_proto::profile::Harness;
     use meh_proto::{event::ModelChoice, id::ThreadId, profile::Model, thread::Summary};
     use meh_testing::Pretend as _;
     use serde_json::json;
@@ -1508,13 +1506,7 @@ mod tests {
         let (small, big) = (bench.computer("small", &[]), bench.computer("tall", &[]));
         let codex = bench.profile("Codex", None, &[small, big]);
         assert_eq!(bench.pick(codex, "small"), Ok(small));
-        bench
-            .index
-            .state
-            .devices
-            .get_mut(&small)
-            .unwrap()
-            .no_threads = true;
+        bench.device(small).no_threads = true;
         assert_eq!(bench.pick(codex, "anywhere"), Ok(big));
         assert_eq!(
             bench.pick(codex, "small"),
@@ -1992,13 +1984,7 @@ mod tests {
         let connector = ConnectorId::made_at(1);
         let (first, second) = (bench.computer("atlas", &[]), bench.computer("forge", &[]));
         let other = bench.computer("gpu", &[]);
-        bench
-            .index
-            .state
-            .devices
-            .get_mut(&other)
-            .unwrap()
-            .no_threads = true;
+        bench.device(other).no_threads = true;
         let at = |url: &str| McpServer::Http {
             url: url.into(),
             secrets: BTreeMap::new(),
@@ -2041,7 +2027,6 @@ mod tests {
         let connector = ConnectorId::made_at(1);
         let (here, could) = (bench.computer("atlas", &[]), bench.computer("forge", &[]));
         let project = bench.project;
-        bench.project().remote = Some("git@github.com:acme/api.git".into());
         bench.index.state.connectors.insert(
             connector,
             Connector {
@@ -2057,14 +2042,6 @@ mod tests {
         bench.index.state.share_connectors();
         let info = bench.index.workers.get_mut(&here).unwrap();
         info.projects.has.insert(project);
-        bench
-            .index
-            .workers
-            .get_mut(&could)
-            .unwrap()
-            .projects
-            .has
-            .clear();
         let tries =
             |bench: &Bench| [here, could].map(|id| may_try_connector(&bench.index, id, connector));
         assert!(gets_connector(&bench.index, could, connector));

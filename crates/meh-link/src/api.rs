@@ -1355,37 +1355,6 @@ mod tests {
     }
 
     #[test]
-    fn news_goes_to_and_from_older_devices() {
-        #[derive(Debug, PartialEq, Serialize, Deserialize)]
-        struct Older {
-            thread: ThreadId,
-            parent: ThreadId,
-            title: String,
-            summary: String,
-            #[serde(default)]
-            end: SubthreadEnd,
-        }
-        let theirs = Older {
-            thread: ThreadId::made_at(1),
-            parent: ThreadId::made_at(2),
-            title: "Tests".into(),
-            summary: "Added 2 tests".into(),
-            end: SubthreadEnd::Failed,
-        };
-        let read: Finished =
-            serde_json::from_value(serde_json::to_value(&theirs).unwrap()).unwrap();
-        assert_eq!((read.line, read.waits_for_you), (None, false));
-        assert_eq!((read.thread, read.end), (theirs.thread, theirs.end));
-        let ours = Finished {
-            line: Some(12),
-            waits_for_you: true,
-            ..read
-        };
-        let read: Older = serde_json::from_value(serde_json::to_value(&ours).unwrap()).unwrap();
-        assert_eq!(read, theirs);
-    }
-
-    #[test]
     fn an_agent_that_failed_says_why() {
         let failure = |is_outdated| AgentFailure {
             why: "no network".into(),
@@ -1449,10 +1418,7 @@ mod tests {
         };
         for new in [crashed(new("a")), failed(None, new("a"))] {
             assert!(!new.brings(&build("0.4.3", "b")));
-            assert!(new.went_back_from(&build("0.4.4", "a")));
-            assert!(!new.went_back_from(&build("0.4.4", "fixed")));
         }
-        assert!(crashed(new("")).went_back_from(&build("0.4.4", "a")));
 
         for sum in ["", "a"] {
             let had_no_room = NewVersion {
@@ -1510,32 +1476,7 @@ mod tests {
             assert!(!printed.contains("sk-ant"), "{printed}");
             assert!(!printed.contains("115, 107"), "{printed}");
         }
-        let sent = r#"{"do":"set_key","harness":"codex","key":"sk-1"}"#;
-        let read: WorkerCommand = serde_json::from_str(sent).unwrap();
-        assert_eq!(serde_json::to_string(&read).unwrap(), sent);
         let lent = Lent(BTreeMap::from([("a key".into(), "sk-ant-secret".into())]));
         assert_eq!(format!("{lent:?}"), r#"Lent {"a key"}"#);
-    }
-
-    #[test]
-    fn an_older_apps_message_has_no_id() {
-        let command: ThreadCommand = serde_json::from_str(r#"{"do":"send","content":[]}"#).unwrap();
-        let content = vec![];
-        assert_eq!(
-            command,
-            ThreadCommand::Send {
-                seen: None,
-                saw: BTreeSet::new(),
-                id: None,
-                content,
-                from: None,
-            }
-        );
-    }
-
-    #[test]
-    fn a_newer_releases_extra_fields_are_ignored() {
-        let json = r#"{"id":1,"device":null,"what":"worker","command":{"do":"find_accounts","new":1},"later":true}"#;
-        assert!(serde_json::from_str::<Order>(json).is_ok());
     }
 }

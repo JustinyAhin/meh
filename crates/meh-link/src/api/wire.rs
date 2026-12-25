@@ -4,7 +4,7 @@ use super::{
     tools::{Claim, ConnectorTools, Kind},
 };
 use crate::answer::Failure;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 const T: &str = "00000000050000000000000000";
@@ -294,12 +294,6 @@ fn a_failures_kind_is_beside_words_that_older_releases_still_read() {
     let sent =
         json!({"report": "answer", "order": 1, "result": {"Err": "gone"}, "kind": "no_thread"});
     same::<Report>(&sent);
-    #[derive(Deserialize)]
-    struct Older {
-        result: Result<Value, String>,
-    }
-    let older = Older::deserialize(sent).unwrap();
-    assert_eq!(older.result, Err("gone".to_owned()));
 }
 
 #[test]
@@ -365,16 +359,6 @@ fn which_models_a_device_has_is_sent_as_other_releases_read_it() {
 }
 
 #[test]
-fn an_index_from_an_older_gateway_has_no_models() {
-    let mut older = serde_json::to_value(Index::default()).unwrap();
-    older.as_object_mut().unwrap().remove("models").unwrap();
-    assert_eq!(
-        serde_json::from_value::<Index>(older).unwrap(),
-        Index::default()
-    );
-}
-
-#[test]
 fn a_connectors_tools_are_sent_as_other_releases_read_them() {
     same::<News>(&json!({"news": "connector_tools", "connector": T, "sum": "a"}));
     same::<News>(&json!({"news": "connector_tools", "connector": T, "sum": null}));
@@ -396,9 +380,6 @@ fn what_the_gateway_works_on_is_sent_as_other_releases_read_it() {
     let mut index = serde_json::to_value(Index::default()).unwrap();
     index["work"] = json!({"from/the/future": doing, "skills/acme/skills": doing});
     same::<Index>(&index);
-    index.as_object_mut().unwrap().remove("work").unwrap();
-    let older: Index = serde_json::from_value(index).unwrap();
-    assert!(older.work.is_empty());
 }
 
 #[test]

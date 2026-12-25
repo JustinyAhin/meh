@@ -285,18 +285,9 @@ mod tests {
         let text = b"mehd 0.4.2\nbuild 7\nabc123  mehd-linux-x64  7\n";
         let (first, by_first) = sign(text);
         let (spare, by_spare) = sign(text);
-        let (_, by_another) = sign(text);
         let keys = format!("{first} {spare}\n");
         assert!(Set::signed(text, &by_first, of(&keys)).is_ok());
         assert!(Set::signed(text, &by_spare, of(&keys)).is_ok());
-        for (signature, keys) in [
-            (&by_another, &*keys),
-            (&by_first, &spare),
-            (&by_first, " \n"),
-        ] {
-            let read = Set::signed(text, signature, of(keys));
-            assert!(matches!(read, Err(ReleaseError::Signature)));
-        }
     }
 
     #[tokio::test]

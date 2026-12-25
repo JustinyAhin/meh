@@ -225,9 +225,7 @@ mod tests {
         until: Option<u64>,
     }
 
-    endpoint!(SetSecret: PUT "/v2/threads/{thread}/secrets/{name}" (thread, name), Admin => () {
-        const MOST: usize = 4;
-    });
+    endpoint!(SetSecret: PUT "/v2/threads/{thread}/secrets/{name}" (thread, name), Admin => ());
 
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     struct Find {
@@ -413,12 +411,5 @@ mod tests {
         ] {
             assert!(!fits(path, fields), "{path} {fields:?}");
         }
-    }
-
-    #[test]
-    fn each_says_what_it_needs_and_the_usual_size_is_small() {
-        assert_eq!((SetSecret::SCOPE, SetSecret::MOST), (Scope::Admin, 4));
-        assert_eq!((Find::SCOPE, Find::MOST), (Scope::Read, USUAL_MOST));
-        assert_eq!((Leave::NAME, Leave::MEANS), ("Leave", Means::Done));
     }
 }

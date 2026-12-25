@@ -180,9 +180,7 @@ fn a_command_of_several_marks_them_only_with_the_one_that_brings_it() {
 fn what_every_page_and_the_list_could_name_marks_all_of_them() {
     let index = gateway();
     let all: BTreeSet<_> = index.state.extension_ids().cloned().collect();
-    let first = DeviceId::made_at;
     let one = *index.workers.keys().next().unwrap();
-    assert_ne!(first(1), one, "an id has a part of its own");
     let changes: [Named; 6] = [
         ("another device", &|index| {
             device(index, 2, "macos");

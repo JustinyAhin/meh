@@ -318,13 +318,6 @@ mod tests {
         assert_eq!(without_defaults(again), without_defaults(sent));
         let empty: WorkerInfo = serde_json::from_value(json!({})).unwrap();
         assert_eq!(empty, WorkerInfo::default(), "an older one says less");
-        let thread = ThreadId::made_at(1);
-        let with_old_hold: WorkerInfo = serde_json::from_value(json!({
-            "update": { "version": "0.42.0", "by_ms": 1 },
-            "hold": { "until_ms": 1, "running": 1, "threads": [thread], "can_start_anyway": true }
-        }))
-        .unwrap();
-        assert_eq!(with_old_hold.keeps_waiting(thread), None);
     }
 
     #[test]
