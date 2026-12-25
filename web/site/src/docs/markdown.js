@@ -6,7 +6,6 @@ const isEl = (node, tag) => node?.nodeName === tag;
 const children = (node) => node?.childNodes ?? [];
 
 function find(node, match) {
-  if (!node) return null;
   if (match(node)) return node;
   for (const child of children(node)) {
     const found = find(child, match);
@@ -16,14 +15,12 @@ function find(node, match) {
 }
 
 function findAll(node, match, out = []) {
-  if (!node) return out;
   if (match(node)) out.push(node);
   for (const child of children(node)) findAll(child, match, out);
   return out;
 }
 
 function rawText(node) {
-  if (!node) return "";
   if (node.nodeName === "#text") return node.value;
   return children(node).map(rawText).join("");
 }
@@ -47,8 +44,9 @@ function resolveHref(href, origin) {
   return href;
 }
 
+const MARKS = { strong: "**", b: "**", em: "*", i: "*" };
+
 function inline(node, origin) {
-  if (!node) return "";
   if (node.nodeName === "#text") return collapse(node.value);
   if (isSkipped(node)) return "";
   const tag = node.tagName;
@@ -71,19 +69,13 @@ function inline(node, origin) {
     if (!text) return "";
     return href ? `[${text}](${href})` : text;
   }
-  if (tag === "strong" || tag === "b") {
+  const mark = MARKS[tag];
+  if (mark) {
     const text = inner.trim();
     if (!text) return "";
     const lead = inner.startsWith(" ") ? " " : "";
     const tail = inner.endsWith(" ") ? " " : "";
-    return `${lead}**${text}**${tail}`;
-  }
-  if (tag === "em" || tag === "i") {
-    const text = inner.trim();
-    if (!text) return "";
-    const lead = inner.startsWith(" ") ? " " : "";
-    const tail = inner.endsWith(" ") ? " " : "";
-    return `${lead}*${text}*${tail}`;
+    return `${lead}${mark}${text}${mark}${tail}`;
   }
   if (tag === "small") {
     const text = inner.trim();
@@ -110,7 +102,6 @@ function inlineText(node, origin) {
 
 function codeBlock(node) {
   const pre = isEl(node, "pre") ? node : find(node, (n) => isEl(n, "pre"));
-  if (!pre) return "";
   const rawLang = attr(pre, "data-language") ?? "";
   const lang = rawLang === "plaintext" || rawLang === "text" ? "" : rawLang;
   const ecLines = findAll(pre, (n) => n.tagName === "div" && classes(n).has("ec-line"));
@@ -127,9 +118,7 @@ function tableBlock(node, origin) {
       .filter((c) => isEl(c, "th") || isEl(c, "td"))
       .map((cell) => inlineText(cell, origin).replace(/\|/g, "\\|").replace(/\n+/g, " ")),
   );
-  if (!rows.length) return "";
   const width = Math.max(...rows.map((r) => r.length));
-  if (!width) return "";
   const pad = (row) => Array.from({ length: width }, (_, i) => row[i] ?? "");
   const thead = find(node, (n) => isEl(n, "thead"));
   const hasHeader = thead && findAll(thead, (n) => isEl(n, "th")).some((th) => inlineText(th, origin));
@@ -140,37 +129,13 @@ function tableBlock(node, origin) {
   return [fmt(head), sep, ...body.map(fmt)].join("\n");
 }
 
-function listBlock(node, origin, ordered, depth = 0) {
+function listBlock(node, origin, ordered, depth) {
   const items = children(node).filter((c) => isEl(c, "li"));
   const indent = "  ".repeat(depth);
   return items
     .map((li, i) => {
       const marker = ordered ? `${i + 1}. ` : "- ";
-      const parts = [];
-      const inlineBuf = [];
-      const flushInline = () => {
-        const text = inlineBuf
-          .join("")
-          .replace(/[ \t]{2,}/g, " ")
-          .trim();
-        inlineBuf.length = 0;
-        if (text) parts.push(text);
-      };
-      for (const child of children(li)) {
-        if (isSkipped(child)) continue;
-        if (isEl(child, "ul") || isEl(child, "ol")) {
-          flushInline();
-          const nested = listBlock(child, origin, isEl(child, "ol"), depth + 1);
-          if (nested) parts.push(nested);
-        } else if (isEl(child, "p") || isEl(child, "div") || isEl(child, "figure")) {
-          flushInline();
-          const b = blocks(child, origin);
-          if (b) parts.push(b);
-        } else {
-          inlineBuf.push(inline(child, origin));
-        }
-      }
-      flushInline();
+      const parts = childBlocks(li, origin, depth + 1);
       const first = parts.shift() ?? "";
       const rest = parts.map((p) =>
         p
@@ -191,8 +156,34 @@ function quote(text) {
     .join("\n");
 }
 
-function blocks(node, origin) {
-  if (!node) return "";
+const BLOCK = new Set(["div", "section", "article", "header", "footer", "main", "nav", "aside", "figure", "figcaption", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "table", "pre", "blockquote", "hr", "dl"]);
+
+function childBlocks(node, origin, depth) {
+  const out = [];
+  let inlineBuf = [];
+  const flush = () => {
+    const text = inlineBuf
+      .join("")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
+    inlineBuf = [];
+    if (text) out.push(text);
+  };
+  for (const child of children(node)) {
+    if (isSkipped(child)) continue;
+    if (BLOCK.has(child.tagName)) {
+      flush();
+      const b = blocks(child, origin, depth);
+      if (b) out.push(b);
+    } else {
+      inlineBuf.push(inline(child, origin));
+    }
+  }
+  flush();
+  return out;
+}
+
+function blocks(node, origin, depth = 0) {
   if (node.nodeName === "#text") return collapse(node.value).trim();
   if (isSkipped(node)) return "";
   const tag = node.tagName;
@@ -208,8 +199,8 @@ function blocks(node, origin) {
   }
   if (tag === "p") return inlineText(node, origin);
   if (tag === "hr") return "---";
-  if (tag === "ul") return listBlock(node, origin, false);
-  if (tag === "ol") return listBlock(node, origin, true);
+  if (tag === "ul") return listBlock(node, origin, false, depth);
+  if (tag === "ol") return listBlock(node, origin, true, depth);
   if (tag === "dl") {
     const groups = children(node).filter((c) => isEl(c, "div"));
     if (groups.length) {
@@ -237,54 +228,16 @@ function blocks(node, origin) {
     return combined ? quote(combined) : "";
   }
   if (tag === "figure") {
-    if (cls.has("plate")) {
-      const cap = find(node, (n) => isEl(n, "figcaption"));
-      const labels = findAll(node, (n) => isEl(n, "p"));
-      const parts = [
-        ...labels.map((p) => inlineText(p, origin)).filter(Boolean),
-        cap ? inlineText(cap, origin) : "",
-      ].filter(Boolean);
-      return parts.join("\n\n");
-    }
     const parts = children(node).map((c) => blocks(c, origin)).filter(Boolean);
     return parts.join("\n\n");
   }
   if (tag === "figcaption") return inlineText(node, origin);
-  if (tag === "picture") {
-    const img = find(node, (n) => isEl(n, "img"));
-    const alt = img ? (attr(img, "alt") ?? "").trim() : "";
-    return alt ? `*[${alt}]*` : "";
-  }
-
-  const out = [];
-  let inlineBuf = [];
-  const flush = () => {
-    const text = inlineBuf
-      .join("")
-      .replace(/[ \t]{2,}/g, " ")
-      .trim();
-    inlineBuf = [];
-    if (text) out.push(text);
-  };
-  const BLOCK = new Set(["div", "section", "article", "header", "footer", "main", "nav", "aside", "figure", "figcaption", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "table", "pre", "blockquote", "hr", "picture", "dl"]);
-  for (const child of children(node)) {
-    if (isSkipped(child)) continue;
-    if (child.tagName && BLOCK.has(child.tagName)) {
-      flush();
-      const b = blocks(child, origin);
-      if (b) out.push(b);
-    } else {
-      inlineBuf.push(inline(child, origin));
-    }
-  }
-  flush();
-  return out.join("\n\n");
+  return childBlocks(node, origin, depth).join("\n\n");
 }
 
 export function htmlToMarkdown(html, { origin = "https://meh.tools" } = {}) {
   const doc = parse(html);
   const main = find(doc, (n) => isEl(n, "main"));
-  if (!main) return "";
   const h1 = find(main, (n) => isEl(n, "h1"));
   const lead = find(main, (n) => isEl(n, "p") && classes(n).has("lead"));
   const content = find(main, (n) => classes(n).has("sl-markdown-content"));
