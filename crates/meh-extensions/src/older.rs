@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    tests::{project, signed_in},
+    *,
+};
 use meh_proto::extension;
 use std::cell::RefCell;
 
@@ -39,25 +42,6 @@ fn thread() -> Thread {
     }
 }
 
-fn project() -> Project {
-    Project {
-        id: ProjectId::made_at(1),
-        name: "calc".into(),
-    }
-}
-
-fn in_account() -> InAccount {
-    let account = Account {
-        signed_in: true,
-        user_id: None,
-    };
-    InAccount {
-        sign_in: "dana".into(),
-        account,
-        sends_to: None,
-    }
-}
-
 fn as_sent_to_0_2_0(package: &Package) -> Package {
     let kept = extension::Kept::without_files(package).with_files_of(package);
     let older = kept.as_known_to(KNOWN_TO_0_2_0).unwrap();
@@ -77,8 +61,8 @@ fn in_the_engine_of_0_2_0(package: &Package) -> Extension {
     };
     let (wall, settings, page) = (
         behind(None),
-        behind(Some(in_account())),
-        behind(Some(in_account())),
+        behind(Some(signed_in())),
+        behind(Some(signed_in())),
     );
     Extension {
         wall,
@@ -187,9 +171,9 @@ async fn code_in_the_old_shape_works_as_it_did() {
     let drawn = it.page(&project(), None, Value::Null, fine).await.unwrap();
     assert_eq!(text(drawn.view), "Hi calc");
     let at = Some(json!("a"));
-    let drawn = it.settings(&in_account(), at, fine).await.unwrap();
+    let drawn = it.settings(&signed_in(), at, fine).await.unwrap();
     assert_eq!(text(drawn), "Hi a");
-    let account = in_account();
+    let account = signed_in();
     let off = it.click_in_settings(&account, "off".into(), None, fine);
     assert_eq!(off.await, Ok(()));
 }
@@ -278,10 +262,10 @@ async fn code_in_the_new_shape_works_in_an_older_engine_too() {
             (None, "Yo true undefined"),
             (Some(Value::Null), "Yo true null"),
         ] {
-            let drawn = it.settings(&in_account(), at, fine).await.unwrap();
+            let drawn = it.settings(&signed_in(), at, fine).await.unwrap();
             assert_eq!(text(drawn), says);
         }
-        let account = in_account();
+        let account = signed_in();
         let off = it.click_in_settings(&account, "off".into(), None, fine);
         assert_eq!(off.await, Ok(()));
     }
@@ -322,7 +306,7 @@ async fn ours_draw_the_same_in_an_older_engine() {
             _ => json!({"status": 200, "json": [], "requests": 1}),
         })
     };
-    let (its, thread, project) = (in_account(), thread(), project());
+    let (its, thread, project) = (signed_in(), thread(), project());
     let mut drawn = 0;
     for name in meh_bundle::names() {
         let package = meh_bundle::package(name);
@@ -376,7 +360,7 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_and_18() {
             _ => json!([]),
         })
     };
-    let its = in_account();
+    let its = signed_in();
     let package = meh_bundle::package("sentry");
     let kept = extension::Kept::without_files(&package).with_files_of(&package);
     let current = Extension::read(&package).unwrap();
@@ -451,7 +435,7 @@ async fn an_account_page_draws_the_same_in_an_older_engine() {
             },
         }",
     );
-    let its = in_account();
+    let its = signed_in();
     let shown = async |it: &Extension| {
         let page = it
             .page_of_account(&its, None, json!("a"), empty)
@@ -554,7 +538,7 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
 
     let package = meh_bundle::package("sentry");
     let ext = Extension::read(&package).unwrap();
-    let its = in_account();
+    let its = signed_in();
     let traces: PageId = "traces".parse().unwrap();
 
     let steps: Vec<_> = package

@@ -1,5 +1,7 @@
-use super::*;
-use meh_proto::{extension::Notes, id::ThreadId};
+use super::{
+    tests::{project, thread},
+    *,
+};
 use meh_testing::alike;
 use proptest::{
     collection::{btree_map, vec},
@@ -161,19 +163,6 @@ fn a_view() -> impl Strategy<Value = Value> {
     one.prop_recursive(3, 24, 4, |inner| {
         vec(inner, 0..4).prop_map(|all| json!({"view": "column", "children": all}))
     })
-}
-
-fn thread() -> Thread {
-    Thread {
-        id: ThreadId::made_at(1),
-        title: "Fix the parser".into(),
-        project: "calc".into(),
-        is_chat: false,
-        pull_request: None,
-        github: None,
-        notes: Notes::new(),
-        choices: Notes::new(),
-    }
 }
 
 fn made(scopes: &Value, code: &str) -> Extension {
@@ -339,13 +328,6 @@ fn whatever_it_asks_for_only_what_it_may_gets_through() {
     });
     let through = through.into_inner();
     assert_eq!(through, CALLS.into(), "each may ask for something");
-}
-
-fn project() -> Project {
-    Project {
-        id: ProjectId::made_at(1),
-        name: "calc".into(),
-    }
 }
 
 fn in_account() -> InAccount {

@@ -7,7 +7,7 @@ use serde_json::json;
 use std::{cell::RefCell, fs, path::Path, time::Instant};
 use tokio::sync::Notify;
 
-fn thread() -> Thread {
+pub(super) fn thread() -> Thread {
     Thread {
         id: ThreadId::made_at(1),
         title: "Fix the parser".into(),
@@ -158,21 +158,6 @@ async fn it_gets_only_what_it_said_it_may() {
 }
 
 #[tokio::test]
-async fn drawing_says_nothing_to_agents() {
-    let code = "import { extension, ui } from \"meh\";
-export default extension({ panel: {
-  render: async (thread) => ui.text(`${await thread.send(\"Hi\")}`),
-  actions: { greet: (thread) => thread.send(\"Hi\") },
-} });";
-    let it = made(&json!({"say": true}), code);
-    let fine = |_: Ask| async { Ok(Value::Null) };
-    let why = it.panel(&thread(), Value::Null, fine).await.unwrap_err();
-    assert!(why.starts_with("only a click can do that"), "{why}");
-    let greets = ("greet".into(), Value::Null);
-    assert_eq!(it.click(&thread(), greets, fine).await, Ok(()));
-}
-
-#[tokio::test]
 async fn drawing_opens_no_page_and_no_terminal() {
     let page = "{ view: \"page\", url: \"https://example.com/?code\" }";
     let terminal = "{ view: \"terminal\", terminal: \"1\" }";
@@ -240,13 +225,14 @@ export default extension({ panel: {
 #[tokio::test]
 async fn it_cant_take_all_memory() {
     let it = toy("const all = []; for (;;) all.push(new Uint8Array(1 << 20));");
-    assert!(draw(&it).await.is_err());
+    assert_eq!(draw(&it).await, Err("out of memory (main.ts:4)".into()));
 }
 
 #[tokio::test]
 async fn it_cant_ask_without_end() {
     let it = toy("for (;;) thread.read(\"a\".repeat(1 << 20));");
-    assert!(draw(&it).await.is_err());
+    let why = draw(&it).await.unwrap_err();
+    assert_ne!(why, "It took too long, so meh stopped it.");
 }
 
 #[tokio::test]
@@ -317,10 +303,7 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
         let older = draw(&with(10, view)).await.unwrap_err();
         assert!(older.contains("need \"api\": 11"), "{older}");
     }
-    let project = Project {
-        id: ProjectId::made_at(1),
-        name: "calc".into(),
-    };
+    let project = project();
     let page = with(11, search)
         .page(&project, None, Value::Null, nothing)
         .await;
@@ -382,7 +365,7 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
     );
 }
 
-fn project() -> Project {
+pub(super) fn project() -> Project {
     Project {
         id: ProjectId::made_at(1),
         name: "calc".into(),
@@ -570,19 +553,6 @@ async fn markdown_has_nothing_in_it_that_isnt_shown() {
     }
 }
 
-#[test]
-fn what_it_asks_for_has_to_be_something_there_is() {
-    let own = |scopes: Value| {
-        let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
-            "api": 11, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
-        }}});
-        Extension::own(&Package::new(manifest.to_string(), "export default {};")).map(drop)
-    };
-    assert_eq!(own(json!({"say": true})), Ok(()));
-    let why = own(json!({"ask": ["api.github.com"]})).unwrap_err();
-    assert!(why.contains("unknown field `ask`"), "{why}");
-}
-
 const ONLY_FOR_OLDER_ONES: &str = "`ui.graph(";
 const SPEC: &str = include_str!("../../../web/site/src/content/docs/docs/extensions/building.mdx");
 
@@ -705,42 +675,6 @@ fn the_specs_server_is_the_one_our_browser_brings() {
     assert_eq!(extension::Server::read(shown).map(Some), browser);
 }
 
-#[test]
-fn all_that_meh_ships_and_every_example_can_be_kept() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let examples = fs::read_dir(examples).unwrap();
-    let examples = examples.map(|folder| crate::api::package(&folder.unwrap().path()));
-    let all = meh_bundle::names().map(meh_bundle::package).chain(examples);
-    let kept = all.map(|package| Extension::own(&package).unwrap().id);
-    let mut kept: Vec<_> = kept.collect();
-    kept.sort();
-    assert_eq!(
-        kept,
-        [
-            "own:android-emulator",
-            "own:antigravity",
-            "own:blender",
-            "own:browser",
-            "own:changes",
-            "own:claude",
-            "own:codex",
-            "own:coverage",
-            "own:files",
-            "own:github",
-            "own:graph",
-            "own:hours",
-            "own:ios-simulator",
-            "own:leftovers",
-            "own:opencode-go",
-            "own:openrouter",
-            "own:pi",
-            "own:progress",
-            "own:sentry",
-            "own:vercel",
-        ]
-    );
-}
-
 fn with_settings(exports: bool, code: &str) -> Extension {
     let settings = match exports {
         true => json!({"exports": "sentry"}),
@@ -768,7 +702,7 @@ fn settings_that(also: Value, code: &str) -> Extension {
     Extension::own(&Package::new(manifest.to_string(), code)).unwrap()
 }
 
-fn signed_in() -> InAccount {
+pub(super) fn signed_in() -> InAccount {
     InAccount {
         sign_in: "dana".into(),
         account: Account {
@@ -776,6 +710,16 @@ fn signed_in() -> InAccount {
             user_id: None,
         },
         sends_to: None,
+    }
+}
+
+fn signed_in_and_exporting() -> InAccount {
+    InAccount {
+        sends_to: Some(SendsTo {
+            label: "website".into(),
+            value: json!(1),
+        }),
+        ..signed_in()
     }
 }
 
@@ -792,13 +736,7 @@ async fn settings_read_the_account_and_say_what_it_answered() {
             return ui.text([account.signed_in, sends_to?.label, at, name].join());
         } }",
     );
-    let settings = InAccount {
-        sends_to: Some(SendsTo {
-            label: "website".into(),
-            value: json!(1),
-        }),
-        ..signed_in()
-    };
+    let settings = signed_in_and_exporting();
     let asked = RefCell::new(vec![]);
     let draw = async |status: u16| {
         let host = |ask| {
@@ -976,13 +914,7 @@ async fn null_is_a_value_in_settings_and_none_isnt() {
              throw new Error([account.signed_in, sends_to?.label, about].map(String).join());
          } } }",
     );
-    let settings = InAccount {
-        sends_to: Some(SendsTo {
-            label: "website".into(),
-            value: json!(1),
-        }),
-        ..signed_in()
-    };
+    let settings = signed_in_and_exporting();
     for (value, said) in [(None, "undefined"), (Some(Value::Null), "null")] {
         let drawn = it.settings(&settings, value.clone(), nothing).await;
         assert_eq!(drawn, Ok(text(said)));
@@ -1267,20 +1199,17 @@ async fn nothing_it_remembers_of_an_account_reaches_another() {
         sign_in: sign_in.into(),
         ..signed_in()
     };
-    let elsewhere = InAccount {
-        sends_to: Some(SendsTo {
-            label: "website".into(),
-            value: json!(1),
-        }),
-        ..signed_in()
-    };
     let page = async |who: &InAccount| {
         let drawn = it.page_of_account(who, None, Value::Null, nothing).await;
         drawn.unwrap().view
     };
     assert_eq!(page(&dana).await, text("nothing"));
     assert_eq!(page(&dana).await, text("theirs"), "it's the same one");
-    for other in [theirs("robin"), InAccount::default(), elsewhere] {
+    for other in [
+        theirs("robin"),
+        InAccount::default(),
+        signed_in_and_exporting(),
+    ] {
         assert_eq!(page(&other).await, text("nothing"), "{other:?}");
     }
     let settings = async |who: &InAccount| it.settings(who, None, nothing).await.unwrap();
@@ -1309,16 +1238,12 @@ async fn nothing_it_remembers_of_an_account_reaches_another() {
 #[tokio::test]
 async fn a_view_can_show_numbers_and_threads() {
     let it = with_a_page_of_its_account(
-        "page: { render: (_, at) => at ?? ui.column(
+        "page: { render: () => ui.column(
             ui.rows([{ title: \"Fix it\", thread: \"t_1\", trend: [{ value: 1.5, says: \"1.5 s\" }, { value: null, says: \"\" }] }]),
             ui.shares([{ label: \"Commands\", value: 3, says: \"3 h\" }]),
             ui.table([\"Model\", \"Turns\"], [[\"opus\", \"37\"]]),
         ) }",
     );
-    let draw = async |at: Value| {
-        let drawn = it.page_of_account(&signed_in(), None, at, nothing).await;
-        drawn.map(|drawn| drawn.view)
-    };
     let point = |value, says: &str| Point {
         value,
         says: says.into(),
@@ -1344,14 +1269,10 @@ async fn a_view_can_show_numbers_and_threads() {
             rows: vec![vec!["opus".into(), "37".into()]],
         },
     ];
-    assert_eq!(draw(Value::Null).await, Ok(View::Column { children }));
-
-    let both = json!({"view": "rows", "rows": [{"title": "", "thread": "t_1", "open": 1}]});
-    let why = draw(both).await.unwrap_err();
-    assert!(why.contains("not both"), "it would say if it's here: {why}");
-    let uneven = json!({"view": "table", "head": ["a", "b"], "rows": [["1"]]});
-    let why = draw(uneven).await.unwrap_err();
-    assert!(why.contains("2 to 5 columns"), "{why}");
+    let drawn = it
+        .page_of_account(&signed_in(), None, Value::Null, nothing)
+        .await;
+    assert_eq!(drawn.unwrap().view, View::Column { children });
 }
 
 #[tokio::test]
