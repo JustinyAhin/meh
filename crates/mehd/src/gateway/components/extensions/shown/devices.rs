@@ -4,44 +4,34 @@ use meh_link::{
         Index,
         connectors::{CANT_SIGN_IN, ConnectorState, WayIn},
         extensions::{
-            Check, CheckExtension, EVERY_DEVICE, ExtensionOn, ExtensionState, OnDevice, RunsOn,
-            SetupIs,
+            Check, CheckExtension, EVERY_DEVICE, ExtensionOn, ExtensionState, OnDevice, SetupIs,
             shown::{self, Button, OnceAdded, OneDevice, Says, Tone},
         },
     },
     place,
-    servers::host_alone,
-    shared::McpServer,
 };
 use meh_proto::{
-    extension::{ExtensionId, Needs, is_from_an_extension, ours_in},
+    extension::{ExtensionId, Needs, is_from_an_extension},
     id::{ConnectorId, DeviceId, ThreadId},
     profile::Harness,
 };
 use std::collections::BTreeSet;
 
 pub struct Service<'a> {
-    server: McpServer,
     state: Option<&'a ConnectorState>,
     pub wants_sign_in: Option<&'static str>,
 }
 
 impl<'a> Service<'a> {
     pub fn of(index: &'a Index, id: ExtensionId) -> Option<Self> {
-        let kept = index.state.extensions.get(id.as_str());
-        let kept = kept.filter(|_| index.state.has_on(id.as_str()))?;
-        let server = index.state.signs_in_to(id)?;
+        let kept = index.state.extensions.get(id.as_str())?;
+        index.state.signs_in_to(id)?;
         let state = index.services.get(id.as_str());
         let cant_sign_in = kept.account().is_some_and(|its| !its.can_sign_in());
         Some(Self {
             wants_sign_in: state.and_then(|its| its.wants_sign_in(cant_sign_in)),
-            server,
             state,
         })
-    }
-
-    pub fn host(&self) -> Option<String> {
-        host_alone(&self.server)
     }
 
     pub fn has_trouble(&self) -> bool {
@@ -101,8 +91,7 @@ fn why_it_runs_nowhere(index: &Index, id: ExtensionId, state: &ExtensionState) -
 }
 
 fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {
-    let kept = index.state.extensions.get(id.as_str())?;
-    ours_in(&kept.manifest).ok()?.server.platform
+    index.state.about(id.as_str())?.needs
 }
 
 fn tags_to_pick(index: &Index, state: &ExtensionState) -> BTreeSet<String> {
@@ -127,12 +116,10 @@ pub struct Device {
     pub says: Says,
     pub does: Does,
     pub is_checking: bool,
-    pub runs_there: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Where {
-    pub runs_on: RunsOn,
     pub tags: BTreeSet<String>,
     pub devices: Vec<Device>,
     pub why_nowhere: Option<String>,
@@ -142,20 +129,16 @@ pub struct Where {
 impl Where {
     pub fn of(index: &Index, id: ExtensionId) -> Option<Self> {
         let state = index.extension(id.as_str());
-        let runs_on = state.runs_on.clone()?;
+        let runs_on = state.runs_on.as_ref()?;
         let mut tags = tags_to_pick(index, &state);
         tags.retain(|tag| !is_from_an_extension(tag));
-        let is_on = index.state.has_on(id.as_str());
         let all = state.on.iter().map(|(device, its)| {
             let is_away = !index.device(*device).is_there();
             let is_asked_for =
                 state.works_nowhere.is_some() || place::is_picked(index, id.as_str(), *device);
             let is_stuck = is_asked_for && !is_away;
-            let (says, does) = on_a_device(its, is_stuck, is_away && is_on);
-            let own = index.state.devices.get(device);
-            let runs_threads = own.is_some_and(|its| !its.no_threads);
+            let (says, does) = on_a_device(its, is_stuck, is_away);
             Device {
-                runs_there: its.is.is_chosen() && runs_threads,
                 id: *device,
                 name: index.state.device_name(*device),
                 ticked: its.is.could_run().then(|| its.is.is_chosen()),
@@ -169,7 +152,6 @@ impl Where {
         let why_nowhere = why_it_runs_nowhere(index, id, &state);
         Some(Self {
             why_nowhere: why_nowhere.filter(|_| !runs_on.is_nowhere()),
-            runs_on,
             tags,
             devices,
             needs: needs(index, id),
@@ -203,7 +185,7 @@ impl Device {
             name: self.name,
             says: self.says,
             is_checking: self.is_checking,
-            runs_there: self.runs_there,
+            runs_there: self.ticked == Some(true),
         }
     }
 
@@ -231,7 +213,6 @@ fn on_a_device(its: &OnDevice, is_stuck: bool, is_away: bool) -> (Says, Does) {
         true => Tone::NeedsYou,
         false => Tone::Note,
     };
-    let is_checking = its.check == Check::Running;
     let couldnt = |why: &str| {
         let does = match is_away {
             true => Does::Nothing,
@@ -257,9 +238,6 @@ fn on_a_device(its: &OnDevice, is_stuck: bool, is_away: bool) -> (Says, Does) {
                 None => Does::CheckAgain,
             };
             (says, does)
-        }
-        ExtensionOn::NotChecked { .. } if is_checking => {
-            (says(Tone::Working, "Checking"), Does::Nothing)
         }
         ExtensionOn::NotChecked { why } => couldnt(why),
         ExtensionOn::Checking => (says(Tone::Working, "Checking"), Does::Nothing),

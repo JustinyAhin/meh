@@ -20,6 +20,7 @@ use meh_proto::{
     extension::ExtensionId,
     id::{DeviceId, ProfileId},
     profile::Harness,
+    words::count,
 };
 
 const INSTALLING: &str = "Installing";
@@ -51,9 +52,7 @@ impl Shown {
     }
 
     fn pays_with(&self, agent: Harness) -> &'static str {
-        let its = self.index.state.about(agent.slug());
-        let its = its.as_ref().and_then(|its| its.agent.as_ref());
-        match its.is_some_and(|its| its.ways.takes_only_keys()) {
+        match self.index.state.ways(agent).takes_only_keys() {
             true => "key",
             false => "profile",
         }
@@ -99,7 +98,7 @@ impl Shown {
         let could_come = its.devices.iter_mut().filter(|device| {
             let is = state.is_on(device.id);
             let is_fine = ExtensionOn::READY;
-            device.runs_there
+            device.ticked == Some(true)
                 && (*is == is_fine || matches!(is, ExtensionOn::Checking | ExtensionOn::Unknown))
         });
         for device in could_come {
@@ -123,10 +122,7 @@ impl Shown {
     fn how_all_install(&self, devices: &[OneDevice]) -> Option<Says> {
         let runs: Vec<_> = devices.iter().filter(|its| its.runs_there).collect();
         let are = |tone: Tone| runs.iter().filter(|its| its.says.tone == tone).count();
-        let on = |count: usize| match count {
-            1 => "1 device".to_owned(),
-            _ => format!("{count} devices"),
-        };
+        let on = |n: usize| count(n as u64, "device");
         Some(match (are(Tone::Working), are(Tone::Done)) {
             (0, 0) => return None,
             (0, ready) if ready == runs.len() => {

@@ -36,7 +36,7 @@ impl Shown {
         let account = kept.account();
         let service = Service::of(index, id);
         let site = account.as_ref().map(|its| its.signs_in_at().to_owned());
-        let site = site.or_else(|| service.as_ref()?.host());
+        let site = site.or_else(|| Some(kept.service.as_ref()?.host().to_owned()));
         let is_told = matches!(listed.kind, Kind::Agent | Kind::Provider);
         let also: Vec<_> = account
             .iter()
@@ -122,8 +122,7 @@ impl Shown {
     fn gets(&self, id: ExtensionId, kept: &Kept, service: &Service) -> Vec<Gets> {
         let state = &self.index.state;
         let tools = kept.service.as_ref().map(|its| {
-            let host = service.host().unwrap_or_default();
-            let server = format!("The MCP server {}, at {host}", quoted(&its.name));
+            let server = format!("The MCP server {}, at {}", quoted(&its.name), its.host());
             let does = Does::ChecksTools { extension: id };
             let again = button("Check again", "Check again".to_owned(), does);
             let again = service.has_trouble().then_some(again);
@@ -380,9 +379,6 @@ mod tests {
         let used_in = &mut everywhere.state.extensions_used_in;
         used_in.insert(id.to_string(), UsedIn::default());
         assert_eq!(says(&everywhere, id), "In every project");
-        let mut removed = index.clone();
-        removed.state.extensions_off.insert(id.to_string());
-        assert!(Service::of(&removed, id).is_none());
         is(&mut index, id, WayIn::Expired { who: None });
         assert_eq!(says(&index, id), "");
         let later = brings_acme(&mut index, "own:a", 2, None);

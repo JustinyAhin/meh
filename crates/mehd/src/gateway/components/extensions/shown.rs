@@ -221,7 +221,6 @@ impl Offered {
             false => matches!(self.yours, Yours::Nothing | Yours::Own),
         }
     }
-
     fn could_run(&self, index: &Index) -> bool {
         let fits = |platform: Needs| {
             let mut devices = index.workers.values();
@@ -267,7 +266,6 @@ impl Shown {
             let yours = offered::yours(settings, &offer);
             (offer, yours)
         }));
-        let recommended = recommended(&state.offered);
         let sources = view.index().skill_sources.iter();
         let skills = sources.filter_map(|its| match &its.from {
             SkillsFrom::Repository(repository) => Some((repository.clone(), its.skills.len())),
@@ -281,7 +279,7 @@ impl Shown {
             catalogs: state.catalogs.clone(),
             work: view.index().work.clone(),
             skills: skills_of,
-            ..Self::with(index, offers, recommended, may_change)
+            ..Self::with(index, offers, recommended(), may_change)
         };
         for it in &mut shown.offered {
             if !it.is_from_meh()

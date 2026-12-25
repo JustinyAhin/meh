@@ -169,11 +169,8 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
 
 fn add_offered(step: &mut Step, offer: &Offer, yours: Yours) -> Result<()> {
     let extension = offer.id.as_str();
-    let state = step.mine::<State>();
-    let is_there = !state.offered.contains(offer) || {
-        let kept = step.settings().extensions.get(extension);
-        kept.is_some_and(|kept| kept.mark == offer.mark)
-    };
+    let kept = step.settings().extensions.get(extension);
+    let is_there = kept.is_some_and(|kept| kept.mark == offer.mark);
     match yours {
         Yours::Nothing if is_there => step.set(&Change::TurnExtension {
             extension: extension.to_owned(),

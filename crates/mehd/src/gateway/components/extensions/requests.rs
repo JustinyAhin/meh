@@ -104,7 +104,7 @@ pub async fn get_offers(
         });
         Ok(OfferedExtensions {
             offers: offers.collect(),
-            recommended: recommended(&state.offered),
+            recommended: recommended(),
         })
     })
 }

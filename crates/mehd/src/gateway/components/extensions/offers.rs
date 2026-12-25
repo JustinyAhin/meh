@@ -116,10 +116,8 @@ pub(super) fn all() -> Vec<Offer> {
         .collect()
 }
 
-pub(super) fn recommended(offered: &[Offer]) -> Vec<String> {
-    let is_offered = |id: &&str| offered.iter().any(|offer| offer.id == *id);
-    let all = RECOMMENDED.into_iter().filter(is_offered);
-    all.map(str::to_owned).collect()
+pub(super) fn recommended() -> Vec<String> {
+    RECOMMENDED.map(str::to_owned).to_vec()
 }
 
 pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own: Version) -> Yours {
@@ -186,7 +184,7 @@ mod tests {
 
     #[test]
     fn all_thats_recommended_is_offered() {
-        assert_eq!(recommended(&all()), RECOMMENDED);
-        assert!(recommended(&[]).is_empty());
+        let all: Vec<_> = all().into_iter().map(|offer| offer.id).collect();
+        assert!(recommended().iter().all(|id| all.contains(id)));
     }
 }

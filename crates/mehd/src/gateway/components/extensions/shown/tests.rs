@@ -85,20 +85,14 @@ fn each_one_from_meh_is_listed_with_its_like() {
 #[test]
 fn whats_to_add_is_what_you_dont_have_by_name() {
     let named = |id: &str, name: &str, yours| (offer(id, &json!({"api": 11, "name": name})), yours);
-    let offers = || {
-        vec![
-            named("own:web", "web", Yours::Nothing),
-            named("files", "Files", Yours::Nothing),
-            named("own:toy", "Toy", Yours::Current),
-            named("codex", "Codex", Yours::Nothing),
-        ]
-    };
-    let to_add = |index: &Index| names(&shown(index, offers()).list(), "More to add");
-    let mut index = Index::default();
-    assert_eq!(to_add(&index), ["Codex", "Files", "web"]);
-    let codex = Kept::without_files(&meh_bundle::package("codex"));
-    keeps(&mut index, "codex", codex);
-    assert_eq!(to_add(&index), ["Files", "web"], "it was just added");
+    let offers = vec![
+        named("own:web", "web", Yours::Nothing),
+        named("files", "Files", Yours::Nothing),
+        named("own:toy", "Toy", Yours::Current),
+        named("codex", "Codex", Yours::Nothing),
+    ];
+    let listed = shown(&Index::default(), offers).list();
+    assert_eq!(names(&listed, "More to add"), ["Codex", "Files", "web"]);
 }
 
 #[test]

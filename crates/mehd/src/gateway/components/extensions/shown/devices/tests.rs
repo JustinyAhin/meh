@@ -1,6 +1,10 @@
 use super::*;
 use meh_link::{
-    api::{States, WorkerInfo, extensions::ExtensionThere, settings::Change},
+    api::{
+        States, WorkerInfo,
+        extensions::{ExtensionThere, RunsOn},
+        settings::Change,
+    },
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Device as Paired, setting::Setting as _},
