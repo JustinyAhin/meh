@@ -229,4 +229,4 @@ fn brightness(colour: [f32; 3]) -> f32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

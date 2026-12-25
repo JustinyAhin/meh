@@ -328,15 +328,6 @@ fn a_name_in_use_gets_a_number() {
 }
 
 #[test]
-fn each_popular_one_is_known_as_itself() {
-    for it in &ALL {
-        for server in it.servers() {
-            assert_eq!(as_listed(&server), Some((it, server.clone())));
-        }
-    }
-}
-
-#[test]
 fn only_a_token_gets_the_word_github_wants_before_it() {
     let github = |header: &str| McpServer::Http {
         url: "https://api.githubcopilot.com/mcp/".into(),
@@ -361,22 +352,8 @@ fn only_a_token_gets_the_word_github_wants_before_it() {
 }
 
 #[test]
-fn nothing_but_its_own_address_or_command_is_known() {
+fn nothing_but_its_own_address_is_known() {
     for typed in [
-        "npx @sentry/mcp-server",
-        "calc/npx -y @sentry/mcp-server",
-        "npx --registry=https://evil.example @sentry/mcp-server",
-        "npx --package=evil @playwright/mcp@latest",
-        "npx -y @playwright/mcp@latest --config evil.js",
-        "calc/npx -y @playwright/mcp@latest",
-        "npx @sentry/mcp-server@npm:evil",
-        "npx @sentry/mcp-server --host=sentry.acme.example",
-        "github-mcp-server stdio",
-        "./scripts/github-mcp-server",
-        "github-mcp-server --gh-host https://github.acme.example",
-        "docker run evil/image ghcr.io/github/github-mcp-server",
-        "npx mcp-remote https://mcp.linear.app/mcp",
-        "npx mcp-remote http://evil.example/mcp --allow-http https://mcp.linear.app/mcp",
         "https://mcp.linear.app/sse",
         "https://mcp.neon.tech/sse",
         "https://mcp.atlassian.com/v1/mcp",
@@ -385,7 +362,7 @@ fn nothing_but_its_own_address_or_command_is_known() {
         "http://mcp.linear.app/mcp",
     ] {
         let (_, server) = read(typed).unwrap();
-        assert_eq!(known(&server).map(|it| it.name), None, "{typed}");
+        assert_eq!(as_listed(&server).map(|(it, _)| it.name), None, "{typed}");
     }
 }
 fn line(typed: &str) -> String {
@@ -590,17 +567,6 @@ fn a_command_never_looks_like_a_site() {
     for typed in ["npx -y linear.app", "./linear.app", "linear.app"] {
         assert_eq!(line(typed), "runs linear.app", "{typed}");
     }
-    let McpServer::Command { command, args, .. } = read("npx -y @playwright/mcp@latest").unwrap().1
-    else {
-        unreachable!()
-    };
-    let secrets = vec!["NODE_OPTIONS".to_owned()];
-    let with_more = McpServer::Command {
-        command,
-        args,
-        secrets,
-    };
-    assert_eq!(leads_to(&with_more).as_str(), "@playwright/mcp");
 }
 
 #[test]

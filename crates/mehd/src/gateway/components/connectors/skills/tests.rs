@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     gateway::{
-        Core, Keep, While,
+        Keep, While,
         bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
         components::{
             connectors::requests::get_connector_tools,
@@ -44,15 +44,8 @@ fn at(url: &str) -> McpServer {
 fn can_be_cloned(gateway: &Gateway, thread: ThreadId) {
     let its = gateway.index().threads[&thread].project;
     gateway.set(project(its, "api")).unwrap();
-    let changes = |step: &mut Step| {
-        step.edit(|state| {
-            let its = state.projects.get_mut(&its).unwrap();
-            its.remote = Some("github.com/acme/api".into());
-            Ok(())
-        })
-    };
-    let changed = |core: &mut Core| core.save(While::ItsTheGateway, Keep::ForSure, changes);
-    gateway.with(changed).unwrap();
+    let remote = Some("github.com/acme/api".into());
+    gateway.set(Adds::Remote { id: its, remote }).unwrap();
 }
 
 impl Shop {

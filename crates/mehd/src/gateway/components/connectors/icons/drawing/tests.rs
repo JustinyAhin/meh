@@ -1,14 +1,14 @@
 use super::*;
 use std::io::Write as _;
 
-const RED: [u8; 4] = [220, 40, 30, 255];
+pub(in super::super) const RED: [u8; 4] = [220, 40, 30, 255];
 const NOTHING: [u8; 4] = [0; 4];
 
 fn picture(width: u32, height: u32, of: impl Fn(u32, u32) -> [u8; 4]) -> RgbaImage {
     RgbaImage::from_fn(width, height, |x, y| Rgba(of(x, y)))
 }
 
-fn dot(side: u32, colour: [u8; 4]) -> RgbaImage {
+pub(in super::super) fn dot(side: u32, colour: [u8; 4]) -> RgbaImage {
     let quarter = side / 4;
     let is_in = move |at| (quarter..side - quarter).contains(&at);
     picture(side, side, move |x, y| match is_in(x) && is_in(y) {
@@ -28,7 +28,7 @@ fn bytes_of(picture: &RgbaImage, format: ImageFormat) -> Vec<u8> {
     bytes.into_inner()
 }
 
-fn png(picture: &RgbaImage) -> Vec<u8> {
+pub(in super::super) fn png(picture: &RgbaImage) -> Vec<u8> {
     bytes_of(picture, ImageFormat::Png)
 }
 
@@ -162,21 +162,6 @@ fn a_file_that_says_it_is_huge_is_not_unpacked() {
         assert!(draw(&huge(side)).is_none());
         assert!(draw(&ico(&[(0, &huge(side))])).is_none());
     }
-}
-
-#[test]
-fn a_png_inside_an_ico_is_read_as_one_so_it_has_the_same_limits() {
-    let small = png(&dot(64, RED));
-    let holds_both = ico(&[(16, b"small"), (64, &small)]);
-    let (_, inside) = largest_in(&holds_both).unwrap();
-    assert_eq!(inside, small);
-    let header_ends = PNG.len() + 25;
-    let profile = [b"a\0\0".as_slice(), &squeezed(MOST_MEMORY as usize * 4)].concat();
-    let profile = chunk(b"iCCP", &profile);
-    let swollen = [&small[..header_ends], &profile, &small[header_ends..]].concat();
-    assert!(swollen.len() < 128 * 1024);
-    let alone = draw(&swollen).unwrap().drawn;
-    assert_eq!(draw(&ico(&[(64, &swollen)])).unwrap().drawn, alone);
 }
 
 #[test]

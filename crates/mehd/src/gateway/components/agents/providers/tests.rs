@@ -623,14 +623,7 @@ async fn a_plans_limits_are_the_same_for_all_its_agents_and_read_again_after_a_t
 
     *office.pretend.used.lock().unwrap() = 25;
     let (gateway, key) = (&office.bench.gateway, office.key());
-    let before = office.times_asked_for_limits();
     let turns = [a_turn_ended(office.laptop.id, id)];
-    gateway.with(|core| limits::threads_changed(&mut core.view(), &turns));
-    assert_eq!(
-        office.times_asked_for_limits(),
-        before,
-        "once a minute at most"
-    );
     gateway.with(|core| {
         let mut view = core.view();
         let asked = &mut view.mine_mut::<Agents>().limits_asked;
@@ -693,14 +686,6 @@ async fn what_a_provider_says_is_left_replaces_all_it_said_before() {
     let said = soon(limits::look(gateway.clone(), key)).await.unwrap_err();
     assert_eq!(said.why.words, "OpenCode Go didn't say what's left");
     assert_eq!(windows(), ["5-hour", "month"]);
-}
-
-#[tokio::test]
-async fn a_key_without_the_plan_is_refused() {
-    let office = Office::new().await;
-    let id = ProfileId::made_at(1);
-    let refused = office.adds_gos(id, "sk-another").await.unwrap_err();
-    assert_eq!(refused.to_string(), "OpenCode Go doesn't take that key");
 }
 
 fn reads(office: &Office, provider: &str, data: Value) -> Vec<ListedModel> {

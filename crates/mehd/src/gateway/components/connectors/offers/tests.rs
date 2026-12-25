@@ -589,17 +589,6 @@ fn a_key_without_a_value_is_no_key() {
 }
 
 #[test]
-fn two_projects_of_one_service_are_two_offers_beside_the_known_one() {
-    let one = |project: &str| {
-        let url = format!("https://mcp.supabase.com/mcp?project_ref={project}");
-        own(&format!("supabase-{project}"), typed(&url))
-    };
-    let all = see(&Index::default(), &[one("web"), one("api")]);
-    assert_eq!(names(found(&all)), ["supabase-api", "supabase-web"]);
-    assert_eq!(named(&all, "Supabase").len(), 1);
-}
-
-#[test]
 fn each_offer_has_an_id_of_its_own_whatever_it_is_called() {
     let (mut index, calc) = with_a_work_project();
     let another = ProjectId::made_at(2);

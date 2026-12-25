@@ -38,6 +38,7 @@ use meh_link::{
         extensions::KeepExtension,
         mcp::Links,
         members::{FinishPairing, StartPairing},
+        settings::{Change, Grouped},
         tools::ConnectorTools,
     },
     keys::DeviceKey,
@@ -631,6 +632,11 @@ impl Worker {
 
     pub(super) fn comes_back_as(&mut self, gateway: &Gateway, as_one_that: Links) {
         (self.link, self.orders) = gateway.links_as(self.id, as_one_that);
+    }
+
+    pub(super) fn is_in(&self, gateway: &Gateway, group: &str) {
+        let (of, group) = (Grouped::Device(self.id), Some(group.to_owned()));
+        gateway.set(Change::Group { of, group }).unwrap();
     }
 
     pub(super) fn reports(&self, gateway: &Gateway, report: Report) {

@@ -3,11 +3,7 @@ use crate::gateway::{
     base::secrets::SecretId,
     bench::{Bench, Laptop, Worker},
 };
-use meh_link::api::{
-    What, WorkerCommand,
-    profiles::RemoveProfile,
-    settings::{Change, Grouped},
-};
+use meh_link::api::{What, WorkerCommand, profiles::RemoveProfile};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 
@@ -106,25 +102,7 @@ impl Office {
     }
 
     fn profiles(&self) -> std::collections::BTreeMap<ProfileId, Profile> {
-        self.bench
-            .gateway
-            .index()
-            .state
-            .profiles
-            .clone()
-            .into_known()
-    }
-
-    fn is_in(&self, group: &str) {
-        let group = Some(group.to_owned());
-        let id = self.atlas.id;
-        let gateway = &self.bench.gateway;
-        gateway
-            .set(Change::Group {
-                of: Grouped::Device(id),
-                group,
-            })
-            .unwrap();
+        self.bench.gateway.index().state.profiles.into_known()
     }
 }
 
@@ -186,7 +164,7 @@ async fn a_key_only_goes_to_a_profile_that_lost_its_own_in_the_same_group() {
         state.profiles.insert(home, without_its_key("Home"));
     });
     edited.unwrap();
-    office.is_in("Work");
+    office.atlas.is_in(&office.bench.gateway, "Work");
     let works = found(CLAUDE, Account::key(KEY));
     let adding = office.adds(new, Some("Work"), office.a_key(KEY));
     office.says(tries_a_key, &works).await;
@@ -211,7 +189,7 @@ async fn a_key_only_goes_to_a_profile_that_lost_its_own_in_the_same_group() {
 async fn a_device_thats_no_part_of_the_group_isnt_given_a_key_to_try() {
     let mut office = Office::new();
     let id = ProfileId::made_at(1);
-    office.is_in("Home");
+    office.atlas.is_in(&office.bench.gateway, "Home");
     let adding = office.adds(id, Some("Work"), office.a_key(KEY));
     let refused = why(adding.await.unwrap());
     assert_eq!(
@@ -220,14 +198,14 @@ async fn a_device_thats_no_part_of_the_group_isnt_given_a_key_to_try() {
     );
     assert!(office.atlas.wasnt_asked(tries_a_key));
 
-    office.is_in("Work");
+    office.atlas.is_in(&office.bench.gateway, "Work");
     let adding = office.adds(id, Some("Work"), office.a_key(KEY));
     let works = found(CLAUDE, Account::key(KEY));
     office.says(tries_a_key, &works).await;
     meh_testing::soon(adding).await.unwrap().unwrap();
     assert_eq!(office.profiles()[&id].group.as_deref(), Some("Work"));
 
-    office.is_in("Home");
+    office.atlas.is_in(&office.bench.gateway, "Home");
     let again = office.adds(id, Some("Home"), office.a_key(KEY));
     let refused = why(again.await.unwrap());
     assert!(refused.contains("isn't in the group Work"), "{refused}");
@@ -244,7 +222,7 @@ async fn what_a_device_found_never_changes_who_may_use_a_profile() {
     };
     let added = office.adds(id, Some("Work"), from()).await.unwrap();
     assert_eq!(added.unwrap(), id);
-    office.is_in("Home");
+    office.atlas.is_in(&office.bench.gateway, "Home");
     let before = office.profiles();
     let again = office.adds(ProfileId::made_at(2), Some("Home"), from());
     assert_eq!(again.await.unwrap().unwrap(), id);

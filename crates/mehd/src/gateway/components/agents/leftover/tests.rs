@@ -83,6 +83,13 @@ fn has(profiles: &[ProfileId]) -> WorkerInfo {
     }
 }
 
+fn signed_in(own: impl Into<Option<OwnSignIn>>, profiles: &[ProfileId]) -> WorkerInfo {
+    let mut info = has(profiles);
+    let own = own.into();
+    info.agents.own_sign_ins = own.map(|own| [(CODEX.name().to_owned(), own)].into());
+    info
+}
+
 type Changed<'a> = &'a dyn Fn(&mut WorkerInfo);
 
 struct Linked {
@@ -371,11 +378,7 @@ async fn an_agent_someone_sets_up_again_stays() {
 async fn who_takes_a_devices_place_removes_its_agents_unless_someone_uses_them() {
     let says = |own: OwnSignIn, machine: &str| WorkerInfo {
         machine: Some(machine.into()),
-        agents: AgentsThere {
-            own_sign_ins: Some([(CODEX.name().to_owned(), own)].into()),
-            ..has(&[]).agents
-        },
-        ..has(&[])
+        ..signed_in(own, &[])
     };
     let cases = [
         (OwnSignIn::Nobody, false, true),
@@ -427,9 +430,7 @@ async fn one_that_lost_its_profile_before_that_was_removed_hears_it_too() {
         let gateway = &bench.gateway;
         let (id, profile) = (join(gateway, 2), add(gateway, 1));
         let mut its = Linked::that_has(gateway, id, &[profile]);
-        let mut info = has(&[]);
-        info.agents.own_sign_ins = own.map(|own| [(CODEX.name().to_owned(), own)].into());
-        its.says(gateway, info);
+        its.says(gateway, signed_in(own, &[]));
         assert!(its.told() == 0, "the profile is still there");
         remove(gateway, profile);
         assert_eq!(its.told(), usize::from(goes), "{own:?}");
@@ -438,46 +439,32 @@ async fn one_that_lost_its_profile_before_that_was_removed_hears_it_too() {
 
 #[tokio::test]
 async fn one_where_someone_signs_in_again_outside_meh_keeps_it() {
-    let own = |own, profiles: &[ProfileId]| WorkerInfo {
-        agents: AgentsThere {
-            own_sign_ins: Some([(CODEX.name().to_owned(), own)].into()),
-            ..has(profiles).agents
-        },
-        ..has(profiles)
-    };
     let bench = Bench::new();
     let gateway = &bench.gateway;
     let (id, profile) = (join(gateway, 2), add(gateway, 1));
     let mut its = Linked::new(gateway, id);
-    its.says(gateway, own(OwnSignIn::WithAProfile, &[profile]));
-    its.says(gateway, own(OwnSignIn::Nobody, &[]));
+    its.says(gateway, signed_in(OwnSignIn::WithAProfile, &[profile]));
+    its.says(gateway, signed_in(OwnSignIn::Nobody, &[]));
     assert_eq!(noted(gateway).len(), 1);
-    its.says(gateway, own(OwnSignIn::WithAProfile, &[profile]));
+    its.says(gateway, signed_in(OwnSignIn::WithAProfile, &[profile]));
     assert!(noted(gateway).is_empty(), "it has it again");
 
-    its.says(gateway, own(OwnSignIn::Nobody, &[]));
-    its.says(gateway, own(OwnSignIn::WithoutAProfile, &[]));
+    its.says(gateway, signed_in(OwnSignIn::Nobody, &[]));
+    its.says(gateway, signed_in(OwnSignIn::WithoutAProfile, &[]));
     remove(gateway, profile);
     assert!(its.told() == 0, "it's someone else's now");
 }
 
 #[tokio::test]
 async fn one_where_someone_may_have_signed_in_unseen_keeps_it() {
-    let own = |own: Option<OwnSignIn>, profiles: &[ProfileId]| WorkerInfo {
-        agents: AgentsThere {
-            own_sign_ins: own.map(|own| [(CODEX.name().to_owned(), own)].into()),
-            ..has(profiles).agents
-        },
-        ..has(profiles)
-    };
     for signed_out in [OwnSignIn::Nobody, OwnSignIn::Refused] {
         for removed_early in [false, true] {
             let bench = Bench::new();
             let gateway = &bench.gateway;
             let (id, profile) = (join(gateway, 2), add(gateway, 1));
             let its = Linked::new(gateway, id);
-            its.says(gateway, own(Some(OwnSignIn::WithAProfile), &[profile]));
-            its.says(gateway, own(Some(signed_out), &[]));
+            its.says(gateway, signed_in(OwnSignIn::WithAProfile, &[profile]));
+            its.says(gateway, signed_in(signed_out, &[]));
             its.leaves(gateway);
 
             let gateway = &bench.opened_again();
@@ -490,8 +477,8 @@ async fn one_where_someone_may_have_signed_in_unseen_keeps_it() {
                 ..WorkerInfo::default()
             };
             back.says(gateway, starts);
-            back.says(gateway, own(None, &[]));
-            back.says(gateway, own(Some(OwnSignIn::WithoutAProfile), &[]));
+            back.says(gateway, signed_in(None, &[]));
+            back.says(gateway, signed_in(OwnSignIn::WithoutAProfile, &[]));
             if !removed_early {
                 remove(gateway, profile);
             }
@@ -507,17 +494,7 @@ async fn one_where_someone_signs_in_outside_meh_beside_a_key_keeps_it() {
     let (id, key) = (join(gateway, 2), add(gateway, 1));
     let mut its = Linked::new(gateway, id);
     for own in [OwnSignIn::Nobody, OwnSignIn::WithoutAProfile] {
-        let own_sign_ins = Some([(CODEX.name().to_owned(), own)].into());
-        its.says(
-            gateway,
-            WorkerInfo {
-                agents: AgentsThere {
-                    own_sign_ins,
-                    ..has(&[key]).agents
-                },
-                ..has(&[key])
-            },
-        );
+        its.says(gateway, signed_in(own, &[key]));
     }
     remove(gateway, key);
     assert!(its.told() == 0);
@@ -532,17 +509,7 @@ async fn one_that_loses_two_profiles_one_by_one_is_told() {
     let mut its = Linked::that_has(gateway, id, &[first, second]);
     remove(gateway, first);
     its.says(gateway, has(&[second]));
-    let without = [(CODEX.name().to_owned(), OwnSignIn::WithoutAProfile)];
-    its.says(
-        gateway,
-        WorkerInfo {
-            agents: AgentsThere {
-                own_sign_ins: Some(without.into()),
-                ..has(&[]).agents
-            },
-            ..has(&[])
-        },
-    );
+    its.says(gateway, signed_in(OwnSignIn::WithoutAProfile, &[]));
     remove(gateway, second);
     assert_eq!(its.told(), 1);
 }
@@ -554,18 +521,7 @@ async fn one_whose_own_profile_went_first_is_told_though_its_still_signed_in() {
     let (id, own, other) = (join(gateway, 2), add(gateway, 1), add(gateway, 2));
     let mut its = Linked::that_has(gateway, id, &[own]);
     remove(gateway, own);
-    let without = [(CODEX.name().to_owned(), OwnSignIn::WithoutAProfile)];
-    let own_sign_ins = Some(without.into());
-    its.says(
-        gateway,
-        WorkerInfo {
-            agents: AgentsThere {
-                own_sign_ins,
-                ..has(&[]).agents
-            },
-            ..has(&[])
-        },
-    );
+    its.says(gateway, signed_in(OwnSignIn::WithoutAProfile, &[]));
     assert!(its.told() == 0);
     remove(gateway, other);
     assert_eq!(its.told(), 1);
@@ -577,18 +533,7 @@ async fn one_whose_sign_in_was_already_refused_hears_it_too() {
     let gateway = &bench.gateway;
     let (id, profile) = (join(gateway, 2), add(gateway, 1));
     let mut its = Linked::new(gateway, id);
-    let refused = [(CODEX.name().to_owned(), OwnSignIn::Refused)];
-    let own_sign_ins = Some(refused.into());
-    its.says(
-        gateway,
-        WorkerInfo {
-            agents: AgentsThere {
-                own_sign_ins,
-                ..has(&[]).agents
-            },
-            ..has(&[])
-        },
-    );
+    its.says(gateway, signed_in(OwnSignIn::Refused, &[]));
     remove(gateway, profile);
     assert_eq!(its.told(), 1);
 }

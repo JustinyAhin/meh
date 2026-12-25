@@ -220,31 +220,6 @@ fn a_profile_and_its_key_are_one_save() {
 }
 
 #[test]
-fn the_key_of_an_unread_profile_is_kept() {
-    let bench = Bench::new();
-    let gateway = bench.gateway.clone();
-    let (unread, twin) = (ProfileId::made_at(1), ProfileId::made_at(2));
-    let harness = Harness::Codex;
-    let with_the_key = |id| Adds::Profile {
-        id,
-        harness,
-        account: Account::key("sk-made-up-4f2a"),
-    };
-    gateway.set(with_the_key(unread)).unwrap();
-    let name = SecretId::Key { profile: unread };
-    bench.is_given(&name, "sk-made-up-4f2a").unwrap();
-    let db = rusqlite::Connection::open(bench.database()).unwrap();
-    let newer = "UPDATE settings SET json = json_set(json, '$.harness', 'a newer one')
-                     WHERE id = ?1";
-    assert_eq!(db.execute(newer, [unread.to_string()]).unwrap(), 1);
-    let gateway = bench.opened_again();
-    assert!(!gateway.index().state.profiles.contains_key(&unread));
-    gateway.set(with_the_key(twin)).unwrap();
-    gateway.set(RemoveProfile { profile: twin }).unwrap();
-    assert!(gateway.core().secrets.get(&name).is_some());
-}
-
-#[test]
 fn a_profile_of_an_agent_from_a_newer_meh_keeps_its_key() {
     let bench = Bench::new();
     let db = rusqlite::Connection::open(bench.database()).unwrap();

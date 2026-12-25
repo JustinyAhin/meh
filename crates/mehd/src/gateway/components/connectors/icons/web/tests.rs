@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    super::drawing::tests::{self as pictures, RED, dot},
+    *,
+};
 use axum::{
     Router,
     body::Body,
@@ -10,7 +13,6 @@ use reqwest::ClientBuilder;
 use std::{
     collections::BTreeMap,
     convert::Infallible,
-    io,
     net::SocketAddr,
     pin::Pin,
     sync::{
@@ -97,21 +99,9 @@ async fn site() -> (Site, Web) {
 }
 
 fn png(side: u32, colour: [u8; 4]) -> Vec<u8> {
-    let mut bytes = io::Cursor::new(vec![]);
-    let quarter = side / 4..side - side / 4;
-    let picture = image::RgbaImage::from_fn(side, side, |x, y| {
-        image::Rgba(match quarter.contains(&x) && quarter.contains(&y) {
-            true => colour,
-            false => [0; 4],
-        })
-    });
-    picture
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .unwrap();
-    bytes.into_inner()
+    pictures::png(&dot(side, colour))
 }
 
-const RED: [u8; 4] = [220, 40, 30, 255];
 const BLUE: [u8; 4] = [30, 40, 220, 255];
 
 fn colour_of(found: &trouble::Result<Option<Drawn>>) -> Option<[u8; 4]> {
@@ -277,9 +267,9 @@ async fn no_other_site_gets_a_known_services_icon_by_leading_there() {
 
     site.sends_on(usual, "https://cdn.example/a.png");
     assert_eq!(colour_of(&web.icon_of("fakelinear.app").await), Some(RED));
-    site.sends_on("sentry.io/favicon.ico", "https://static.sentry.io/a.png");
-    site.put("static.sentry.io/a.png", png(64, BLUE));
-    assert_eq!(colour_of(&web.icon_of("sentry.io").await), Some(BLUE));
+    site.sends_on("notion.com/favicon.ico", "https://static.notion.com/a.png");
+    site.put("static.notion.com/a.png", png(64, BLUE));
+    assert_eq!(colour_of(&web.icon_of("notion.com").await), Some(BLUE));
 }
 
 #[tokio::test]

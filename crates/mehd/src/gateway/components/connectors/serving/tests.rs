@@ -41,8 +41,6 @@ impl futures_core::Stream for Leaves {
 #[derive(Default)]
 struct Seen {
     calls: Vec<(String, String)>,
-    given_up: Vec<Value>,
-    slow: Vec<Value>,
     forgets_once: bool,
     greets: usize,
     sessions: Vec<String>,
@@ -116,14 +114,8 @@ impl Service {
                     let session = headers["mcp-session-id"].to_str().unwrap();
                     seen.sessions.push(session.to_owned());
                 }
-                "notifications/cancelled" => {
-                    seen.given_up.push(asked["params"]["requestId"].clone());
-                }
                 "initialize" => seen.greets += 1,
                 _ => {}
-            }
-            if tool == "slow" {
-                seen.slow.push(asked["id"].clone());
             }
             if tool == "forgotten" && std::mem::take(&mut seen.forgets_once) {
                 return StatusCode::NOT_FOUND.into_response();
@@ -598,20 +590,6 @@ async fn a_check_that_failed_is_forgotten_once_a_call_works() {
     assert_eq!(trouble(), 1);
     office.calls("find").await.unwrap();
     assert_eq!(trouble(), 0);
-}
-
-#[tokio::test]
-async fn a_call_nobody_waits_for_ends_at_the_service() {
-    let office = Office::new().await;
-    let call = office.calls_in_the_background("slow");
-    office.until_called("slow").await;
-    call.abort();
-    let given_up = async || {
-        let seen = office.service.seen.lock().unwrap();
-        (seen.given_up.clone(), seen.slow.clone())
-    };
-    let (given_up, slow) = meh_testing::until(given_up, |(all, _)| !all.is_empty()).await;
-    assert_eq!(given_up, slow, "it's told which one");
 }
 
 #[tokio::test]

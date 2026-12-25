@@ -7,7 +7,6 @@ use meh_link::{
     api::{
         ConnectorsThere, Report, Scope,
         connectors::{GetConnector, RemoveConnector, TryConnector},
-        settings::Grouped,
     },
     shared::Connector,
 };
@@ -432,14 +431,7 @@ async fn the_page_says_how_it_goes_on_each_device_and_the_index_when_it_changes(
     };
     assert_eq!(office.shown().trouble, [trouble]);
 
-    let its = Grouped::Device(other);
-    let group = Some("Work".to_owned());
-    let change = meh_link::api::settings::Change::Group { of: its, group };
-    let sets = office.bench.edits(|state| {
-        use meh_link::shared::setting::Setting as _;
-        change.apply(state, 1).unwrap();
-    });
-    sets.unwrap();
+    office.workers[1].is_in(&office.bench.gateway, "Work");
     assert_eq!(office.how_it_is().await, vec![works]);
     office.bench.gateway.unlink(one, office.workers[0].link);
     let all = office.how_it_is().await;

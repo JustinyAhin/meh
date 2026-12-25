@@ -13,11 +13,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
-    api::{
-        What,
-        profiles::RemoveProfile,
-        settings::{Change, Grouped},
-    },
+    api::{Hidden, What, profiles::RemoveProfile},
     shared::Profile,
 };
 use serde_json::{Value, json};
@@ -217,17 +213,14 @@ struct Office {
     openai: Pretend,
 }
 
-fn its(client: &str) -> SecretId {
-    secret(client)
-}
-
 fn asks_to_try(what: &What) -> bool {
     matches!(what, What::TryChatGpt(_))
 }
 
 fn lent_by(gateway: &Gateway, client: &str) -> Option<String> {
     let core = gateway.core();
-    token_to_lend(&core.parts.agents, &core.secrets, &its(client).to_string())
+    let name = secret(client).to_string();
+    token_to_lend(&core.parts.agents, &core.secrets, &name)
 }
 
 impl Office {
@@ -314,7 +307,7 @@ impl Office {
             })?;
             Ok(step
                 .secrets()
-                .set(&its(&session.id), session.kept(), None)?)
+                .set(&secret(&session.id), session.kept(), None)?)
         });
         given.unwrap();
         id
@@ -322,18 +315,6 @@ impl Office {
 
     fn uses_one_that_ends_soon(&self) -> ProfileId {
         self.uses(&self.openai.session("oaiapp_one", 0, now_ms() + 60_000))
-    }
-
-    fn is_in(&self, group: &str) {
-        let group = Some(group.to_owned());
-        let id = self.atlas.id;
-        let gateway = &self.bench.gateway;
-        gateway
-            .set(Change::Group {
-                of: Grouped::Device(id),
-                group,
-            })
-            .unwrap();
     }
 
     fn lent(&self, client: &str) -> Option<String> {
@@ -345,13 +326,7 @@ impl Office {
     }
 
     fn profiles(&self) -> BTreeMap<ProfileId, Profile> {
-        self.bench
-            .gateway
-            .index()
-            .state
-            .profiles
-            .clone()
-            .into_known()
+        self.bench.gateway.index().state.profiles.into_known()
     }
 
     fn is_removed(&self, id: ProfileId) {
@@ -420,7 +395,7 @@ async fn the_same_account_under_a_new_id_is_still_its_profile() {
     let mut office = Office::new().await;
     let _works = office.works();
     let first = office.signs_in(ProfileId::made_at(1), "oaiapp_one").await;
-    office.is_in("Work");
+    office.atlas.is_in(&office.bench.gateway, "Work");
     let into_home = |state: &mut meh_link::shared::State| {
         let its = state.profiles.get_mut(&first);
         its.unwrap().group = Some("Home".into());
@@ -508,7 +483,7 @@ async fn a_profile_that_lost_its_sign_in_gets_one_and_can_do_that_again() {
         .gateway
         .core()
         .save(While::ItsTheGateway, Keep::ForSure, |step| {
-            step.secrets().remove(&its("oaiapp_one"));
+            step.secrets().remove(&secret("oaiapp_one"));
             Ok(())
         });
     loses_it.unwrap();
@@ -524,7 +499,7 @@ async fn a_profile_that_lost_its_sign_in_gets_one_and_can_do_that_again() {
 async fn a_device_of_another_group_isnt_given_one_to_try() {
     let mut office = Office::new().await;
     let _works = office.works();
-    office.is_in("Home");
+    office.atlas.is_in(&office.bench.gateway, "Home");
     let back = office.starts(None, "oaiapp_one").await;
     let id = ProfileId::made_at(1);
     let refused = office.finishes(&back, id, Some("Work")).await.unwrap();
@@ -550,7 +525,7 @@ async fn a_renewed_one_that_cant_be_saved_stays_in_use_and_is_saved_later() {
     renew_now(gateway).await;
     keep_unsaved(gateway).unwrap_err();
     assert_eq!(office.openai.renewals(), ["refresh-0"]);
-    let kept = || office.bench.holds(&its("oaiapp_one")).unwrap();
+    let kept = || office.bench.holds(&secret("oaiapp_one")).unwrap();
     assert!(kept().contains("refresh-0"));
     works.abort();
 

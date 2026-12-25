@@ -5,7 +5,10 @@ use super::{
     },
     *,
 };
-use crate::gateway::bench::{Adds, Bench, Laptop, Worker, allow_writes, connector};
+use crate::gateway::{
+    base::secrets::SecretId,
+    bench::{Adds, Bench, Laptop, Worker, allow_writes, connector},
+};
 use meh_link::{
     api::{
         FoundServer, Hidden, What, WorkerCommand, WorkerInfo,

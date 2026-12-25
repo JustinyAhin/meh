@@ -4,7 +4,7 @@ use super::{
 };
 use crate::gateway::{
     Gateway, Keep, While,
-    bench::{Adds, Bench, Laptop, allow, allow_writes, at_once},
+    bench::{Adds, Bench, Laptop, allow, allow_writes, at_once, connector},
 };
 use meh_link::{
     api::{
@@ -14,12 +14,6 @@ use meh_link::{
     },
     shared::McpServer,
 };
-use std::sync::LazyLock;
-
-fn connector() -> ConnectorId {
-    static ONE: LazyLock<ConnectorId> = LazyLock::new(|| ConnectorId::made_at(1));
-    *ONE
-}
 
 fn at(url: &str) -> McpServer {
     McpServer::Http {
@@ -29,14 +23,13 @@ fn at(url: &str) -> McpServer {
     }
 }
 
-fn office() -> (Bench, Laptop) {
+fn office() -> Bench {
     let bench = Bench::new();
-    let laptop = Laptop::joins(&bench.gateway);
     bench
         .gateway
         .set(moves("https://mcp.linear.app/mcp"))
         .unwrap();
-    (bench, laptop)
+    bench
 }
 
 fn moves(url: &str) -> Adds {
@@ -73,7 +66,7 @@ fn describe(bench: &Bench, url: &str, tools: &ConnectorTools) -> Result<()> {
 
 #[test]
 fn what_tools_do_is_kept_as_it_was_said_or_not_at_all() {
-    let (bench, _) = office();
+    let bench = office();
     let here = "https://mcp.linear.app/mcp";
     describe(&bench, here, &finds("Finds")).unwrap();
     assert_eq!(bench.gateway.tools_of(connector()).unwrap(), finds("Finds"));
@@ -97,7 +90,7 @@ fn what_tools_do_is_kept_as_it_was_said_or_not_at_all() {
 
 #[test]
 fn they_go_with_their_connector_and_when_it_moves() {
-    let (bench, _laptop) = office();
+    let bench = office();
     let (here, there) = ("https://mcp.linear.app/mcp", "https://mcp.linear.app/v2");
     let gateway = &bench.gateway;
     let gone = RemoveConnector {
@@ -109,17 +102,7 @@ fn they_go_with_their_connector_and_when_it_moves() {
     ];
     for (from, asks) in ways {
         describe(&bench, from, &finds("Finds")).unwrap();
-        let before = bench.everything();
-        let refused = (1..).take_while(|number| {
-            let database = bench.refuse_write(*number);
-            let is_refused = asks().is_err();
-            allow_writes(&database);
-            if is_refused {
-                assert_eq!(bench.everything(), before, "both or neither");
-            }
-            is_refused
-        });
-        assert!(refused.count() > 1);
+        assert!(bench.refused_at_each_write(asks) > 1);
         assert!(bench.gateway.index().connector_tools.is_empty());
         assert!(bench.gateway.tools_of(connector()).is_err());
         assert!(bench.opened_again().index().connector_tools.is_empty());
