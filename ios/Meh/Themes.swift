@@ -148,17 +148,9 @@ private struct ThemeMark: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let dark = Look.of(theme, .dark)
-        let light = Look.of(theme, .light)
-        ZStack {
-            if theme == .system {
-                HStack(spacing: 0) {
-                    dark.ink
-                    light.ink
-                }
-            } else {
-                dark.ink
-            }
+        HStack(spacing: 0) {
+            Look.of(theme, .dark).ink
+            if theme == .system { Look.of(theme, .light).ink }
         }
         .frame(width: 18, height: 18)
         .clipShape(Circle())

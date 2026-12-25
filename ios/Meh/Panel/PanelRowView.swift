@@ -45,7 +45,7 @@ struct PanelRowView: View {
                 BesideOrBelow(spacing: 12, isApart: false) {
                     words
                 } second: {
-                    if let counts = row.counts { Counts(of: [counts]).font(.mono(Size.note)) }
+                    if let counts = row.counts { Counts(of: counts).font(.mono(Size.note)) }
                     if opens, !row.trend.isEmpty { SmallTrend(points: row.trend, last: row.last) }
                     if !row.says.isEmpty {
                         Text(row.says).font(.control.monospacedDigit()).foregroundStyle(look.text).lineLimit(1).fixedSize()

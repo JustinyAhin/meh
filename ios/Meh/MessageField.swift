@@ -390,32 +390,29 @@ private final class WritingView: UITextView {
         let strokes = UIBezierPath()
         let checks = UIBezierPath()
         for item in markers {
-            guard case .ordered = item.kind else {
-                guard let start = position(from: beginningOfDocument, offset: item.marker.location) else { continue }
-                let rect = caretRect(for: start)
-                guard !rect.isNull, !rect.isInfinite, rect.height > 0 else { continue }
-                switch item.kind {
-                case .bullet:
-                    let dot: CGFloat = 5
-                    let circle = CGRect(x: rect.origin.x, y: rect.midY - dot / 2, width: dot, height: dot)
-                    fills.append(UIBezierPath(ovalIn: circle))
-                case .task(let checked):
-                    let side: CGFloat = 13
-                    let box = CGRect(x: rect.origin.x, y: rect.midY - side / 2, width: side, height: side)
-                    if checked {
-                        fills.append(UIBezierPath(roundedRect: box, cornerRadius: 3))
-                        let tick = UIBezierPath()
-                        tick.move(to: CGPoint(x: box.minX + 3, y: box.midY))
-                        tick.addLine(to: CGPoint(x: box.minX + 5.5, y: box.maxY - 3.5))
-                        tick.addLine(to: CGPoint(x: box.maxX - 2.8, y: box.minY + 3.5))
-                        checks.append(tick)
-                    } else {
-                        strokes.append(UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 2.5))
-                    }
-                case .ordered:
-                    break
+            guard let start = position(from: beginningOfDocument, offset: item.marker.location) else { continue }
+            let rect = caretRect(for: start)
+            guard !rect.isNull, !rect.isInfinite, rect.height > 0 else { continue }
+            switch item.kind {
+            case .bullet:
+                let dot: CGFloat = 5
+                let circle = CGRect(x: rect.origin.x, y: rect.midY - dot / 2, width: dot, height: dot)
+                fills.append(UIBezierPath(ovalIn: circle))
+            case .task(let checked):
+                let side: CGFloat = 13
+                let box = CGRect(x: rect.origin.x, y: rect.midY - side / 2, width: side, height: side)
+                if checked {
+                    fills.append(UIBezierPath(roundedRect: box, cornerRadius: 3))
+                    let tick = UIBezierPath()
+                    tick.move(to: CGPoint(x: box.minX + 3, y: box.midY))
+                    tick.addLine(to: CGPoint(x: box.minX + 5.5, y: box.maxY - 3.5))
+                    tick.addLine(to: CGPoint(x: box.maxX - 2.8, y: box.minY + 3.5))
+                    checks.append(tick)
+                } else {
+                    strokes.append(UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 2.5))
                 }
-                continue
+            case .ordered:
+                break
             }
         }
         fillLayer.path = fills.cgPath

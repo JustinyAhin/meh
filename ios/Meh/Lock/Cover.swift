@@ -77,7 +77,6 @@ final class CoverAnchor: UIView {
             }
             return
         }
-        window?.endEditing(true)
         Keyboard.dismiss()
         let new = CoverWindow(windowScene: scene)
         new.windowLevel = .alert + 1

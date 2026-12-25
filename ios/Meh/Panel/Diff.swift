@@ -137,11 +137,7 @@ struct Counts: View {
     let removed: Int
     @Environment(\.look) private var look
 
-    init(of all: [[Int]]) {
-        let pairs = all.filter { $0.count == 2 }
-        added = pairs.map { $0[0] }.reduce(0, +)
-        removed = pairs.map { $0[1] }.reduce(0, +)
-    }
+    init(of pair: [Int]) { (added, removed) = (pair[0], pair[1]) }
 
     var body: some View {
         HStack(spacing: 6) {

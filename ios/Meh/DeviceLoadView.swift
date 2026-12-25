@@ -318,11 +318,11 @@ private struct DayPaneView: View {
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .trailing, spacing: 0) {
-                        Text(pane.scale.first ?? "")
+                        Text(pane.scale[0])
                         Spacer(minLength: 0)
-                        Text(pane.scale.count > 1 ? pane.scale[1] : "")
+                        Text(pane.scale[1])
                         Spacer(minLength: 0)
-                        Text(pane.scale.last ?? "0")
+                        Text(pane.scale[2])
                     }
                     .font(.note)
                     .monospacedDigit()
@@ -340,7 +340,7 @@ private struct DayPaneView: View {
                             let slot = size.width / CGFloat(count)
                             let barWidth = max(1, slot - 1)
                             for (index, pair) in pane.steps.enumerated() {
-                                guard let pair, pair.count == 2 else { continue }
+                                guard let pair else { continue }
                                 let threadsH = (CGFloat(pair[0]) * size.height).rounded()
                                 let othersH = (CGFloat(pair[1]) * size.height).rounded()
                                 let x = CGFloat(index) * slot
@@ -360,16 +360,13 @@ private struct DayPaneView: View {
                         .frame(height: Self.chartHeight)
 
                         HStack(spacing: 0) {
-                            ForEach(Array(pane.times.enumerated()), id: \.offset) { offset, time in
+                            ForEach(Array(pane.times.enumerated()), id: \.offset) { _, time in
                                 Text(time)
                                     .font(.note)
                                     .monospacedDigit()
                                     .foregroundStyle(look.quiet)
-                                if offset < pane.times.count - 1 {
-                                    Spacer(minLength: 0)
-                                }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
                             Text("Now")
                                 .font(.note)
                                 .foregroundStyle(look.quiet)

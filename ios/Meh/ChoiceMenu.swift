@@ -70,14 +70,14 @@ private struct ChoiceCard: @MainActor Identifiable {
     static let around: CGFloat = 6
     private static let first = "Start in"
 
-    let name: String?
+    let name: String
     let rows: [Choice]
     let all: AllOfThem?
     let lists: [ChoiceList]
     let isFirst: Bool
     let row: CGFloat
     let measured: CGFloat
-    var id: String { name ?? "" }
+    var id: String { name }
 
     static func all(of choosing: Choosing, _ gateway: Gateway, _ scale: TextScale, _ measured: [String: CGFloat]) -> [ChoiceCard] {
         let row = scale.holds(ChoiceRow.height)
@@ -100,7 +100,6 @@ private struct ChoiceCard: @MainActor Identifiable {
         return cards
     }
 
-    private var head: CGFloat { name == nil ? 0 : row }
     private var toLists: CGFloat {
         let rows = CGFloat(self.rows.count + (all == nil ? 0 : 1)) * row
         let hasLine = !self.rows.isEmpty && !lists.isEmpty
@@ -108,11 +107,11 @@ private struct ChoiceCard: @MainActor Identifiable {
     }
 
     var scrolling: CGFloat { max(toLists + CGFloat(lists.count) * row, measured) }
-    var height: CGFloat { head + scrolling + Self.around * 2 }
+    var height: CGFloat { row + scrolling + Self.around * 2 }
 
     func top(of list: String) -> CGFloat {
         let at = lists.firstIndex { $0.name == list } ?? 0
-        return head + toLists + CGFloat(at) * row
+        return row + toLists + CGFloat(at) * row
     }
 }
 
@@ -190,9 +189,7 @@ struct ChoiceMenu: View {
 
     private func card(_ card: ChoiceCard, width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if let name = card.name {
-                ChoiceHead(name: name, closes: card.isFirst, action: choosing.back)
-            }
+            ChoiceHead(name: card.name, closes: card.isFirst, action: choosing.back)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(card.rows) { choice in
@@ -237,7 +234,7 @@ struct ChoiceMenu: View {
         var tops: [CGFloat] = []
         var from = choosing.title.maxY + Self.gap
         for (at, card) in cards.enumerated() {
-            if at > 0, let name = card.name { from = tops[at - 1] + cards[at - 1].top(of: name) }
+            if at > 0 { from = tops[at - 1] + cards[at - 1].top(of: card.name) }
             tops.append(max(min(from, room.maxY - card.height), room.minY))
         }
         return tops

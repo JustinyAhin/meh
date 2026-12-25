@@ -158,7 +158,7 @@ struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let worker: Bool
     let agents: [String]
     let agentNames: String
-    let tags: [String]?
+    let tags: [String]
     let system: String
     let graphics: String?
     let release: String
@@ -223,7 +223,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let removeSummary: String
     let limits: ProfileLimits?
     let agentUpdate: AgentUpdateInfo?
-    let hasUpdate: Bool?
+    let hasUpdate: Bool
 }
 
 struct AgentChoice: Codable, Identifiable, Equatable, Sendable {
@@ -310,7 +310,7 @@ private struct ViewHeard: Codable {
     let updates: [UpdateLine]
     let updating: UpdateMark?
     let unread: [NotificationLine]
-    let pushRelay: Bool?
+    let pushRelay: Bool
     let newNeedsProject: Bool?
     let history: NotificationHistory?
 }
@@ -1003,10 +1003,7 @@ final class Gateway {
         switch said["standing"] as? String {
         case "unpaired":
             standing = .unpaired
-            gatewayKey = nil
-            gatewayAddress = nil
             pushRelay = true
-            outboxWaiting = 0
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)
@@ -1078,7 +1075,7 @@ final class Gateway {
         updates = view.updates
         updating = view.updating
         unread = view.unread
-        pushRelay = view.pushRelay ?? true
+        pushRelay = view.pushRelay
         newNeedsProject = view.newNeedsProject ?? false
         history = view.history
         isSynced = view.synced

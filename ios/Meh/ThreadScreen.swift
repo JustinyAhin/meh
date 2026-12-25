@@ -186,17 +186,15 @@ struct ThreadScreen: View {
     }
 
     private func stop() {
-        let here = thread
         stopping = true
-        acts.stop(here)
+        acts.stop(thread)
         Task {
             try? await Task.sleep(for: .seconds(5))
-            if thread == here { stopping = false }
+            stopping = false
         }
     }
 
     private func send() {
-        let here = thread
         sending = true
         justSent = true
         Task {
@@ -205,7 +203,7 @@ struct ThreadScreen: View {
         }
         Task {
             do {
-                _ = try await gateway.send(["ask": "say", "thread": here], from: here)
+                _ = try await gateway.send(["ask": "say", "thread": thread], from: thread)
             } catch {
                 gateway.trouble = error.localizedDescription
             }

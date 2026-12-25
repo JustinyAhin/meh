@@ -353,7 +353,7 @@ private struct ListRow: View {
     @Environment(\.look) private var look
 
     private var says: String {
-        let changed = counts.flatMap { $0.count == 2 ? "\($0[0]) added, \($0[1]) removed" : nil }
+        let changed = counts.map { "\($0[0]) added, \($0[1]) removed" }
         let all = [name, about, hasFailed ? "Failed" : "", isNew ? "New" : "", note, changed ?? ""]
         return all.filter { !$0.isEmpty }.joined(separator: ", ")
     }
@@ -373,7 +373,7 @@ private struct ListRow: View {
                     if hasFailed { Circle().fill(look.failed).frame(width: 8, height: 8) }
                     if isNew { Circle().fill(look.news).frame(width: 8, height: 8) }
                     if !note.isEmpty { Text(note).font(.note).foregroundStyle(look.faint).lineLimit(1) }
-                    if let counts { Counts(of: [counts]).font(.mono(Size.note)) }
+                    if let counts { Counts(of: counts).font(.mono(Size.note)) }
                     if hasChevron { Icon(name: "chevron-right", size: 16).foregroundStyle(look.faint) }
                 }
                 .fixedSize()

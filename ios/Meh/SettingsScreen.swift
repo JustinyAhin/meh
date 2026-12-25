@@ -314,7 +314,7 @@ struct DeviceScreen: View {
             ("Graphics", device.graphics ?? ""),
             ("Version", device.release),
             ("Agents", device.agentNames),
-            ("Tags", (device.tags ?? []).joined(separator: ", ")),
+            ("Tags", device.tags.joined(separator: ", ")),
         ].filter { !$0.1.isEmpty }
     }
 }
@@ -482,7 +482,7 @@ private struct ProfileRow: View {
                         name: profile.name, tag: profile.group, detail: profile.says, isEmphasized: profile.isLow)
                     if profile.needsYou {
                         StateMark(state: .needsYou)
-                    } else if profile.hasUpdate == true {
+                    } else if profile.hasUpdate {
                         Icon(name: "arrow-up", size: 14)
                             .foregroundStyle(look.quiet)
                             .accessibilityLabel("Update available")

@@ -244,7 +244,7 @@ private struct LookPage: View {
         LooksAt(looking: $looking, number: number, again: again, open: open) { step, shown, on in
             let title = shown?.title ?? looking?.name ?? ""
             PanelHeader(title: title, subtitle: subtitle(of: shown), back: back) {
-                if let sum = shown?.sum { Counts(of: [sum.counts]).font(.mono(Size.note)).padding(.trailing, 4) }
+                if let sum = shown?.sum { Counts(of: sum.counts).font(.mono(Size.note)).padding(.trailing, 4) }
                 if let path = shown?.saves {
                     IconButton(icon: "download", name: "Save \(title)") { gateway.tell(on.place.asks("save_file", ["path": path])) }
                 }

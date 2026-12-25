@@ -212,7 +212,7 @@ struct Root: View {
         switch shot?.screen {
         case .new: trail.place = .newThread
         case .profiles: trail.place = .profiles
-        case .settings: trail.place = .settings
+        case .settings, .profile: trail.place = .settings
         case .devices: trail.place = .devices
         case .speech: trail.place = .speech
         case .words: trail.place = .words
@@ -223,7 +223,6 @@ struct Root: View {
             let workers = gateway.devices.filter(\.worker)
             let shown = workers.first { !$0.needs.isEmpty } ?? workers.first
             trail.place = shown.map { .device($0.id) } ?? .nothing
-        case .profile: trail.place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: trail.place = .notifications
         case .page: trail.place = .page(Where(page: shot?.panel ?? ""))
         default:

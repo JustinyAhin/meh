@@ -53,12 +53,10 @@ struct Drawer<Main: View, Panel: View>: View {
         .safeAreaPadding(.bottom, layout.bottom)
         .background(look.ink.ignoresSafeArea())
         .sheet(isPresented: hasPanel) {
-            if trail.panel != nil {
-                panel
-                    .environment(gateway)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.hidden)
-            }
+            panel
+                .environment(gateway)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.hidden)
         }
     }
 

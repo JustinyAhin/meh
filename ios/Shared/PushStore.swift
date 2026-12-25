@@ -62,7 +62,7 @@ enum PushStore {
     }
 
     private static func read(account: String) -> Data? {
-        if let group = accessGroup, !group.isEmpty {
+        if accessGroup != nil {
             let (status, data) = readOne(account: account, useGroup: true)
             if status == errSecSuccess { return data }
             if status != errSecMissingEntitlement { return nil }
@@ -82,7 +82,7 @@ enum PushStore {
     private static func write(_ data: Data, account: String) {
         if accessGroup != nil {
             let status = writeOne(data, account: account, useGroup: true)
-            if status == errSecSuccess || status != errSecMissingEntitlement { return }
+            if status != errSecMissingEntitlement { return }
         }
         _ = writeOne(data, account: account, useGroup: false)
     }

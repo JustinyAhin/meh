@@ -119,17 +119,15 @@ struct PanelNodeView: View {
         case .facts(let rows, let code):
             VStack(spacing: 2) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, pair in
-                    if pair.count >= 2 {
-                        Panel {
-                            BesideOrBelow(spacing: 12, least: 8) {
-                                Text(pair[0]).font(.control).foregroundStyle(look.quiet)
-                            } second: {
-                                Text(pair[1])
-                                    .font(code.contains(pair[0]) ? .code : .control)
-                                    .foregroundStyle(look.text)
-                                    .lineLimitIfUsual()
-                                    .truncationMode(.middle)
-                            }
+                    Panel {
+                        BesideOrBelow(spacing: 12, least: 8) {
+                            Text(pair[0]).font(.control).foregroundStyle(look.quiet)
+                        } second: {
+                            Text(pair[1])
+                                .font(code.contains(pair[0]) ? .code : .control)
+                                .foregroundStyle(look.text)
+                                .lineLimitIfUsual()
+                                .truncationMode(.middle)
                         }
                     }
                 }

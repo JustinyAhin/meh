@@ -7,7 +7,7 @@ struct UnfoldingFiles: View {
         let counts: [Int]?
         var id: String { at }
         var says: String {
-            guard let counts, counts.count == 2 else { return path }
+            guard let counts else { return path }
             return "\(path), \(counts[0]) added, \(counts[1]) removed"
         }
         var folder: String { String(path.dropLast(name.count)) }
@@ -114,7 +114,7 @@ struct UnfoldingFiles: View {
                     .lineLimitIfUsual()
                     .truncationMode(.head)
                 Spacer(minLength: 0)
-                if let counts = file.counts { Counts(of: [counts]).font(.mono(Size.note)) }
+                if let counts = file.counts { Counts(of: counts).font(.mono(Size.note)) }
             }
             .padding(.horizontal, 12)
             .holdsText()

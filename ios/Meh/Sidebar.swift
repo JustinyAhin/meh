@@ -922,7 +922,6 @@ private struct FoundRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(found.place == nil)
         .accessibilityLabel(found.said)
         .named(found.title)
     }
