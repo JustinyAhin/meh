@@ -89,10 +89,7 @@ struct ProfileScreen: View {
                         if let key = profile.key { KeySections(key: key, name: profile.name) }
                         if let trouble = gateway.trouble { FailedLine(words: trouble) }
                     }
-                    .padding(.horizontal, column.margin)
-                    .padding(.vertical, Layout.margin)
-                    .frame(maxWidth: Layout.form, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .settingsPage(in: column)
                 }
                 .alert("Rename profile", isPresented: $renaming) {
                     TextField("Name", text: $newName)
@@ -200,13 +197,7 @@ struct ProfileScreen: View {
                         namingGroup = true
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(profile.group ?? "None").font(.control)
-                        Icon(name: "chevron-down", size: 12)
-                    }
-                    .foregroundStyle(look.quiet)
-                    .holdsText()
-                    .contentShape(Rectangle())
+                    MenuLabel(words: profile.group ?? "None")
                 }
                 .menuIndicator(.hidden)
                 .menuStyle(.button)
@@ -398,6 +389,21 @@ private enum SignInStep: Equatable {
     case checking
 }
 
+private struct MenuLabel: View {
+    let words: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(words).font(.control)
+            Icon(name: "chevron-down", size: 12)
+        }
+        .foregroundStyle(look.quiet)
+        .holdsText()
+        .contentShape(Rectangle())
+    }
+}
+
 struct AddProfileSheet: View {
     let existing: ProfileInfo?
     let initialDevice: String?
@@ -584,32 +590,26 @@ struct AddProfileSheet: View {
         case .provider:
             providerView
         case .models:
-            HStack(spacing: 12) {
-                ProgressView()
-                Text("Getting its models")
-                    .font(.control)
-                    .foregroundStyle(look.quiet)
-            }
+            waiting("Getting its models")
         case .cloud:
             cloudView
         case .checking:
-            HStack(spacing: 12) {
-                ProgressView()
-                Text("Checking who's signed in…")
-                    .font(.control)
-                    .foregroundStyle(look.quiet)
-            }
+            waiting("Checking who's signed in…")
         }
     }
 
-    private var installingView: some View {
+    private func waiting(_ words: String) -> some View {
         HStack(spacing: 12) {
             ProgressView()
-            Text("Installing \(currentAgent?.name ?? "agent") on \(currentDevice?.name ?? "device"). This can take a minute.")
+            Text(words)
                 .font(.control)
                 .foregroundStyle(look.quiet)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var installingView: some View {
+        waiting("Installing \(currentAgent?.name ?? "agent") on \(currentDevice?.name ?? "device"). This can take a minute.")
     }
 
     @ViewBuilder
@@ -646,15 +646,7 @@ struct AddProfileSheet: View {
                                     }
                                 }
                             } label: {
-                                HStack(spacing: 6) {
-                                    Text("Switch")
-                                        .font(.control)
-                                        .foregroundStyle(look.quiet)
-                                    Icon(name: "chevron-down", size: 12)
-                                        .foregroundStyle(look.quiet)
-                                }
-                                .holdsText()
-                                .contentShape(Rectangle())
+                                MenuLabel(words: "Switch")
                             }
                             .named("Switch device")
                         }
@@ -694,15 +686,7 @@ struct AddProfileSheet: View {
                                     Button(one) { group = one }
                                 }
                             } label: {
-                                HStack(spacing: 6) {
-                                    Text(group ?? "None")
-                                        .font(.control)
-                                        .foregroundStyle(look.quiet)
-                                    Icon(name: "chevron-down", size: 12)
-                                        .foregroundStyle(look.quiet)
-                                }
-                                .holdsText()
-                                .contentShape(Rectangle())
+                                MenuLabel(words: group ?? "None")
                             }
                         }
                     }
@@ -747,12 +731,7 @@ struct AddProfileSheet: View {
             case "installing":
                 installingView
             case "starting":
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Getting the page to sign in on…")
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                }
+                waiting("Getting the page to sign in on…")
             case "open":
                 if let deviceCode = state?.code, let urlString = state?.url, let url = URL(string: urlString) {
                     Text("Sign in on \(site)'s page in Safari, and enter this code there.")
@@ -772,12 +751,7 @@ struct AddProfileSheet: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     MainButton(words: "Open \(site) sign-in page") { openURL(url) }
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Waiting for you to finish there…")
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                    }
+                    waiting("Waiting for you to finish there…")
                 } else if let urlString = state?.url, let url = URL(string: urlString) {
                     Text("Sign in on \(site)'s page in Safari, then paste the code or callback URL back here.")
                         .font(.reading)
@@ -791,19 +765,9 @@ struct AddProfileSheet: View {
                     .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
                 }
             case "checking":
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Checking the code…")
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                }
+                waiting("Checking the code…")
             default:
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Finishing sign-in…")
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                }
+                waiting("Finishing sign-in…")
             }
         }
     }
@@ -823,12 +787,7 @@ struct AddProfileSheet: View {
                 }
                 .disabled(chatGptBack.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
             } else {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Opening ChatGPT sign-in…")
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                }
+                waiting("Opening ChatGPT sign-in…")
             }
         }
     }
@@ -850,14 +809,14 @@ struct AddProfileSheet: View {
                 .foregroundStyle(look.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             MainButton(words: busy ? "Checking it" : existing == nil ? "Add" : "Replace key", busy: busy) { submitKey() }
-                .disabled(isBlank(apiKey) || busy)
+                .disabled(apiKey.isBlank || busy)
         }
     }
 
     private var providerView: some View {
         let choice = existing == nil ? keyChoice : nil
         let needsAName = choice?.needsAName ?? false
-        let lacks = isBlank(apiKey) || (needsAName && isBlank(keyName)) || (choice != nil && keyAgents.isEmpty)
+        let lacks = apiKey.isBlank || (needsAName && keyName.isBlank) || (choice != nil && keyAgents.isEmpty)
         return VStack(alignment: .leading, spacing: 16) {
             if needsAName { Field(words: "Name", text: $keyName, prompt: "Such as Work") }
             keyField
@@ -881,10 +840,6 @@ struct AddProfileSheet: View {
             MainButton(words: busy ? "Checking it" : choice == nil ? "Replace key" : "Next", busy: busy) { submitProvider() }
                 .disabled(lacks || busy)
         }
-    }
-
-    private func isBlank(_ text: String) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var keyField: some View {
@@ -1147,7 +1102,7 @@ struct AddProfileSheet: View {
                 "key": apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
                 "agents": Array(keyAgents),
             ]
-            if !isBlank(keyName) { ask["name"] = keyName.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if !keyName.isBlank { ask["name"] = keyName.trimmingCharacters(in: .whitespacesAndNewlines) }
             if let existing { ask["profile"] = existing.id }
             if let group { ask["group"] = group }
             do {

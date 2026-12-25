@@ -311,7 +311,7 @@ struct KeyModelsList: View {
             }
             if let models = page?.models {
                 let found = found(in: models)
-                if let prompt = models.search { search(prompt) }
+                if let prompt = models.search { FilterField(words: prompt, typed: $typed).named("Search models") }
                 if found.isEmpty {
                     Text("No matches.")
                         .font(.control)
@@ -341,18 +341,6 @@ struct KeyModelsList: View {
         .frame(maxWidth: .infinity)
         .background(look.ink.ignoresSafeArea())
         .onAppear { gateway.tell(["ask": "look_at_key", "key": key]) }
-    }
-
-    private func search(_ prompt: String) -> some View {
-        TextField(prompt, text: $typed, prompt: Text(prompt).foregroundStyle(look.quiet))
-            .font(.control)
-            .foregroundStyle(look.text)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .padding(.horizontal, 12)
-            .holdsText()
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-            .named("Search models")
     }
 
     @ViewBuilder

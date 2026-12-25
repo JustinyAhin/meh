@@ -92,7 +92,7 @@ enum PushCrypto {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    private static func base64urlDecode(_ value: String) -> Data? {
+    static func base64urlDecode(_ value: String) -> Data? {
         var base64 = value
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")

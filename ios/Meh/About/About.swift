@@ -69,10 +69,7 @@ struct AboutScreen: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 }
-                .padding(.horizontal, column.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.form, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .settingsPage(in: column)
             }
         }
         .background(look.ink)

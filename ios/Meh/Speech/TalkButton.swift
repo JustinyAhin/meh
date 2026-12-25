@@ -194,15 +194,11 @@ private struct Meter: View {
 }
 
 struct Spinner: View {
-    @State private var isTurned = false
     @Environment(\.look) private var look
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Icon(name: "loader-circle", size: Size.iconAlone)
-            .foregroundStyle(look.quiet)
-            .rotationEffect(.degrees(isTurned ? 360 : 0))
-            .animation(.linear(duration: 1.6).repeatForever(autoreverses: false), value: isTurned)
-            .onAppear { isTurned = !reduceMotion && !Motion.still }
+        Turning {
+            Icon(name: "loader-circle", size: Size.iconAlone).foregroundStyle(look.quiet)
+        }
     }
 }

@@ -91,10 +91,7 @@ struct SettingsScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, column.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.form, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .settingsPage(in: column)
             }
         }
         .background(look.ink)
@@ -184,10 +181,7 @@ struct ProfilesScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, column.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.form, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .settingsPage(in: column)
             }
         }
         .background(look.ink)
@@ -234,10 +228,7 @@ struct DevicesScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, column.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.form, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .settingsPage(in: column)
             }
         }
         .background(look.ink)
@@ -287,10 +278,7 @@ struct DeviceScreen: View {
                             DeviceCleanedSection(cleaned: cleaned, openThread: openThread)
                         }
                     }
-                    .padding(.horizontal, column.margin)
-                    .padding(.vertical, Layout.margin)
-                    .frame(maxWidth: Layout.form, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .settingsPage(in: column)
                 }
             } else {
                 TopBar(title: "Device", back: back) { EmptyView() }
@@ -361,13 +349,19 @@ struct SpeechScreen: View {
                         HubRow(icon: "book-open", title: "Names and words", value: wordSummary, action: openWords)
                     }
                 }
-                .padding(.horizontal, column.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.form, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .settingsPage(in: column)
             }
         }
         .background(look.ink)
+    }
+}
+
+extension View {
+    func settingsPage(in column: Column) -> some View {
+        padding(.horizontal, column.margin)
+            .padding(.vertical, Layout.margin)
+            .frame(maxWidth: Layout.form, alignment: .leading)
+            .frame(maxWidth: .infinity)
     }
 }
 

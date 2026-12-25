@@ -102,14 +102,14 @@ struct ThreadScreen: View {
         return TopBarParent(title: title, project: project) { go(parent) }
     }
 
-    private var profile: TopBarProfile? {
+    private var profile: TopBarItem? {
         guard let info, let name = info.profileName, let icon = info.profileIcon else { return nil }
-        return TopBarProfile(icon: icon, name: name)
+        return TopBarItem(icon: icon, name: name)
     }
 
-    private var device: TopBarDevice? {
+    private var device: TopBarItem? {
         guard let info, gateway.workers > 1 || !info.online else { return nil }
-        return TopBarDevice(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), \(info.workerState.lowercased())")
+        return TopBarItem(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), \(info.workerState.lowercased())")
     }
 
     @ViewBuilder

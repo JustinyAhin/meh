@@ -59,22 +59,12 @@ struct LicensesScreen: View {
     }
 
     private var search: some View {
-        HStack(spacing: 10) {
-            Icon(name: "search").foregroundStyle(look.quiet)
-            TextField("Search packages", text: $typed, prompt: Text(found?.prompt ?? "").foregroundStyle(look.quiet))
-                .font(.control)
-                .foregroundStyle(look.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .holdsText()
-                .named("Search packages")
-        }
-        .padding(.horizontal, 12)
-        .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-        .padding(.horizontal, column.margin)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
-        .frame(maxWidth: Layout.form)
+        FilterField(words: found?.prompt ?? "", typed: $typed, hasIcon: true)
+            .named("Search packages")
+            .padding(.horizontal, column.margin)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .frame(maxWidth: Layout.form)
     }
 
     private func list(_ groups: [Licenses.Group]) -> some View {

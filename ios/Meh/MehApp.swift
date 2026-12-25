@@ -160,14 +160,14 @@ struct Root: View {
         }
         .onChange(of: gateway.startOver) {
             if let project = gateway.startOver {
-                UserDefaults.standard.set(project, forKey: "lastProject")
+                UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
                 trail.go(to: .newThread)
                 gateway.startOver = nil
             }
         }
         .onChange(of: gateway.left) {
             if let project = gateway.left {
-                UserDefaults.standard.set(project, forKey: "lastProject")
+                UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
                 trail.place = .newThread
                 gateway.left = nil
             }

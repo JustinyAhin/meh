@@ -14,8 +14,6 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     @ObservationIgnored private var opensToAnswer = true
     @ObservationIgnored private var reconciling: Task<Void, Never>?
 
-    private static let own = "own words"
-
     func start(gateway: Gateway) {
         self.gateway = gateway
         watch(gateway)
@@ -168,7 +166,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         let action = response.actionIdentifier
         let typed = (response as? UNTextInputNotificationResponse)?.userText
         var answer: String?
-        if action == Self.own { answer = typed }
+        if action == PushCategories.ownWords { answer = typed }
         if action.hasPrefix("choice "), let at = Int(action.dropFirst("choice ".count)), at < choices.count {
             answer = choices[at]
         }

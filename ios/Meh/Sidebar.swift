@@ -632,11 +632,6 @@ private struct ReachabilitySheet: View {
         }
     }
 
-    private var canRetry: Bool {
-        if case .tooOld = gateway.standing { return false }
-        return true
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -674,7 +669,7 @@ private struct ReachabilitySheet: View {
 
             Spacer(minLength: 14)
 
-            if canRetry {
+            if gateway.canLookAgain {
                 Button {
                     retry()
                 } label: {

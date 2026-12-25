@@ -16,9 +16,7 @@ enum PushStore {
     }
 
     static func loadOrCreateSecret() -> Data {
-        if let existing = read(account: secretAccount), existing.count == 32 {
-            return existing
-        }
+        if let existing = loadSecret() { return existing }
         let secret = PushCrypto.generateKey()
         write(secret, account: secretAccount)
         return secret
@@ -30,7 +28,7 @@ enum PushStore {
     }
 
     static func saveGatewayKey(_ base64url: String) {
-        guard let data = base64urlDecode(base64url), data.count == 32 else { return }
+        guard let data = PushCrypto.base64urlDecode(base64url), data.count == 32 else { return }
         if read(account: gatewayAccount) == data { return }
         write(data, account: gatewayAccount)
     }
@@ -104,16 +102,5 @@ enum PushStore {
             SecItemDelete(baseQuery(account: account, useGroup: true) as CFDictionary)
         }
         SecItemDelete(baseQuery(account: account, useGroup: false) as CFDictionary)
-    }
-
-    private static func base64urlDecode(_ value: String) -> Data? {
-        var base64 = value
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        let remainder = base64.count % 4
-        if remainder != 0 {
-            base64.append(String(repeating: "=", count: 4 - remainder))
-        }
-        return Data(base64Encoded: base64)
     }
 }

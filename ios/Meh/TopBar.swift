@@ -11,12 +11,7 @@ struct TopBarProject {
     let name: String
 }
 
-struct TopBarDevice {
-    let icon: String
-    let name: String
-}
-
-struct TopBarProfile {
+struct TopBarItem {
     let icon: String
     let name: String
 }
@@ -53,8 +48,8 @@ struct TopBar<Trailing: View>: View {
     var note: String?
     var noteIcon: String?
     var parent: TopBarParent?
-    var profile: TopBarProfile?
-    var device: TopBarDevice?
+    var profile: TopBarItem?
+    var device: TopBarItem?
     var pr: PullRequests?
     var back: (() -> Void)?
     var backToThreads = false

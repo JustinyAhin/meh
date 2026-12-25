@@ -551,7 +551,7 @@ final class Gateway {
         return "Online"
     }
 
-    private var canLookAgain: Bool {
+    var canLookAgain: Bool {
         switch standing {
         case .connecting, .online, .offline, .suspended: true
         case .starting, .unpaired, .removed, .tooOld: false
@@ -1156,12 +1156,12 @@ final class Gateway {
 
 private enum Words {
     static func above(_ words: String, _ typed: String) -> String {
-        if isBlank(typed) { return words }
-        return isBlank(words) ? typed : "\(words)\n\n\(typed)"
+        if typed.isBlank { return words }
+        return words.isBlank ? typed : "\(words)\n\n\(typed)"
     }
 
     static func below(_ words: String, _ typed: String) -> String {
-        isBlank(typed) ? words : "\(typed)\n\n\(words)"
+        typed.isBlank ? words : "\(typed)\n\n\(words)"
     }
 
     static func without(_ words: String, _ typed: String) -> String {
@@ -1175,9 +1175,5 @@ private enum Words {
 
     private static func trimmed(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func isBlank(_ text: String) -> Bool {
-        trimmed(text).isEmpty
     }
 }

@@ -137,7 +137,7 @@ extension View {
     }
 
     func nativePushDestination() -> some View {
-        modifier(NativePushDestination())
+        modifier(NativeStackRoot(depth: 0))
     }
 }
 
@@ -148,18 +148,6 @@ private struct Follows<Value: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.animation(reduceMotion ? nil : animation, value: value)
-    }
-}
-
-private struct NativePushDestination: ViewModifier {
-    @Environment(\.look) private var look
-    @Environment(\.hasKeyboard) private var hasKeyboard
-
-    func body(content: Content) -> some View {
-        content
-            .toolbar(.hidden, for: .navigationBar)
-            .ignoresSafeArea(hasKeyboard ? [] : .keyboard, edges: .bottom)
-            .background(InteractivePop(ground: look.ink))
     }
 }
 
@@ -178,7 +166,7 @@ private struct NativeStackRoot: ViewModifier {
 
 private struct InteractivePop: UIViewControllerRepresentable {
     let ground: Color
-    var depth = 0
+    let depth: Int
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
