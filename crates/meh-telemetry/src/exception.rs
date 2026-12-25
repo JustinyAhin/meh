@@ -1,7 +1,7 @@
 use crate::{clean, kind::KIND};
 use sentry::protocol::{Context, Event, Exception, Frame, Mechanism, Stacktrace, Value};
 
-const FIELDS: &str = "Rust Tracing Fields";
+pub(crate) const FIELDS: &str = "Rust Tracing Fields";
 
 pub fn found(mut event: Event<'static>) -> Event<'static> {
     let known = event.extra.remove(KIND);

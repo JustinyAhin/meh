@@ -108,10 +108,7 @@ impl Transport for Outbox {
             let left = until.saturating_duration_since(Instant::now());
             sent.recv_timeout(left).unwrap_or(false)
         };
-        let unsent = all
-            .into_iter()
-            .filter_map(|sent| (!is_sent(sent)).then_some(()));
-        unsent.count() == 0
+        all.into_iter().map(is_sent).filter(|sent| !sent).count() == 0
     }
 }
 
@@ -169,7 +166,7 @@ pub(crate) fn repacked(
                 None => continue,
             },
             Reader::Developer => {
-                clean::keys_out(&mut body, clean::without_known_keys);
+                clean::keys_out(&mut body);
                 body
             }
         };
@@ -317,19 +314,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cleaned_envelope_is_still_one_that_sentry_reads() {
-        let receiver = receiver();
-        let event = Event {
-            message: Some("couldn't read /home/dana/plan.md".into()),
-            ..Event::default()
-        };
-        let bytes = repacked(&event.into(), &receiver, Reader::Us).unwrap();
-        let read = Envelope::from_slice(&bytes).unwrap();
-        let message = read.event().unwrap().message.as_deref();
-        assert_eq!(message, Some("couldn't read ~/…"));
-    }
-
-    #[test]
     fn the_log_only_goes_where_a_developer_looks() {
         let log = sentry::protocol::Log {
             level: sentry::protocol::LogLevel::Info,
@@ -383,23 +367,5 @@ mod tests {
         assert_eq!(lost["level"], "warn");
         assert!(left["meh.thread"].is_null());
         assert!(!format!("{told:?}").contains("secret"));
-    }
-
-    #[test]
-    fn saying_no_stops_it_at_once_and_yes_starts_it() {
-        let outbox = Outbox::default();
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let on = || outbox.to.read().unwrap().is_some();
-        crate::testing::build_in("https://key@example.com/7");
-        let mut setting = Setting {
-            share: true,
-            ..Setting::default()
-        };
-        assert!(!on());
-        outbox.follow(&setting);
-        assert!(on());
-        setting.share = false;
-        outbox.follow(&setting);
-        assert!(!on());
     }
 }

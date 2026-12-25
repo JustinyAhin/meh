@@ -110,12 +110,8 @@ impl Receiver {
         &self.dsn
     }
 
-    pub fn place(&self) -> String {
-        if self.is_here() {
-            "sentry local".to_owned()
-        } else {
-            self.dsn.host().to_owned()
-        }
+    pub fn place(&self) -> &str {
+        self.dsn.host()
     }
 
     pub(crate) fn client(&self) -> reqwest::Result<reqwest::Client> {
@@ -131,9 +127,7 @@ impl Receiver {
         let options = ClientOptions::new().dsn(&self.dsn.to_string());
         let options = TransportOptions::try_from_client_options(&options)?;
         let options = ReqwestHttpTransportOptions::from(options);
-        Some(Arc::new(match self.client() {
-            Ok(client) => options.with_client(client).build(),
-            Err(_) => options.build(),
-        }))
+        let client = self.client().ok()?;
+        Some(Arc::new(options.with_client(client).build()))
     }
 }

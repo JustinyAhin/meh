@@ -1,4 +1,4 @@
-use crate::{Uuid, trace::nobody_in};
+use crate::{Uuid, exception::FIELDS, trace::nobody_in};
 use sentry::TransactionContext;
 use serde_json::{Value, json};
 use std::sync::{LazyLock, RwLock};
@@ -27,7 +27,6 @@ pub(crate) fn should_sample(context: &TransactionContext) -> bool {
 
 const PREVIOUS: &str = "sentry.previous_trace";
 const THREAD: &str = "gen_ai.conversation.id";
-const FIELDS: &str = "Rust Tracing Fields";
 
 static WAY: RwLock<Option<&'static str>> = RwLock::new(None);
 static SESSION: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().simple().to_string());

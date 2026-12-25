@@ -5,9 +5,8 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 58] = [
+const FACTS: [&str; 56] = [
     "code.file.path",
-    "code.function.name",
     "code.line.number",
     "code.module.name",
     "error.type",
@@ -55,7 +54,6 @@ const FACTS: [&str; 58] = [
     "rpc.method",
     "rpc.system.name",
     "sentry.environment",
-    "sentry.op",
     "sentry.previous_trace",
     "sentry.release",
     "sentry.sdk.name",
@@ -298,11 +296,11 @@ fn path(found: &str) -> String {
     }
 }
 
-pub fn keys_out(value: &mut Value, without: fn(&str) -> String) {
+pub fn keys_out(value: &mut Value) {
     match value {
-        Value::String(text) => *text = without(text),
-        Value::Array(all) => all.iter_mut().for_each(|value| keys_out(value, without)),
-        Value::Object(all) => all.values_mut().for_each(|value| keys_out(value, without)),
+        Value::String(text) => *text = without_known_keys(text),
+        Value::Array(all) => all.iter_mut().for_each(keys_out),
+        Value::Object(all) => all.values_mut().for_each(keys_out),
         _ => {}
     }
 }
