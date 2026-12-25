@@ -4,14 +4,14 @@ type Leaf = { node: Text | HTMLBRElement; said: string };
 
 export function standOut(blocks: HTMLElement) {
   const paragraphs = [...blocks.children].filter((block): block is HTMLParagraphElement => block instanceof HTMLParagraphElement);
-  for (const paragraph of paragraphs) if (!isShort(paragraph.textContent ?? "")) calm(paragraph);
+  for (const paragraph of paragraphs) if (!isShort(paragraph.textContent)) calm(paragraph);
   for (const paragraph of paragraphs.toReversed()) {
     const leaves = leavesOf(paragraph);
     const asking = headline(leaves.map(({ said }) => said).join(""));
     if (asking) return setApart(paragraph, leaves, asking);
   }
   const first = paragraphs[0];
-  if (first && first === blocks.firstElementChild && isShort(first.textContent ?? "")) first.classList.add("lead");
+  if (first && first === blocks.firstElementChild && isShort(first.textContent)) first.classList.add("lead");
 }
 
 function calm(paragraph: HTMLElement) {
@@ -40,7 +40,7 @@ function setApart(paragraph: HTMLElement, leaves: Leaf[], { from, to, next }: Sp
   const asking = cut(paragraph, leaves, from, to);
   asking.classList.add("headline");
   paragraph.after(asking, after);
-  for (const part of [paragraph, after]) if (!part.textContent?.trim()) part.remove();
+  for (const part of [paragraph, after]) if (!part.textContent.trim()) part.remove();
 }
 
 function cut(paragraph: HTMLElement, leaves: Leaf[], from: number, to?: number): HTMLElement {

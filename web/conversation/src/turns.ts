@@ -245,8 +245,7 @@ export class Turns {
         break;
       }
       case "replied": {
-        const { turn, item } = this.#push(this.#working(), { key: event.id, is: "reply", content: place(event.content, seq) }, at);
-        this.#endStepGroups(turn);
+        const { turn, item } = this.#say({ key: event.id, is: "reply", content: place(event.content, seq) }, at);
         this.#startClock(turn, at);
         turn.answer = item;
         this.news++;
@@ -288,11 +287,9 @@ export class Turns {
         } else turn.plan = this.#push(turn, { key, is: "plan", items: event.items }, at).item;
         break;
       }
-      case "compacted": {
-        const { turn } = this.#push(this.#working(), { key, is: "note", isWork: true, text: "Compacted the conversation to make room." }, at);
-        this.#endStepGroups(turn);
+      case "compacted":
+        this.#say({ key, is: "note", isWork: true, text: "Compacted the conversation to make room." }, at);
         break;
-      }
       case "waiting":
         this.#waits.set(event.id, event);
         break;
@@ -413,12 +410,10 @@ export class Turns {
       case "parent_changed":
         this.#say({ key, is: "note", text: event.parent ? "Adopted by" : "Made top-level.", by: event.parent }, at, this.#between(seq));
         break;
-      case "subthread_finished": {
-        const isBetween = this.last?.state === "done" || this.last?.state === "ahead";
-        this.#showResult(event, isBetween ? this.#between(seq) : this.#working(), key, at);
+      case "subthread_finished":
+        this.#showResult(event, this.#between(seq), key, at);
         this.#leaveOutWhatResultsSay();
         break;
-      }
       case "thread_told":
         this.#say({ key, is: "contact", did: "told", thread: event.thread, title: event.title, message: event.message, files: (event.files ?? []).filter(isFile) }, at);
         break;
@@ -663,7 +658,7 @@ export class Turns {
       this.asideRev++;
       return;
     }
-    const turn = last && last.state !== "done" ? last : this.#open(String(seq));
+    const turn = this.#between(seq);
     if (!turn.begun) {
       turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
       turn.begun = true;
@@ -693,7 +688,7 @@ export class Turns {
     if (event.goes_on) return this.#cutShort(turn);
     this.#stopClock(turn, at);
     const key = String(event.seq);
-    if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
+    if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error }, at).item;
     if (outcome === "interrupted") {
       this.#stopped = this.#push(turn, { key, is: "stopped", canResume: true }, at);
       turn.end = this.#stopped.item;
@@ -868,15 +863,9 @@ export class Turns {
         }
         continue;
       }
-      const gallery = turn.items.find((item): item is ItemOf<"gallery"> => item.is === "gallery" && item.pictures.some((one) => one.key === key))
-        ?? turn.gallery
-        ?? this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [] }, at).item;
-      turn.gallery = gallery;
-      const picture = { ...placed, key, by };
-      const known = gallery.pictures.findIndex((one) => one.key === key);
-      if (known < 0) gallery.pictures.push(picture);
-      else gallery.pictures[known] = picture;
-      this.#touch(turn, gallery);
+      turn.gallery ??= this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [] }, at).item;
+      turn.gallery.pictures.push({ ...placed, key, by });
+      this.#touch(turn, turn.gallery);
     }
   }
 
@@ -1013,7 +1002,7 @@ export class Turns {
     this.#secrets.delete(id);
     Object.assign(asked.item, { state, device, toldAt: at });
     this.#touch(asked.turn, asked.item);
-    if (asked.turn.state === "running") this.#startClock(asked.turn, at);
+    this.#startClock(asked.turn, at);
     return asked;
   }
 

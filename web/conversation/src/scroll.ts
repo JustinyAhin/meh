@@ -16,7 +16,7 @@ export interface Anchor {
 export interface Reader {
   first(): Anchor | null;
   moved(): void;
-  followed(following: boolean): void;
+  followed(): void;
 }
 
 export class Scroll {
@@ -157,7 +157,7 @@ export class Scroll {
     this.#following = false;
     this.settle();
     this.#following = this.#atBottom();
-    this.#reader.followed(this.#following);
+    this.#reader.followed();
     this.#reader.moved();
   }
 
@@ -266,6 +266,6 @@ export class Scroll {
     if (following) this.#anchor = null;
     if (following === this.#following) return;
     this.#following = following;
-    this.#reader.followed(following);
+    this.#reader.followed();
   }
 }

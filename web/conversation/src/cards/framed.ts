@@ -163,7 +163,6 @@ export abstract class Framed {
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
     this.frame = frame;
-    this.hasAnswered = false;
     const isLate = () => this.fails("no answer");
     const ended = new Promise<Ended>((ends) => (this.#ended = ends));
     this.#late = [setTimeout(isLate, SHOWS_WITHIN_MS)];

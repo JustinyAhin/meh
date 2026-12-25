@@ -5,7 +5,7 @@ import type { Block, BlockRef, GalleryItem, Names, PullRequest, Sender } from ".
 import { drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
-import { type Item, type ItemOf, type Picture, type Turn, isTimer, needsFix } from "./items.ts";
+import { type Item, type ItemOf, type Picture, isTimer, needsFix } from "./items.ts";
 import { goesOutside, linked, openLink } from "./links.ts";
 import { target } from "./markdown.ts";
 import { type Send, drawLink, drawSaid } from "./markdown-view.ts";
@@ -35,7 +35,7 @@ export interface ViewContext {
 
 export interface ItemView {
   readonly el: HTMLElement;
-  update(item: Item, turn: Turn): void;
+  update(item: Item): void;
   placed?(): void;
   fit?(): void;
   showWhole?(): void;
@@ -52,7 +52,6 @@ export function drawParts(parts: words.Part[], send: Send): Node[] {
   return parts.flatMap((part): Node[] => {
     if (typeof part === "string") return part ? [document.createTextNode(part)] : [];
     if ("code" in part) return [el("code", { ...(part.title && { title: part.title }), ...(part.isTyped && { class: "typed" }) }, part.code, part.end && el("span", { class: "end" }, part.end))];
-    if ("strong" in part) return [el("strong", {}, ...drawSaid(part.strong, send))];
     if ("added" in part) return [el("span", { class: "added" }, `+${part.added}`)];
     if ("removed" in part) return [el("span", { class: "removed" }, `−${part.removed}`)];
     return [el("span", { class: part.isTyped ? "told typed" : "told" }, ...drawSaid(part.said, send))];
@@ -191,8 +190,6 @@ export class CardView implements ItemView {
   update() {}
 }
 
-const PLAN = { pending: "pending", doing: "doing", done: "done" } as const;
-
 export class PlanView implements ItemView {
   readonly el: HTMLElement;
   #list = el("ol", { class: "plan", label: "Plan" });
@@ -216,7 +213,7 @@ export class PlanView implements ItemView {
     shown.forEach(({ text, status }, i) => {
       const line = (this.#lines[i] ??= el("li", {}, el("span", { class: "mark" }), el("span")));
       line.className = status;
-      setIcon(line.firstElementChild!, PLAN[status]);
+      setIcon(line.firstElementChild!, status);
       patch(line.lastElementChild!, drawSaid(text, this.#context.send));
       if (this.#list.children[i] !== line) this.#list.insertBefore(line, this.#list.children[i] ?? null);
     });

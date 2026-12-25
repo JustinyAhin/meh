@@ -1,15 +1,9 @@
-import { el } from "./dom.ts";
+import { el, make } from "./dom.ts";
 
-const SVG = "http://www.w3.org/2000/svg";
 const RADIUS = 10;
 const AROUND = 2 * Math.PI * RADIUS;
 
-function circle(kind: string): SVGCircleElement {
-  const node = document.createElementNS(SVG, "circle");
-  node.setAttribute("class", kind);
-  for (const [name, value] of [["cx", 12], ["cy", 12], ["r", RADIUS]] as const) node.setAttribute(name, String(value));
-  return node;
-}
+const circle = (kind: string) => make("circle", { class: kind, cx: "12", cy: "12", r: String(RADIUS) });
 
 export class Ring {
   readonly el = el("span", { class: "how-far", label: "Loading" });
@@ -17,8 +11,7 @@ export class Ring {
   #words = el("span");
 
   constructor() {
-    const drawing = document.createElementNS(SVG, "svg");
-    drawing.setAttribute("viewBox", "0 0 24 24");
+    const drawing = make("svg", { viewBox: "0 0 24 24" });
     drawing.append(circle("all"), this.#part);
     this.el.setAttribute("role", "progressbar");
     this.el.append(drawing, this.#words);

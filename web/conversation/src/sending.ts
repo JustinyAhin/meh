@@ -1,5 +1,5 @@
 import type { Id, Sending } from "./proto.ts";
-import { el, setIcon } from "./dom.ts";
+import { el, icon } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import type { ItemOf } from "./items.ts";
 import { MessageView } from "./message-view.ts";
@@ -18,9 +18,7 @@ export class SendingView {
 
   constructor(context: ViewContext) {
     this.#context = context;
-    const mark = el("span", { class: "mark" });
-    setIcon(mark, "running");
-    this.#line = el("div", { class: "entry line", hidden: true }, mark, this.#said);
+    this.#line = el("div", { class: "entry line", hidden: true }, el("span", { class: "mark" }, icon("running")), this.#said);
     this.el.append(this.#line);
   }
 

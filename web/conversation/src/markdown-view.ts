@@ -236,7 +236,7 @@ function link(to: Target, label: Node[], send: Send): HTMLElement {
   }
   const node = drawLink(to.url, label, (event) => openLink(to.url, send, event));
   node.dataset.url = to.url;
-  const shown = node.textContent ?? "";
+  const shown = node.textContent;
   const elsewhere = disguised(shown, to.url);
   if (elsewhere) return el("span", {}, node, ` (${elsewhere})`);
   const local = whose(to.url, shown);

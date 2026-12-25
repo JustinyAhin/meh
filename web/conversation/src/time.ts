@@ -59,8 +59,8 @@ export function lasts(minutes: number): string {
   return minutes < 120 ? count(minutes, "minute") : brief(minutes * MINUTE);
 }
 
-export function count(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
+export function count(n: number, one: string): string {
+  return `${n} ${n === 1 ? one : `${one}s`}`;
 }
 
 function midnight(ms: number): number {

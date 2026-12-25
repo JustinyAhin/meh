@@ -6,7 +6,7 @@ import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
 import { type Panel, drawWhole } from "./cards/card.ts";
 import { Frames } from "./cards/frames.ts";
-import { el, icon, setIcon } from "./dom.ts";
+import { el, icon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { CLEARS_THOUGHT, CLEARS_TROUBLE } from "./live-status.ts";
@@ -198,9 +198,7 @@ const onItsWay = new SendingView(context);
 
 const waits = new Waits(context);
 const heldLine = new HeldLine(send);
-const startingMark = el("span", { class: "mark" });
-setIcon(startingMark, "running");
-const startingLine = el("div", { class: "entry line starting", hidden: true }, startingMark, el("div", {}, "Starting."));
+const startingLine = el("div", { class: "entry line starting", hidden: true }, el("span", { class: "mark" }, icon("running")), el("div", {}, "Starting."));
 const going = new GoingBox(context);
 const tray = new Tray(
   send,
@@ -601,7 +599,7 @@ function add(events: Event[], next: Summary, news: boolean) {
   let clearsThought = false;
   let clearsTrouble = false;
   for (const event of log.add(events, next)) {
-    apply(event);
+    turns.apply(event);
     if (CLEARS_THOUGHT.has(event.kind)) clearsThought = true;
     if (CLEARS_TROUBLE.has(event.kind)) clearsTrouble = true;
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
@@ -611,10 +609,6 @@ function add(events: Event[], next: Summary, news: boolean) {
   if (clearsThought) setThought();
 }
 
-function apply(event: Event) {
-  turns.apply(event);
-}
-
 function replay() {
   const before = turns;
   turns = new Turns();
@@ -622,7 +616,7 @@ function replay() {
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
   turns.showBehind(summary!.background);
-  log.events.forEach(apply);
+  for (const event of log.events) turns.apply(event);
   turns.goOnFrom(before);
   pointedOut = null;
   seen += turns.news - before.news;

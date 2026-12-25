@@ -6,7 +6,6 @@ import { brief, clockOn, count, duration, spent } from "./time.ts";
 export type Part =
   | string
   | { code: string; title?: string; end?: string; isTyped?: true }
-  | { strong: string }
   | { added: number }
   | { removed: number }
   | { said: string; isTyped?: true };
@@ -292,7 +291,7 @@ export function whereaboutsOf({ state, device, toldAt, until, gone }: ItemOf<"se
   const told = `${time(toldAt)}${from ? `, from ${from}` : ""}.`;
   if (state !== "given") return `Answered at ${told}`;
   const over = { archived: "Deleted when this thread was archived.", replaced: "Replaced by the one you gave later." };
-  const kept = isKept ? `${where[0]!.toUpperCase()}${where.slice(1)} until ${time(until!)}, or until this thread is archived.` : gone ? over[gone] : `Expired at ${time(until!)}.`;
+  const kept = isKept ? `${initial(where)} until ${time(until!)}, or until this thread is archived.` : gone ? over[gone] : `Expired at ${time(until!)}.`;
   return `${kept} Given at ${told}`;
 }
 
@@ -565,7 +564,7 @@ export function modelName(id: string, profile: string, names: Names): string {
   const named = names.models[profile]?.[id];
   if (named) return named;
   if (!id || id === "default") return "Default model";
-  return /^\p{L}+$/u.test(id) ? id[0]!.toUpperCase() + id.slice(1) : id;
+  return /^\p{L}+$/u.test(id) ? initial(id) : id;
 }
 
 function effortName(effort: string): string {

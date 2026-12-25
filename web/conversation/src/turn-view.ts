@@ -71,7 +71,7 @@ export class TurnView {
     if (step && item.is === "steps") openTo(step, shownSteps(item), opened);
     this.#draw(false);
     const view = this.#items.get(item.key)?.view;
-    if (step) view?.update(item, this.turn);
+    if (step) view?.update(item);
     view?.showWhole?.();
     return view?.el ?? this.el;
   }
@@ -291,7 +291,7 @@ export class TurnView {
   #item(item: Item, news: boolean): HTMLElement {
     const drawn = this.#items.get(item.key);
     if (drawn && (!isAsk(item) || drawn.view instanceof AskView === (item.state === "open"))) {
-      if (drawn.rev !== item.rev) drawn.view.update(item, this.turn);
+      if (drawn.rev !== item.rev) drawn.view.update(item);
       drawn.rev = item.rev;
       return drawn.view.el;
     }

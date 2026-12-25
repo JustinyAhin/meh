@@ -30,7 +30,6 @@ export const words = (parts: Part[]) =>
   parts.map((part) => {
     if (typeof part === "string") return part;
     if ("code" in part) return `\`${part.code}\`${part.end ?? ""}`;
-    if ("strong" in part) return `*${part.strong}*`;
     if ("added" in part) return `+${part.added}`;
     if ("removed" in part) return `−${part.removed}`;
     return part.said;
