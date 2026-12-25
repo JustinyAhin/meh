@@ -83,7 +83,7 @@ export function tools(c, { isLit, ground, ink }) {
     end();
   }
 
-  function lathe(from, to, shape, { tilt = 0.2, gap = 3.1, cap = "closed", capGap = gap, outline = 1.4, grain, dim = 0 } = {}) {
+  function lathe(from, to, shape, { tilt = 0.2, gap = 3.1, cap = "closed", outline = 1.4, grain } = {}) {
     const radius = typeof shape === "function" ? shape : typeof shape === "number" ? () => shape : between(shape);
     const long = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const d = [(to[0] - from[0]) / long, (to[1] - from[1]) / long];
@@ -103,7 +103,7 @@ export function tools(c, { isLit, ground, ink }) {
     fill(edge);
     for (let s = gap / 2; s < long; s += gap) {
       const r = radius(s / long);
-      const slope = (radius(Math.min(1, (s + 0.5) / long)) - radius(Math.max(0, (s - 0.5) / long))) * 1;
+      const slope = radius(Math.min(1, (s + 0.5) / long)) - radius(Math.max(0, (s - 0.5) / long));
       const steps = Math.max(6, Math.ceil((r * Math.PI) / 5));
       swell(
         Array.from({ length: steps + 1 }, (_, i) => {
@@ -114,7 +114,7 @@ export function tools(c, { isLit, ground, ink }) {
           const along = near * tilt - slope * flat;
           const size = Math.hypot(1, slope);
           const bright = lit((p[0] * across + d[0] * along) / size, (p[1] * across + d[1] * along) / size, z / size);
-          const half = (weigh(clamp(bright - dim + (grain?.(s, across) ?? 0), 0, 1), isLit) * gap) / 2;
+          const half = (weigh(clamp(bright + (grain?.(s, across) ?? 0), 0, 1), isLit) * gap) / 2;
           const [x, y] = on(s, r * across, r * near);
           return [x, y, d[0] * half, d[1] * half];
         }),
@@ -124,7 +124,7 @@ export function tools(c, { isLit, ground, ink }) {
     const mouth = ring(0, 0, 1);
     if (cap === "none") return;
     if (cap === "open") hatch(mouth, 0.05, { lean: Math.atan2(p[1], p[0]) + 0.5, gap: 2.8, outline });
-    else hatch(mouth, clamp(lit(-d[0] * flat, -d[1] * flat, tilt) + 0.12, 0, 0.92), { lean: Math.atan2(p[1], p[0]), gap: capGap, outline });
+    else hatch(mouth, clamp(lit(-d[0] * flat, -d[1] * flat, tilt) + 0.12, 0, 0.92), { lean: Math.atan2(p[1], p[0]), gap, outline });
   }
 
   const paper = (points, dark, { outline = 1.4, ...options } = {}) => {
@@ -133,7 +133,7 @@ export function tools(c, { isLit, ground, ink }) {
     if (outline) loop(points, outline, pencil);
   };
 
-  function hatch(points, bright, { lean = 0, gap = 3.1, outline = 1.4, step = 6, clear = true, weight = (n) => weigh(n, isLit), colour = ink } = {}) {
+  function hatch(points, bright, { lean = 0, gap = 3.1, outline = 1.4, clear = true, weight = (n) => weigh(n, isLit), colour = ink } = {}) {
     if (clear) fill(points);
     const tone = typeof bright === "function" ? bright : () => bright;
     const [cos, sin] = [Math.cos(lean), Math.sin(lean)];
@@ -149,7 +149,7 @@ export function tools(c, { isLit, ground, ink }) {
       cuts.sort((one, other) => one - other);
       for (let i = 0; i + 1 < cuts.length; i += 2) {
         const [start, end] = [cuts[i], cuts[i + 1]];
-        const steps = typeof bright === "function" ? Math.max(1, Math.ceil((end - start) / step)) : 1;
+        const steps = typeof bright === "function" ? Math.max(1, Math.ceil((end - start) / 6)) : 1;
         swell(
           Array.from({ length: steps + 1 }, (_, j) => {
             const [x, y] = back(start + ((end - start) * j) / steps, b);
@@ -177,7 +177,7 @@ export function tools(c, { isLit, ground, ink }) {
     const off = (across) => spine.map(({ x, y, r, n }) => [x + n[0] * r * across, y + n[1] * r * across]);
     const [one, other] = [off(1), off(-1)];
     const tip = ({ x, y, r, n }, way) => (cut ? [] : ellipse(x, y, r, r, { from: 0, to: 0.5 * way, lean: Math.atan2(n[1], n[0]), steps: 8 }));
-    const edge = closed ? [...one, ...other.toReversed()] : [...one, ...tip(spine.at(-1), -1), ...other.toReversed(), ...tip(spine[0], 1).reverse().slice(0)];
+    const edge = closed ? [...one, ...other.toReversed()] : [...one, ...tip(spine.at(-1), -1), ...other.toReversed(), ...tip(spine[0], 1).reverse()];
     fill(edge);
     const most = Math.max(...spine.map(({ r }) => r));
     if (twist) {
@@ -205,13 +205,13 @@ export function tools(c, { isLit, ground, ink }) {
     else loop(edge, outline);
   }
 
-  function sea(from, to, { left = 0, right = 720, first = 5, grow = 1.13, clear = true } = {}) {
+  function sea(from, to, { first, grow }) {
     let gap = first;
     for (let y = from, row = 0; y < to; y += gap, gap *= grow, row++) {
       const [long, tall] = [16 + gap * 4.5, gap * 0.3];
       const crest = (x) => y + tall * Math.sin((x / long) * TURN + row * 2.1) + tall * 0.4 * Math.sin((x / long) * 2.7 * TURN + row);
-      const points = Array.from({ length: Math.ceil((right - left) / 6) + 1 }, (_, i) => left + i * 6);
-      if (clear) fill([...points.map((x) => [x, crest(x)]), [right, y + gap * 3], [left, y + gap * 3]]);
+      const points = Array.from({ length: 121 }, (_, i) => i * 6);
+      fill([...points.map((x) => [x, crest(x)]), [720, y + gap * 3], [0, y + gap * 3]]);
       const depth = (x) => gap * 0.2 * (0.5 + 0.5 * Math.sin((x / long) * TURN + row * 2.1 + 1.2)) * (0.55 + 0.45 * Math.sin(x / 47 + row * 1.7));
       swell(points.map((x) => [x, crest(x), 0, Math.max(0.35, depth(x))]));
       for (const x of points) if ((x * 7 + row * 131) % 29 < 3 && gap > 7) line([[x, crest(x) + gap * 0.45], [x + gap * 1.6, crest(x + gap * 1.6) + gap * 0.45]], 0.8);

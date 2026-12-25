@@ -36,7 +36,7 @@ export const emblems = {
     line([[23, 6], [41, 6]], 1.3);
     line([[32, 6], [32, 1.5]], 1.3);
   },
-  far({ line, star }) {
+  far({ line, star, stars }) {
     for (const turn of [0, 0.5]) {
       for (let arm = 0; arm < 5; arm++) {
         const points = Array.from({ length: 34 }, (_, i) => {
@@ -50,7 +50,7 @@ export const emblems = {
       }
     }
     star(32, 32, 9);
-    for (const [x, y, size] of [[10, 14, 3], [55, 50, 3.5], [50, 8, 2.5]]) star(x, y, size);
+    stars([10, 14, 3], [55, 50, 3.5], [50, 8, 2.5]);
   },
   window({ line, loop, fill, body }) {
     const edge = round(4, 10, 56, 44, 5);

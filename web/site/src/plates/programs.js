@@ -11,7 +11,6 @@ const scattered = (count, seed, [left, top, right, bottom]) => {
 
 export const programs = {
   window: {
-    size: [720, 340],
     paint({ body, hatch, lathe, inside, stars, loop, fill }) {
       const arch = (by) => [[500 - by, 292], ...ellipse(360, 150, 140 - by, 126 - by, { from: 1, to: 0.5, steps: 30 }), [220 + by, 292]];
       hatch(arch(0), (x) => 0.92 - (x - 220) / 420, { lean: 1.57 });
@@ -31,7 +30,6 @@ export const programs = {
   },
 
   lantern: {
-    size: [720, 340],
     paint({ body, lathe, tube, stars, line }) {
       tube(ellipse(360, 36, 22, 22, { steps: 26 }).slice(0, -1), 3.6, { closed: true, raw: true });
       for (const x of [324, 396]) tube([[x, 112], [x, 268]], 3.4, { cut: true });
@@ -48,7 +46,6 @@ export const programs = {
   },
 
   hourglass: {
-    size: [720, 330],
     paint({ lathe, tube, stars, star, line, body }) {
       const [x, half] = [360, 58];
       lathe([x, 284], [x, 302], [[0, 76], [0.4, 82], [1, 82]], { tilt: 0.2 });
@@ -74,7 +71,6 @@ export const programs = {
 
 
   wheel: {
-    size: [720, 330],
     paint({ body, lathe, tube, hatch, line, stars }) {
       const [x, y] = [360, 128];
       lathe([x, 236], [x, 312], [[0, 26], [0.5, 20], [0.75, 24], [1, 66]], { tilt: 0.16 });
@@ -88,10 +84,9 @@ export const programs = {
   },
 
   glass: {
-    size: [720, 320],
     paint({ body, inside, tube, lathe, fill, stars, line }) {
       const [x, y, r] = [330, 146, 112];
-      const away = scattered(70, 11, [14, 14, 706, 306]).filter(([a, b]) => Math.hypot(a - x, b - y) > r + 22 && Math.abs((a - x) * 0.7 - (b - y) * 0.71) / 1 + (a > x && b > y ? 0 : 99) > 26);
+      const away = scattered(70, 11, [14, 14, 706, 306]).filter(([a, b]) => Math.hypot(a - x, b - y) > r + 22 && Math.abs((a - x) * 0.7 - (b - y) * 0.71) + (a > x && b > y ? 0 : 99) > 26);
       stars(...away);
       const lens = ellipse(x, y, r);
       inside(lens, () => {
@@ -107,7 +102,6 @@ export const programs = {
   },
 
   sentry: {
-    size: [720, 340],
     paint({ body, inside, hatch, line, loop, fill, star, stars, lathe }) {
       const [x, top, floor] = [360, 122, 304];
       const front = [[x - 96, top], [x + 96, top], [x + 96, floor], [x - 96, floor]];
@@ -138,7 +132,6 @@ export const programs = {
   },
 
   dovecote: {
-    size: [720, 340],
     paint({ body, inside, hatch, loop, fill, tube, stars, star, line }) {
       const [x, top, floor, half] = [348, 104, 286, 152];
       const front = [[x - half, top], [x + half, top], [x + half, floor], [x - half, floor]];
@@ -171,7 +164,6 @@ export const programs = {
   },
 
   telescope: {
-    size: [720, 330],
     paint({ body, lathe, tube, stars, fill, hatch, loop }) {
       const legs = [[344, 318], [424, 324], [494, 316]];
       for (const foot of legs) tube([[414, 146], foot], 5, { cut: true, outline: 1.2 });
@@ -188,7 +180,6 @@ export const programs = {
   },
 
   puppet: {
-    size: [720, 340],
     paint({ body, lathe, line, star, stars }) {
       const [x, y, r] = [360, 226, 88];
       const strings = [[[250, 44], [x - 62, y - 62]], [[470, 44], [x + 62, y - 62]], [[214, 44], [212, 198]], [[506, 44], [508, 166]]];
@@ -203,7 +194,6 @@ export const programs = {
   },
 
   clockwork: {
-    size: [720, 340],
     paint({ body, lathe, tube, stars }) {
       const [x, y, r] = [340, 196, 92];
       for (const way of [-1, 1]) {
@@ -219,8 +209,7 @@ export const programs = {
   },
 
   jigsaw: {
-    size: [720, 310],
-    paint({ body, inside, hatch, fill, loop, stars, shape }) {
+    paint({ body, inside, hatch, fill, loop, stars }) {
       const [x, y, r] = [430, 160, 124];
       const side = (from, to, out) => {
         const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
@@ -232,7 +221,7 @@ export const programs = {
       const disc = ellipse(x, y, r, r, { steps: 80 });
       body("moon", x, y, r, { lids: 0.35, gaze: [-0.08, 0] });
       inside(disc, () => {
-        shape(piece.map(([px, py]) => [px, py]), DARK);
+        fill(piece, DARK);
         const deep = piece.map(([px, py]) => [px + 6, py + 7]);
         inside(piece, () => {
           fill(deep);
@@ -252,7 +241,6 @@ export const programs = {
   },
 
   microphone: {
-    size: [720, 320],
     paint({ body, lathe, tube, line, stars }) {
       body("moon", 262, 160, 118, { lids: 0.1, gaze: [0.075, 0.015] });
       const [x, top, long] = [474, 62, 124];
@@ -268,7 +256,6 @@ export const programs = {
   },
 
   sunrise: {
-    size: [720, 310],
     paint({ body, inside, sea, stars, line }) {
       const level = 188;
       inside([[0, 0], [720, 0], [720, level + 4], [0, level + 4]], () => body("sun", 360, level, 108, { lids: 0.35, gaze: [0, 0.01] }));
@@ -279,7 +266,6 @@ export const programs = {
   },
 
   scales: {
-    size: [720, 340],
     paint({ body, lathe, tube, line, stars }) {
       const [x, lean] = [360, 0.05];
       const arm = (way) => [x + way * 186 * Math.cos(lean), 74 + way * 186 * Math.sin(lean)];

@@ -6,7 +6,6 @@ struck.hasFace = true;
 
 export const agents = {
   three: {
-    size: [720, 292],
     paint({ body, stars }) {
       body("moon", 150, 138, 84, { lids: 0.15, gaze: [0.07, 0.01] });
       body("moon", 570, 138, 84, { lids: 0.9, gaze: [-0.07, 0], surface: banded });
@@ -16,7 +15,6 @@ export const agents = {
   },
 
   coins: {
-    size: [720, 290],
     paint({ body, line, hatch, stars, fill, loop, paper, pencil }) {
       body("moon", 190, 150, 104, { lids: 0.3, gaze: [0.075, 0.03] });
       const pile = [[410, 5], [500, 8]];
@@ -48,7 +46,6 @@ export const agents = {
   },
 
   plug: {
-    size: [720, 270],
     paint({ body, lathe, tube, hatch, stars }) {
       tube([[196, 170], [250, 214], [306, 190], [296, 130], [256, 140], [270, 196], [330, 214], [370, 160], [404, 136], [430, 136]], 4.5, { gap: 2.4 });
       body("moon", 126, 132, 92, { lids: 0.4, gaze: [0.07, 0.01] });
@@ -61,7 +58,6 @@ export const agents = {
   },
 
   reading: {
-    size: [720, 300],
     paint({ body, line, stars, fill, loop, paper, pencil }) {
       body("moon", 132, 122, 78, { lids: 0.05, gaze: [0.06, 0.05] });
       body("moon", 588, 122, 78, { lids: 0.35, gaze: [-0.06, 0.05], surface: banded });

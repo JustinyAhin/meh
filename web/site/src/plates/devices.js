@@ -5,18 +5,16 @@ const TURN = 2 * Math.PI;
 
 export const devices = {
   trumpet: {
-    size: [720, 300],
-    paint({ body, lathe, stars, star }) {
+    paint({ body, lathe, stars }) {
       body("sun", 210, 160, 82, { lids: 0.35, gaze: [0.07, -0.02] });
       lathe([520, 92], [286, 164], (t) => 7 + 66 * (1 - t) ** 3.2, { tilt: 0.34, cap: "open" });
       lathe([300, 160], [280, 166], [[0, 9], [0.5, 13], [1, 8]], { tilt: 0.3 });
-      [[640, 40, 9], [676, 110, 12], [622, 156, 8], [590, 84, 7], [566, 40, 5], [684, 180, 5], [560, 124, 5]].forEach((at) => star(...at));
+      stars([640, 40, 9], [676, 110, 12], [622, 156, 8], [590, 84, 7], [566, 40, 5], [684, 180, 5], [560, 124, 5]);
       stars([50, 50, 6], [350, 50, 5], [420, 250, 6], [560, 236, 5], [660, 250, 7], [50, 262, 5]);
     },
   },
 
   giant: {
-    size: [720, 310],
     paint({ body, arc, stars }) {
       const [x, y] = [360, 150];
       const rings = [[236, 58], [250, 63], [264, 68]];
@@ -32,7 +30,6 @@ export const devices = {
   },
 
   compass: {
-    size: [720, 330],
     paint({ body, tube, line, hatch, stars, loop, fill, arc, lathe }) {
       const [x, y, r] = [360, 176, 116];
       loop(ellipse(x, 26, 15), 4.5);
@@ -73,8 +70,7 @@ export const devices = {
   },
 
   key: {
-    size: [720, 300],
-    paint({ body, lathe, hatch, stars, fill, shape }) {
+    paint({ body, lathe, hatch, stars, fill }) {
       hatch([[424, 156], [424, 206], [440, 206], [440, 190], [452, 190], [452, 206], [470, 206], [470, 156]], (px, py) => 0.95 - (py - 156) / 90, { lean: 1.57, gap: 3 });
       lathe([484, 150], [262, 150], [[0, 9], [0.04, 11], [0.08, 8.5], [0.74, 8.5], [0.75, 14], [0.79, 14], [0.8, 9], [0.84, 9], [0.85, 17], [0.9, 17], [0.91, 10], [1, 10]], { tilt: 0.16 });
       body("sun", 184, 150, 78, { lids: 0.2, gaze: [0.07, 0.01] });
@@ -83,14 +79,13 @@ export const devices = {
       const rim = [...ellipse(596, 134, 24, 24, { from: 0.32, to: 1.18, steps: 24 }), [622, 200], [570, 200]];
       fill(rim);
       hatch(rim, 0.95);
-      shape(hole, "var(--on-band)");
+      fill(hole, "var(--on-band)");
       stars([44, 44, 6], [330, 60, 7], [420, 90, 5], [500, 46, 5], [330, 236, 5], [500, 250, 6], [40, 260, 4], [690, 40, 5], [694, 262, 5]);
     },
   },
 
 
   cart: {
-    size: [720, 330],
     paint({ body, hatch, tube, line, stars, swell, fill, loop }) {
       tube([[430, 226], [500, 212], [566, 176], [636, 156]], 5);
       body("sun", 344, 132, 74, { lids: 0.55, gaze: [0.06, 0.03] });
@@ -122,12 +117,11 @@ export const devices = {
   },
 
   bait: {
-    size: [720, 320],
-    paint({ body, tube, line, stars, star, shape }) {
+    paint({ body, tube, line, stars, star, fill }) {
       line([[470, 0], [470, 84]], 1.4);
       const bend = [[470, 90], [470, 150], [470, 206], [452, 240], [418, 248], [386, 228], [380, 186]];
       tube(bend, (t) => 5 - 2.4 * t);
-      shape([[379, 160], [376, 192], [398, 200]], "var(--on-band)");
+      fill([[379, 160], [376, 192], [398, 200]], "var(--on-band)");
       const eye = smooth([[470, 76], [477, 84], [470, 92], [463, 84]], { closed: true });
       tube(eye, 2.2, { closed: true, raw: true });
       star(428, 206, 38);

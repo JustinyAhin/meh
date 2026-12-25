@@ -1,17 +1,16 @@
-import { ball, engraver, plain } from "../face.js";
+import { ball, engraver } from "../face.js";
 import { agents } from "./agents.js";
 import { devices } from "./devices.js";
 import { emblems } from "./emblems.js";
 import { pen } from "./pen.js";
 import { programs } from "./programs.js";
 import { threads } from "./threads.js";
-import { tools } from "./tools.js";
+import { ellipse, tools } from "./tools.js";
 
 const GROUND = "var(--band)";
 const INK = "var(--on-band)";
 const TURN = 2 * Math.PI;
 
-const smooth = (u, v) => ball(u, v);
 const banded = (u, v) => ball(u, v) + 0.02 * Math.sin(v * 15 + 1.2 * Math.sin(u * 2));
 const pitted = (u, v) => {
   const pits = [[-0.4, -0.3, 0.2], [0.25, -0.5, 0.13], [0.1, 0.2, 0.24], [-0.45, 0.45, 0.14], [0.55, 0.2, 0.12]];
@@ -21,7 +20,7 @@ const pitted = (u, v) => {
   }, ball(u, v));
 };
 
-const surfaces = { smooth, banded, pitted, face: plain };
+const surfaces = { smooth: ball, banded, pitted };
 
 export function plate(isLit, paint) {
   const c = pen(GROUND);
@@ -31,26 +30,16 @@ export function plate(isLit, paint) {
     [c.strokeStyle, c.lineWidth] = [INK, width];
     c.stroke();
   };
-  const shape = (points, colour) => {
-    c.beginPath();
-    points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-    c.closePath();
-    c.fillStyle = colour;
-    c.fill();
-  };
   const body = (kind, x, y, r, { lids, gaze = [0, 0.01], on, ...options } = {}) => {
     if (on) options.surface = surfaces[on];
     const engraved = engraver(c, { kind, ground: GROUND, ink: INK, isLit, fine: r < 20 ? 2.4 : r < 40 ? 2.8 : 3.1, step: 3, ...options });
     engraved.measure(r);
-    if (lids !== undefined) {
-      engraved.look(gaze, lids);
-      engraved.measure(r);
-    }
+    if (lids !== undefined) engraved.look(gaze, lids);
     engraved.face(x, y);
   };
   const star = (x, y, size) => engraver(c, { kind: "moon", ground: GROUND, ink: INK }).star(x, y, size);
   const stars = (...all) => all.forEach(([x, y, size]) => star(x, y, size));
-  paint({ c, arc, shape, body, star, stars, ...tools(c, { isLit, ground: GROUND, ink: INK }) });
+  paint({ arc, body, star, stars, ...tools(c, { isLit, ground: GROUND, ink: INK }) });
   return c.svg();
 }
 
@@ -64,23 +53,23 @@ export const scenes = {
 
   eclipse: {
     size: [720, 196],
-    paint({ body, star }) {
+    paint({ body, stars }) {
       const r = 40;
-      const covers = { surface: smooth, light: [-0.86, -0.3, -0.18] };
+      const covers = { surface: ball, light: [-0.86, -0.3, -0.18] };
       [[120, 47], [360, 13], [600, 0]].forEach(([x, off]) => {
         body("sun", x, 85, r, { lids: 0.2 });
         body("moon", x + off, 85 - off * 0.12, r + 0.6, covers);
       });
-      for (const [x, y, size] of [[240, 34, 5], [236, 132, 4], [482, 40, 4], [478, 126, 6], [20, 30, 4], [702, 140, 4]]) star(x, y, size);
+      stars([240, 34, 5], [236, 132, 4], [482, 40, 4], [478, 126, 6], [20, 30, 4], [702, 140, 4]);
     },
   },
 
   phases: {
     size: [720, 196],
-    paint({ body, star }) {
+    paint({ body, stars }) {
       const lights = [[0.2, 0, -0.98], [0.95, -0.1, -0.22], [0.98, -0.08, 0.16], [-0.3, -0.3, 0.9]];
       lights.forEach((light, at) => body("moon", 90 + at * 180, 85, 54, { light, lids: 0 }));
-      for (const [x, y, size] of [[180, 40, 5], [184, 134, 4], [360, 30, 4], [356, 138, 6], [540, 42, 6], [544, 132, 4]]) star(x, y, size);
+      stars([180, 40, 5], [184, 134, 4], [360, 30, 4], [356, 138, 6], [540, 42, 6], [544, 132, 4]);
     },
   },
 
@@ -97,13 +86,9 @@ export const scenes = {
   },
 
   jar: {
-    size: [720, 330],
-    paint({ c, body, star, line, arc, shape }) {
+    paint({ body, stars, line, arc, fill }) {
       const [x, top, floor, half] = [360, 40, 268, 112];
-      const dome = Array.from({ length: 41 }, (_, i) => {
-        const angle = Math.PI + (i / 40) * Math.PI;
-        return [x + Math.cos(angle) * half, top + half + Math.sin(angle) * half];
-      });
+      const dome = ellipse(x, top + half, half, half, { from: 0.5 });
       const glass = [[x - half, floor], ...dome, [x + half, floor]];
       body("moon", x, 176, 62, { lids: 0.15, gaze: [-0.05, 0.02] });
       line(glass, 1.8);
@@ -114,9 +99,9 @@ export const scenes = {
         arc(x, top + half, near, near, from, to, 1);
         line([[x - near, top + half + 12], [x - near, top + half + 84 - i * 8]], 1);
       }
-      body("moon", x, top - 9, 9, { surface: smooth });
+      body("moon", x, top - 9, 9, { on: "smooth" });
       for (const [y, wide, tall] of [[floor, half + 16, 12], [floor + 12, half + 30, 16]]) {
-        shape([[x - wide, y], [x + wide, y], [x + wide, y + tall], [x - wide, y + tall]], GROUND);
+        fill([[x - wide, y], [x + wide, y], [x + wide, y + tall], [x - wide, y + tall]]);
         line([[x - wide, y], [x + wide, y], [x + wide, y + tall], [x - wide, y + tall], [x - wide, y]], 1.5);
         for (let i = 0; i < wide * 2; i += 3.4) {
           const across = i / (wide * 2);
@@ -124,45 +109,36 @@ export const scenes = {
           if (weight > 0.12) line([[x - wide + i, y + tall], [x - wide + i, y + tall - tall * Math.min(1, weight)]], 0.9);
         }
       }
-      for (const [sx, sy, size] of [[120, 70, 8], [70, 170, 5], [180, 220, 6], [212, 60, 4], [600, 60, 6], [540, 160, 5], [650, 200, 8], [520, 250, 4], [100, 280, 4], [690, 100, 4]]) star(sx, sy, size);
-      c.beginPath();
+      stars([120, 70, 8], [70, 170, 5], [180, 220, 6], [212, 60, 4], [600, 60, 6], [540, 160, 5], [650, 200, 8], [520, 250, 4], [100, 280, 4], [690, 100, 4]);
     },
   },
 
   pocket: {
-    size: [720, 330],
-    paint({ c, body, star, line, shape }) {
+    paint({ body, stars, line, loop, fill, inside }) {
       const [x, y, wide, tall, round] = [270, 24, 180, 340, 28];
       const slab = (by, r) => {
-        const corner = (cx, cy, from) => Array.from({ length: 13 }, (_, i) => {
-          const angle = from + (i / 12) * (Math.PI / 2);
-          return [cx + Math.cos(angle) * r, cy + Math.sin(angle) * r];
-        });
+        const corner = (cx, cy, from) => ellipse(cx, cy, r, r, { from, to: from + 0.25, steps: 12 });
         const [left, up, right, down] = [x + by, y + by, x + wide - by, y + tall - by];
         return [
-          ...corner(right - r, up + r, -Math.PI / 2), ...corner(right - r, down - r, 0),
-          ...corner(left + r, down - r, Math.PI / 2), ...corner(left + r, up + r, Math.PI),
+          ...corner(right - r, up + r, -0.25), ...corner(right - r, down - r, 0),
+          ...corner(left + r, down - r, 0.25), ...corner(left + r, up + r, 0.5),
         ];
       };
-      const outline = (points, width) => line([...points, points[0]], width);
       const edge = slab(0, round);
       const side = edge.map(([a, b]) => [a + 13, b + 5]);
-      shape(side, GROUND);
-      outline(side, 1.5);
+      fill(side);
+      loop(side, 1.5);
       for (let i = 0; i < 100; i++) line([[x + wide - 1, y + round + i * 3.3], [x + wide + 13, y + round + 4 + i * 3.3]], 1.6);
-      shape(edge, GROUND);
-      outline(edge, 1.8);
+      fill(edge);
+      loop(edge, 1.8);
       const screen = slab(9, round - 8);
-      c.save();
-      c.beginPath();
-      screen.forEach(([a, b], i) => (i ? c.lineTo(a, b) : c.moveTo(a, b)));
-      c.clip();
-      body("moon", x + wide / 2, 236, 118, { lids: 0.3, gaze: [0, 0.02] });
-      for (const [sx, sy, size] of [[310, 92, 5], [402, 74, 7], [350, 66, 3]]) star(sx, sy, size);
-      c.restore();
-      outline(screen, 1.2);
+      inside(screen, () => {
+        body("moon", x + wide / 2, 236, 118, { lids: 0.3, gaze: [0, 0.02] });
+        stars([310, 92, 5], [402, 74, 7], [350, 66, 3]);
+      });
+      loop(screen, 1.2);
       line([[x + wide / 2 - 18, y + 18], [x + wide / 2 + 18, y + 18]], 4);
-      for (const [sx, sy, size] of [[90, 80, 8], [180, 190, 5], [60, 240, 6], [200, 50, 4], [560, 70, 5], [620, 180, 9], [530, 250, 5], [680, 90, 4]]) star(sx, sy, size);
+      stars([90, 80, 8], [180, 190, 5], [60, 240, 6], [200, 50, 4], [560, 70, 5], [620, 180, 9], [530, 250, 5], [680, 90, 4]);
     },
   },
 };

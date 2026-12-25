@@ -2,7 +2,6 @@ import { ellipse, smooth } from "./tools.js";
 
 export const threads = {
   broom: {
-    size: [720, 330],
     paint({ body, stars, tube, lathe, line, fill }) {
       const floor = 282;
       line([[70, floor], [650, floor]], 1.5);
@@ -25,7 +24,6 @@ export const threads = {
   },
 
   spool: {
-    size: [720, 300],
     paint({ body, lathe, tube, stars, star }) {
       lathe([190, 232], [190, 250], 74, { tilt: 0.24 });
       const wound = (t) => 50 + 9 * Math.sin(Math.PI * t) ** 0.6;
@@ -40,7 +38,6 @@ export const threads = {
   },
 
   scroll: {
-    size: [720, 300],
     paint({ body, paper, line, stars, pencil }) {
       const wave = (x) => 118 - 8 * Math.sin(((x - 300) / 340) * 2 * Math.PI);
       const strip = (from, to, tall, drop = 0) => {
@@ -60,7 +57,6 @@ export const threads = {
   },
 
   tree: {
-    size: [720, 340],
     paint({ body, tube, stars, swell, fill }) {
       const thin = (from, to) => (t) => from + (to - from) * t ** 0.8;
       const limb = (points, from, to) => tube(points, thin(from, to), { gap: 2.9 });
@@ -87,7 +83,6 @@ export const threads = {
   },
 
   pulley: {
-    size: [720, 330],
     paint({ body, lathe, tube, hatch, line, stars, loop, fill }) {
       const [x, y, r] = [360, 92, 58];
       lathe([210, 16], [510, 16], 8, { tilt: 0.12 });
@@ -99,7 +94,7 @@ export const threads = {
       }
       tube(wheel, 7, { closed: true });
       const arc = ellipse(x, y, r + 9, r + 9, { from: 0.5, to: 1, steps: 24 });
-      tube([[x - r - 9, 178], [x - r - 9, 130], ...arc, [x + r + 9, 130], [x + r + 9, 238]], 4.2, { twist: 3, raw: false });
+      tube([[x - r - 9, 178], [x - r - 9, 130], ...arc, [x + r + 9, 130], [x + r + 9, 238]], 4.2, { twist: 3 });
       hatch([[x - 7, 24], [x + 7, 24], [x + 6, y], [x - 6, y]], 0.8, { lean: 1.57 });
       const hub = ellipse(x, y, 11);
       fill(hub);
@@ -114,7 +109,6 @@ export const threads = {
   },
 
   book: {
-    size: [720, 330],
     paint({ body, paper, line, arc, stars, pencil }) {
       const page = (way) => {
         const at = (u, v) => [360 + way * u * (206 + 22 * v), 172 + 96 * v - 30 * Math.sin(Math.PI * u ** 0.62) * (1 - 0.1 * v) + 10 * u];
