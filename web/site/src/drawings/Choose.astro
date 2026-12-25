@@ -1,5 +1,5 @@
 ---
-import { emblem } from "../plates/scenes.js";
+import Emblem from "./Emblem.astro";
 const { choices } = Astro.props;
 ---
 
@@ -7,7 +7,7 @@ const { choices } = Astro.props;
   <ul class="choose">
     {choices.map(({ is, name, text, needs, href }) => (
       <li>
-        {[true, false].map((isLit) => <svg viewBox="0 0 64 64" aria-hidden="true" class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} stroke-linejoin="round" stroke-linecap="round" set:html={emblem(is, isLit)} />)}
+        <Emblem {is} />
         <p><a href={href}>{name}</a><span>{text}</span><small>{needs}</small></p>
       </li>
     ))}
@@ -17,7 +17,7 @@ const { choices } = Astro.props;
 <style>
   .drawing .choose { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 24px; padding: 28px 24px; border-radius: 12px; background: var(--band); color: var(--on-band); }
   li { position: relative; }
-  svg { width: 68px; height: 68px; margin-bottom: 12px; overflow: visible; }
+  li :global(svg) { width: 68px; height: 68px; margin-bottom: 12px; }
   p > * { display: block; }
   .drawing a { font: 800 1.1875rem/1.25 var(--slab); letter-spacing: -0.02em; color: var(--on-band); text-decoration-color: color-mix(in srgb, var(--on-band) 45%, transparent); }
   a::after { content: ""; position: absolute; inset: 0; }
@@ -26,6 +26,6 @@ const { choices } = Astro.props;
   @media (max-width: 40rem) {
     .drawing .choose { grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 22px 18px; }
     li { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 16px; align-items: start; }
-    svg { width: 56px; height: 56px; margin: 0; }
+    li :global(svg) { width: 56px; height: 56px; margin: 0; }
   }
 </style>

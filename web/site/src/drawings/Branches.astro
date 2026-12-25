@@ -5,7 +5,6 @@ const lanes = [
   { at: 56, name: "meh/c27fa36-fix-the-offline-build", folder: "api/c27fa36-fix-the-offline-build", port: 20001, text: "Its subthread", rail: ["M12 0V64", "M34 0C34 20 56 8 56 32"] },
   { at: 34, name: "meh/a3f9c21-fix-login-race", folder: "api/a3f9c21-fix-login-race", port: 20002, rail: ["M12 0C12 20 34 8 34 32"] },
 ];
-const { caption } = Astro.props;
 ---
 
 <figure class="drawing not-content branches">
@@ -18,7 +17,6 @@ const { caption } = Astro.props;
       </li>
     ))}
   </ol>
-  {caption && <figcaption set:html={caption} />}
 </figure>
 
 <style>

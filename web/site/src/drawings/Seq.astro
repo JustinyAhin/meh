@@ -1,6 +1,5 @@
 ---
 import Glyph from "./Glyph.astro";
-const glyphs = { Client: "star", Gateway: "sun", Worker: "planet", Agent: "moon" };
 const { actors, steps, caption } = Astro.props;
 const place = (name) => {
   const at = actors.indexOf(name);
@@ -8,25 +7,21 @@ const place = (name) => {
   return at;
 };
 const rows = steps.map((step) => {
-  const [from, to] = [place(step.from ?? step.at ?? actors[0]), place(step.to ?? step.at ?? actors.at(-1))];
-  const kind = step.later ? "later" : step.at ? "alone" : from < to ? "right" : "left";
+  const [from, to] = [place(step.from ?? step.at), place(step.to ?? step.at)];
+  const kind = step.at ? "alone" : from < to ? "right" : "left";
   return { ...step, kind, style: `--a:${Math.min(from, to)};--b:${Math.max(from, to)}` };
 });
 ---
 
 <figure class="drawing not-content seq" style={`--n:${actors.length}`}>
-  <div class="actors" aria-hidden="true">{actors.map((actor) => <b>{glyphs[actor] && <Glyph is={glyphs[actor]} />}{actor}</b>)}</div>
+  <div class="actors" aria-hidden="true">{actors.map((actor) => <b>{actor === "Gateway" && <Glyph is="sun" />}{actor}</b>)}</div>
   <div class="body">
     {actors.map((_, at) => <i style={`--a:${at}`} />)}
     <ol>
       {rows.map((row) => (
         <li class={row.kind} style={row.style}>
-          {row.later ? <span class="text">{row.later}</span> : (
-            <>
-              <span class="who">{row.at ?? <>{row.from} <span aria-hidden="true">→</span><span class="sr-only">to</span> {row.to}</>}</span>
-              <span class="text" set:html={row.say ?? row.do} />
-            </>
-          )}
+          <span class="who">{row.at ?? <>{row.from} <span aria-hidden="true">→</span><span class="sr-only">to</span> {row.to}</>}</span>
+          <span class="text" set:html={row.say ?? row.do} />
         </li>
       ))}
     </ol>
@@ -49,8 +44,6 @@ const rows = steps.map((step) => {
   .left::after { left: 1px; rotate: -135deg; }
   .alone { margin-left: calc(var(--a) * 100% / var(--n) + 6px); width: calc(100% / var(--n) - 12px); }
   .alone .text { display: inline-block; padding: 6px 11px; border-radius: 8px; background: var(--part); color: var(--sl-color-white); }
-  .later { margin: 0; width: 100%; }
-  .later .text { padding: 0 10px; background: var(--sl-color-bg); color: var(--sl-color-gray-3); }
 
   @media (max-width: 40rem) {
     .actors, .body > i, .left::after, .right::after { display: none; }
@@ -58,6 +51,6 @@ const rows = steps.map((step) => {
     ol { gap: 0; }
     ol li { margin: 0; width: auto; padding: 8px 0 8px 14px; text-align: left; border: 0; border-left: 1.5px solid var(--sl-color-gray-5); }
     .who { position: static; display: block; width: auto; height: auto; clip-path: none; font-weight: 600; color: var(--sl-color-white); }
-    .right .text, .left .text, .alone .text, .later .text { padding: 0; background: none; color: var(--sl-color-gray-2); }
+    .right .text, .left .text, .alone .text { padding: 0; background: none; color: var(--sl-color-gray-2); }
   }
 </style>

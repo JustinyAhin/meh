@@ -7,7 +7,7 @@ const columns = items.length === 2 || items.length === 4 ? 2 : 3;
 
 <figure class="not-content cards">
   <ul style={`--cols:${columns}`}>
-    {items.map(({ name, href, text, note, phase }) => (
+    {items.map(({ name, href, text, phase }) => (
       <li>
         <a href={href}>
           <span class="top">
@@ -15,7 +15,6 @@ const columns = items.length === 2 || items.length === 4 ? 2 : 3;
             {phase && <span class="when"><Phase is={phase} /> {names[phase]}</span>}
           </span>
           <span class="body" set:html={text} />
-          {note && <code class="note">{note}</code>}
         </a>
       </li>
     ))}
@@ -46,6 +45,5 @@ const columns = items.length === 2 || items.length === 4 ? 2 : 3;
   a:hover b { text-decoration-color: currentColor; }
   .when { display: inline-flex; align-items: center; gap: 5px; font-size: var(--sl-text-xs); font-weight: 400; color: var(--sl-color-gray-3); }
   .body { text-wrap: pretty; }
-  .note { align-self: flex-start; margin-top: auto; padding: 0; background: none; font: 400 0.875rem/1.4 var(--sl-font-mono); color: var(--sl-color-gray-3); }
   @media (max-width: 40rem) { ul { grid-template-columns: minmax(0, 1fr); } }
 </style>

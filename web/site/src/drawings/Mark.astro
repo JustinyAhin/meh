@@ -6,8 +6,6 @@ const { is } = Astro.props;
   {["needs-you", "failed", "unread"].includes(is) && <i />}
   {is === "running" && <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /></svg>}
   {is === "later" && <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 3.28" stroke-linecap="butt" /></svg>}
-  {is === "yes" && <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>}
-  {is === "no" && <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>}
 </span>
 
 <style>
@@ -20,5 +18,5 @@ const { is } = Astro.props;
   @media (prefers-reduced-motion: reduce) { .running svg { animation: none; } }
   .needs-you { color: var(--needs-you); }
   .unread { color: var(--news); }
-  .failed, .no { color: var(--failed); }
+  .failed { color: var(--failed); }
 </style>

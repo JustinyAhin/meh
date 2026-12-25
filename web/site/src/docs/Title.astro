@@ -22,7 +22,7 @@ const leadEm = Math.max(Number(measure(entry.data.description ?? "", 0.95)), 16)
 
 <div class:list={["band-head", isBig && "big", !isBig && !header && "bare"]}>
   <div class="band-said">
-    <h1 id="_top" style={`--title-em:${titleEm}`} data-size={isBig ? "big" : "small"} data-alone={entry.data.alone ?? entry.data.title} data-pagefind-meta="title[data-alone]">{entry.data.title}</h1>
+    <h1 id="_top" style={`--title-em:${titleEm}`} data-alone={entry.data.alone ?? entry.data.title} data-pagefind-meta="title[data-alone]">{entry.data.title}</h1>
     <p class="lead" style={`--lead-em:${leadEm}`}>{entry.data.description}</p>
   </div>
   {header && (
@@ -33,6 +33,6 @@ const leadEm = Math.max(Number(measure(entry.data.description ?? "", 0.95)), 16)
     </div>
   )}
 </div>
-{isBig && <canvas class="face" data-size="big" aria-hidden="true"></canvas>}
+{isBig && <canvas class="face" aria-hidden="true"></canvas>}
 
 <script>import "./band.js";</script>
