@@ -3,7 +3,7 @@ mod tests;
 
 use super::{
     State,
-    known::{self, ALL, Popular, Site, site_of},
+    known::{ALL, Popular, Site, site_of},
     servers::{already_serves, as_listed, is_inside, is_same, leads_to, the_real_one},
 };
 use crate::{
@@ -91,18 +91,11 @@ fn with_what_is_set(it: &Popular, its: McpServer, is: &FoundServer) -> McpServer
             secrets.retain(|_, key| !is.unset.contains(key));
             McpServer::Http {
                 url,
-                sign_in: secrets.is_empty() && it.needs == known::Needs::SignIn,
+                sign_in: secrets.is_empty() && it.needs == Needs::SignIn,
                 secrets,
             }
         }
         _ => is.server.clone(),
-    }
-}
-
-fn needs(it: &Popular) -> Needs {
-    match it.needs {
-        known::Needs::Nothing => Needs::Nothing,
-        known::Needs::SignIn => Needs::SignIn,
     }
 }
 
@@ -168,7 +161,7 @@ fn of_known(it: &Popular) -> Offer {
         site: site_of(&server),
         from: OfferFrom::Known,
         leads_to: leads_to(&server),
-        needs: needs(it),
+        needs: it.needs.clone(),
         has_a_key: false,
         places: places.collect(),
         is_for: None,
@@ -216,7 +209,7 @@ fn found(worker: DeviceId, is: &FoundServer) -> Found {
     };
     let needs = match it {
         _ if has_a_key => Needs::Nothing,
-        Some(it) => needs(it),
+        Some(it) => it.needs.clone(),
         None => Needs::Unknown,
     };
     let offer = Offer {
@@ -327,9 +320,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &UsedIn) -> Vec<Offer> {
         let its = its.filter(|offer| offer.known_as.as_deref() == Some(it.name));
         its.cloned().chain(is_left.then(|| of_known(it)))
     });
-    let known: Vec<_> = known.collect();
-    let found = found.into_iter().map(|it| it.offer);
-    known.into_iter().chain(found).collect()
+    known.chain(found.into_iter().map(|it| it.offer)).collect()
 }
 
 fn is_served(settings: &Settings, found: &Found, whom: &UsedIn) -> bool {

@@ -8,7 +8,7 @@ use crate::{
         base::{
             Tx,
             kept::{self, KeptKind},
-            secrets::{Given, SecretId, Secrets},
+            secrets::{Given, SecretId},
         },
         shared::{access::Caller, servers::with_key},
     },
@@ -16,7 +16,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Hidden, Index,
+        Hidden,
         connectors::{RemoveConnectorKey, SetConnectorKey},
     },
     servers::secrets,
@@ -64,8 +64,9 @@ pub(super) fn load(tx: &Tx) -> Result<Keys> {
     Ok(kept::kept(tx, KeptKind::ConnectorKey)?)
 }
 
-pub(super) fn shown(index: &Index, secrets: &Secrets, keys: &Keys) -> ConnectorKeys {
-    let connectors = index.state.connectors.iter();
+pub(super) fn all(view: &View) -> ConnectorKeys {
+    let (secrets, keys) = (view.secrets(), &view.mine::<State>().keys);
+    let connectors = view.index().state.connectors.iter();
     let connectors = connectors.filter_map(|(id, connector)| {
         let wanted = server_secrets(&connector.server);
         let held = wanted.values().filter_map(|secret| {
@@ -219,8 +220,4 @@ pub(super) async fn remove_connector_key(
             Ok(())
         })
     })
-}
-
-pub(super) fn all(view: &View) -> ConnectorKeys {
-    shown(view.index(), view.secrets(), &view.mine::<State>().keys)
 }

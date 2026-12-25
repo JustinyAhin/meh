@@ -1,4 +1,4 @@
-use super::known::{ALL, Popular, host_of};
+use super::known::{ALL, Popular};
 use meh_link::{
     servers::{AUTHORIZATION, LeadsTo, after_its_host, host_in_sight, package},
     shared::McpServer,
@@ -332,9 +332,6 @@ fn is_called(it: &Popular, name: &str) -> bool {
 
 pub fn the_real_one(name: &str, server: &McpServer) -> Option<String> {
     let it = ALL.iter().find(|it| is_called(it, name))?;
-    if it.servers().iter().any(|its| is_same(its, server)) {
-        return None;
-    }
     let is_there = match server {
         McpServer::Http { url, .. } => it.hosts().contains(&&*host_in_sight(url)),
         McpServer::Command { .. } => false,
@@ -356,10 +353,6 @@ pub fn the_real_one(name: &str, server: &McpServer) -> Option<String> {
     }
 }
 
-pub fn known(server: &McpServer) -> Option<&'static Popular> {
-    as_listed(server).map(|(it, _)| it)
-}
-
 pub fn as_listed(server: &McpServer) -> Option<(&'static Popular, McpServer)> {
     ALL.iter().find_map(|it| {
         let mut servers = it.servers().into_iter();
@@ -368,7 +361,7 @@ pub fn as_listed(server: &McpServer) -> Option<(&'static Popular, McpServer)> {
 }
 
 pub fn is_githubs(server: &McpServer) -> bool {
-    matches!(server, McpServer::Http { url, .. } if host_of(url).is_some_and(|host| host.eq_ignore_ascii_case(GITHUBS_HOST)))
+    matches!(server, McpServer::Http { url, .. } if host_in_sight(url) == GITHUBS_HOST)
 }
 
 pub fn as_sent(server: &McpServer, secret: &str, value: String) -> String {

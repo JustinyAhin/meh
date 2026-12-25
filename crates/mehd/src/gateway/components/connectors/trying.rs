@@ -115,10 +115,6 @@ pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
         Some(_) => view.own(),
         None => caller.device(),
     };
-    now_by(view, by, whose)
-}
-
-fn now_by(view: &mut View, by: DeviceId, whose: Whose) -> Asking {
     let key = wanted(view, by, whose);
     view.work(|work| work.now(&key, now_ms()))
 }

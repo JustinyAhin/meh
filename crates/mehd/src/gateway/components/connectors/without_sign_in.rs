@@ -78,8 +78,7 @@ fn build_probe(view: &View, id: ConnectorId) -> Option<ProbeRequest> {
     if let McpServer::Http { sign_in, .. } = &mut config.server {
         *sign_in = false;
     }
-    let resolve_secret = |name: &str| sign_ins::to_lend(view.index(), view.secrets(), name);
-    let (secrets, _) = config.secrets(resolve_secret).ok()?;
+    let (secrets, _) = serving::secrets_of(view, &config).ok()?;
     Some(ProbeRequest {
         original_server,
         config,

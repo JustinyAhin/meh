@@ -1,4 +1,4 @@
-use meh_link::shared::McpServer;
+use meh_link::{api::connectors::Needs, shared::McpServer};
 use meh_proto::extension::is_within;
 use std::collections::BTreeMap;
 use url::{Host, Url};
@@ -14,12 +14,6 @@ pub struct Site {
     pub name: &'static str,
     pub of: &'static str,
     pub url: &'static str,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Needs {
-    Nothing,
-    SignIn,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -173,7 +167,7 @@ impl Popular {
 
     pub fn hosts(&self) -> Vec<&'static str> {
         let addresses = self.addresses().into_iter();
-        addresses.filter_map(host_of).collect()
+        addresses.filter_map(|url| url.split('/').nth(2)).collect()
     }
 
     pub fn server_at(&self, url: &str) -> McpServer {
@@ -192,13 +186,6 @@ impl Popular {
 
 pub fn at(host: &str) -> Option<&'static Popular> {
     ALL.iter().find(|it| it.hosts().contains(&host))
-}
-
-pub fn host_of(url: &str) -> Option<&str> {
-    let rest = url.strip_prefix("https://");
-    let rest = rest.or_else(|| url.strip_prefix("http://"))?;
-    let host = rest.split(['/', '?', '#']).next()?;
-    (!host.is_empty() && !host.contains('@')).then_some(host)
 }
 
 pub fn whose(host: &str) -> Option<&'static Popular> {
@@ -220,8 +207,7 @@ pub fn site_of(server: &McpServer) -> Option<String> {
         return None;
     };
     let url = Url::parse(url).ok().filter(|url| url.scheme() == "https")?;
-    let known = host_of(url.as_str()).and_then(at);
-    if let Some(known) = known {
+    if let Some(known) = url.host_str().and_then(at) {
         return Some(known.site.to_owned());
     }
     let Some(Host::Domain(host)) = url.host() else {

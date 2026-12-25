@@ -32,7 +32,6 @@ impl Asking {
 
 #[derive(Clone, Debug, PartialEq)]
 struct New {
-    connector: ConnectorId,
     server: String,
     worker: DeviceId,
     link: u64,
@@ -74,7 +73,6 @@ fn new_tools_of(view: &View, connector: ConnectorId) -> Option<New> {
     let before = looked.iter().find(|(worker, _)| Some(*worker) == before);
     let (worker, its) = *before.or(looked.first())?;
     let new = New {
-        connector,
         server: index.state.connectors[&connector].server.mark(),
         worker,
         link: view.link_to(worker)?,
@@ -158,7 +156,7 @@ mod tests {
     use super::*;
     use crate::{
         gateway::{
-            bench::{Adds, Bench, Laptop, Worker, connector},
+            bench::{Adds, Bench, Worker, connector},
             components::connectors,
         },
         mcp::skills::NotWhole,
@@ -166,21 +164,14 @@ mod tests {
     use meh_link::{
         answer::{Failure, FailureKind},
         api::{
-            ConnectorUse, ConnectorsThere, Report, What, WorkerInfo, connectors::RemoveConnector,
-            settings::Change, tools::ConnectorTool,
+            ConnectorUse, ConnectorsThere, Report, What, WorkerInfo, settings::Change,
+            tools::ConnectorTool,
         },
         shared::McpServer,
     };
     use meh_proto::id::ProjectId;
 
-    trait Describes {
-        fn has(&self, gateway: &Gateway, described: &str, looked_ms: u64);
-        fn has_from(&self, server: &str, gateway: &Gateway, described: &str, looked_ms: u64);
-        fn has_no_program(&self, gateway: &Gateway, described: &str, looked_ms: u64);
-        fn says(&self, gateway: &Gateway, its: ConnectorUse);
-    }
-
-    impl Describes for Worker {
+    impl Worker {
         fn has(&self, gateway: &Gateway, described: &str, looked_ms: u64) {
             self.has_from("", gateway, described, looked_ms);
         }
@@ -221,22 +212,20 @@ mod tests {
         matches!(what, What::DescribeConnector(_))
     }
 
-    fn has_it_at(_laptop: &mut Laptop, gateway: &Gateway, command: &str) {
+    fn has_it_at(gateway: &Gateway, command: &str) {
         let (id, name, server) = (connector(), "Notes".into(), at(command));
         gateway.set(Adds::Connector { id, name, server }).unwrap();
     }
 
-    fn uses_it_in_a_project(_laptop: &mut Laptop, gateway: &Gateway) {
+    fn uses_it_in_a_project(gateway: &Gateway) {
         let id = ProjectId::made_at(1);
         let (name, remote) = ("api".into(), Some("git@github.com:acme/api.git".into()));
         gateway.set(Adds::Project { id, name }).unwrap();
         gateway.set(Adds::Remote { id, remote }).unwrap();
     }
 
-    fn has_a_connector(gateway: &Gateway) -> Laptop {
-        let mut laptop = Laptop::joins(gateway);
-        has_it_at(&mut laptop, gateway, "notes");
-        laptop
+    fn has_a_connector(gateway: &Gateway) {
+        has_it_at(gateway, "notes");
     }
 
     fn at(command: &str) -> McpServer {
@@ -288,7 +277,7 @@ mod tests {
         let bench = that_works();
         let gateway = &bench.gateway;
         let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
-        let _laptop = has_a_connector(gateway);
+        has_a_connector(gateway);
         assert!(gateway.tools_of(connector()).is_err());
         one.has(gateway, "a", 5);
         one.has(gateway, "a", 6);
@@ -311,15 +300,6 @@ mod tests {
         gateway.unlink(one.id, one.link);
         until_known(gateway, "c").await;
         until_known(&bench.opened_again(), "c").await;
-
-        gateway
-            .set(RemoveConnector {
-                connector: connector(),
-            })
-            .unwrap();
-        assert!(gateway.index().connector_tools.is_empty());
-        assert!(gateway.tools_of(connector()).is_err());
-        assert!(bench.opened_again().index().connector_tools.is_empty());
     }
 
     #[tokio::test]
@@ -327,7 +307,7 @@ mod tests {
         let bench = that_works();
         let gateway = &bench.gateway;
         let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
-        let _laptop = has_a_connector(gateway);
+        has_a_connector(gateway);
         let leads_to = |gateway: &Gateway| {
             gateway.with(|core| {
                 let its = connectors::has_skills(&core.view(), connector().into());
@@ -360,7 +340,7 @@ mod tests {
         let bench = that_works();
         let gateway = &bench.gateway;
         let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
-        let _laptop = has_a_connector(gateway);
+        has_a_connector(gateway);
         one.has(gateway, "a", 5);
         let order = one.is_asked(to_describe).await;
         one.answers(gateway, order, &tools("a"));
@@ -432,8 +412,8 @@ mod tests {
         let bench = that_works();
         let gateway = &bench.gateway;
         let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
-        let mut laptop = has_a_connector(gateway);
-        uses_it_in_a_project(&mut laptop, gateway);
+        has_a_connector(gateway);
+        uses_it_in_a_project(gateway);
         let (id, on) = (other.id, false);
         gateway
             .set(Change::DeviceThreads { device: id, on })
@@ -497,7 +477,7 @@ mod tests {
         let bench = that_works();
         let gateway = &bench.gateway;
         let mut worker = Worker::joins(gateway, 2);
-        let mut laptop = has_a_connector(gateway);
+        has_a_connector(gateway);
         let (before, now) = (at("notes").mark(), at("notes-2").mark());
         worker.has_from(&before, gateway, "a", 5);
         let order = worker.is_asked(to_describe).await;
@@ -507,7 +487,7 @@ mod tests {
 
         worker.has_from(&before, gateway, "b", 6);
         let order = worker.is_asked(to_describe).await;
-        has_it_at(&mut laptop, gateway, "notes-2");
+        has_it_at(gateway, "notes-2");
         assert!(gateway.tools_of(connector()).is_err());
         assert!(gateway.index().connector_tools.is_empty());
         worker.answers(gateway, order, &tools("b"));

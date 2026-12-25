@@ -193,7 +193,7 @@ impl<'a> Known<'a> {
             },
             leads_to: servers::leads_to(server),
             site: known::site_of(server),
-            known_as: servers::known(server).map(|it| it.name.to_owned()),
+            known_as: servers::as_listed(server).map(|(it, _)| it.name.to_owned()),
             trouble: match waits || !serving::is_on(&self.index.state, whose) {
                 true => vec![],
                 false => self.trouble(whose),

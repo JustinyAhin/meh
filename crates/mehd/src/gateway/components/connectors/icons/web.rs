@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     gateway::shared::trouble::{self, Trouble},
-    internet::Internet,
+    internet::{Internet, at_most},
 };
 use meh_link::address::is_usual;
 use reqwest::{
@@ -101,7 +101,7 @@ struct Page {
     bytes: Vec<u8>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 enum Wanted {
     Icon,
     Head,
@@ -204,7 +204,7 @@ impl Look<'_> {
         is_fine.then_some(reply)
     }
 
-    async fn read(&mut self, mut reply: Response, wanted: Wanted) -> Option<Page> {
+    async fn read(&mut self, reply: Response, wanted: Wanted) -> Option<Page> {
         let status = reply.status();
         self.was_refused |= status.is_server_error()
             || matches!(
@@ -214,8 +214,11 @@ impl Look<'_> {
         if !status.is_success() {
             return None;
         }
-        let bytes = body(&mut reply, wanted).await?;
         let at = reply.url().clone();
+        let bytes = match wanted {
+            Wanted::Icon => at_most(LARGEST_ICON, reply).await?,
+            Wanted::Head => head_of(reply).await?,
+        };
         Some(Page { at, bytes })
     }
 }
@@ -227,31 +230,18 @@ fn sends_on_to(reply: &Response) -> Option<Url> {
     is_a_redirect.then(|| reply.url().join(to).ok())?
 }
 
-async fn body(reply: &mut Response, wanted: Wanted) -> Option<Vec<u8>> {
-    let at_most = match wanted {
-        Wanted::Icon => LARGEST_ICON,
-        Wanted::Head => LARGEST_PAGE,
-    };
-    if wanted == Wanted::Icon && reply.content_length() > Some(at_most as u64) {
-        return None;
-    }
+async fn head_of(mut reply: Response) -> Option<Vec<u8>> {
     let mut bytes = vec![];
     while let Some(chunk) = reply.chunk().await.ok()? {
         let from = bytes.len().saturating_sub(HEAD_ENDS.len());
         bytes.extend_from_slice(&chunk);
-        match wanted {
-            Wanted::Icon if bytes.len() > at_most => return None,
-            Wanted::Icon => {}
-            Wanted::Head => {
-                let mut parts = bytes[from..].windows(HEAD_ENDS.len());
-                if parts.any(|part| part.eq_ignore_ascii_case(HEAD_ENDS)) {
-                    break;
-                }
-                if bytes.len() >= at_most {
-                    bytes.truncate(at_most);
-                    break;
-                }
-            }
+        let mut parts = bytes[from..].windows(HEAD_ENDS.len());
+        if parts.any(|part| part.eq_ignore_ascii_case(HEAD_ENDS)) {
+            break;
+        }
+        if bytes.len() >= LARGEST_PAGE {
+            bytes.truncate(LARGEST_PAGE);
+            break;
         }
     }
     Some(bytes)

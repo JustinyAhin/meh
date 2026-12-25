@@ -285,9 +285,6 @@ async fn from_a_device(
 }
 
 pub(super) fn is_there(settings: &Settings, whose: Whose) -> Result<()> {
-    let is_there = match whose {
-        Whose::Connector(id) => settings.connectors.contains_key(&id),
-        Whose::Extension(_) => serving::of(settings, whose).is_some(),
-    };
-    is_there.then_some(()).ok_or_else(was_removed)
+    let its = address(settings, whose);
+    its.map(drop).ok_or_else(was_removed)
 }

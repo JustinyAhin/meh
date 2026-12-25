@@ -259,7 +259,6 @@ pub async fn get_icon(gateway: Gateway, _: Caller, asked: GetIcon) -> Result<Fil
         let mut all = view.index().icons.iter();
         let site = all.find(|(_, icon)| icon.sum == asked.sum);
         let drawn = site.and_then(|(site, _)| view.mine::<State>().icons.drawn(site));
-        let drawn = drawn.filter(|drawn| drawn.icon.sum == asked.sum);
         Ok(File {
             mime: PNG.to_owned(),
             bytes: drawn.ok_or(CantSet::Gone("icon"))?.png.clone(),

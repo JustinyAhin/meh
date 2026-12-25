@@ -65,7 +65,6 @@ const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const ELICIT_WITHIN: Duration = Duration::from_secs(60 * 60);
 const LISTED_WITHIN: Duration = Duration::from_secs(10);
 const ANOTHER_SIGN_IN: &str = "somebody signed in to it again. Try again";
-const IS_OFF: &str = "it was removed";
 pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
 const ANOTHER_VERSION: &str = "its connector has another version now";
 const NOT_SAID: &str = "its connector didn't say if it still has that skill";
@@ -232,9 +231,7 @@ pub(super) fn ends_whats_over(view: &View) {
 }
 
 pub(super) fn can_be_asked(view: &View, whose: Whose) -> bool {
-    let index = view.index();
-    let held = |name: &str| sign_ins::to_lend(index, view.secrets(), name);
-    of(&index.state, whose).is_none_or(|its| its.secrets(held).is_ok())
+    of(&view.index().state, whose).is_none_or(|its| secrets_of(view, &its).is_ok())
 }
 
 fn needs_a_sign_in(settings: &Settings, whose: Whose) -> bool {
@@ -247,7 +244,7 @@ pub(super) fn gives_skills(view: &View, whose: Whose) -> bool {
         true => sign_ins::lasts(view, whose),
         false => can_be_asked(view, whose),
     };
-    super::skills::is_there(settings, whose).is_ok() && is_on(settings, whose) && can_be_reached
+    is_on(settings, whose) && can_be_reached
 }
 
 pub(super) fn hidden(view: &View, whose: Whose) -> Hidden {
@@ -274,10 +271,8 @@ pub(super) fn unknown(view: &View) -> Vec<Whose> {
 
 pub(super) fn forget(step: &mut Step) -> Result<()> {
     let settings = step.settings();
-    let all: Vec<_> = everyone(settings)
-        .filter_map(|whose| of(settings, whose))
-        .collect();
-    let keys: BTreeSet<_> = all.iter().map(ServerConfig::key).collect();
+    let keys = everyone(settings).filter_map(|whose| Some(of(settings, whose)?.key()));
+    let keys: BTreeSet<_> = keys.collect();
     let unread = step.unread();
     let is_there = move |key: &str| {
         let of_unread = whose_is(key).is_some_and(|whose| unread.contains(&whose));
@@ -691,7 +686,10 @@ impl<'a> Reached<'a> {
     }
 }
 
-fn secrets_of(view: &View, serving: &ServerConfig) -> std::result::Result<ServerSecrets, Refusal> {
+pub(super) fn secrets_of(
+    view: &View,
+    serving: &ServerConfig,
+) -> std::result::Result<ServerSecrets, Refusal> {
     serving.secrets(|name| sign_ins::to_lend(view.index(), view.secrets(), name))
 }
 
@@ -699,11 +697,8 @@ type LookedUp = std::result::Result<Arc<ServerCapabilities>, Refusal>;
 
 fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<ServerConfig, String> {
     let settings = &view.index().state;
-    let its = of(settings, whose).ok_or_else(|| was_removed().to_string())?;
-    match is_on(settings, whose) {
-        true => Ok(its),
-        false => Err(IS_OFF.to_owned()),
-    }
+    let its = of(settings, whose).filter(|_| is_on(settings, whose));
+    its.ok_or_else(|| was_removed().to_string())
 }
 
 pub(super) fn is_gone(view: &View, whose: Whose, uri: &str) -> bool {

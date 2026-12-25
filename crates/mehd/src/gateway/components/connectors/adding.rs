@@ -5,15 +5,16 @@ use super::{
     keys::{self, ConnectorKey, NewSecret},
     offers::{self, Taken},
     servers::{as_listed, as_sent, free_name, read, starts_with_a_variable},
-    trying,
+    trying, was_removed,
 };
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View,
-        base::secrets::{Given, SecretId},
+        base::secrets::Given,
         shared::{access::Caller, servers::with_key, sign_ins},
     },
     now_ms,
+    secrets::connector_secret,
 };
 use meh_link::{
     api::{
@@ -24,13 +25,11 @@ use meh_link::{
     shared::{For, McpServer, State as Settings, UsedIn},
 };
 use meh_proto::id::ConnectorId;
-use std::collections::BTreeSet;
 
 struct New {
     name: String,
     server: McpServer,
     is_for: Option<For>,
-    is_offered: bool,
     keys: Vec<NewSecret>,
 }
 
@@ -54,11 +53,9 @@ pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector
 }
 
 fn next_of(view: &View, connector: ConnectorId) -> Option<Next> {
-    let index = view.index();
-    let its = index.state.connectors.get(&connector)?;
-    let keys = keys::all(view);
-    let keys = keys.get(&connector);
-    let has = |name: &str| keys.is_some_and(|keys| keys.contains_key(name));
+    let its = view.index().state.connectors.get(&connector)?;
+    let secrets = view.secrets();
+    let has = |name: &str| secrets.called(&connector_secret(connector, name)).is_some();
     Some(next(&its.server, has))
 }
 
@@ -81,7 +78,6 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
                 name,
                 server,
                 is_for: None,
-                is_offered: false,
                 keys: vec![],
             })
         }
@@ -91,7 +87,6 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
                     name: name.to_owned(),
                     server,
                     is_for: None,
-                    is_offered: true,
                     keys: vec![],
                 });
             }
@@ -122,7 +117,6 @@ fn from_a_device(taken: Taken) -> New {
         name: found.offer.name,
         server: found.server,
         is_for: found.offer.is_for,
-        is_offered: true,
         keys: keys.collect(),
     }
 }
@@ -147,7 +141,7 @@ fn with_what_was_given(new: New, key: Option<&NewKey>) -> Result<New> {
     })
 }
 
-fn next(server: &McpServer, mut has: impl FnMut(&str) -> bool) -> Next {
+fn next(server: &McpServer, has: impl Fn(&str) -> bool) -> Next {
     if matches!(server, McpServer::Http { sign_in: true, .. }) {
         return Next::SignIn;
     }
@@ -165,19 +159,16 @@ pub(super) fn a_free_name(settings: &Settings, name: &str, used_in: &UsedIn) -> 
 fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
     let connector = asked.connector;
     if let Some(its) = step.settings().connectors.get(&connector) {
-        let server = its.server.clone();
-        return Ok(next(&server, |name| {
-            let name = name.to_owned();
-            let id = SecretId::Connector { connector, name };
-            step.secrets().get(&id).is_some()
-        }));
+        let has = |name: &str| step.has_secret(&connector_secret(connector, name));
+        return Ok(next(&its.server, has));
     }
     if step.is_gone(connector) {
-        return Err(GatewayError::Worker("that connector was removed".into()));
+        return Err(was_removed());
     }
     let used_in = new.is_for.clone().map(UsedIn::from);
     let used_in = used_in.unwrap_or_else(|| asked.used_in.clone());
-    if new.is_offered && offers::is_yours(step.settings(), &new.server, &used_in) {
+    let is_offered = matches!(asked.from, AddFrom::Offer { .. });
+    if is_offered && offers::is_yours(step.settings(), &new.server, &used_in) {
         return Err(GatewayError::Worker("you have that one already".into()));
     }
     let new = New {
@@ -187,8 +178,7 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
     let New {
         name, server, keys, ..
     } = with_what_was_given(new, asked.key.as_ref())?;
-    let has: BTreeSet<_> = keys.iter().map(|key| key.name.clone()).collect();
-    let next = next(&server, |name| has.contains(name));
+    let next = next(&server, |name| keys.iter().any(|key| key.name == name));
     step.set(&NewConnector {
         connector,
         name,
