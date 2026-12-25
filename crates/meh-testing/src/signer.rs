@@ -10,9 +10,7 @@ pub struct Signer(EcdsaKeyPair);
 impl Signer {
     #[expect(clippy::new_without_default, reason = "it makes a key")]
     pub fn new() -> Self {
-        let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
-        let pair = EcdsaKeyPair::generate_pkcs8(kind, &SystemRandom::new()).unwrap();
-        Self(EcdsaKeyPair::from_pkcs8(kind, pair.as_ref()).unwrap())
+        Self(EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).unwrap())
     }
 
     pub fn public(&self) -> String {

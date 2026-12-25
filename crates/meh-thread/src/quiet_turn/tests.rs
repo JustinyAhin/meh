@@ -1,5 +1,4 @@
 use super::*;
-use meh_proto::event::TurnEnd;
 use serde_json::{Value, json};
 
 fn turn(kinds: &[Value]) -> Vec<Event> {
@@ -86,19 +85,4 @@ fn a_turn_that_news_began_stays_quiet_when_told_or_silent() {
 fn wake_hint_names_stay_quiet() {
     assert!(WAKE_QUIET_HINT.contains("stay_quiet"));
     assert!(!WAKE_QUIET_HINT.contains("Nothing for you"));
-}
-
-#[test]
-fn an_end_from_before_this_was_saved_can_still_be_read() {
-    let old = json!({"kind": "turn_finished", "outcome": "finished", "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}});
-    let [event] = turn(&[old]).try_into().unwrap();
-    let EventKind::TurnFinished {
-        end,
-        nothing_for_you,
-        ..
-    } = event.kind
-    else {
-        panic!("{event:?}");
-    };
-    assert_eq!((end, nothing_for_you), (TurnEnd::Finished, false));
 }

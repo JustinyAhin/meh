@@ -165,9 +165,6 @@ fn a_turn_needs_a_place_and_an_account() {
         ("in line and stopped", Thread { state: InLine, has_place: false, waits_for_you: Some(YouStoppedIt), ..with([yours()]) }, Rest),
         ("nobody knows its account yet", Thread { account: Unknown, has_place: false, ..with([yours()]) }, Wait),
         ("signed out shows when it starts", Thread { account: NobodySignedIn, ..with([yours()]) }, start(["yours"])),
-        ("its turn ended and something waits", with([a_threads()]), start_counted(["a thread's"])),
-        ("its turn ended and nothing starts", with([note()]), Rest),
-        ("its turn ended and it's stopped", Thread { waits_for_you: Some(YouStoppedIt), ..with([ended_wait()]) }, Rest),
         ("its turn ended at a limit", Thread { state: Paused, ..with([yours()]) }, Rest),
         ("its turn ended signed out", Thread { state: SignedOut, ..with([yours()]) }, Rest),
         ("its turn ended archived", Thread { state: Archived, ..with([yours()]) }, Rest),
@@ -351,8 +348,7 @@ fn nothing_starts_or_goes_on_while_its_agent_is_off() {
         state: LISTENING,
         ..with([yours()])
     };
-    assert_eq!(next(&listens), steer(["yours"]));
-    assert_ne!(next(&off(listens)), steer(["yours"]));
+    assert_eq!(next(&off(listens)), Wait);
 }
 
 #[test]

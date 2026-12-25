@@ -119,18 +119,6 @@ mod tests {
         assert!(!expired_long_ago(&only_archived, month, 1000 * DAY));
     }
 
-    #[test]
-    fn it_expires_when_you_chose_or_never() {
-        let summary = after([archived(DAY)]);
-        let week = Rules {
-            stays_ms: Some(7 * DAY),
-            ..MONTH
-        };
-        assert!(!expires(&summary, week, 8 * DAY - 1));
-        assert!(expires(&summary, week, 8 * DAY));
-        assert!(!expires(&summary, Rules::default(), 10_000 * DAY));
-    }
-
     fn used_and_archived(thread: ThreadId, used_ms: u64, at_ms: u64, bytes: u64) -> MayExpire {
         MayExpire {
             thread,

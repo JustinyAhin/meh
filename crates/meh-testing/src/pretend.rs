@@ -5,7 +5,7 @@ use meh_proto::{
 };
 use serde::Serialize;
 
-const FIELDS: [&str; 9] = [
+const FIELDS: [&str; 8] = [
     "running",
     "blocked",
     "paused_until_ms",
@@ -14,7 +14,6 @@ const FIELDS: [&str; 9] = [
     "cut_off",
     "failed",
     "due",
-    "held",
 ];
 
 pub fn created(title: &str, profile: ProfileId) -> EventKind {

@@ -242,31 +242,27 @@ mod tests {
     fn hovering_asks_once_at_a_time_and_holds_up_no_click() {
         let mut viewer = Viewer::default();
         viewer.is_over(1., 1.);
-        assert_eq!(sent(&mut viewer), None);
+        assert_eq!(viewer.next_to_send(), None);
         viewer.now_shows(&OnScreen {
             hovers: true,
             ..takes_turns()
         });
         viewer.is_over(1., 1.);
-        let (first, asked) = sent(&mut viewer).unwrap();
+        let (first, asked) = viewer.next_to_send().unwrap();
         assert!(asks_what_its_over(&asked) && asks_what_is_at(&asked).is_none());
         viewer.is_over(2., 2.);
         viewer.is_over(3., 3.);
-        assert_eq!(sent(&mut viewer), None);
+        assert_eq!(viewer.next_to_send(), None);
         viewer.asks_about(3., 3., 1);
-        let (click, clicked) = sent(&mut viewer).unwrap();
+        let (click, clicked) = viewer.next_to_send().unwrap();
         assert_eq!(clicked, [point(3., 3., 1, false)]);
         viewer.is_over(4., 4.);
         viewer.arrived(first, false);
-        assert_eq!(sent(&mut viewer).unwrap().1, [point(4., 4., 0, true)]);
+        assert_eq!(viewer.next_to_send().unwrap().1, [point(4., 4., 0, true)]);
         viewer.arrived(click, true);
         viewer.is_over(5., 5.);
         viewer.is_over_nothing();
-        assert_eq!(sent(&mut viewer), None);
-    }
-
-    fn sent(viewer: &mut Viewer) -> Option<(InTurn, Vec<Input>)> {
-        viewer.next_to_send()
+        assert_eq!(viewer.next_to_send(), None);
     }
 
     #[test]
@@ -290,7 +286,7 @@ mod tests {
         ] {
             viewer.does(input);
         }
-        let (_, inputs) = sent(&mut viewer).unwrap();
+        let (_, inputs) = viewer.next_to_send().unwrap();
         assert_eq!(inputs, [moved(2.), typed("a"), wheel(7.), moved(5.)]);
     }
 
@@ -298,19 +294,19 @@ mod tests {
     fn it_sends_ahead_once_it_knows_that_turns_are_taken() {
         let mut viewer = Viewer::default();
         viewer.does(moved(0.));
-        let (first, _) = sent(&mut viewer).unwrap();
+        let (first, _) = viewer.next_to_send().unwrap();
         viewer.does(moved(1.));
-        assert_eq!(sent(&mut viewer), None);
+        assert_eq!(viewer.next_to_send(), None);
         viewer.arrived(first, true);
-        let (second, _) = sent(&mut viewer).unwrap();
+        let (second, _) = viewer.next_to_send().unwrap();
         viewer.does(moved(2.));
-        assert_eq!(sent(&mut viewer), None);
+        assert_eq!(viewer.next_to_send(), None);
 
         viewer.now_shows(&takes_turns());
         let ahead: Vec<_> = (3..20)
             .map_while(|at| {
                 viewer.does(moved(at as f32));
-                sent(&mut viewer)
+                viewer.next_to_send()
             })
             .collect();
         assert_eq!(ahead.len(), MOST_ON_THE_WAY - 1);
@@ -324,25 +320,25 @@ mod tests {
         let mut viewer = Viewer::default();
         viewer.now_shows(&takes_turns());
         viewer.does(moved(0.));
-        let (first, _) = sent(&mut viewer).unwrap();
+        let (first, _) = viewer.next_to_send().unwrap();
         viewer.arrived(first, true);
 
         viewer.does(at(1.));
-        let (asked, _) = sent(&mut viewer).unwrap();
+        let (asked, _) = viewer.next_to_send().unwrap();
         viewer.does(moved(2.));
-        assert_eq!(sent(&mut viewer).unwrap().1, [moved(2.)]);
+        assert_eq!(viewer.next_to_send().unwrap().1, [moved(2.)]);
         viewer.does(at(3.));
         viewer.does(at(4.));
         viewer.does(typed("a"));
-        assert_eq!(sent(&mut viewer), None);
+        assert_eq!(viewer.next_to_send(), None);
         viewer.arrived(asked, true);
-        let (asked, next) = sent(&mut viewer).unwrap();
+        let (asked, next) = viewer.next_to_send().unwrap();
         assert_eq!(asks_what_is_at(&next), Some((3., 0.)));
         assert_eq!(next, [at(3.)]);
-        assert_eq!(sent(&mut viewer), None);
+        assert_eq!(viewer.next_to_send(), None);
         viewer.arrived(asked, true);
-        assert_eq!(sent(&mut viewer).unwrap().1, [at(4.)]);
-        assert_eq!(sent(&mut viewer).unwrap().1, [typed("a")]);
+        assert_eq!(viewer.next_to_send().unwrap().1, [at(4.)]);
+        assert_eq!(viewer.next_to_send().unwrap().1, [typed("a")]);
     }
 
     #[test]
@@ -355,7 +351,7 @@ mod tests {
         viewer.does(mouse(MouseIs::Up, 2.));
         viewer.does(mouse(MouseIs::Down, 3.));
         viewer.does(mouse(MouseIs::Up, 3.));
-        let (_, inputs) = sent(&mut viewer).unwrap();
+        let (_, inputs) = viewer.next_to_send().unwrap();
         assert_eq!(inputs.len(), MOST_WAITING + 1);
         assert_eq!(inputs.last(), Some(&mouse(MouseIs::Up, 2.)));
     }
@@ -365,11 +361,11 @@ mod tests {
         let mut viewer = Viewer::default();
         viewer.does(mouse(MouseIs::Down, 1.));
         viewer.does(mouse(MouseIs::Up, 2.));
-        let (first, _) = sent(&mut viewer).unwrap();
+        let (first, _) = viewer.next_to_send().unwrap();
         viewer.does(typed("a"));
         viewer.does(mouse(MouseIs::Down, 3.));
         viewer.arrived(first, false);
-        let (_, inputs) = sent(&mut viewer).unwrap();
+        let (_, inputs) = viewer.next_to_send().unwrap();
         let let_go = [mouse(MouseIs::Up, 2.), mouse(MouseIs::Up, 3.)];
         assert_eq!(inputs, let_go);
         viewer.does(mouse(MouseIs::Up, 4.));

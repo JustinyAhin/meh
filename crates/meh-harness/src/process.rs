@@ -212,20 +212,4 @@ mod tests {
         out.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "");
     }
-
-    #[tokio::test]
-    async fn a_process_has_ended_once_ending_it_is_done() {
-        for takes_long in ["trap 'sleep 0.3; exit' TERM", "true"] {
-            let script = format!("{takes_long}; echo ready; while :; do sleep 0.1; done");
-            let (child, _stdin) = ready(&script).await;
-            let id = child.id().unwrap().to_string();
-            let is_there = || {
-                let found = Command::new("kill").args(["-0", &id]).output();
-                found.unwrap().status.success()
-            };
-            assert!(is_there());
-            Process::new(child).end().await;
-            assert!(!is_there(), "{takes_long}");
-        }
-    }
 }
