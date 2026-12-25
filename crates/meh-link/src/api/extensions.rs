@@ -21,8 +21,8 @@ use crate::shared::{
 };
 use meh_proto::{
     extension::{
-        self, API, Brings, ExtensionId, GitSource, Kept, Ours, Package, PageId, Works, is_own,
-        ours_in, own_id,
+        self, API, Brings, ExtensionId, GitSource, Kept, Package, PageId, Works, is_own, ours_in,
+        own_id,
     },
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
@@ -93,22 +93,6 @@ pub struct InPieces {
 impl InPieces {
     fn is_nothing(&self) -> bool {
         *self == Self::default()
-    }
-
-    fn together(&self) -> Value {
-        let mut all = serde_json::to_value(self).unwrap_or_default();
-        all["settings"] = (self.sends_threads || self.settings_writes).into();
-        all
-    }
-}
-
-impl OfferedExtension {
-    pub fn ours(&self) -> Result<Ours, String> {
-        let block = match self.ours.is_null() {
-            true => self.to_older.together(),
-            false => self.ours.clone(),
-        };
-        Ours::read(block)
     }
 }
 

@@ -6,7 +6,7 @@ use super::{
     guide::ProjectGuide,
     profiles::Began,
 };
-use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes, release::name};
+use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes};
 use meh_proto::{
     id::{ProfileId, ProjectId, ThreadId},
     profile::{Harness, Model},
@@ -141,7 +141,6 @@ impl WorkerCommand {
             }
             Self::UpdateAgent(UpdateAgent { harness }) => format!("updated {}", harness.name()),
             Self::Update(_) => "started a newer version of meh".into(),
-            Self::TakeBuild(TakeBuild { build }) => format!("sent meh {}", name(&build.version)),
             Self::Terminal(Terminal {
                 terminal,
                 action: TerminalAction::Type { .. },
@@ -168,6 +167,7 @@ impl WorkerCommand {
             | Self::DebugReport(_)
             | Self::Diagnose(_)
             | Self::LookForUpdate(_)
+            | Self::TakeBuild(_)
             | Self::TakePart(_)
             | Self::CouldHost(_)
             | Self::CanReach(_)

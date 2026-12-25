@@ -1,5 +1,6 @@
-use crate::release::{
-    BuildNumber, Channel, Feed, FetchError, Keys, ReleaseError, Version, is_signed,
+use crate::{
+    keys::replace_private,
+    release::{BuildNumber, Channel, Feed, FetchError, Keys, ReleaseError, Version, is_signed},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_proto::profile::Harness;
@@ -157,10 +158,7 @@ impl Notices {
         if let Some(kept) = self.kept().filter(|kept| kept.at >= new.at) {
             return Ok(kept);
         }
-        let beside = self.file.with_extension("new");
-        std::fs::write(&beside, text)
-            .and_then(|()| std::fs::rename(&beside, &self.file))
-            .map_err(FetchError::from)?;
+        replace_private(&self.file, text.as_bytes()).map_err(FetchError::from)?;
         Ok(new)
     }
 }

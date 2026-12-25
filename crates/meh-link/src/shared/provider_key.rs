@@ -146,7 +146,6 @@ impl State {
         id: ProfileId,
         set: impl Fn(&mut Profile),
     ) -> Result<(), CantSet> {
-        there(&mut self.profiles, &id, "profile")?;
         for id in self.with_the_same_key(id) {
             set(there(&mut self.profiles, &id, "profile")?);
         }

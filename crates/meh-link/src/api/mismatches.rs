@@ -30,7 +30,7 @@ pub enum Mismatch {
         text: BTreeMap<String, Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadId>,
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         was_put_back: bool,
     },
     Copy {
@@ -46,10 +46,6 @@ pub enum Mismatch {
 pub struct NumberedMismatch {
     pub number: u64,
     pub what: Mismatch,
-}
-
-fn is_false(is: &bool) -> bool {
-    !is
 }
 
 impl std::fmt::Debug for Mismatch {

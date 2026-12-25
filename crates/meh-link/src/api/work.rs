@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt};
-use strum::VariantArray;
+use strum::{IntoStaticStr, VariantArray};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, VariantArray)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "snake_case")]
 pub enum Kind {
     Skills,
     SkillPacks,
@@ -35,45 +36,13 @@ pub enum Kind {
     TurnedOff,
     Push,
     Trails,
+    #[strum(serialize = "")]
     Unknown,
 }
 
 impl Kind {
     fn name(self) -> &'static str {
-        match self {
-            Self::Skills => "skills",
-            Self::SkillPacks => "skill_packs",
-            Self::AgentSkills => "agent_skills",
-            Self::SignIns => "sign_ins",
-            Self::FinishedSignIns => "finished_sign_ins",
-            Self::EndingSignIns => "ending_sign_ins",
-            Self::AgentSignIns => "agent_sign_ins",
-            Self::TriedConnectors => "tried_connectors",
-            Self::Icons => "icons",
-            Self::ExtensionUpdates => "extension_updates",
-            Self::ExtensionRepositories => "extension_repositories",
-            Self::PullRequests => "pull_requests",
-            Self::Repositories => "repositories",
-            Self::ConnectorTools => "connector_tools",
-            Self::Programs => "programs",
-            Self::Models => "models",
-            Self::ProviderModels => "provider_models",
-            Self::ProviderCredit => "provider_credit",
-            Self::ProviderLimits => "provider_limits",
-            Self::Builds => "builds",
-            Self::Exports => "exports",
-            Self::HeldMessages => "held_messages",
-            Self::Deletions => "deletions",
-            Self::Archiving => "archiving",
-            Self::Changes => "changes",
-            Self::Tidying => "tidying",
-            Self::InstallCount => "install_count",
-            Self::ExpiringThreads => "expiring_threads",
-            Self::TurnedOff => "turned_off",
-            Self::Push => "push",
-            Self::Trails => "trails",
-            Self::Unknown => "",
-        }
+        self.into()
     }
 }
 

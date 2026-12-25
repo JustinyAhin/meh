@@ -19,7 +19,6 @@ pub struct StartPairing {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingStarted {
-    #[serde(alias = "attempt")]
     pub pairing: String,
     pub message: Bytes,
 }

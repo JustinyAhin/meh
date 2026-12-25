@@ -305,12 +305,7 @@ pub fn can_start(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), 
 }
 
 pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
-    let mut projects = index.state.projects.iter();
-    projects.any(|(project, its)| {
-        its.connectors.contains(&connector)
-            && runs(index, id, *project).is_ok()
-            && can_have(index, id, *project).is_ok()
-    })
+    connectors_of(index, id).contains(&connector)
 }
 
 pub fn could_get_connector(device: &Device, connector: &Connector) -> bool {
@@ -982,32 +977,22 @@ pub fn is_beside(state: &State, own: ProjectId, other: ProjectId) -> bool {
     shares_a_group(state, own, other) && !state.projects.get(&other).is_some_and(is_for_chats)
 }
 
-impl ProjectBeside {
-    fn of(id: ProjectId, project: &Project) -> Self {
-        Self {
-            id,
-            name: project.name.clone(),
-            repository: project.repository(),
-        }
-    }
-}
-
 pub fn all_beside(state: &State, own: ProjectId) -> Vec<ProjectBeside> {
     let its = state.real_projects();
     let its = its.filter(|(id, _)| is_beside(state, own, **id));
-    its.map(|(id, project)| ProjectBeside::of(*id, project))
-        .collect()
+    let beside = its.map(|(id, project)| ProjectBeside {
+        id: *id,
+        name: project.name.clone(),
+        repository: project.repository(),
+    });
+    beside.collect()
 }
 
 pub fn projects_beside(index: &Index, device: DeviceId, own: ProjectId) -> Vec<ProjectBeside> {
-    let state = &index.state;
-    let its = state.real_projects();
-    let its = its.filter(|(id, _)| {
-        let runs_here = runs(index, device, **id).is_ok() && can_start(index, device, **id).is_ok();
-        is_beside(state, own, **id) && (**id == own || runs_here)
-    });
-    its.map(|(id, project)| ProjectBeside::of(*id, project))
-        .collect()
+    let runs_here = |id| runs(index, device, id).is_ok() && can_start(index, device, id).is_ok();
+    let mut beside = all_beside(&index.state, own);
+    beside.retain(|its| its.id == own || runs_here(its.id));
+    beside
 }
 
 pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<DeviceId>> {

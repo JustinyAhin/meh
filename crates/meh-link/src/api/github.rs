@@ -112,8 +112,7 @@ impl GetPullRequest {
 endpoint!(
     GetPullRequest:
         GET "/v2/pulls/{owner}/{repository}/{number}" (owner, repository, number),
-        Admin => Known<PrDetail> {
-        }
+        Admin => Known<PrDetail>
 );
 
 #[cfg(test)]

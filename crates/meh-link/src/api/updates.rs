@@ -94,10 +94,6 @@ impl NewVersion {
         self.went_back() && !version.is_ok_and(Version::is_release)
     }
 
-    pub fn went_back_from(&self, build: &Build) -> bool {
-        self.went_back() && self.is(build)
-    }
-
     pub fn brings(&self, build: &Build) -> bool {
         !self.has_stopped() && self.is(build)
     }

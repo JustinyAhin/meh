@@ -194,59 +194,11 @@ pub struct Frame {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged, try_from = "Line")]
+#[serde(untagged)]
 pub enum Shows {
     Frame(Frame),
     Agent { agent: AgentIsAt },
     Paced { paced: bool },
-}
-
-#[derive(Deserialize)]
-struct Line {
-    #[serde(default)]
-    picture: Picture,
-    #[serde(default)]
-    is_whole: bool,
-    bytes: Option<Bytes>,
-    #[serde(default)]
-    width: u32,
-    #[serde(default)]
-    height: u32,
-    number: Option<u64>,
-    agent: Option<AgentIsAt>,
-    paced: Option<bool>,
-}
-
-impl TryFrom<Line> for Shows {
-    type Error = &'static str;
-
-    fn try_from(line: Line) -> Result<Self, Self::Error> {
-        match line {
-            Line {
-                agent: Some(agent), ..
-            } => Ok(Self::Agent { agent }),
-            Line {
-                paced: Some(paced), ..
-            } => Ok(Self::Paced { paced }),
-            Line {
-                bytes: Some(bytes),
-                picture,
-                is_whole,
-                width,
-                height,
-                number,
-                ..
-            } => Ok(Self::Frame(Frame {
-                picture,
-                is_whole,
-                bytes,
-                width,
-                height,
-                number,
-            })),
-            _ => Err("neither a picture nor where the agent is"),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

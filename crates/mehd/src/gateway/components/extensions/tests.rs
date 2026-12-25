@@ -33,7 +33,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{
-        API, Brings, ExtensionId, Kept, Runs, SINCE_PI_MESSAGES, as_written, ours_in, own_id,
+        API, Brings, ExtensionId, Kept, Ours, Runs, SINCE_PI_MESSAGES, as_written, ours_in, own_id,
     },
     id::{ClickId, ProjectId},
     profile::Harness,
@@ -1140,7 +1140,7 @@ async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_remov
         assert!(!gateway.index().state.has_on(id), "{id}");
         let offer = offered(id).await.unwrap();
         assert_eq!(offer.yours, Yours::Nothing, "{id}");
-        let ours = offer.ours().unwrap();
+        let ours = Ours::read(offer.ours.clone()).unwrap();
         assert_eq!(ours.agent.is_some(), id == "codex", "{id}");
         assert_eq!(ours.provider.is_some(), id == "openrouter", "{id}");
         adds(offer).await.unwrap();

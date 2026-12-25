@@ -26,9 +26,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
     str::FromStr,
 };
+use strum::{Display, VariantArray};
 
 pub const NEWEST: usize = 5;
 const MOST_LEFT: usize = 100;
@@ -381,35 +381,22 @@ pub struct GetBlob {
 
 endpoint!(GetBlob: GET "/v2/threads/{thread}/blobs/{blob}" (thread, blob), Read => Passed);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Display, PartialEq, Eq, Hash, Serialize, Deserialize, VariantArray,
+)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Version {
     Preview,
     Light,
-}
-
-impl Version {
-    const ALL: [Self; 2] = [Self::Preview, Self::Light];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Preview => "preview",
-            Self::Light => "light",
-        }
-    }
-}
-
-impl fmt::Display for Version {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(self.name())
-    }
 }
 
 impl FromStr for Version {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
-        let found = Self::ALL.into_iter().find(|its| its.name() == text);
+        let mut all = Self::VARIANTS.iter().copied();
+        let found = all.find(|its| its.to_string() == text);
         found.ok_or_else(|| format!("there's no version “{text}” of a file"))
     }
 }

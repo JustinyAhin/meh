@@ -163,14 +163,7 @@ impl Index {
         let Some((its, info)) = its.zip(self.workers.get(&device)) else {
             return HabitatKind::Worktree;
         };
-        let has = |kind| {
-            is_signed_in(
-                &self.state,
-                info,
-                kind,
-                (profile, its.harness, &its.account),
-            )
-        };
+        let has = |kind| is_signed_in_on(self, kind, device, profile);
         let could = self.state.ways(its.harness).in_a_sandbox(&its.account)
             == InASandbox::SignsInApart
             && matches!(

@@ -2,7 +2,7 @@ use crate::{
     shared::Archiving,
     size::{GB, MB, words},
 };
-use meh_proto::readable::in_an_app;
+use meh_proto::{readable::in_an_app, words::count};
 use serde::{Deserialize, Serialize};
 use std::{fmt::Display, ops::RangeInclusive};
 
@@ -204,11 +204,9 @@ impl Advanced {
 impl Limit {
     pub fn describe(self) -> String {
         match self {
-            Self::FinishedDays(Some(1)) => {
-                "let unused worktrees and sandboxes be removed after 1 day".to_owned()
-            }
             Self::FinishedDays(Some(days)) => {
-                format!("let unused worktrees and sandboxes be removed after {days} days")
+                let after = count(days.into(), "day");
+                format!("let unused worktrees and sandboxes be removed after {after}")
             }
             Self::FinishedDays(None) => {
                 "let unused worktrees and sandboxes be removed once archived".to_owned()
@@ -223,27 +221,21 @@ impl Limit {
             Self::Temporary(TemporaryLimit::Unlimited) => {
                 "let no worktrees and sandboxes be removed sooner".to_owned()
             }
-            Self::UnusedDays(Some(1)) => {
-                "let threads be archived after 1 day without use".to_owned()
-            }
             Self::UnusedDays(Some(days)) => {
-                format!("let threads be archived after {days} days without use")
+                let after = count(days.into(), "day");
+                format!("let threads be archived after {after} without use")
             }
             Self::UnusedDays(None) => "turned off archiving unused threads".to_owned(),
-            Self::CompletedHours(Some(1)) => {
-                "let completed threads be archived after 1 hour without use".to_owned()
-            }
             Self::CompletedHours(Some(hours)) => {
-                format!("let completed threads be archived after {hours} hours without use")
+                let after = count(hours.into(), "hour");
+                format!("let completed threads be archived after {after} without use")
             }
             Self::CompletedHours(None) => {
                 "let completed threads be archived like other threads".to_owned()
             }
-            Self::ArchivedDays(Some(1)) => {
-                "let threads expire 1 day after they're archived".to_owned()
-            }
             Self::ArchivedDays(Some(days)) => {
-                format!("let threads expire {days} days after they're archived")
+                let after = count(days.into(), "day");
+                format!("let threads expire {after} after they're archived")
             }
             Self::ArchivedDays(None) => "turned off expiring threads by age".to_owned(),
             Self::ArchivedBytes(Some(bytes)) => {
@@ -253,11 +245,9 @@ impl Limit {
                 )
             }
             Self::ArchivedBytes(None) => "took the size limit off archived threads".to_owned(),
-            Self::ExpiredDays(Some(1)) => {
-                "let threads be deleted 1 day after they expire".to_owned()
-            }
             Self::ExpiredDays(Some(days)) => {
-                format!("let threads be deleted {days} days after they expire")
+                let after = count(days.into(), "day");
+                format!("let threads be deleted {after} after they expire")
             }
             Self::ExpiredDays(None) => "turned off deleting expired threads".to_owned(),
             Self::AppCacheBytes(bytes) => format!("limited the app's cache to {}", words(bytes)),

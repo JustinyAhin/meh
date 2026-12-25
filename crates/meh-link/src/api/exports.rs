@@ -147,13 +147,6 @@ impl State {
     }
 }
 
-fn goes_there(one: &ExportTo, other: &ExportTo) -> bool {
-    match (one.destination(), other.destination()) {
-        (Ok(one), Ok(other)) => one.address == other.address,
-        _ => one == other,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picked {
     pub extension: ExtensionId,
@@ -363,9 +356,10 @@ fn sentry(dsn: &str) -> Result<Destination, CantSet> {
 impl Setting for SetExport {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         let to = self.to.tidy();
-        to.destination()?;
+        let address = to.destination()?.address;
+        let goes_there = |had: &ExportTo| had.destination().is_ok_and(|had| had.address == address);
         let since_ms = match state.picked_last() {
-            Some(GoesTo::Yours(had)) if goes_there(&had.to, &to) => had.since_ms,
+            Some(GoesTo::Yours(had)) if goes_there(&had.to) => had.since_ms,
             _ => now_ms,
         };
         state.export = Some(Export { to, since_ms });

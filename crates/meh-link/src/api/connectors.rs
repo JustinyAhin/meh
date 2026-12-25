@@ -24,15 +24,10 @@ pub struct ConnectorUse {
     pub problem: Option<String>,
     pub was_refused: bool,
     pub lacks_its_program: bool,
-    #[serde(default)]
     pub worked_ms: Option<u64>,
-    #[serde(default)]
     pub failed_ms: Option<u64>,
-    #[serde(default)]
     pub printed: String,
-    #[serde(default)]
     pub described: String,
-    #[serde(default)]
     pub server: String,
 }
 

@@ -14,7 +14,7 @@ use meh_link::{
     },
     load::Load,
 };
-use meh_proto::extension::Package;
+use meh_proto::extension::{Ours, Package};
 use std::pin::Pin;
 use tokio::sync::watch;
 
@@ -206,10 +206,8 @@ async fn an_older_client_gets_each_extension_as_it_knows_it() {
     let newest = offered(GetOfferedExtensions::OURS).await;
     assert!(older.ours.is_null() && newest.ours.is_object());
     assert!((1..=BEFORE_CLIENTS_SAID).contains(&older.to_older.api));
-    assert_eq!(
-        older.ours().unwrap().agent.unwrap().harness("pi"),
-        pi.agent("pi")
-    );
+    let in_pieces = Ours::read(serde_json::to_value(&older.to_older).unwrap()).unwrap();
+    assert_eq!(in_pieces.agent.unwrap().harness("pi"), pi.agent("pi"));
     assert_eq!(older.mark, newest.mark, "that's what is added");
 }
 

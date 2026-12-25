@@ -30,16 +30,6 @@ pub enum PushCryptoError {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PushPublicKey([u8; KEY_LEN]);
 
-impl PushPublicKey {
-    pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
-        Self(bytes)
-    }
-
-    pub fn as_bytes(&self) -> &[u8; KEY_LEN] {
-        &self.0
-    }
-}
-
 impl std::fmt::Display for PushPublicKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&URL_SAFE_NO_PAD.encode(self.0))
@@ -77,10 +67,7 @@ pub struct PushKeyPair {
 
 impl PushKeyPair {
     pub fn generate() -> Self {
-        Self::from_secret(rand::random())
-    }
-
-    pub fn from_secret(secret: [u8; KEY_LEN]) -> Self {
+        let secret: [u8; KEY_LEN] = rand::random();
         let key = PrivateKey::from_private_key(&X25519, &secret).expect("32-byte X25519 secret");
         let public_bytes: [u8; KEY_LEN] = key
             .compute_public_key()
@@ -96,10 +83,6 @@ impl PushKeyPair {
 
     pub fn public(&self) -> PushPublicKey {
         self.public
-    }
-
-    pub fn secret_bytes(&self) -> &[u8; KEY_LEN] {
-        &self.secret
     }
 
     pub fn open(&self, gateway: PublicKey, sealed_b64u: &str) -> Result<Vec<u8>, PushCryptoError> {
@@ -133,9 +116,6 @@ impl PushKeyPair {
                 &mut buf,
             )
             .map_err(|_| PushCryptoError::Invalid)?;
-        if plain.len() != PADDED_LEN {
-            return Err(PushCryptoError::Invalid);
-        }
         let len = u16::from_be_bytes([plain[0], plain[1]]) as usize;
         if len > MAX_PLAIN_LEN {
             return Err(PushCryptoError::Invalid);

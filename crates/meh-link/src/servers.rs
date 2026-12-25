@@ -1,4 +1,4 @@
-use crate::shared::McpServer;
+use crate::{seen::on_one_line, shared::McpServer};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -217,20 +217,14 @@ fn in_sight(text: &str) -> String {
     shown.collect()
 }
 
-static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u{2800}]+")
-        .expect("it's written right")
-});
-
 pub fn readable(name: &str) -> String {
-    let seen = UNSEEN.replace_all(name, " ");
-    let seen = seen.trim();
+    let seen = on_one_line(name);
     if seen.is_empty() {
         return "No name".to_owned();
     }
     match seen.char_indices().nth(LONGEST_NAME) {
         Some((end, _)) => format!("{}…", seen[..end].trim_end()),
-        None => seen.to_owned(),
+        None => seen,
     }
 }
 

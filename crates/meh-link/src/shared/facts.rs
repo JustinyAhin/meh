@@ -110,9 +110,7 @@ impl Facts {
         let ours = ours.as_ref();
         let account = ours.and_then(|ours| ours.account.as_ref());
         let service = kept.service.as_ref();
-        let needs_account = service.is_some_and(|service| {
-            account.is_some_and(|account| account.word_for(service.host()).is_some())
-        });
+        let needs_account = kept.needs_its_account();
         let is_used =
             ours.is_some_and(|ours| ours.reads_its_account() || !ours.commands.is_empty());
         let signs_in = match (service, account) {
