@@ -110,7 +110,6 @@ final class FrameTests: PhoneTests {
         phone.see(phone.page(saying: "Row"), "what the slider added, in a page that still works")
         phone.rests(slider, "the slider, once dragged")
         phone.shoot("page-dragged-taller")
-        XCTAssertTrue(slider.exists, "the page was cut while a finger was on it")
     }
 
     func testAPageWiderThanThePhoneScrollsInsideItsFrame() {

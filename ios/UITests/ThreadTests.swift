@@ -208,13 +208,12 @@ final class ThreadTests: PhoneTests {
         phone.send("And update the changelog.")
         let line = phone.shown(phone.page(saying: "2 queued"), "the queue's line")
         phone.named("Conversation").swipeDown(velocity: .slow)
-        let keyboard = phone.app.keyboards.firstMatch
-        phone.gone(keyboard, "the composer's keyboard")
+        phone.gone(phone.keyboard, "the composer's keyboard")
         line.tap()
         let sends = NSPredicate(format: "label IN {'Send all now', 'Send now'}")
         let send = phone.shown(phone.app.webViews.buttons.matching(sends).firstMatch, "the open queue")
         phone.app.webViews.buttons["Edit"].firstMatch.tap()
-        phone.shown(keyboard, "the keyboard, once you tap Edit")
+        phone.shown(phone.keyboard, "the keyboard, once you tap Edit")
         phone.app.typeText(" All of them.")
         phone.shoot("queued-edited")
         let field = phone.app.webViews.textViews.firstMatch
@@ -229,7 +228,7 @@ final class ThreadTests: PhoneTests {
         save.tap()
         phone.gone(field, "the field, once saved")
         phone.see(phone.page(saying: "Then run its tests. All of them."), "the message as you changed it")
-        phone.gone(keyboard, "the keyboard, once saved")
+        phone.gone(phone.keyboard, "the keyboard, once saved")
         phone.shoot("queued-saved")
     }
 

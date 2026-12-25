@@ -9,7 +9,7 @@ final class TalkTests: PhoneTests {
         let phone = Phone(paired: true, types: false, says: Self.said)
         phone.see(phone.row(Self.thread), Self.thread).tap()
         phone.see(phone.named("Message box"), "the composer")
-        if phone.named("Message").exists { phone.tap("Talk") } else { phone.see(phone.named("Talk"), "Talk").tap() }
+        phone.tap("Talk")
         phone.tap("Throw away")
         phone.see(phone.named("Type"), "that it rests at Talk")
         return phone
