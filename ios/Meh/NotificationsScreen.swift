@@ -7,7 +7,6 @@ struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
     let version: String?
     let logo: String?
     let within: String?
-    let what: String
     let words: String?
     let detail: String
     let icon: String

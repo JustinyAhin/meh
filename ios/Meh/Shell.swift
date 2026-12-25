@@ -168,10 +168,10 @@ struct Shell: View {
             gateway.panelOpen = nil
             Keyboard.dismiss()
             panelWide = false
-            if trail.place.thread != incoming.open.thread {
-                go(to: .thread(incoming.open.thread))
+            if trail.place.thread != incoming.thread {
+                go(to: .thread(incoming.thread))
             }
-            if trail.panel == nil { trail.open(incoming.open) } else { withoutMoving { trail.open(incoming.open) } }
+            if trail.panel == nil { trail.open(incoming) } else { withoutMoving { trail.open(incoming) } }
         }
         .onChange(of: gateway.html.openPrompt) { _, incoming in
             guard incoming != nil else { return }

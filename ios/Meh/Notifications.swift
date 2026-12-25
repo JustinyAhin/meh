@@ -76,10 +76,6 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         }
     }
 
-    func reconcileDelivered() {
-        takeAwayRead()
-    }
-
     private func followLock() {
         guard let gateway, gateway.lock.mayBeOn != opensToAnswer else { return }
         opensToAnswer = gateway.lock.mayBeOn
@@ -100,7 +96,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         UNUserNotificationCenter.current().setNotificationCategories(Set(all))
     }
 
-    private func takeAwayRead() {
+    func takeAwayRead() {
         reconciling?.cancel()
         reconciling = Task { @MainActor [weak self] in
             guard let self, let gateway = self.gateway, gateway.hasView else { return }

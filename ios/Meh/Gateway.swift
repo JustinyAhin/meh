@@ -435,7 +435,7 @@ final class Gateway {
     var signInSheet: SignInSheet?
     var chatGptCallback: String?
     var agentSignIn: AgentSignInState?
-    var panelOpen: PanelOpened?
+    var panelOpen: OpenPanel?
     private var openScreens: OpenScreens?
     private(set) var start: StartChoices?
     private(set) var models: [String: ChoiceList] = [:]
@@ -668,10 +668,6 @@ final class Gateway {
         tell(what)
     }
 
-    func tell(_ what: [String: Any]) {
-        send(what)
-    }
-
     @discardableResult
     func ask(_ what: [String: Any], within limit: Duration? = nil) async throws -> Data {
         asked += 1
@@ -685,7 +681,7 @@ final class Gateway {
                     return
                 }
                 replies[id] = answer
-                send(what)
+                tell(what)
                 if let limit {
                     Task { [weak self] in
                         try? await Task.sleep(for: limit)
@@ -783,7 +779,7 @@ final class Gateway {
         saving?.cancel()
         saving = nil
         for (key, text) in unsaved {
-            send(["ask": "draft", "key": key, "text": text, "set": draftsSet])
+            tell(["ask": "draft", "key": key, "text": text, "set": draftsSet])
         }
         unsaved = [:]
     }
@@ -839,7 +835,7 @@ final class Gateway {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.raiseFence() } }
     }
 
-    private func send(_ what: [String: Any]) {
+    func tell(_ what: [String: Any]) {
         guard let phone,
             let data = try? JSONSerialization.data(withJSONObject: what),
             let text = String(data: data, encoding: .utf8)
@@ -907,7 +903,7 @@ final class Gateway {
         case "agent_sign_in": agentSignIn = Self.read(AgentSignInState.self, from: data)
         case "screens": openScreens = Self.read(OpenScreens.self, from: data)
         case "glass": livePicture?.does("goes")
-        case "open_panel": panelOpen = Self.read(PanelOpened.self, from: data)
+        case "open_panel": panelOpen = Self.read(OpenPanel.self, from: data)
         case "something_new": looks.hear(new: said)
         case "overview": looks.hear(overview: data)
         case "subthreads": looks.hear(subthreads: data)

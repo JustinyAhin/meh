@@ -169,7 +169,7 @@ struct ThreadScreen: View {
         }
         guard shot.panel != "overview" else { return }
         while open == nil { try? await Task.sleep(for: .milliseconds(100)) }
-        gateway.panelOpen = open.map { PanelOpened(open: $0) }
+        gateway.panelOpen = open
     }
 
     private func sayForShot() async {

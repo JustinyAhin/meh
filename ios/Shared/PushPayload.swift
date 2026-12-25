@@ -3,7 +3,6 @@ import UserNotifications
 
 struct PushAlertPayload: Codable, Sendable {
     let thread: String
-    let why: String
     let title: String?
     let text: String
     let threads: [String]?

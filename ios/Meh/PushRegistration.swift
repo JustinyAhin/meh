@@ -81,7 +81,7 @@ final class PushRegistration {
             await removeDelivered(thread: collapse)
             return .newData
         }
-        Notifications.shared.reconcileDelivered()
+        Notifications.shared.takeAwayRead()
         return .newData
     }
 

@@ -419,7 +419,6 @@ struct AddProfileSheet: View {
     @State private var chatGptBack = ""
     @State private var busy = false
     @State private var trouble: String?
-    @State private var pendingFound: FoundAccount?
     @State private var isDone = false
     @State private var afterKey: SignInStep?
     @Environment(\.dismiss) private var dismiss
@@ -528,7 +527,7 @@ struct AddProfileSheet: View {
                 } else {
                     ToolbarItem(placement: .cancellationAction) {
                         if step == .choose || existing != nil {
-                            Button("Cancel") { close() }
+                            Button("Cancel") { dismiss() }
                         } else {
                             Button("Back") { goBack() }
                         }
@@ -955,7 +954,6 @@ struct AddProfileSheet: View {
 
     private func pickFound(_ found: FoundAccount) {
         trouble = nil
-        pendingFound = found
         step = .checking
         Task {
             var ask: [String: Any] = [
@@ -1214,10 +1212,5 @@ struct AddProfileSheet: View {
         }
         afterKey = next
         apiKey = ""
-    }
-
-    private func close() {
-        endOAuth()
-        dismiss()
     }
 }

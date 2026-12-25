@@ -73,10 +73,8 @@ final class Film: @unchecked Sendable {
 }
 
 struct CantDecode: Error {
-    let status: OSStatus
-
     static func check(_ status: OSStatus) throws {
-        if status != noErr { throw CantDecode(status: status) }
+        if status != noErr { throw CantDecode() }
     }
 }
 
@@ -102,7 +100,7 @@ private final class Video {
         let sent = VTDecompressionSessionDecodeFrame(
             session, sampleBuffer: try Self.sample(parts.slices, format), flags: [], infoFlagsOut: nil
         ) { status, _, buffer, _, _ in
-            decoded = status == noErr ? .success(buffer) : .failure(CantDecode(status: status))
+            decoded = status == noErr ? .success(buffer) : .failure(CantDecode())
         }
         try CantDecode.check(sent)
         return try decoded.get()

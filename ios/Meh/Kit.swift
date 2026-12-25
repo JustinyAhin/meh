@@ -11,7 +11,6 @@ enum Motion {
     static let still = Shot.asked != nil
     static let quick = curve(0.12)
     static let usual = curve(0.2)
-    static let slow = curve(0.48)
     static let ringEpoch = Date.timeIntervalSinceReferenceDate
     static let ringDiameter: CGFloat = 7.4
     static let ringStroke: CGFloat = 1.3

@@ -62,9 +62,6 @@ enum Drive {
             case "type":
                 if let field = Tree.field(name: name) {
                     field.becomeFirstResponder()
-                    if command["clear"] as? Bool == true {
-                        while field.hasText { field.deleteBackward() }
-                    }
                     field.insertText(text ?? "")
                     return ["ok": true]
                 }

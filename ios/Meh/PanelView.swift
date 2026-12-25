@@ -58,14 +58,8 @@ struct OpenPanel: Equatable, Sendable {
     }
 }
 
-struct PanelOpened: Decodable, Equatable, Sendable {
-    let open: OpenPanel
-
+extension OpenPanel: Decodable {
     private enum CodingKeys: String, CodingKey { case thread, panel, at, asked, thing, title, about }
-
-    init(open: OpenPanel) {
-        self.open = open
-    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -73,18 +67,18 @@ struct PanelOpened: Decodable, Equatable, Sendable {
         if let thing = try c.decodeIfPresent(String.self, forKey: .thing) {
             let title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
             let about = try c.decodeIfPresent(String.self, forKey: .about) ?? ""
-            open = OpenPanel(thread: thread, page: .thing(PanelPage.Thing(at: thing, title: title, about: about)))
+            self.init(thread: thread, page: .thing(PanelPage.Thing(at: thing, title: title, about: about)))
             return
         }
         let panel = try c.decode(String.self, forKey: .panel)
         if panel == "screen" {
-            open = OpenPanel(thread: thread, page: .screen(try c.decode(ScreenRef.self, forKey: .at), title: ""))
+            self.init(thread: thread, page: .screen(try c.decode(ScreenRef.self, forKey: .at), title: ""))
             return
         }
         let first = LookStep(
             at: try c.decodeIfPresent(String.self, forKey: .at) ?? "",
             asked: try c.decodeIfPresent(String.self, forKey: .asked))
-        open = OpenPanel(thread: thread, looking: Looking(on: Where(thread: thread, panel: panel), first: first))
+        self.init(thread: thread, looking: Looking(on: Where(thread: thread, panel: panel), first: first))
     }
 }
 
