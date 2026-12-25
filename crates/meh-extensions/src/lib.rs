@@ -15,8 +15,8 @@ use meh_link::api::views::PageFiles;
 use meh_proto::{
     event::PullRequest,
     extension::{
-        self, API, Brings, Migration, Notes, Ours, Package, PageId, PageOf, PageSource, Program,
-        Service, VIEW, VIEW_CODE, is_experimental, ours_in,
+        self, API, Migration, Notes, Ours, Package, PageId, PageOf, PageSource, Program, Service,
+        VIEW, VIEW_CODE, ours_in,
     },
     folder::Look,
     id::{ProjectId, ThreadId},
@@ -49,7 +49,8 @@ struct Kept {
 #[derive(Deserialize)]
 struct Manifest {
     name: String,
-    description: String,
+    #[serde(rename = "description")]
+    _description: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -185,7 +186,7 @@ impl Ask {
                 matches!(call, Call::Panel { .. } | Call::Click { .. })
             }
             Self::Look(_) => matches!(call, Call::Glance | Call::Panel { .. } | Call::Click { .. }),
-            Self::Say(_) => call.is_clicked(),
+            Self::Say(_) => matches!(call, Call::Click { .. }),
             Self::Account(OfAccount::Get { .. }) => {
                 matches!(call, Call::Settings { .. } | Call::PageOfAccount { .. })
             }
@@ -273,12 +274,6 @@ enum Call {
         #[serde(skip_serializing_if = "Option::is_none")]
         about: Option<Value>,
     },
-}
-
-impl Call {
-    fn is_clicked(&self) -> bool {
-        matches!(self, Self::Click { .. })
-    }
 }
 
 #[derive(Deserialize)]
@@ -386,14 +381,10 @@ impl SoFar {
 
 pub struct Extension {
     pub id: String,
-    pub about: String,
     pub is: Ours,
-    pub mark: String,
     pub program: Option<Program>,
     pub service: Option<Service>,
-    pub brings: Brings,
     pub migrations: Vec<Migration>,
-    pub is_experimental: bool,
     pub is_tried: bool,
     code: String,
     html: Option<PageSource>,
@@ -413,14 +404,10 @@ impl Extension {
         }
         Ok(Self {
             id: it.name,
-            about: it.description,
             is,
-            mark: package.mark(),
             program: package.program()?,
             service: package.service()?,
-            brings: package.brings(),
             migrations: package.migrations.clone(),
-            is_experimental: is_experimental(&package.manifest),
             is_tried: false,
             code: strip::without_types(&package.code, MAIN)?,
             html: package.view.clone(),
@@ -441,11 +428,7 @@ impl Extension {
 
     pub fn own(package: &Package) -> Result<Self, String> {
         let it = Self::read(package)?;
-        if !extension::is_name(&it.id) {
-            return Err(
-                "plugin.json: name can only have lowercase letters, digits and hyphens".to_owned(),
-            );
-        }
+        package.name()?;
         let (panel, page) = (it.is.panel.as_ref(), it.is.page.as_ref());
         let all = [
             ("panel", panel.map(|its| &its.named.name)),
@@ -464,7 +447,7 @@ impl Extension {
                 return Err(format!("plugin.json: pages.{id} needs a name"));
             }
         }
-        if it.brings.is_nothing() && it.is.account.is_none() {
+        if package.brings().is_nothing() && it.is.account.is_none() {
             return Err(
                 "plugin.json: it needs a panel, a page, settings, screens or a server".to_owned(),
             );
@@ -534,14 +517,6 @@ impl Extension {
         for behind in [&self.wall, &self.settings_wall, &self.page_of_account_wall] {
             behind.lock().unwrap().take();
         }
-    }
-
-    pub fn has_tab(&self) -> bool {
-        self.is.panel.is_some() || self.is_tried
-    }
-
-    pub fn is_only_a_page(&self) -> bool {
-        self.is.panel.is_none() && self.is.has_any_project_page()
     }
 
     pub async fn glance<F>(
