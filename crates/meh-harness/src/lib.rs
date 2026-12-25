@@ -21,6 +21,7 @@ mod spec;
 pub mod terms;
 pub mod thought;
 
+use axum::http::HeaderName;
 use meh_link::{
     release::Version,
     servers::{CONNECTORS, MEH},
@@ -36,7 +37,6 @@ use meh_proto::{
 };
 use model_service::GetsToItsModels;
 use processes::Environment;
-use reqwest::header::HeaderName;
 use serde_json::{Map, Value};
 use servers::OwnSettings;
 use sessions::{Files, Search};

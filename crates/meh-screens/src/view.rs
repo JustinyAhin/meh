@@ -118,10 +118,6 @@ impl Fits {
         (to, (x - (to.x - view.x), y - (to.y - view.y)))
     }
 
-    pub fn is_whole(&self, view: View) -> bool {
-        view.zoom <= self.least() * 1.001
-    }
-
     pub fn sees(&self, view: View) -> Area {
         let (left, top) = view.finds((0., 0.));
         let (right, bottom) = view.finds(self.room);
@@ -179,7 +175,7 @@ mod tests {
             its: (402., 874.),
             ..PANEL
         };
-        assert!(phone.is_whole(phone.agent(Some((400., 800.)))));
+        assert!(phone.agent(Some((400., 800.))).zoom <= phone.least());
     }
 
     #[test]
@@ -196,7 +192,7 @@ mod tests {
     fn all_of_it_is_in_the_middle_and_never_blown_up() {
         let whole = PANEL.whole();
         assert!(is_near(whole.shows((640., 400.)), (208., 350.)));
-        assert!(PANEL.is_whole(whole));
+        assert!(whole.zoom <= PANEL.least());
         let roomy = Fits {
             room: (2000., 1000.),
             ..PANEL
@@ -212,7 +208,7 @@ mod tests {
         assert!(is_near(view.finds((100., 300.)), near.finds((100., 300.))));
         let nearest = PANEL.zoomed(view, 100., (0., 0.));
         assert!((nearest.zoom - CLOSEST).abs() < f32::EPSILON);
-        assert!(PANEL.is_whole(PANEL.zoomed(view, 0.01, (0., 0.))));
+        assert!(PANEL.zoomed(view, 0.01, (0., 0.)).zoom <= PANEL.least());
     }
 
     #[test]

@@ -19,16 +19,10 @@ static GROUPS: Mutex<Groups> = Mutex::new(Groups::new());
 static THREAD_OF_THE_ROOM: OnceLock<Mutex<Option<Marks>>> = OnceLock::new();
 
 #[derive(Clone)]
-enum Tells {
-    Marks(Marks),
-    Nothing,
-}
-
-#[derive(Clone)]
 struct Seen {
     parent: u32,
     group: u32,
-    tells: Tells,
+    tells: Option<Marks>,
     memory: u64,
     spent: Duration,
     first_words: Vec<String>,
@@ -117,11 +111,6 @@ pub fn parents_and_groups() -> BTreeMap<u32, ParentAndGroup> {
         .collect()
 }
 
-pub fn parents() -> BTreeMap<u32, u32> {
-    let everything = everything().into_iter();
-    everything.map(|(id, its)| (id, its.parent)).collect()
-}
-
 pub fn words_of(id: u32) -> Vec<String> {
     let Ok(mut system) = System::new() else {
         return vec![];
@@ -194,7 +183,7 @@ fn marks_of_each() -> Vec<(Pid, Marks)> {
 fn whose_is_what(everything: &Everything, groups: &mut Groups, own: Own) -> BTreeMap<u32, Marks> {
     groups.retain(|group, _| everything.values().any(|its| its.group == *group));
     let telling = everything.iter().filter_map(|(id, its)| match &its.tells {
-        Tells::Marks(marks) if its.group != own.group => Some((*id, its.group, marks)),
+        Some(marks) if its.group != own.group => Some((*id, its.group, marks)),
         _ => None,
     });
     let (leaders, others): (Vec<_>, Vec<_>) = telling.partition(|(id, group, _)| id == group);
@@ -222,7 +211,7 @@ fn whose_is_what(everything: &Everything, groups: &mut Groups, own: Own) -> BTre
 fn marks_of(id: u32, everything: &Everything, groups: &Groups, own: Own) -> Option<Marks> {
     let mut found: Option<Vec<String>> = None;
     for its in ancestors(everything, id) {
-        if let Tells::Marks(marks) = &its.tells {
+        if let Some(marks) = &its.tells {
             found.get_or_insert_default().extend_from_slice(marks);
             if marks.iter().any(|mark| marked(mark).is_some()) {
                 break;
@@ -282,10 +271,7 @@ fn seen(id: u32, process: &Process) -> Option<Seen> {
     Some(Seen {
         parent: process.parent()?.as_u32(),
         group: group.as_raw_pid().cast_unsigned(),
-        tells: match environment {
-            [] => Tells::Nothing,
-            _ => Tells::Marks(marks(variables)),
-        },
+        tells: (!environment.is_empty()).then(|| marks(variables)),
         memory: process.memory(),
         spent: Duration::from_millis(process.accumulated_cpu_time()),
         first_words: words_in(process),
@@ -305,9 +291,7 @@ mod tests {
     const B: &str = "MEH_THREAD=01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
     fn seen(id: u32, parent: u32, group: u32, tells: Option<&str>) -> (u32, Seen) {
-        let tells = tells.map_or(Tells::Nothing, |mark| {
-            Tells::Marks(marks([mark.to_owned()].into_iter()))
-        });
+        let tells = tells.map(|mark| marks([mark.to_owned()].into_iter()));
         let its = Seen {
             parent,
             group,

@@ -20,7 +20,7 @@ use std::{
 };
 
 #[cfg(not(target_os = "linux"))]
-use mac::{all, first_words, memory_of, parents, parents_and_groups, spent_by, under, words_of};
+use mac::{all, first_words, memory_of, parents_and_groups, spent_by, under, words_of};
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
@@ -238,7 +238,6 @@ fn parents_and_groups() -> BTreeMap<u32, ParentAndGroup> {
         .collect()
 }
 
-#[cfg(target_os = "linux")]
 fn parents() -> BTreeMap<u32, u32> {
     let all = parents_and_groups().into_iter();
     all.map(|(id, (parent, _))| (id, parent)).collect()

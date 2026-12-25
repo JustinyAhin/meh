@@ -40,7 +40,6 @@ pub fn stays_open(summary: &Summary) -> Option<StaysOpen> {
     }
     match now.doing {
         Doing::Working(_) | Doing::Starting => Some(StaysOpen::Works),
-        Doing::Later(Later::AfterYou) => Some(StaysOpen::NeedsThePerson),
         Doing::Later(Later::Paused(pause)) if !pause.goes_on => Some(StaysOpen::NeedsThePerson),
         Doing::Later(_) => Some(StaysOpen::Waits),
         Doing::Over => {

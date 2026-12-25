@@ -18,7 +18,6 @@ meh-proto.workspace = true
 meh-telemetry.workspace = true
 axum.workspace = true
 rand.workspace = true
-reqwest.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

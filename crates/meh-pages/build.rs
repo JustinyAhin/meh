@@ -1,8 +1,7 @@
 use std::{env, process::Command};
 
 const BUILD: &str = "../../scripts/pages.sh";
-const MADE_OF: [&str; 8] = [
-    "build.rs",
+const MADE_OF: [&str; 7] = [
     BUILD,
     "../meh-proto/src/cards.json",
     "../../web/conversation/src",

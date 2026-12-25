@@ -30,7 +30,6 @@ const CHIPS: [Chip; 2] = [
 
 fn main() {
     let sources = ["ports_from_the_block", "tries_to_get_out"];
-    println!("cargo:rerun-if-changed=build.rs");
     for name in sources {
         println!("cargo:rerun-if-changed=src/{name}.c");
     }

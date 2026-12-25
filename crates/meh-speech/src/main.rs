@@ -41,9 +41,8 @@ fn listen(
 fn take_orders(hears: &Sender<Sound>, hints: &Sender<Vec<String>>) {
     let (mut open, mut words) = (None, Vec::new());
     for line in io::stdin().lock().lines() {
-        let Ok(order) = line.map_err(anyhow::Error::from).and_then(|line| {
-            serde_json::from_str::<Order>(&line).with_context(|| format!("can't read {line:?}"))
-        }) else {
+        let Ok(line) = line else { return };
+        let Ok(order) = serde_json::from_str(&line) else {
             return;
         };
         match order {
