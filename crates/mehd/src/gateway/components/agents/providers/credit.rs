@@ -85,7 +85,7 @@ async fn left(asking: &Asking) -> Result<Option<CreditLeft>> {
 fn in_cents(said: &Value) -> Option<CreditLeft> {
     let usd = said.as_f64().or_else(|| said.as_str()?.parse().ok())?;
     let cents = (usd * CENTS + LESS_THAN_IT_SAYS).floor();
-    let is_sane = cents.is_finite() && cents.abs() < 1e15;
+    let is_sane = cents.abs() < 1e15;
     is_sane.then_some(CreditLeft {
         usd_cents: cents as i64,
     })

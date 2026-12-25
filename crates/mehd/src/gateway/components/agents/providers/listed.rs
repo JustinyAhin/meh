@@ -76,14 +76,11 @@ struct Pricing {
 
 #[derive(Deserialize)]
 struct Modalities {
-    #[serde(default)]
     output: Option<Vec<String>>,
-    #[serde(default)]
     input: Option<Vec<String>>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
+#[derive(Deserialize)]
 struct Capabilities {
     tools: Option<Tools>,
     reasoning: Option<Thinks>,
@@ -91,12 +88,10 @@ struct Capabilities {
 
 #[derive(Deserialize)]
 struct Tools {
-    #[serde(default)]
     supported: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
 struct Thinks {
     effort: Option<Vec<String>>,
     default: Option<ByDefault>,
@@ -123,15 +118,12 @@ struct ReasoningOption {
 
 #[derive(Deserialize)]
 struct Limit {
-    #[serde(default)]
     context: Option<u64>,
-    #[serde(default)]
     output: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct Serves {
-    #[serde(default)]
     max_completion_tokens: Option<u64>,
 }
 
@@ -143,19 +135,14 @@ struct Terms {
 
 #[derive(Deserialize)]
 struct Architecture {
-    #[serde(default)]
     output_modalities: Option<Vec<String>>,
-    #[serde(default)]
     input_modalities: Option<Vec<String>>,
 }
 
 #[derive(Default, Deserialize)]
 struct Reasoning {
-    #[serde(default)]
     supported_efforts: Option<Vec<String>>,
-    #[serde(default)]
     default_effort: Option<String>,
-    #[serde(default)]
     mandatory: Option<bool>,
 }
 

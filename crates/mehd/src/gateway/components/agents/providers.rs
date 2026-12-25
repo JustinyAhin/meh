@@ -296,9 +296,7 @@ fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> 
     let value = secret.reveal().to_owned();
     let its = SecretId::Provider { key };
     step.secrets().set(&its, value, Some(Given::ByYou))?;
-    if asked.list.is_some() {
-        now_lists(step, key, asked.list)?;
-    }
+    now_lists(step, key, asked.list)?;
     step.log(format!("added profile {name}"));
     Ok(id)
 }

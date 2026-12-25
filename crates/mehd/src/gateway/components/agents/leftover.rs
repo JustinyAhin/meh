@@ -186,7 +186,7 @@ pub(super) fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> R
     put(step, new, notes)
 }
 
-pub(super) fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result<()> {
+pub fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result<()> {
     let beside = others_on_its_computer(step.index(), worker);
     for device in std::iter::once(worker).chain(beside) {
         let mut notes = step.mine::<State>().leftover.of(device);
@@ -227,7 +227,7 @@ fn follow_its_sign_ins(
     notes
 }
 
-pub(super) fn heard(step: &mut Step, worker: DeviceId, now: &WorkerInfo) -> Result<()> {
+pub fn heard(step: &mut Step, worker: DeviceId, now: &WorkerInfo) -> Result<()> {
     let Some(before) = step.index().workers.get(&worker) else {
         return Ok(());
     };
@@ -267,7 +267,7 @@ pub(super) fn is_linked_anew(view: &mut View, worker: DeviceId) {
     view.mine_mut::<State>().leftover.told.remove(&worker);
 }
 
-pub(super) fn has_said_what_it_has(view: &mut View, worker: DeviceId) {
+pub fn has_said_what_it_has(view: &mut View, worker: DeviceId) {
     let told = &mut view.mine_mut::<State>().leftover.told;
     told.entry(worker).or_default();
     tells(view, worker);

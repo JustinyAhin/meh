@@ -12,6 +12,7 @@ mod store;
 mod tests;
 
 pub use chatgpt::{Error as ChatGptError, OpenAi, keep_unsaved, renew_now, token_to_lend};
+pub use leftover::{has_said_what_it_has, heard, is_set_up_again};
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
 pub use profiles::{brings_profiles, learns_organizations};
@@ -22,7 +23,7 @@ pub use requests::routes;
 use crate::gateway::{Result, Step, View, base::Tx};
 use meh_link::{
     api::{
-        FoundAccount, Index, News, TerminalChunk, WorkerInfo,
+        FoundAccount, Index, News,
         agents::{ModelsOf, ModelsSaid, Offered},
     },
     place,
@@ -41,7 +42,7 @@ use std::{
 use chatgpt::ChatGpt;
 use leftover::Leftover;
 use signing_in::SignIns;
-pub use signing_in::start as sign_in;
+pub use signing_in::{has_output, start as sign_in};
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
 
 const MOST_MODELS: usize = 100;
@@ -131,22 +132,6 @@ pub fn follow(view: &mut View) {
 pub fn connected(view: &mut View, worker: DeviceId) {
     leftover::is_linked_anew(view, worker);
     signing_in::is_back(view, worker);
-}
-
-pub fn has_output(view: &View, device: DeviceId, terminal: &str, chunk: &TerminalChunk) {
-    signing_in::has_output(view, device, terminal, chunk);
-}
-
-pub fn has_said_what_it_has(view: &mut View, worker: DeviceId) {
-    leftover::has_said_what_it_has(view, worker);
-}
-
-pub fn heard(step: &mut Step, worker: DeviceId, now: &WorkerInfo) -> Result<()> {
-    leftover::heard(step, worker, now)
-}
-
-pub fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result<()> {
-    leftover::is_set_up_again(step, worker, of)
 }
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {

@@ -209,11 +209,6 @@ fn key(profile: ProfileId, number: u64) -> Key {
     Key::new(Kind::AgentSignIns, format!("{profile}/{number}"))
 }
 
-fn whose(which: &str) -> Option<(ProfileId, u64)> {
-    let (profile, number) = which.split_once('/')?;
-    Some((profile.parse().ok()?, number.parse().ok()?))
-}
-
 fn takes(view: &mut View, profile: ProfileId) -> bool {
     let gone = view.mine_mut::<State>().sign_ins.runs.remove(&profile);
     if let Some(over) = gone.as_ref().filter(|run| run.is_over) {
@@ -269,7 +264,7 @@ pub(super) fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileI
     });
 }
 
-pub(super) fn has_output(view: &View, device: DeviceId, terminal: &str, chunk: &TerminalChunk) {
+pub fn has_output(view: &View, device: DeviceId, terminal: &str, chunk: &TerminalChunk) {
     for run in view.mine::<State>().sign_ins.runs.values() {
         let its = run.terminal.map(terminal_of_sign_in);
         if !run.is_over && run.is.device == device && its.as_deref() == Some(terminal) {
@@ -372,16 +367,17 @@ pub async fn start(
             is_shown: false,
         };
         view.work(|work| {
-            work.want(job, move |gateway, which| runs(gateway, which, mark_on));
+            work.want(job, move |gateway, _| {
+                runs(gateway, (profile, number), mark_on)
+            });
             work.again(&key);
         });
         Ok(number)
     })
 }
 
-async fn runs(gateway: Gateway, which: String, mark_on: MarkOn) -> Did {
-    let taken = whose(&which).and_then(|its| Ours::takes(&gateway, its, mark_on));
-    let Some((mut ours, at)) = taken else {
+async fn runs(gateway: Gateway, its: (ProfileId, u64), mark_on: MarkOn) -> Did {
+    let Some((mut ours, at)) = Ours::takes(&gateway, its, mark_on) else {
         return Ok(Next::Never);
     };
     let ended = match at {

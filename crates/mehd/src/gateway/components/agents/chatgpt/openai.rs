@@ -12,7 +12,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::BTreeMap, fmt, sync::Arc, time::Duration};
 
-const OPENAI: &str = "https://auth.openai.com";
 const RESOURCE: &str = "https://api.openai.com/v1";
 const NEW: &str = "dynamic_agent_client";
 const USE_PLAN: &str = "chatgpt.tokens.use.direct";
@@ -160,9 +159,7 @@ impl PartialEq for OpenAi {
 }
 
 impl OpenAi {
-    pub fn address() -> String {
-        std::env::var("MEH_OPENAI_AUTH").unwrap_or_else(|_| OPENAI.to_owned())
-    }
+    pub const ADDRESS: &str = "https://auth.openai.com";
 
     pub fn new(at: String, host: String) -> Self {
         let http = meh_link::tls::internet().timeout(Duration::from_secs(30));

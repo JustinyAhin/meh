@@ -26,7 +26,7 @@ use crate::{
 use meh_link::{
     answer::read,
     api::{
-        FoundAccount, Hidden, Lent, Scope,
+        FoundAccount, Lent, Scope,
         order::TryChatGpt,
         profiles::{ChatGptSignInStarted, FinishChatGptSignIn, StartChatGptSignIn},
         work::{Key, Kind},
@@ -63,13 +63,6 @@ struct Finished {
     back: String,
     until_ms: u64,
     is: ProfileId,
-}
-
-struct Back {
-    address: String,
-    device: DeviceId,
-    profile: ProfileId,
-    group: Option<String>,
 }
 
 impl ChatGpt {
@@ -171,20 +164,8 @@ pub async fn finish(
     caller: Caller,
     asked: FinishChatGptSignIn,
 ) -> Result<ProfileId> {
-    let FinishChatGptSignIn {
-        back: Hidden(address),
-        device,
-        profile,
-        group,
-    } = asked;
-    let back = Back {
-        address,
-        device,
-        profile,
-        group,
-    };
     let by = caller.device();
-    let mark = sum_of(back.address.as_bytes());
+    let mark = sum_of(asked.back.0.as_bytes());
     let key = Key::new(Kind::FinishedSignIns, format!("chatgpt/{by}/{mark}"));
     let finishing = gateway.with(|core| {
         let mut view = core.view();
@@ -199,12 +180,12 @@ pub async fn finish(
         }
         let begun = mine.begun.get(&by).filter(|its| its.until_ms > now);
         let begun = begun.cloned().ok_or_else(|| refused(NOT_OPEN))?;
-        begun.attempt.is_answered_by(&back.address)?;
-        let again = again(&view, &begun, &back)?;
+        begun.attempt.is_answered_by(&asked.back.0)?;
+        let again = again(&view, &begun, &asked)?;
         let mine = &mut view.mine_mut::<State>().chatgpt;
         mine.begun.remove(&by);
         let openai = mine.openai.clone();
-        let finishes = finishes(gateway.clone(), caller, openai, begun.attempt, again, back);
+        let finishes = finishes(gateway.clone(), caller, openai, begun.attempt, again, asked);
         Ok(Some(
             view.work(|work| work.once(key, LONGEST, finishes, now)),
         ))
@@ -220,9 +201,9 @@ pub async fn finish(
     })
 }
 
-fn again(view: &View, begun: &Begun, back: &Back) -> Result<Option<ProfileId>> {
+fn again(view: &View, begun: &Begun, asked: &FinishChatGptSignIn) -> Result<Option<ProfileId>> {
     let state = &view.index().state;
-    let to = back.profile;
+    let to = asked.profile;
     if begun.again.is_some_and(|again| again != to) {
         return Err(refused(NOT_OPEN));
     }
@@ -231,7 +212,7 @@ fn again(view: &View, begun: &Begun, back: &Back) -> Result<Option<ProfileId>> {
     if again.is_some() {
         return Ok(again);
     }
-    no_keys_for(state, back.device, &back.group).map_or(Ok(None), Err)
+    no_keys_for(state, asked.device, &asked.group).map_or(Ok(None), Err)
 }
 
 async fn finishes(
@@ -240,10 +221,10 @@ async fn finishes(
     openai: OpenAi,
     attempt: Attempt,
     again: Option<ProfileId>,
-    back: Back,
+    asked: FinishChatGptSignIn,
 ) -> Result<()> {
-    let mark = sum_of(back.address.as_bytes());
-    let session = openai.finish(attempt, &back.address).await?;
+    let mark = sum_of(asked.back.0.as_bytes());
+    let session = openai.finish(attempt, &asked.back.0).await?;
     let known = gateway.with(|core| {
         let view = core.view();
         let state = &view.index().state;
@@ -252,7 +233,7 @@ async fn finishes(
     let by = caller.device();
     let signed_in = match known {
         Some(profile) => is_the_same(&gateway, &caller, profile, &session),
-        None => is_new(&gateway, caller, back, &session).await,
+        None => is_new(&gateway, caller, asked, &session).await,
     };
     if signed_in.is_err() {
         lets_go(&gateway, &openai, &session).await;
@@ -319,26 +300,26 @@ fn whose(step: &mut Step, profile: ProfileId, session: &Session) -> Result<(Stri
 async fn is_new(
     gateway: &Gateway,
     caller: Caller,
-    back: Back,
+    asked: FinishChatGptSignIn,
     session: &Session,
 ) -> Result<ProfileId> {
     let account = account_of(session);
-    super::adding::is_wanted(gateway, &caller, back.device, agent())?;
-    let found = tries(gateway, &caller, back.device, account.clone(), session).await?;
+    super::adding::is_wanted(gateway, &caller, asked.device, agent())?;
+    let found = tries(gateway, &caller, asked.device, account.clone(), session).await?;
     let caller = gateway.admits_again(&caller, &[Scope::Manage])?;
     let kept = Secret::new(session.kept());
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let harness = agent();
             let new = New {
-                id: back.profile,
-                group: back.group,
+                id: asked.profile,
+                group: asked.group,
                 harness,
                 account,
                 secret: Some(kept),
             };
             let id = profiles::takes(step, new)?;
-            super::models_found(step, back.device, id, harness, found.models)?;
+            super::models_found(step, asked.device, id, harness, found.models)?;
             Ok(id)
         })
         .inspect(|_| renewing::has_a_new_one(&mut core.view(), &session.id))
@@ -352,18 +333,14 @@ async fn tries(
     account: Account,
     session: &Session,
 ) -> Result<FoundAccount> {
-    let name = match &account {
-        Account::ChatGpt { id, .. } => chatgpt_name(id),
-        _ => return Err(refused("that isn't a ChatGPT plan")),
-    };
+    let name = chatgpt_name(&session.id);
     let lent = session.access().map(|token| (name, token.to_owned()));
     let what = TryChatGpt {
-        account: account.clone(),
+        account,
         lent: Lent(lent.into_iter().collect()),
     };
     let told = gateway.ask_device(caller, device, None, what.into(), ANSWERS_WITHIN);
-    let found = read::<TryChatGpt>(told.await?)?;
-    Ok(FoundAccount { account, ..found })
+    Ok(read::<TryChatGpt>(told.await?)?)
 }
 
 async fn lets_go(gateway: &Gateway, openai: &OpenAi, session: &Session) {

@@ -8,27 +8,14 @@ fn owns(site: &Site, link: &str) -> bool {
 
 pub(super) fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
     let links = shown.match_indices("https://");
-    let mut links = links.filter_map(|(at, _)| find_link(&shown[at..]));
-    let page = links.find(|link| owns(site, link))?;
+    let mut links = links.filter_map(|(at, _)| shown[at..].split_whitespace().next());
+    let page = links.find(|link| owns(site, link))?.to_owned();
     match &site.ends {
         Ends::WithACodeToPaste { asked_for_with } => {
             shown.contains(&**asked_for_with).then_some((page, None))
         }
         Ends::WithACodeToEnterThere => find_code(shown).map(|code| (page, Some(code))),
     }
-}
-
-fn find_link(text: &str) -> Option<String> {
-    let start = text.find("https://")?;
-    let mut link = String::new();
-    for line in text[start..].lines() {
-        let part = line.split_whitespace().next().unwrap_or_default();
-        link.push_str(part);
-        if part.len() < line.len() || part.is_empty() {
-            break;
-        }
-    }
-    Some(link)
 }
 
 fn find_code(text: &str) -> Option<String> {
@@ -113,10 +100,7 @@ impl PlainText {
                     _ => {}
                 },
                 Escape::Esc => match ch {
-                    '[' => {
-                        self.csi.clear();
-                        self.escape = Escape::Csi;
-                    }
+                    '[' => self.escape = Escape::Csi,
                     ']' => self.escape = Escape::Osc,
                     _ => self.escape = Escape::Ground,
                 },
@@ -197,19 +181,6 @@ mod tests {
     fn device_site() -> Site {
         let ends = Ends::WithACodeToEnterThere;
         site("device.example.com", ends, "Error logging in")
-    }
-
-    #[test]
-    fn a_link_is_found_even_when_its_broken_up() {
-        assert_eq!(
-            find_link("Open https://a.dev/x?y  now\nhi").as_deref(),
-            Some("https://a.dev/x?y")
-        );
-        assert_eq!(
-            find_link("https://a.dev/long\ner/path   \nnext").as_deref(),
-            Some("https://a.dev/longer/path")
-        );
-        assert_eq!(find_link("nothing here"), None);
     }
 
     #[test]

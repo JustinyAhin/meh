@@ -183,7 +183,7 @@ pub struct Elsewhere {
 impl Elsewhere {
     pub fn usual(internet: Internet) -> Self {
         Self {
-            openai: OpenAi::address(),
+            openai: OpenAi::ADDRESS.to_owned(),
             github: Places::usual(),
             agents: ReleaseSources::default(),
             internet,
