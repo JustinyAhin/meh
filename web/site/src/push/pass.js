@@ -27,7 +27,7 @@ function sign(secret, body) {
   return crypto.createHmac("sha256", secret).update(body).digest("base64url");
 }
 
-export function issuePass(secret, { token, gateway, sandbox = false, nowMs = Date.now() }) {
+export function issuePass(secret, { token, gateway, sandbox, nowMs }) {
   const normalizedToken = normalizeToken(token);
   if (!normalizedToken) {
     return { error: "invalid_token" };
@@ -54,14 +54,11 @@ export function verifyPass(secret, pass, { nowMs = Date.now() } = {}) {
     return { error: "invalid_pass" };
   }
   const dot = pass.indexOf(".");
-  if (dot <= 0 || dot !== pass.lastIndexOf(".")) {
+  if (dot <= 0) {
     return { error: "invalid_pass" };
   }
   const body = pass.slice(0, dot);
   const mac = pass.slice(dot + 1);
-  if (!BASE64URL_PATTERN.test(body) || !BASE64URL_PATTERN.test(mac)) {
-    return { error: "invalid_pass" };
-  }
   const expected = sign(secret, body);
   const macBuf = Buffer.from(mac, "utf8");
   const expectedBuf = Buffer.from(expected, "utf8");

@@ -4,8 +4,7 @@ import http2 from "node:http2";
 const PROD_ORIGIN = "https://api.push.apple.com";
 const SANDBOX_ORIGIN = "https://api.sandbox.push.apple.com";
 const JWT_REFRESH_MS = 50 * 60 * 1000;
-const DEFAULT_TIMEOUT_MS = 8000;
-const MAX_APNS_PAYLOAD_BYTES = 4096;
+const TIMEOUT_MS = 8000;
 const FALLBACK_BODY = "A thread needs you";
 
 export function decodePem(raw) {
@@ -28,11 +27,9 @@ export class ApnsClient {
     keyId,
     teamId,
     privateKey,
-    topic = "tools.meh.phone",
+    topic,
     prodOrigin = PROD_ORIGIN,
     sandboxOrigin = SANDBOX_ORIGIN,
-    ca,
-    timeoutMs = DEFAULT_TIMEOUT_MS,
     now = () => Date.now(),
   }) {
     this.keyId = keyId;
@@ -41,8 +38,6 @@ export class ApnsClient {
     this.topic = topic;
     this.prodOrigin = prodOrigin;
     this.sandboxOrigin = sandboxOrigin;
-    this.ca = ca;
-    this.timeoutMs = timeoutMs;
     this.now = now;
     this.cachedJwt = null;
     this.cachedJwtAt = 0;
@@ -71,8 +66,7 @@ export class ApnsClient {
     if (existing && !existing.closed && !existing.destroyed) {
       return existing;
     }
-    const options = this.ca ? { ca: this.ca } : {};
-    const session = http2.connect(origin, options);
+    const session = http2.connect(origin);
     const drop = () => {
       if (this.sessions.get(origin) === session) {
         this.sessions.delete(origin);
@@ -104,9 +98,6 @@ export class ApnsClient {
           sealed,
         };
     const body = Buffer.from(JSON.stringify(payload), "utf8");
-    if (body.length > MAX_APNS_PAYLOAD_BYTES) {
-      return { status: 413, reason: "sealed_too_large" };
-    }
     const headers = {
       ":method": "POST",
       ":path": `/3/device/${token}`,
@@ -123,52 +114,40 @@ export class ApnsClient {
     }
     const session = this.sessionFor(origin);
     return new Promise((resolve, reject) => {
-      let settled = false;
-      const done = (fn, value) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        fn(value);
-      };
       const req = session.request(headers);
       let status = 0;
       let apnsId = null;
       const chunks = [];
-      req.setTimeout(this.timeoutMs, () => {
+      req.setTimeout(TIMEOUT_MS, () => {
         req.close(http2.constants.NGHTTP2_CANCEL);
-        done(reject, new Error("apns_timeout"));
+        reject(new Error("apns_timeout"));
       });
       req.on("response", (responseHeaders) => {
         status = Number(responseHeaders[":status"] ?? 0);
         apnsId = responseHeaders["apns-id"] ?? null;
       });
       req.on("data", (chunk) => chunks.push(chunk));
-      req.on("error", (error) => done(reject, error));
+      req.on("error", reject);
       req.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
         let parsed = null;
-        if (raw.length > 0) {
-          try {
-            parsed = JSON.parse(raw);
-          } catch {
-            parsed = null;
-          }
-        }
+        try {
+          parsed = JSON.parse(raw);
+        } catch {}
         const reason = parsed?.reason ?? null;
         if (status === 200) {
-          done(resolve, { status: 200, ok: true, id: apnsId });
+          resolve({ status: 200, ok: true, id: apnsId });
           return;
         }
-        if (status === 410 || (status === 400 && (reason === "BadDeviceToken" || reason === "Unregistered"))) {
-          done(resolve, { status: 410, reason: "unregistered" });
+        if (status === 410 || (status === 400 && reason === "BadDeviceToken")) {
+          resolve({ status: 410, reason: "unregistered" });
           return;
         }
         if (status === 429) {
-          done(resolve, { status: 429, reason: "too_many_requests" });
+          resolve({ status: 429, reason: "too_many_requests" });
           return;
         }
-        done(resolve, { status: 502, reason: "apns_error" });
+        resolve({ status: 502, reason: "apns_error" });
       });
       req.end(body);
     });

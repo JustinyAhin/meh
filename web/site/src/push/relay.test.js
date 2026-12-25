@@ -1,49 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import fs from "node:fs";
 import http from "node:http";
 import http2 from "node:http2";
-import os from "node:os";
-import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { ApnsClient } from "./apns.js";
 import { createRelay } from "./handler.js";
 import { RateLimiter } from "./limits.js";
 import { canonicalPushMessage } from "./verify.js";
-
-function makeSelfSignedCert() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "meh-relay-tls-"));
-  const keyPath = path.join(dir, "key.pem");
-  const certPath = path.join(dir, "cert.pem");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:prime256v1",
-      "-keyout",
-      keyPath,
-      "-out",
-      certPath,
-      "-days",
-      "1",
-      "-nodes",
-      "-subj",
-      "/CN=localhost",
-      "-addext",
-      "subjectAltName=DNS:localhost,IP:127.0.0.1",
-    ],
-    { stdio: "ignore" }
-  );
-  const key = fs.readFileSync(keyPath, "utf8");
-  const cert = fs.readFileSync(certPath, "utf8");
-  fs.rmSync(dir, { recursive: true, force: true });
-  return { key, cert };
-}
 
 function makeGateway() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -87,7 +50,6 @@ describe("push relay", () => {
   const apnsKeys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const apnsPem = apnsKeys.privateKey.export({ format: "pem", type: "pkcs8" });
 
-  let tlsCert;
   let mockApns;
   let mockApnsPort;
   let apnsRequests = [];
@@ -100,8 +62,7 @@ describe("push relay", () => {
   let clockMs = 1_750_000_000_000;
 
   before(async () => {
-    tlsCert = makeSelfSignedCert();
-    mockApns = http2.createSecureServer({ key: tlsCert.key, cert: tlsCert.cert });
+    mockApns = http2.createServer();
     mockApns.on("session", () => {
       apnsSessions += 1;
     });
@@ -129,9 +90,8 @@ describe("push relay", () => {
       teamId,
       privateKey: apnsPem,
       topic: "tools.meh.phone",
-      prodOrigin: `https://127.0.0.1:${mockApnsPort}`,
-      sandboxOrigin: `https://127.0.0.1:${mockApnsPort}`,
-      ca: tlsCert.cert,
+      prodOrigin: `http://127.0.0.1:${mockApnsPort}`,
+      sandboxOrigin: `http://127.0.0.1:${mockApnsPort}`,
       now: () => clockMs,
     });
     const relay = createRelay({

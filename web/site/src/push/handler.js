@@ -18,6 +18,10 @@ function reply(res, status, payload, extraHeaders = {}) {
   res.end(body);
 }
 
+function rateLimited(res, retryAfter, error = "rate_limited") {
+  return reply(res, 429, { error, retry_after: retryAfter }, { "retry-after": String(retryAfter) });
+}
+
 function clientIp(req) {
   const vercel = req.headers?.["x-vercel-forwarded-for"];
   if (typeof vercel === "string" && vercel.trim().length > 0) {
@@ -127,12 +131,7 @@ export function createRelay({
     const nowMs = now();
     const ipRate = passIpLimiter.take(clientIp(req), nowMs);
     if (!ipRate.allowed) {
-      return reply(
-        res,
-        429,
-        { error: "rate_limited", retry_after: ipRate.retryAfter },
-        { "retry-after": String(ipRate.retryAfter) }
-      );
+      return rateLimited(res, ipRate.retryAfter);
     }
     const parsed = await readJson(req);
     if (!parsed.ok) {
@@ -159,12 +158,7 @@ export function createRelay({
     const nowMs = now();
     const ipRate = pushIpLimiter.take(clientIp(req), nowMs);
     if (!ipRate.allowed) {
-      return reply(
-        res,
-        429,
-        { error: "rate_limited", retry_after: ipRate.retryAfter },
-        { "retry-after": String(ipRate.retryAfter) }
-      );
+      return rateLimited(res, ipRate.retryAfter);
     }
     const parsed = await readJson(req);
     if (!parsed.ok) {
@@ -216,30 +210,15 @@ export function createRelay({
     }
     const strikes = badTokenLimiter.peek(passCheck.gateway, nowMs);
     if (!strikes.allowed) {
-      return reply(
-        res,
-        429,
-        { error: "bad_token_limit", retry_after: strikes.retryAfter },
-        { "retry-after": String(strikes.retryAfter) }
-      );
+      return rateLimited(res, strikes.retryAfter, "bad_token_limit");
     }
     const gwRate = gatewayLimiter.take(passCheck.gateway, nowMs);
     if (!gwRate.allowed) {
-      return reply(
-        res,
-        429,
-        { error: "rate_limited", retry_after: gwRate.retryAfter },
-        { "retry-after": String(gwRate.retryAfter) }
-      );
+      return rateLimited(res, gwRate.retryAfter);
     }
     const rate = limiter.take(token, nowMs);
     if (!rate.allowed) {
-      return reply(
-        res,
-        429,
-        { error: "rate_limited", retry_after: rate.retryAfter },
-        { "retry-after": String(rate.retryAfter) }
-      );
+      return rateLimited(res, rate.retryAfter);
     }
     try {
       const outcome = await apns.send({

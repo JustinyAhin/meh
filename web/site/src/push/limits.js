@@ -1,40 +1,34 @@
-const DEFAULT_LIMIT = 60;
 const DEFAULT_WINDOW_MS = 60 * 60 * 1000;
 const MAX_TRACKED_KEYS = 10000;
 
 export class RateLimiter {
-  constructor({ limit = DEFAULT_LIMIT, windowMs = DEFAULT_WINDOW_MS } = {}) {
+  constructor({ limit, windowMs = DEFAULT_WINDOW_MS }) {
     this.limit = limit;
     this.windowMs = windowMs;
     this.hits = new Map();
   }
 
-  peek(key, nowMs = Date.now()) {
-    const cutoff = nowMs - this.windowMs;
-    const existing = this.hits.get(key);
-    const recent = existing ? existing.filter((ts) => ts > cutoff) : [];
-    if (recent.length >= this.limit) {
-      const retryAfter = Math.max(1, Math.ceil((recent[0] + this.windowMs - nowMs) / 1000));
-      return { allowed: false, retryAfter };
+  peek(key, nowMs) {
+    const recent = this.recent(key, nowMs);
+    if (recent.length < this.limit) {
+      return { allowed: true };
     }
-    return { allowed: true, remaining: this.limit - recent.length };
+    return { allowed: false, retryAfter: Math.max(1, Math.ceil((recent[0] + this.windowMs - nowMs) / 1000)) };
   }
 
-  take(key, nowMs = Date.now()) {
-    const cutoff = nowMs - this.windowMs;
+  take(key, nowMs) {
     if (this.hits.size >= MAX_TRACKED_KEYS) {
-      this.prune(cutoff);
+      this.prune(nowMs - this.windowMs);
     }
-    const existing = this.hits.get(key);
-    const recent = existing ? existing.filter((ts) => ts > cutoff) : [];
-    if (recent.length >= this.limit) {
-      this.hits.set(key, recent);
-      const retryAfter = Math.max(1, Math.ceil((recent[0] + this.windowMs - nowMs) / 1000));
-      return { allowed: false, retryAfter };
+    const answer = this.peek(key, nowMs);
+    if (answer.allowed) {
+      this.hits.set(key, [...this.recent(key, nowMs), nowMs]);
     }
-    recent.push(nowMs);
-    this.hits.set(key, recent);
-    return { allowed: true, remaining: this.limit - recent.length };
+    return answer;
+  }
+
+  recent(key, nowMs) {
+    return (this.hits.get(key) ?? []).filter((ts) => ts > nowMs - this.windowMs);
   }
 
   prune(cutoff) {
