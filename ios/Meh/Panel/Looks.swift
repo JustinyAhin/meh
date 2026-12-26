@@ -1,5 +1,39 @@
 import Foundation
 
+struct SubthreadRowItem: Decodable, Equatable, Identifiable, Sendable {
+    let thread: String
+    let title: String
+    let group: String
+    let state: RowState
+    let working: Bool
+    let says: String
+    let asks: String?
+    let age: String
+    let pr: PullRequests?
+    var id: String { thread }
+}
+
+struct SubthreadsSection: Decodable, Equatable, Sendable {
+    let rows: [SubthreadRowItem]
+    let total: Int
+    let all: String?
+}
+
+struct SubthreadGroup: Decodable, Equatable, Identifiable, Sendable {
+    let name: String
+    let count: Int
+    let rows: [SubthreadRowItem]
+    var id: String { name }
+}
+
+struct AllSubthreads: Decodable, Equatable, Sendable {
+    let thread: String
+    let words: String
+    let search: String
+    let groups: [SubthreadGroup]
+    let says: String?
+}
+
 struct Overview: Decodable, Equatable, Sendable {
     struct Place: Decodable, Equatable, Identifiable, Sendable {
         let panel: String
@@ -12,23 +46,10 @@ struct Overview: Decodable, Equatable, Sendable {
         var id: String { panel }
     }
 
-    struct Subthread: Decodable, Equatable, Identifiable, Sendable {
-        let thread: String
-        let title: String
-        let state: RowState
-        let isWorking: Bool
-        let turnIndex: Int
-        let turnCount: Int
-        let says: String
-        let detail: String
-        let pr: PullRequests?
-        var id: String { thread }
-    }
-
     let thread: String
     let hasTranscript: Bool
-    let subthreads: [Subthread]
     let panels: [Place]
+    let subthreads: SubthreadsSection?
     let from: String
     let live: [ListedThing]
     let things: [ListedThing]
@@ -131,7 +152,7 @@ final class Looks {
     }
 
     enum OnScreen: Equatable {
-        case list(thread: String, words: String?, atLeast: Int)
+        case list(thread: String, words: String?, atLeast: Int, subthreads: Bool)
         case look(Asked)
         case thing(thread: String, at: String)
         case screen
@@ -151,6 +172,7 @@ final class Looks {
     var drawn: String?
     private var newIn: String?
     private var overview: Overview?
+    private var subthreads: AllSubthreads?
     private var things: AllThings?
     private var thing: ShownThing?
     private var steps: [Int: PanelLook] = [:]
@@ -165,10 +187,13 @@ final class Looks {
 
     var hasAnswered: Bool {
         switch onScreen {
-        case .list(let thread, let words, _):
+        case .list(let thread, let words, _, let isSubthreads):
+            if isSubthreads {
+                return subthreads(of: thread).map { !$0.groups.isEmpty || $0.says != nil } ?? false
+            }
             if words == nil {
                 guard let shown = overview(of: thread) else { return false }
-                return shown.hasTranscript || !shown.subthreads.isEmpty || !shown.things.isEmpty || shown.says != nil
+                return shown.hasTranscript || shown.subthreads != nil || !shown.things.isEmpty || shown.says != nil
             }
             return things(of: thread).map { !$0.rows.isEmpty || $0.says != nil } ?? false
         case .look(let asked):
@@ -188,6 +213,8 @@ final class Looks {
     func hasSomethingNew(in thread: String) -> Bool { newIn == thread }
 
     func overview(of thread: String) -> Overview? { overview?.thread == thread ? overview : nil }
+
+    func subthreads(of thread: String) -> AllSubthreads? { subthreads?.thread == thread ? subthreads : nil }
 
     func things(of thread: String) -> AllThings? { things?.thread == thread ? things : nil }
 
@@ -214,9 +241,17 @@ final class Looks {
         if let away = before?.away, away != now.away { gateway?.tell(["ask": away]) }
         onScreen = now
         switch now {
-        case .list(let thread, let words, let atLeast):
-            if case .list(_, .some, _)? = before {} else if things?.words != words { things = nil }
-            gateway?.tell(["ask": "list", "thread": thread, "words": words ?? NSNull(), "at_least": atLeast])
+        case .list(let thread, let words, let atLeast, let isSubthreads):
+            if isSubthreads {
+                if case .list(_, _, _, true)? = before {} else if subthreads?.words != words { subthreads = nil }
+            } else if case .list(_, .some, _, false)? = before {} else if things?.words != words { things = nil }
+            gateway?.tell([
+                "ask": "list",
+                "thread": thread,
+                "words": words ?? NSNull(),
+                "at_least": atLeast,
+                "subthreads": isSubthreads,
+            ])
         case .look(let asked):
             let looking = asked.looking
             if case .look(let before)? = before, before.looking.on == looking.on {
@@ -252,8 +287,18 @@ final class Looks {
         overview = Gateway.read(Overview.self, from: data)
     }
 
+    func hear(subthreads data: Data) {
+        guard let said = Gateway.read(AllSubthreads.self, from: data),
+            case .list(said.thread, let words, _, true)? = onScreen,
+            (words ?? "") == said.words
+        else {
+            return
+        }
+        subthreads = said
+    }
+
     func hear(things data: Data) {
-        guard let said = Gateway.read(AllThings.self, from: data), case .list(said.thread, said.words, _)? = onScreen else {
+        guard let said = Gateway.read(AllThings.self, from: data), case .list(said.thread, said.words, _, false)? = onScreen else {
             return
         }
         things = said
@@ -279,7 +324,7 @@ final class Looks {
 
     func leavesItsGateway() {
         forget()
-        (newIn, overview, things, thing, onScreen) = (nil, nil, nil, nil, nil)
+        (newIn, overview, subthreads, things, thing, onScreen) = (nil, nil, nil, nil, nil, nil)
     }
 
     private func forget() {

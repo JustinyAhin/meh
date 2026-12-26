@@ -1,11 +1,19 @@
-use crate::{project_elsewhere, project_name, pull_request::Together};
-use meh_link::api::{Index, Listed};
+use crate::{project_elsewhere, project_name, pull_request::Together, sidebar, words};
+use meh_link::{
+    api::{Index, Listed, ancestors},
+    find,
+};
 use meh_proto::{
     id::ThreadId,
-    thread::{Needs, State, ThreadLayout},
+    thread::{Needs, State, ThreadLayout, Went},
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
+
+pub const MOST_IN_OVERVIEW: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadNow"))]
@@ -21,80 +29,127 @@ pub struct Now {
     pub pr: Option<Together>,
 }
 
-impl Now {
-    fn detail(&self) -> String {
-        [
-            self.asks.as_deref(),
-            self.project.as_deref(),
-            self.device.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
+pub fn has_transcript(index: &Index, thread: ThreadId) -> bool {
+    index
+        .threads
+        .get(&thread)
+        .is_some_and(|listed| listed.display.layout == ThreadLayout::Coordinator)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    NeedsYou,
+    Working,
+    Done,
+}
+
+impl Group {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Needs you",
+            Self::Working => "Working",
+            Self::Done => "Done",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "needs_you",
+            Self::Working => "working",
+            Self::Done => "done",
+        }
     }
 }
 
-#[derive(Serialize)]
-pub struct OverviewRow {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
     pub thread: ThreadId,
-    #[serde(flatten)]
-    pub child: Now,
-    pub detail: String,
-    pub turn_index: usize,
-    pub turn_count: usize,
+    pub title: String,
+    pub group: Group,
+    pub state: State,
+    pub is_working: bool,
     pub says: &'static str,
+    pub asks: Option<String>,
+    pub age: String,
+    pub pr: Option<Together>,
 }
 
-#[derive(Default)]
-pub struct Overview {
-    pub has_transcript: bool,
-    pub subthreads: Vec<OverviewRow>,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Section {
+    pub rows: Vec<Row>,
+    pub total: usize,
+    pub all: Option<String>,
 }
 
-impl Overview {
-    pub fn is_empty(&self) -> bool {
-        !self.has_transcript && self.subthreads.is_empty()
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grouped {
+    pub group: Group,
+    pub name: &'static str,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct All {
+    pub total: usize,
+    pub search: String,
+    pub groups: Vec<Grouped>,
+    pub says: Option<String>,
+}
+
+struct PromotedNeed {
+    is_descendant: bool,
+    since_ms: u64,
+    from: ThreadId,
+    asks: Option<String>,
+}
+
+impl PromotedNeed {
+    fn rank(&self) -> (bool, u64, ThreadId) {
+        (self.is_descendant, self.since_ms, self.from)
     }
 }
 
-pub fn in_overview(index: &Index, thread: ThreadId, connected: bool) -> Overview {
-    let Some(listed) = index.threads.get(&thread) else {
-        return Overview::default();
-    };
-    let has_transcript = listed.display.layout == ThreadLayout::Coordinator;
-    if !has_transcript && !listed.display.hidden_in_sidebar {
-        return Overview::default();
-    }
-    let children = of(index, thread);
-    let moves = |child: &Now| connected && child.state == State::Working && child.is_working;
-    let turn_count = children.values().filter(|child| moves(child)).count();
-    let mut next = 0;
-    let rows = children.into_iter().map(|(thread, mut child)| {
-        child.is_working &= connected;
-        let turn_index = next;
-        if moves(&child) {
-            next += 1;
+fn needs_by_child(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, PromotedNeed> {
+    let mut needs: BTreeMap<ThreadId, PromotedNeed> = BTreeMap::new();
+    let parent_of = |id| index.threads.get(&id)?.summary.parent;
+    for (&id, listed) in &index.threads {
+        if listed.status.is != State::NeedsYou || listed.summary.archived.is_some() {
+            continue;
         }
-        OverviewRow {
-            thread,
-            detail: child.detail(),
-            child,
-            turn_index,
-            turn_count,
-            says: crate::sidebar::says(&index.threads[&thread].status),
+        let mut child = id;
+        let mut found = false;
+        for ancestor in ancestors(id, parent_of) {
+            if ancestor == parent {
+                found = true;
+                break;
+            }
+            child = ancestor;
         }
-    });
-    Overview {
-        has_transcript,
-        subthreads: rows.collect(),
+        if !found {
+            continue;
+        }
+        let next = PromotedNeed {
+            is_descendant: child != id,
+            since_ms: listed
+                .status
+                .needs_since_ms
+                .unwrap_or(listed.summary.last_active_ms),
+            from: id,
+            asks: asks(listed),
+        };
+        let replace = needs.get(&child).is_none_or(|had| next.rank() < had.rank());
+        if replace {
+            needs.insert(child, next);
+        }
     }
+    needs
 }
 
 pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
     let Some(its) = index.threads.get(&parent) else {
         return BTreeMap::new();
     };
+    let promoted = needs_by_child(index, parent);
     let elsewhere = |listed: &Listed| {
         let device = index.state.devices.get(&listed.worker);
         let device = device.filter(|_| listed.worker != its.worker);
@@ -106,13 +161,19 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
         .filter(|(_, listed)| listed.summary.parent == Some(parent))
         .map(|(id, listed)| {
             let summary = &listed.summary;
+            let (state, asks) = match promoted.get(id) {
+                Some(need) if listed.status.is != State::NeedsYou => {
+                    (State::NeedsYou, need.asks.clone())
+                }
+                _ => (listed.status.is, asks(listed)),
+            };
             let now = Now {
                 title: summary.title.clone(),
                 began_ms: id.created_ms(),
-                state: listed.status.is,
+                state,
                 is_working: listed.status.moves(),
                 is_away: listed.status.is_away,
-                asks: asks(listed),
+                asks,
                 device: elsewhere(listed),
                 project: project_elsewhere(index, *id).map(|its| project_name(index, its)),
                 pr: Together::of(summary),
@@ -120,6 +181,226 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
             (*id, now)
         })
         .collect()
+}
+
+fn panel_row(
+    id: ThreadId,
+    listed: &Listed,
+    promoted: Option<&PromotedNeed>,
+    unsent: &BTreeSet<ThreadId>,
+    now: u64,
+) -> (Row, u64) {
+    let summary = &listed.summary;
+    let has_unsent = unsent.contains(&id);
+    let (group, state, is_working, says, asks, order_ms) = if let Some(need) = promoted {
+        let says = if listed.status.is == State::NeedsYou {
+            sidebar::says(&listed.status)
+        } else {
+            "needs you"
+        };
+        (
+            Group::NeedsYou,
+            State::NeedsYou,
+            false,
+            says,
+            need.asks.clone(),
+            need.since_ms,
+        )
+    } else if has_unsent {
+        let group = if matches!(listed.status.is, State::Working | State::Later) {
+            Group::Working
+        } else {
+            Group::Done
+        };
+        (
+            group,
+            State::Failed,
+            false,
+            "message not sent",
+            None,
+            summary.last_active_ms,
+        )
+    } else if listed.status.is == State::Working {
+        (
+            Group::Working,
+            State::Working,
+            listed.status.moves(),
+            sidebar::says(&listed.status),
+            None,
+            summary.last_active_ms,
+        )
+    } else if listed.status.is == State::Later {
+        (
+            Group::Working,
+            State::Later,
+            false,
+            sidebar::says(&listed.status),
+            None,
+            summary.last_active_ms,
+        )
+    } else {
+        let failed = listed.status.went == Went::Failed;
+        let state = if failed { State::Failed } else { State::Quiet };
+        let says = if failed { "failed" } else { "" };
+        (
+            Group::Done,
+            state,
+            false,
+            says,
+            None,
+            summary.last_active_ms,
+        )
+    };
+    let age = if listed.status.is_away {
+        "offline".to_owned()
+    } else if summary.last_active_ms > 0 {
+        words::age(summary.last_active_ms, now)
+    } else {
+        String::new()
+    };
+    let row = Row {
+        thread: id,
+        title: summary.title.clone(),
+        group,
+        state,
+        is_working,
+        says,
+        asks,
+        age,
+        pr: Together::of(summary),
+    };
+    (row, order_ms)
+}
+
+fn sort_needs_you(rows: &mut [(Row, u64)]) {
+    rows.sort_unstable_by_key(|(row, since_ms)| (*since_ms, row.thread));
+}
+
+fn sort_working(rows: &mut [(Row, u64)]) {
+    rows.sort_unstable_by_key(|(row, active_ms)| {
+        (
+            row.state == State::Later,
+            Reverse(*active_ms),
+            Reverse(row.thread),
+        )
+    });
+}
+
+fn sort_done(rows: &mut [(Row, u64)]) {
+    rows.sort_unstable_by_key(|(row, active_ms)| (Reverse(*active_ms), Reverse(row.thread)));
+}
+
+pub fn section(
+    index: &Index,
+    parent: ThreadId,
+    unsent: &BTreeSet<ThreadId>,
+    now: u64,
+) -> Option<Section> {
+    if !index.threads.contains_key(&parent) {
+        return None;
+    }
+    let promoted = needs_by_child(index, parent);
+    let mut total = 0;
+    let mut needs = vec![];
+    let mut working = vec![];
+    for (&id, listed) in &index.threads {
+        if listed.summary.parent != Some(parent) {
+            continue;
+        }
+        total += 1;
+        let (row, order_ms) = panel_row(id, listed, promoted.get(&id), unsent, now);
+        match row.group {
+            Group::NeedsYou => needs.push((row, order_ms)),
+            Group::Working => working.push((row, order_ms)),
+            Group::Done => {}
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    sort_needs_you(&mut needs);
+    sort_working(&mut working);
+    let mut rows: Vec<_> = needs
+        .into_iter()
+        .chain(working)
+        .take(MOST_IN_OVERVIEW)
+        .map(|(row, _)| row)
+        .collect();
+    rows.shrink_to_fit();
+    let all = (total > rows.len()).then(|| format!("All {total}"));
+    Some(Section { rows, total, all })
+}
+
+pub fn all(
+    index: &Index,
+    parent: ThreadId,
+    unsent: &BTreeSet<ThreadId>,
+    words: &str,
+    now: u64,
+) -> All {
+    if !index.threads.contains_key(&parent) {
+        return All::default();
+    }
+    let promoted = needs_by_child(index, parent);
+    let typed = words.trim();
+    let mut total = 0;
+    let mut needs = vec![];
+    let mut working = vec![];
+    let mut done = vec![];
+    for (&id, listed) in &index.threads {
+        if listed.summary.parent != Some(parent) {
+            continue;
+        }
+        total += 1;
+        let (row, order_ms) = panel_row(id, listed, promoted.get(&id), unsent, now);
+        if !typed.is_empty()
+            && find::score(typed, &row.title, row.asks.as_deref().unwrap_or("")).is_none()
+        {
+            continue;
+        }
+        match row.group {
+            Group::NeedsYou => needs.push((row, order_ms)),
+            Group::Working => working.push((row, order_ms)),
+            Group::Done => done.push((row, order_ms)),
+        }
+    }
+    sort_needs_you(&mut needs);
+    sort_working(&mut working);
+    sort_done(&mut done);
+    let groups: Vec<_> = [
+        (Group::NeedsYou, needs),
+        (Group::Working, working),
+        (Group::Done, done),
+    ]
+    .into_iter()
+    .filter(|(_, rows)| !rows.is_empty())
+    .map(|(group, rows)| Grouped {
+        group,
+        name: group.name(),
+        rows: rows.into_iter().map(|(row, _)| row).collect(),
+    })
+    .collect();
+    let says = groups.is_empty().then(|| {
+        if typed.is_empty() {
+            "No subthreads.".to_owned()
+        } else {
+            "Nothing found".to_owned()
+        }
+    });
+    let search = format!(
+        "Search {total} {}",
+        if total == 1 {
+            "subthread"
+        } else {
+            "subthreads"
+        }
+    );
+    All {
+        total,
+        search,
+        groups,
+        says,
+    }
 }
 
 pub(crate) fn asks(listed: &Listed) -> Option<String> {
@@ -136,41 +417,39 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
-    use meh_proto::id::{DeviceId, QuestionId};
+    use meh_proto::{
+        event::{Awaited, Wait},
+        id::{DeviceId, QuestionId, WaitId},
+    };
     use meh_testing::Pretend as _;
     use serde_json::json;
 
     #[test]
-    fn hidden_subthreads_list_their_children_without_a_transcript() {
+    fn coordinator_has_transcript_and_nested_subthreads_list_their_children() {
         let mut bench = Bench::new();
         let parent = bench.thread("Release", |_| {});
-        let child = bench.thread("Build", |s| s.parent = Some(parent));
-        let nested = bench.thread("Test", |s| s.parent = Some(child));
+        let child = bench.thread("Build", |s| {
+            s.parent = Some(parent);
+            s.pretend("running", true);
+        });
+        let nested = bench.thread("Test", |s| {
+            s.parent = Some(child);
+            s.pretend("running", true);
+        });
         let index = &mut bench.index;
         index.threads.get_mut(&parent).unwrap().display.layout = ThreadLayout::Coordinator;
-        for id in [child, nested] {
-            index
-                .threads
-                .get_mut(&id)
-                .unwrap()
-                .display
-                .hidden_in_sidebar = true;
-        }
-        let overview = in_overview(index, parent, true);
-        assert!(overview.has_transcript);
-        assert_eq!(overview.subthreads.len(), 1);
-        assert_eq!(overview.subthreads[0].thread, child);
-        let overview = in_overview(index, child, true);
-        assert!(!overview.has_transcript);
-        assert_eq!(overview.subthreads[0].thread, nested);
-        assert!(in_overview(index, nested, true).is_empty());
-        index
-            .threads
-            .get_mut(&child)
-            .unwrap()
-            .display
-            .hidden_in_sidebar = false;
-        assert!(in_overview(index, child, true).is_empty());
+        assert!(has_transcript(index, parent));
+        assert!(!has_transcript(index, child));
+        let unsent = BTreeSet::new();
+        assert_eq!(
+            section(index, parent, &unsent, 0).unwrap().rows[0].thread,
+            child
+        );
+        assert_eq!(
+            section(index, child, &unsent, 0).unwrap().rows[0].thread,
+            nested
+        );
+        assert!(section(index, nested, &unsent, 0).is_none());
     }
 
     #[test]
@@ -222,5 +501,267 @@ mod tests {
         assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
         assert_eq!(told(both)["asks"], "Sign in to Codex again");
         assert!(of(&bench.index, other).is_empty());
+    }
+
+    #[test]
+    fn overview_shows_at_most_five_active_children_with_needs_you_first_and_all() {
+        let mut bench = Bench::new();
+        let now = 20 * 60_000;
+        let unsent = BTreeSet::new();
+        let parent = bench.thread("Parent", |_| {});
+        assert_eq!(section(&bench.index, parent, &unsent, now), None);
+
+        let done = bench.thread("Done one", |s| {
+            s.parent = Some(parent);
+            s.last_active_ms = now - 5 * 60_000;
+        });
+        let sec = section(&bench.index, parent, &unsent, now).unwrap();
+        assert!(sec.rows.is_empty());
+        assert_eq!(sec.all.as_deref(), Some("All 1"));
+
+        let ask = bench.thread("Asks", |s| {
+            s.parent = Some(parent);
+            s.question = Some(QuestionId::made_at(1));
+            s.said = Some("Should -0 C print as 0 C?".into());
+            s.waiting_since_ms = Some(now - 3 * 60_000);
+            s.last_active_ms = now - 3 * 60_000;
+        });
+        let mut working_ids = vec![];
+        for i in 0..5 {
+            let id = bench.thread(&format!("Work {i}"), |s| {
+                s.parent = Some(parent);
+                s.pretend("running", true);
+                s.last_active_ms = now - (i + 1) * 60_000;
+            });
+            working_ids.push(id);
+        }
+        let sec = section(&bench.index, parent, &unsent, now).unwrap();
+        assert_eq!(sec.total, 7);
+        assert_eq!(sec.rows.len(), 5);
+        assert_eq!(sec.rows[0].thread, ask);
+        assert_eq!(
+            sec.rows[0].asks.as_deref(),
+            Some("Should -0 C print as 0 C?")
+        );
+        assert_eq!(sec.rows[1].thread, working_ids[0]);
+        assert_eq!(sec.all.as_deref(), Some("All 7"));
+        assert!(!sec.rows.iter().any(|r| r.thread == done));
+    }
+
+    #[test]
+    fn a_grandchild_that_needs_you_marks_its_direct_parent() {
+        let mut bench = Bench::new();
+        let now = 10 * 60_000;
+        let parent = bench.thread("Top", |_| {});
+        let child = bench.thread("Cart API", |s| {
+            s.parent = Some(parent);
+            s.pretend("running", true);
+            s.last_active_ms = now - 2 * 60_000;
+        });
+        bench.thread("Price rounding", |s| {
+            s.parent = Some(child);
+            s.question = Some(QuestionId::made_at(1));
+            s.said = Some("Round each line?".into());
+            s.waiting_since_ms = Some(now - 60_000);
+        });
+        let sec = section(&bench.index, parent, &BTreeSet::new(), now).unwrap();
+        assert_eq!(sec.rows.len(), 1);
+        assert_eq!(sec.rows[0].thread, child);
+        assert_eq!(sec.rows[0].group, Group::NeedsYou);
+        assert_eq!(sec.rows[0].state, State::NeedsYou);
+        assert_eq!(sec.rows[0].asks.as_deref(), Some("Round each line?"));
+        assert_eq!(sec.all, None, "the only direct child is already shown");
+        let page = of(&bench.index, parent);
+        assert_eq!(page[&child].state, State::NeedsYou);
+        assert_eq!(page[&child].asks.as_deref(), Some("Round each line?"));
+    }
+
+    #[test]
+    fn all_groups_into_needs_you_working_with_waiting_and_done_newest_first() {
+        let mut bench = Bench::new();
+        let now = 60 * 60_000;
+        let parent = bench.thread("Parent", |_| {});
+        let asks = bench.thread("Check offsets", |s| {
+            s.parent = Some(parent);
+            s.question = Some(QuestionId::made_at(1));
+            s.said = Some("Which unit?".into());
+            s.last_active_ms = now - 3 * 60_000;
+        });
+        let runs = bench.thread("Parse units", |s| {
+            s.parent = Some(parent);
+            s.pretend("running", true);
+            s.last_active_ms = now - 12 * 60_000;
+        });
+        let waits = bench.thread("Wait for checks", |s| {
+            s.parent = Some(parent);
+            s.waits = vec![Wait {
+                id: WaitId::made_at(1),
+                what: Awaited::Checks { pr: None },
+                text: "checks".into(),
+                until_ms: now + 60_000,
+            }];
+            s.last_active_ms = now - 6 * 60_000;
+        });
+        let failed = bench.thread("Build on Windows", |s| {
+            s.parent = Some(parent);
+            s.pretend("failed", true);
+            s.last_active_ms = now - 9 * 60_000;
+        });
+        let unread = bench.thread("Review parser", |s| {
+            s.parent = Some(parent);
+            s.unread = Some(1);
+            s.last_active_ms = now - 30 * 60_000;
+        });
+        let older = bench.thread("Old task", |s| {
+            s.parent = Some(parent);
+            s.last_active_ms = now - 45 * 60_000;
+        });
+
+        let listed = all(&bench.index, parent, &BTreeSet::new(), "", now);
+        assert_eq!(listed.total, 6);
+        assert_eq!(listed.search, "Search 6 subthreads");
+        assert_eq!(listed.groups.len(), 3);
+        assert_eq!(listed.groups[0].name, "Needs you");
+        assert_eq!(listed.groups[0].rows[0].thread, asks);
+
+        assert_eq!(listed.groups[1].name, "Working");
+        assert_eq!(
+            listed.groups[1]
+                .rows
+                .iter()
+                .map(|r| (r.thread, r.state, r.is_working))
+                .collect::<Vec<_>>(),
+            vec![(runs, State::Working, true), (waits, State::Later, false)]
+        );
+
+        assert_eq!(listed.groups[2].name, "Done");
+        assert_eq!(
+            listed.groups[2]
+                .rows
+                .iter()
+                .map(|r| (r.thread, r.state))
+                .collect::<Vec<_>>(),
+            vec![
+                (failed, State::Failed),
+                (unread, State::Quiet),
+                (older, State::Quiet),
+            ]
+        );
+
+        let found = all(&bench.index, parent, &BTreeSet::new(), "windows", now);
+        assert_eq!(found.groups.len(), 1);
+        assert_eq!(found.groups[0].rows[0].thread, failed);
+
+        let none = all(&bench.index, parent, &BTreeSet::new(), "zzzzz", now);
+        assert!(none.groups.is_empty());
+        assert_eq!(none.says.as_deref(), Some("Nothing found"));
+    }
+
+    #[test]
+    fn a_restored_grandchild_that_needs_you_shows_through_an_archived_parent() {
+        let mut bench = Bench::new();
+        let now = 10 * 60_000;
+        let top = bench.thread("Top", |_| {});
+        let child = bench.thread("Archived child", |s| {
+            s.parent = Some(top);
+            s.archived = Some(meh_proto::event::Archived::ByHand);
+        });
+        bench.thread("Restored grandchild", |s| {
+            s.parent = Some(child);
+            s.question = Some(QuestionId::made_at(1));
+            s.said = Some("Keep going?".into());
+            s.waiting_since_ms = Some(now - 60_000);
+        });
+        let sec = section(&bench.index, top, &BTreeSet::new(), now).unwrap();
+        assert_eq!(sec.rows.len(), 1);
+        assert_eq!(sec.rows[0].thread, child);
+        assert_eq!(sec.rows[0].group, Group::NeedsYou);
+        assert_eq!(sec.rows[0].asks.as_deref(), Some("Keep going?"));
+        assert_eq!(of(&bench.index, top)[&child].state, State::NeedsYou);
+        let listed = all(&bench.index, top, &BTreeSet::new(), "", now);
+        assert_eq!(listed.groups[0].name, "Needs you");
+        assert_eq!(listed.groups[0].rows[0].thread, child);
+    }
+
+    #[test]
+    fn an_unsent_message_marks_a_working_or_waiting_child_as_failed() {
+        let mut bench = Bench::new();
+        let now = 10 * 60_000;
+        let parent = bench.thread("Parent", |_| {});
+        let running = bench.thread("Running", |s| {
+            s.parent = Some(parent);
+            s.pretend("running", true);
+            s.last_active_ms = now - 60_000;
+        });
+        let waiting = bench.thread("Waiting", |s| {
+            s.parent = Some(parent);
+            s.waits = vec![Wait {
+                id: WaitId::made_at(1),
+                what: Awaited::Checks { pr: None },
+                text: "checks".into(),
+                until_ms: now + 60_000,
+            }];
+            s.last_active_ms = now - 120_000;
+        });
+        let unsent = BTreeSet::from([running, waiting]);
+        let sec = section(&bench.index, parent, &unsent, now).unwrap();
+        assert_eq!(sec.rows.len(), 2);
+        for row in &sec.rows {
+            assert_eq!(row.group, Group::Working);
+            assert_eq!(row.state, State::Failed);
+            assert!(!row.is_working);
+            assert_eq!(row.says, "message not sent");
+        }
+        let listed = all(&bench.index, parent, &unsent, "", now);
+        assert_eq!(listed.groups.len(), 1);
+        assert_eq!(listed.groups[0].name, "Working");
+        assert!(
+            listed.groups[0]
+                .rows
+                .iter()
+                .all(|r| r.state == State::Failed)
+        );
+    }
+
+    #[test]
+    fn handles_two_hundred_subthreads_across_section_all_and_search() {
+        let mut bench = Bench::new();
+        let now = 500 * 60_000;
+        let parent = bench.thread("Release", |_| {});
+        bench.thread("Check offsets", |s| {
+            s.parent = Some(parent);
+            s.question = Some(QuestionId::made_at(1));
+            s.said = Some("Keep -0?".into());
+            s.waiting_since_ms = Some(now - 60_000);
+            s.last_active_ms = now - 60_000;
+        });
+        for i in 0..36u64 {
+            bench.thread(&format!("Work {i}"), |s| {
+                s.parent = Some(parent);
+                s.pretend("running", true);
+                s.last_active_ms = now - (i + 2) * 60_000;
+            });
+        }
+        for i in 0..163u64 {
+            bench.thread(&format!("Done {i}"), |s| {
+                s.parent = Some(parent);
+                s.last_active_ms = now - (i + 40) * 60_000;
+            });
+        }
+        let unsent = BTreeSet::new();
+        let sec = section(&bench.index, parent, &unsent, now).unwrap();
+        assert_eq!(sec.total, 200);
+        assert_eq!(sec.rows.len(), 5);
+        assert_eq!(sec.all.as_deref(), Some("All 200"));
+        let listed = all(&bench.index, parent, &unsent, "", now);
+        assert_eq!(listed.total, 200);
+        assert_eq!(listed.search, "Search 200 subthreads");
+        assert_eq!(listed.groups[0].rows.len(), 1);
+        assert_eq!(listed.groups[1].rows.len(), 36);
+        assert_eq!(listed.groups[2].rows.len(), 163);
+        let found = all(&bench.index, parent, &unsent, "Done 120", now);
+        assert_eq!(found.groups.len(), 1);
+        assert_eq!(found.groups[0].rows.len(), 1);
+        assert_eq!(found.groups[0].rows[0].title, "Done 120");
     }
 }

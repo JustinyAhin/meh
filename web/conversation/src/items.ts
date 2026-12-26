@@ -92,7 +92,7 @@ export function shownPathOf(block: Block): string | undefined {
   return undefined;
 }
 
-export const isGoing = ({ state }: SubthreadNow) => state === "needs_you" || state === "working" || state === "later";
+export const isGoing = ({ state }: SubthreadNow) => state === "needs_you";
 
 export function awaited(waits: readonly Wait[], going: readonly Going[]): Wait[] {
   const isGoing = (thread: Id) => going.some((one) => one.thread === thread);

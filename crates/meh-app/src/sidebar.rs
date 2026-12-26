@@ -33,9 +33,6 @@ const LINE: Pixels = px(30.);
 const SECTION_HEAD: Pixels = px(30.);
 const ROW: Pixels = px(28.);
 const PINNED_ROW: Pixels = px(44.);
-const SUBTHREAD: Pixels = px(26.);
-const INDENT: Pixels = px(20.);
-const BELOW_FAMILY: Pixels = px(4.);
 const AROUND_WORDS: Pixels = px(7.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
@@ -394,10 +391,12 @@ impl Shell {
             .gap(BETWEEN)
             .mt(if is_first { ABOVE_FIRST } else { ABOVE_PROJECT })
             .child(name)
-            .children(section.rows.into_iter().map(|row| {
-                let is_pin = is_pinned && row.is_top();
-                self.render_row(row, is_pin, rings, cx)
-            }))
+            .children(
+                section
+                    .rows
+                    .into_iter()
+                    .map(|row| self.render_row(row, is_pinned, rings, cx)),
+            )
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged.thread, is_pinned, window, cx)
@@ -544,7 +543,11 @@ impl Shell {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
-        let selected = self.at == At::Thread(thread) && !self.shows_trouble;
+        let selected_thread = self
+            .at
+            .thread()
+            .and_then(|id| sidebar::top_of(&self.hub.read(cx).index, &self.showing, id));
+        let selected = selected_thread == Some(thread) && !self.shows_trouble;
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
         let within = row.project.as_ref();
@@ -571,21 +574,6 @@ impl Shell {
             cx,
         ))
         .h(TITLE);
-        let beside_project =
-            (!row.is_top())
-                .then(|| row.project.clone())
-                .flatten()
-                .map(|project| {
-                    div()
-                        .flex_initial()
-                        .min_w_0()
-                        .max_w(px(96.))
-                        .truncate()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(look.faint)
-                        .child(project)
-                });
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
         let detail = (pr.is_some() || !detail.is_empty()).then(|| {
             div()
@@ -648,18 +636,15 @@ impl Shell {
             .when(is_pin, |it| it.items_start().pt(px(4.)))
             .when(!is_pin, |it| it.items_center())
             .gap(px(8.))
-            .h(height(&row, is_pin))
-            .pl(AROUND_WORDS + INDENT * row.depth as f32)
-            .pr(AROUND_WORDS)
+            .h(if is_pin { PINNED_ROW } else { ROW })
+            .px(AROUND_WORDS)
             .rounded(px(6.))
             .cursor_pointer()
-            .text_size(if row.is_top() { ui::CONTROL } else { px(13.5) })
+            .text_size(ui::CONTROL)
             .text_color(if selected || is_for_you {
                 look.text
-            } else if row.is_top() {
-                look.thread
             } else {
-                look.quiet
+                look.thread
             })
             .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
             .lit(selected.then_some(look.pick), look.hover)
@@ -683,7 +668,6 @@ impl Shell {
                             .child(at_rest(
                                 div().flex_1().min_w_0().truncate().child(title.clone()),
                             ))
-                            .children(beside_project.map(at_rest))
                             .children(detail.map(at_rest))
                             .child(pointed_at(
                                 div()
@@ -726,15 +710,11 @@ impl Shell {
                     shell.menu_is_of(thread);
                 }),
             )
-            .when(row.is_top(), |line| {
-                line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
-                    cx.new(|_| dragged.clone())
-                })
+            .on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
+                cx.new(|_| dragged.clone())
             });
-        let ends = !row.is_top() && !row.goes_on;
-        let row = div().when(ends, |it| it.pb(BELOW_FAMILY)).child(line);
         self.places
-            .row(thread.to_string(), row, look.rail, cx)
+            .row(thread.to_string(), div().child(line), look.rail, cx)
             .into_any_element()
     }
 
@@ -917,16 +897,6 @@ fn section_id(group: Group) -> String {
         Group::Pinned => "pinned".to_owned(),
         Group::Project(project) => project.to_string(),
         Group::Chats => "chats".to_owned(),
-    }
-}
-
-fn height(row: &Row, is_pin: bool) -> Pixels {
-    if is_pin {
-        PINNED_ROW
-    } else if row.is_top() {
-        ROW
-    } else {
-        SUBTHREAD
     }
 }
 

@@ -1735,7 +1735,7 @@ fn sending_right_after_stopping_does_not_mark_the_message_as_queued() {
 }
 
 #[test]
-fn subthreads_are_hidden_until_the_parent_is_open() {
+fn subthreads_stay_out_of_the_sidebar_and_mark_the_parent() {
     let mut bench = bench();
     let top = bench.thread(None);
     let child = bench.thread(None);
@@ -1762,9 +1762,8 @@ fn subthreads_are_hidden_until_the_parent_is_open() {
 
     bench.ask(json!({"ask": "open", "thread": top}));
     let shown = rows(&mut bench);
-    assert_eq!(shown.as_array().map(Vec::len), Some(2));
-    assert_eq!(shown[0]["state"], json!("quiet"));
-    assert_eq!(shown[1]["state"], json!("working"));
+    assert_eq!(shown.as_array().map(Vec::len), Some(1));
+    assert_eq!(shown[0]["state"], json!("working"));
 
     let legacy = bench.home.join("folded.json");
     std::fs::write(&legacy, "[]").unwrap();

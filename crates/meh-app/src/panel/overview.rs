@@ -6,7 +6,7 @@ use crate::{
     look::{Look, MONO, look},
     names::Named as _,
     over::{Kind, Line},
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, Ring as _},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -39,11 +39,13 @@ impl Shell {
         let say: Vec<_> = say.into_iter().map(|it| render_glance(it, cx)).collect();
         let work = self.render_work(changes.as_deref(), cx);
         let running = self.render_running(&up, cx);
+        let subthreads = self.render_subthreads(cx);
         let made = self.render_made(&up, cx);
-        let threads = self.render_thread_navigation(cx);
-        let is_empty = threads.is_none()
+        let transcript = self.render_transcript(cx);
+        let is_empty = transcript.is_none()
             && work.is_none()
             && running.is_none()
+            && subthreads.is_none()
             && made.is_none()
             && say.is_empty();
         let trouble = self.side_trouble(cx);
@@ -55,11 +57,12 @@ impl Shell {
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
-            .children(threads)
+            .children(transcript)
             .when(is_heard, |body| {
                 body.children(tools)
                     .children(work)
                     .children(running)
+                    .children(subthreads)
                     .children(made)
                     .when(!say.is_empty(), |body| body.child(list(say)))
                     .when(is_empty, |body| {
@@ -86,73 +89,21 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_thread_navigation(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_transcript(&self, cx: &mut Context<Self>) -> Option<Div> {
         let thread = self.side.thread?;
-        let overview =
-            subthreads::in_overview(&self.hub.read(cx).index, thread, !self.is_disconnected(cx));
-        if overview.is_empty() {
+        if !subthreads::has_transcript(&self.hub.read(cx).index, thread) {
             return None;
         }
         let look = look(cx);
-        let transcript = overview.has_transcript.then(|| {
-            let row = line("transcript", "Transcript".into(), cx)
-                .items_center()
-                .h(px(32.))
-                .child(ui::icon("scroll-text").text_color(look.quiet))
-                .child(name("Transcript".into()))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_transcript(thread, None, window, cx);
-                }));
-            list(vec![row.into_any_element()])
-        });
-        let rows = overview
-            .subthreads
-            .into_iter()
-            .map(|row| {
-                let (id, child, detail) = (row.thread, row.child, row.detail);
-                let turn = Some((row.turn_index, row.turn_count));
-                let key = SharedString::from(format!("subthread-{id}"));
-                let title = div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(child.title.clone()))
-                    .when(!detail.is_empty(), |title| {
-                        title.child(note(detail, &look).truncate().text_color(look.quiet))
-                    });
-                line(key, child.title, cx)
-                    .items_center()
-                    .min_h(px(32.))
-                    .child(div().flex().flex_none().w(px(16.)).justify_center().child(
-                        ui::mark_in_turn(child.state, child.is_working, turn, &look, cx),
-                    ))
-                    .child(title)
-                    .children(child.pr.map(|pr| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .child(ui::pr(pr.icon, pr.tone, &look))
-                            .child(note(pr.words, &look))
-                    }))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        if shell.is_side_alone(window) {
-                            shell.close_side(window, cx);
-                        }
-                        shell.go(At::Thread(id), window, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect::<Vec<_>>();
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(18.))
-                .children(transcript)
-                .when(!rows.is_empty(), |body| {
-                    body.child(section(ui::label("Subthreads", cx), rows))
-                }),
-        )
+        let row = line("transcript", "Transcript".into(), cx)
+            .items_center()
+            .h(px(32.))
+            .child(ui::icon("scroll-text").text_color(look.quiet))
+            .child(name("Transcript".into()))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_transcript(thread, None, window, cx);
+            }));
+        Some(list(vec![row.into_any_element()]))
     }
 
     fn without_a_place(&self, changes: Option<&String>) -> (Vec<&Plugin>, Vec<&Plugin>) {
@@ -341,7 +292,7 @@ fn render_glance(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
     .into_any_element()
 }
 
-fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> AnyElement {
+pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -364,12 +315,12 @@ fn name(name: String) -> Div {
         .child(name)
 }
 
-fn quietly(words: String, look: &Look) -> Div {
+pub(super) fn quietly(words: String, look: &Look) -> Div {
     let words = div().truncate().text_color(look.quiet).child(words);
     div().flex_1().min_w_0().child(words)
 }
 
-fn note(words: String, look: &Look) -> Div {
+pub(super) fn note(words: String, look: &Look) -> Div {
     div()
         .flex_none()
         .text_size(px(12.))
@@ -399,7 +350,7 @@ fn row(id: impl Into<ElementId>) -> Stateful<Div> {
         .line_height(px(20.))
 }
 
-fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
+pub(super) fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
     let look = look(cx);
     row(id)
         .role(Role::Button)

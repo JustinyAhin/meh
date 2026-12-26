@@ -15,8 +15,6 @@ enum Size {
     static let row: CGFloat = 44
     static let thread: CGFloat = 44
     static let pinnedThread: CGFloat = 61
-    static let subthread: CGFloat = 36
-    static let belowFamily: CGFloat = 8
     static let project: CGFloat = 40
     static let betweenThreads: CGFloat = 1
     static let aboveProject: CGFloat = 14

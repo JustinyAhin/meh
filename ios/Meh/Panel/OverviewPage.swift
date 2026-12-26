@@ -13,6 +13,9 @@ struct OverviewPage: View {
     private var shown: Overview? { gateway.looks.overview(of: open.thread) }
 
     var body: some View {
+        let subRows = shown?.subthreads?.rows ?? []
+        let workingSubs = subRows.filter { $0.state == .working && $0.working }.map(\.thread)
+        let subTurnCount = max(workingSubs.count, 1)
         VStack(spacing: 0) {
             PanelHeader(title: "Overview") { buttons }
             RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
@@ -22,24 +25,34 @@ struct OverviewPage: View {
                         showMessage()
                     }
                 }
-                if let shown, !shown.subthreads.isEmpty {
-                    heading("Subthreads")
-                    ForEach(shown.subthreads) { child in
-                        ListRow(name: child.title, about: child.detail, subthread: child) { openThread(child.thread) }
-                    }
-                }
                 ForEach(shown?.panels ?? []) { its in
                     ListRow(
                         icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
                         hasFailed: its.failed
                     ) { open.looking = Looking(on: Where(thread: open.thread, panel: its.panel), name: its.name) }
                 }
+                if let subthreads = shown?.subthreads {
+                    heading("Subthreads")
+                    ForEach(subthreads.rows) { row in
+                        let turnIndex = workingSubs.firstIndex(of: row.thread) ?? 0
+                        SubthreadPanelRow(row: row, turnIndex: turnIndex, turnCount: subTurnCount) {
+                            Keyboard.dismiss()
+                            openThread(row.thread)
+                        }
+                    }
+                    if let all = subthreads.all {
+                        ListRow(icon: "list", name: all, isQuiet: true, hasChevron: true) {
+                            open.typed = ""
+                            open.path = [.subthreads]
+                        }
+                    }
+                }
                 if let shown, !shown.live.isEmpty || !shown.things.isEmpty {
                     heading(shown.from)
                     ForEach(shown.live + shown.things) { ThingRow(thing: $0, open: $open) }
                 }
                 if let all = shown?.all {
-                    ListRow(icon: "list", name: all, isNew: shown?.allHasNews == true) {
+                    ListRow(icon: "list", name: all, isNew: shown?.allHasNews == true, isQuiet: true, hasChevron: true) {
                         open.typed = ""
                         open.path = [.all]
                     }
@@ -58,6 +71,72 @@ struct OverviewPage: View {
             .padding(.horizontal, aroundARow)
             .padding(.top, 18)
             .padding(.bottom, 4)
+    }
+}
+
+struct AllSubthreadsPage: View {
+    @Binding var open: OpenPanel
+    let buttons: PanelButtons
+    let back: () -> Void
+    let openThread: (String) -> Void
+    @State private var visibleRows: Set<String> = []
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var shown: AllSubthreads? { gateway.looks.subthreads(of: open.thread) }
+
+    var body: some View {
+        let groups = shown?.groups ?? []
+        let workingIds = groups
+            .flatMap(\.rows)
+            .filter { $0.state == .working && $0.working && visibleRows.contains($0.thread) }
+            .map(\.thread)
+        let turnCount = max(workingIds.count, 1)
+        VStack(spacing: 0) {
+            PanelHeader(title: "Subthreads", back: back) { buttons }
+            FilterField(words: shown?.search ?? "Search subthreads", typed: $open.typed, hasIcon: true)
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+            RowsOfAList(says: shown?.says, isLoading: false) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    HStack {
+                        Text(group.name)
+                            .font(.besideTitle)
+                            .foregroundStyle(look.quiet)
+                        Spacer()
+                        Text("\(group.count)")
+                            .font(.note)
+                            .monospacedDigit()
+                            .foregroundStyle(look.faint)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, aroundARow)
+                    .padding(.top, index == 0 ? 10 : 18)
+                    .padding(.bottom, 4)
+                    ForEach(group.rows) { row in
+                        let turnIndex = workingIds.firstIndex(of: row.thread) ?? 0
+                        SubthreadPanelRow(row: row, turnIndex: turnIndex, turnCount: turnCount) {
+                            Keyboard.dismiss()
+                            openThread(row.thread)
+                        }
+                        .onScrollVisibilityChange(threshold: 0.25) { visible in
+                            if visible {
+                                visibleRows.insert(row.thread)
+                            } else {
+                                visibleRows.remove(row.thread)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .background(look.ink)
+        .onChange(of: groups) { _, next in
+            let alive = Set(next.flatMap(\.rows).map(\.thread))
+            visibleRows.formIntersection(alive)
+        }
     }
 }
 
@@ -195,6 +274,76 @@ private struct ThingRow: View {
     }
 }
 
+private struct SubthreadPanelRow: View {
+    let row: SubthreadRowItem
+    let turnIndex: Int
+    let turnCount: Int
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    private var asks: String? {
+        guard row.group == "needs_you", let asks = row.asks, !asks.isEmpty else { return nil }
+        return asks
+    }
+
+    private var isDone: Bool { row.group == "done" }
+
+    private var said: String {
+        [row.title, asks ?? "", row.says, row.age].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: asks != nil ? .top : .center, spacing: 10) {
+                StateMark(
+                    state: row.state,
+                    working: row.working,
+                    turnIndex: turnIndex,
+                    turnCount: turnCount,
+                    boxSize: Size.markColumn
+                )
+                .padding(.top, asks != nil ? 2 : 0)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title)
+                        .font(.sans(Size.body, isDone ? .regular : .medium))
+                        .foregroundStyle(isDone ? look.quiet : look.text)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let asks {
+                        Text(asks)
+                            .font(.besideTitle)
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                if row.pr != nil || !row.age.isEmpty {
+                    HStack(spacing: 4) {
+                        if let pr = row.pr { PullRequestIcon(pr: pr) }
+                        if !row.age.isEmpty {
+                            Text(row.age)
+                                .font(.note)
+                                .monospacedDigit()
+                                .foregroundStyle(look.faint)
+                                .lineLimit(1)
+                        }
+                    }
+                    .fixedSize()
+                    .padding(.top, asks != nil ? 3 : 0)
+                }
+            }
+            .padding(.horizontal, aroundARow)
+            .padding(.vertical, asks != nil ? 10 : 0)
+            .holdsText(ListRow.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel(said)
+        .named(row.title)
+    }
+}
+
 private struct ListRow: View {
     static let height: CGFloat = 48
 
@@ -205,39 +354,36 @@ private struct ListRow: View {
     var counts: [Int]?
     var isNew = false
     var hasFailed = false
-    var subthread: Overview.Subthread?
+    var isQuiet = false
+    var hasChevron = false
     let action: () -> Void
     @Environment(\.look) private var look
 
     private var says: String {
         let changed = counts.flatMap { $0.count == 2 ? "\($0[0]) added, \($0[1]) removed" : nil }
-        let all = [name, subthread?.says ?? "", about, subthread?.pr?.says ?? "", hasFailed ? "Failed" : "", isNew ? "New" : "", note, changed ?? ""]
+        let all = [name, about, hasFailed ? "Failed" : "", isNew ? "New" : "", note, changed ?? ""]
         return all.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                if let child = subthread {
-                    StateMark(
-                        state: child.state, working: child.isWorking, turnIndex: child.turnIndex,
-                        turnCount: child.turnCount, boxSize: Size.iconAlone)
-                } else if let icon {
+                if let icon {
                     Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
                 }
                 BesideOrBelow(spacing: 12, isApart: false) {
-                    Text(name).font(.reading).foregroundStyle(look.text).lineLimitIfUsual()
+                    Text(name).font(.reading).foregroundStyle(isQuiet ? look.quiet : look.text).lineLimitIfUsual()
                 } second: {
                     if !about.isEmpty { Text(about).font(.besideTitle).foregroundStyle(look.quiet).lineLimitIfUsual() }
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 12) {
-                    if let pr = subthread?.pr { PullRequestNumber(pr: pr).font(.besideTitle).foregroundStyle(look.quiet) }
                     if hasFailed { Circle().fill(look.failed).frame(width: 8, height: 8) }
                     if isNew { Circle().fill(look.news).frame(width: 8, height: 8) }
                     if !note.isEmpty { Text(note).font(.note).foregroundStyle(look.faint).lineLimit(1) }
                     if let counts { Counts(of: [counts]).font(.mono(Size.note)) }
+                    if hasChevron { Icon(name: "chevron-right", size: 16).foregroundStyle(look.faint) }
                 }
                 .fixedSize()
             }

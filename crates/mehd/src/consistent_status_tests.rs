@@ -95,7 +95,11 @@ struct Says {
 }
 
 fn all_say(device: Device, changes: &[Change]) -> Says {
-    let (parent, child) = (ThreadId::made_at(1), ThreadId::made_at(2));
+    let (parent, child, solo) = (
+        ThreadId::made_at(1),
+        ThreadId::made_at(2),
+        ThreadId::made_at(3),
+    );
     let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
     let mut info = WorkerInfo {
         online: !matches!(device, Device::Gone),
@@ -103,13 +107,13 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
     };
     info.threads.line = matches!(device, Device::Full).then(|| Line {
         most: 1,
-        threads: vec![child],
+        threads: vec![child, solo],
     });
     let mut index = Index::default();
     index.state.projects.insert(project, Project::default());
-    for (id, parent) in [(parent, None), (child, Some(parent))] {
+    for (id, parent) in [(parent, None), (child, Some(parent)), (solo, None)] {
         let mut summary = thread(parent);
-        if id == child {
+        if id == child || id == solo {
             changes.iter().for_each(|change| change(&mut summary));
         }
         let listed = Listed::new(worker, project, summary).on(id, Some(&info));
@@ -129,13 +133,15 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
     let bell = unread(&index, 0).pop();
 
     let showing = sidebar::Showing {
-        open: Some(child),
+        open: Some(solo),
         ..sidebar::Showing::default()
     };
     let row = sidebar::sections(&index, &showing, 0)
         .remove(0)
         .rows
-        .remove(1);
+        .into_iter()
+        .find(|row| row.thread == solo)
+        .unwrap();
     let on_the_page = subthreads::of(&index, parent).remove(&child).unwrap();
     assert_eq!(
         (on_the_page.state, on_the_page.is_working),

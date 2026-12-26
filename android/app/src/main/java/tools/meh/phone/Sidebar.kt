@@ -40,7 +40,6 @@ private object Edge {
     val icon = 7.dp
     val face = 18.dp
     val markGap = 8.dp
-    val indent = 20.dp
     val words = 33.dp
 }
 
@@ -158,6 +157,9 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                         }
                     }
                 }
+                val selectedThread = (trail.place as? Place.Thread)?.id?.let {
+                    gateway.info(it)?.str("top")?.ifEmpty { it } ?: it
+                }
                 threadSections.forEachIndexed { index, section ->
                     val pins = section.str("group") == "pinned"
                     val sid = section.str("id")
@@ -173,7 +175,7 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                         val turnIndex = visibleWorking.indexOf(thread).coerceAtLeast(0)
                         val turnCount = visibleWorking.size.coerceAtLeast(1)
                         ThreadRow(
-                            gateway, acts, row, pins, trail.place == place, turnIndex, turnCount
+                            gateway, acts, row, pins, selectedThread == thread, turnIndex, turnCount
                         ) { go(place) }
                     }
                 }
@@ -361,25 +363,15 @@ private fun ThreadRow(
     choose: () -> Unit
 ) {
     val look = LocalLook.current
-    val depth = row.optInt("depth")
-    val isTop = depth == 0
-    val isPin = pins && isTop
-    val goesOn = row.bool("goes_on")
-    val height = when {
-        isPin -> Size.pinnedThread
-        isTop -> Size.thread
-        else -> Size.subthread
-    }
+    val height = if (pins) Size.pinnedThread else Size.thread
     val bold = row.bool("for_you")
     val state = row.str("state")
-    val titleStyle = if (isTop) Type.threadTitle else Type.reading
-    val rest = if (isTop) look.thread else look.quiet
     val project = row.str("project")
     val detail = row.str("detail")
     val pr = row.obj("pr")
     var menu by remember { mutableStateOf(false) }
 
-    Box(Modifier.padding(top = Size.betweenThreads, bottom = if (isTop || goesOn) 0.dp else Size.belowFamily)) {
+    Box(Modifier.padding(top = Size.betweenThreads)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = height.grown)
                 .pick(active, look, Rounded.control)
@@ -387,12 +379,12 @@ private fun ThreadRow(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = choose, onLongClick = { menu = true }
                 ).semantics { stateDescription = row.str("says") }
-                .padding(start = Edge.icon + Edge.indent * depth, end = Edge.icon)
-                .padding(vertical = if (isPin) 9.dp else 0.dp),
-            verticalAlignment = if (isPin) Alignment.Top else Alignment.CenterVertically,
+                .padding(horizontal = Edge.icon)
+                .padding(vertical = if (pins) 9.dp else 0.dp),
+            verticalAlignment = if (pins) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
         ) {
-            Box(Modifier.padding(top = if (isPin) 2.dp else 0.dp)) {
+            Box(Modifier.padding(top = if (pins) 2.dp else 0.dp)) {
                 StateMark(state, row.bool("working"), turnIndex, turnCount, Size.markColumn)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -404,14 +396,11 @@ private fun ThreadRow(
                     Text(
                         row.str("title"),
                         Modifier.weight(1f),
-                        color = if (active || bold) look.text else rest,
-                        style = if (bold) titleStyle.copy(fontWeight = FontWeight.SemiBold) else titleStyle,
+                        color = if (active || bold) look.text else look.thread,
+                        style = if (bold) Type.threadTitle.copy(fontWeight = FontWeight.SemiBold) else Type.threadTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!isTop && project.isNotEmpty()) {
-                        Beside(project)
-                    }
                     if (pr != null || detail.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -422,7 +411,7 @@ private fun ThreadRow(
                         }
                     }
                 }
-                if (isPin && project.isNotEmpty()) {
+                if (pins && project.isNotEmpty()) {
                     Text(
                         project,
                         color = look.quiet,

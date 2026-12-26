@@ -1,0 +1,407 @@
+use super::{
+    AROUND,
+    overview::{BESIDE_A_ROW, line, note, quietly, section},
+};
+use crate::{
+    look::look,
+    names,
+    shell::{At, Shell},
+    ui::{self, Hangs as _, RingGroup},
+};
+use gpui_kit::{
+    component::{
+        input::{InputEvent, InputState},
+        scroll::ScrollableElement as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use meh_client::{
+    now_ms,
+    subthreads::{self, Group, Row},
+};
+use meh_proto::thread::State;
+use std::rc::Rc;
+
+const DRAWN_BEYOND_THE_EDGES: Pixels = px(400.);
+const ALL_SUBTHREADS_LIST: &str = "all-subthreads-list";
+
+#[derive(Clone, PartialEq)]
+enum Entry {
+    Heading {
+        name: &'static str,
+        count: usize,
+        is_first: bool,
+    },
+    Row(Box<Row>),
+}
+
+pub struct AllSubthreads {
+    pub open: bool,
+    field: Option<Entity<InputState>>,
+    typed: String,
+    placeholder: String,
+    reset_scroll: bool,
+    list: ListState,
+    entries: Rc<Vec<Entry>>,
+}
+
+impl Default for AllSubthreads {
+    fn default() -> Self {
+        Self {
+            open: false,
+            field: None,
+            typed: String::new(),
+            placeholder: String::new(),
+            reset_scroll: false,
+            list: ListState::new(0, ListAlignment::Top, DRAWN_BEYOND_THE_EDGES),
+            entries: Rc::new(vec![]),
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn open_all_subthreads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.subthreads = AllSubthreads {
+            open: true,
+            ..AllSubthreads::default()
+        };
+        let field = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&field, window, |shell, field, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                let typed = field.read(cx).value().to_string();
+                if shell.side.subthreads.typed != typed {
+                    shell.side.subthreads.typed = typed;
+                    shell.side.subthreads.reset_scroll = true;
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        self.side.subthreads.field = Some(field);
+        cx.notify();
+    }
+
+    pub(super) fn close_all_subthreads(&mut self, cx: &mut Context<Self>) {
+        self.side.subthreads = AllSubthreads::default();
+        cx.notify();
+    }
+
+    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.side.thread?;
+        let hub = self.hub.read(cx);
+        let unsent = hub.not_sent();
+        let sec = subthreads::section(&hub.index, thread, &unsent, now_ms())?;
+        let look = look(cx);
+        let connected = !self.is_disconnected(cx);
+        let working_count = sec
+            .rows
+            .iter()
+            .filter(|row| row.state == State::Working && row.is_working && connected)
+            .count();
+        let mut working_at = 0;
+        let mut rows: Vec<AnyElement> = sec
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(at, row)| {
+                let turn =
+                    (row.state == State::Working && row.is_working && connected).then(|| {
+                        let turn = (working_at, working_count);
+                        working_at += 1;
+                        turn
+                    });
+                self.render_subthread_row(("subthread", at), row, turn, None, connected, cx)
+            })
+            .collect();
+        if let Some(says) = sec.all {
+            rows.push(
+                line("all-subthreads", says.clone(), cx)
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(32.))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(ui::icon("list").size(px(14.)).text_color(look.quiet)),
+                    )
+                    .child(quietly(says, &look))
+                    .child(
+                        ui::icon("chevron-right")
+                            .size(px(14.))
+                            .text_color(look.faint),
+                    )
+                    .on_click(
+                        cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        Some(section(ui::label("Subthreads", cx), rows))
+    }
+
+    pub(super) fn render_all_subthreads(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(thread) = self.side.thread else {
+            return div().into_any_element();
+        };
+        let look = look(cx);
+        let connected = !self.is_disconnected(cx);
+        let all = {
+            let hub = self.hub.read(cx);
+            let unsent = hub.not_sent();
+            subthreads::all(
+                &hub.index,
+                thread,
+                &unsent,
+                &self.side.subthreads.typed,
+                now_ms(),
+            )
+        };
+        if self.side.subthreads.placeholder != all.search {
+            self.side.subthreads.placeholder.clone_from(&all.search);
+            if let Some(field) = self.side.subthreads.field.clone() {
+                let search = all.search.clone();
+                field.update(cx, |field, cx| {
+                    field.set_placeholder(search, window, cx);
+                });
+            }
+        }
+        let mut working_ids: Vec<ElementId> = Vec::new();
+        let mut entries = Vec::new();
+        for (idx, group) in all.groups.into_iter().enumerate() {
+            entries.push(Entry::Heading {
+                name: group.name,
+                count: group.rows.len(),
+                is_first: idx == 0,
+            });
+            for row in group.rows {
+                if connected && row.state == State::Working && row.is_working {
+                    working_ids
+                        .push(SharedString::from(format!("all-subthread-{}", row.thread)).into());
+                }
+                entries.push(Entry::Row(Box::new(row)));
+            }
+        }
+        let reset_scroll = std::mem::take(&mut self.side.subthreads.reset_scroll);
+        let prev_len = self.side.subthreads.entries.len();
+        if *self.side.subthreads.entries != entries {
+            let new_len = entries.len();
+            self.side.subthreads.entries = Rc::new(entries);
+            if reset_scroll {
+                self.side.subthreads.list.reset(new_len);
+            } else if new_len != prev_len {
+                let mut before = self.side.subthreads.list.logical_scroll_top();
+                self.side.subthreads.list.reset(new_len);
+                if new_len > 0 {
+                    before.item_ix = before.item_ix.min(new_len - 1);
+                    self.side.subthreads.list.scroll_to(before);
+                }
+            } else {
+                self.side.subthreads.list.remeasure_items(0..new_len);
+            }
+        } else if reset_scroll {
+            self.side.subthreads.list.scroll_to_reveal_item(0);
+        }
+
+        let rings = RingGroup {
+            items: Rc::new(working_ids),
+            spots: self.spots.clone(),
+            container: ALL_SUBTHREADS_LIST,
+        };
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .h(px(28.))
+            .px(px(AROUND))
+            .mb(px(6.))
+            .child(
+                ui::icon_button("subthreads-back", "chevron-left", "Back", &self.holes, cx)
+                    .hangs_left()
+                    .on_click(cx.listener(|shell, _, _, cx| shell.close_all_subthreads(cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(ui::CONTROL)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(look.text)
+                    .child("Subthreads"),
+            );
+        let field = self.side.subthreads.field.as_ref().map(|field| {
+            let input = ui::input(field).cleanable().aria_label(all.search.clone());
+            div()
+                .flex_none()
+                .px(px(AROUND))
+                .pb(px(8.))
+                .child(names::field(all.search.clone(), input))
+        });
+        let entries_rc = self.side.subthreads.entries.clone();
+        let count = entries_rc.len();
+        let rows = list(
+            self.side.subthreads.list.clone(),
+            cx.processor(move |shell: &mut Self, at, _, cx| {
+                let Some(entry) = entries_rc.get(at) else {
+                    return div().into_any_element();
+                };
+                let look = crate::look::look(cx);
+                match entry {
+                    Entry::Heading {
+                        name,
+                        count,
+                        is_first,
+                    } => div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pt(if *is_first { px(8.) } else { px(16.) })
+                        .pb(px(3.))
+                        .px(px(AROUND))
+                        .child(ui::label(*name, cx))
+                        .child(note(count.to_string(), &look).font_features(ui::even_digits()))
+                        .into_any_element(),
+                    Entry::Row(row) => {
+                        let id = SharedString::from(format!("all-subthread-{}", row.thread));
+                        div()
+                            .w_full()
+                            .px(px(AROUND - BESIDE_A_ROW))
+                            .child(shell.render_subthread_row(
+                                id,
+                                row,
+                                None,
+                                Some(&rings),
+                                connected,
+                                cx,
+                            ))
+                            .into_any_element()
+                    }
+                }
+            }),
+        );
+        let empty = all.says.map(|says| {
+            div()
+                .flex_none()
+                .px(px(AROUND))
+                .py(px(22.))
+                .flex()
+                .justify_center()
+                .child(ui::quiet(says, cx))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(head)
+            .children(field)
+            .children((count > 0).then(|| {
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .pb(px(14.))
+                    .child(self.spots.record(ALL_SUBTHREADS_LIST.into()))
+                    .child(rows.size_full())
+                    .vertical_scrollbar(&self.side.subthreads.list)
+            }))
+            .children(empty)
+            .into_any_element()
+    }
+
+    fn render_subthread_row(
+        &self,
+        id: impl Into<ElementId>,
+        row: &Row,
+        turn: Option<(usize, usize)>,
+        rings: Option<&RingGroup>,
+        connected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let thread = row.thread;
+        let is_done = row.group == Group::Done;
+        let asks = (row.group == Group::NeedsYou)
+            .then_some(row.asks.as_deref())
+            .flatten()
+            .filter(|asks| !asks.is_empty());
+        let has_asks = asks.is_some();
+        let is_working = row.is_working && connected;
+        let id = id.into();
+        let mark_el = if let Some(rings) = rings {
+            let wave =
+                (row.state == State::Working && is_working).then(|| (id.clone(), rings.clone()));
+            ui::mark_in_group(row.state, is_working, wave, &look, cx)
+        } else {
+            ui::mark_in_turn(row.state, is_working, turn, &look, cx)
+        };
+        let mark = div()
+            .w(px(16.))
+            .h(px(20.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mark_el);
+        let title = div()
+            .truncate()
+            .when(!is_done, |it| it.font_weight(FontWeight::MEDIUM))
+            .text_color(if is_done { look.quiet } else { look.text })
+            .child(row.title.clone());
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(title)
+            .children(asks.map(|asks| {
+                div()
+                    .text_color(look.quiet)
+                    .line_clamp(2)
+                    .child(asks.to_owned())
+            }));
+        let right = (row.pr.is_some() || !row.age.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .when(has_asks, |it| it.h(px(20.)))
+                .children(
+                    row.pr
+                        .as_ref()
+                        .map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))),
+                )
+                .when(!row.age.is_empty(), |it| {
+                    it.child(note(row.age.clone(), &look).font_features(ui::even_digits()))
+                })
+        });
+        let label = match row.says {
+            "" => row.title.clone(),
+            says => format!("{}, {says}", row.title),
+        };
+        let spot = (rings.is_some() && row.state == State::Working && is_working)
+            .then(|| self.spots.record(id.clone()));
+        line(id, label, cx)
+            .relative()
+            .gap(px(10.))
+            .when(has_asks, |it| it.items_start().py(px(6.)))
+            .when(!has_asks, |it| it.items_center().min_h(px(32.)))
+            .children(spot)
+            .child(mark)
+            .child(words)
+            .children(right)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.go(At::Thread(thread), window, cx);
+            }))
+            .into_any_element()
+    }
+}

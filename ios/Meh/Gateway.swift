@@ -21,8 +21,6 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let forYou: Bool
     let working: Bool
     let says: String
-    let depth: Int
-    let goesOn: Bool
     let project: String?
     let detail: String
     let pr: PullRequests?
@@ -104,6 +102,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let inAnotherProject: Bool
     let parent: String?
     let parentTitle: String?
+    let top: String?
     let lastActiveMs: UInt64
 
     var livesAway: String? {
@@ -885,6 +884,7 @@ final class Gateway {
         case "open_panel": panelOpen = Self.read(PanelOpened.self, from: data)
         case "something_new": looks.hear(new: said)
         case "overview": looks.hear(overview: data)
+        case "subthreads": looks.hear(subthreads: data)
         case "things": looks.hear(things: data)
         case "thing": looks.hear(thing: data)
         case "look": looks.hear(look: data)

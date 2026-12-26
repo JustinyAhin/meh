@@ -2,6 +2,7 @@ import SwiftUI
 
 enum PanelPage: Hashable, Sendable {
     case all
+    case subthreads
     case screen(ScreenRef, title: String)
     case thing(Thing)
     case look(Int)
@@ -44,10 +45,11 @@ struct OpenPanel: Equatable, Sendable {
     var onScreen: Looks.OnScreen {
         if let looking { return .look(Looks.Asked(looking: looking)) }
         return switch path.last {
-        case .all: .list(thread: thread, words: words, atLeast: atLeast)
+        case .all: .list(thread: thread, words: words, atLeast: atLeast, subthreads: false)
+        case .subthreads: .list(thread: thread, words: words, atLeast: 0, subthreads: true)
         case .screen: .screen
         case .thing(let thing): .thing(thread: thread, at: thing.at)
-        case .look, nil: .list(thread: thread, words: nil, atLeast: 0)
+        case .look, nil: .list(thread: thread, words: nil, atLeast: 0, subthreads: false)
         }
     }
 
@@ -203,6 +205,8 @@ private struct PanelPages: View {
         switch page {
         case .all:
             AllThingsPage(open: $open, buttons: buttons, back: back)
+        case .subthreads:
+            AllSubthreadsPage(open: $open, buttons: buttons, back: back, openThread: openThread)
         case .screen(let screen, let title):
             LivePane(thread: open.thread, screen: screen, name: title, showMessage: showMessage, back: back) { buttons }
                 .id(screen)

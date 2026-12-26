@@ -17,6 +17,7 @@ mod pick;
 mod pull_request;
 mod remembered;
 mod strip;
+mod subthreads;
 mod surface;
 mod tabs;
 mod terminal;
@@ -31,6 +32,7 @@ use self::{
     finding::{Finding, Places},
     line::Line,
     remembered::{Left, Remembered},
+    subthreads::AllSubthreads,
     surface::Seen,
     things::AllThings,
 };
@@ -99,6 +101,7 @@ pub struct Side {
     newest: LiveQueries<ThingsIn>,
     used: LiveQueries<GetThreadUsage>,
     all: AllThings,
+    subthreads: AllSubthreads,
     look: Option<LiveQuery<LookAtPanel>>,
     view: Option<Arc<Looked>>,
     around: Around,
@@ -248,6 +251,7 @@ impl Side {
         self.trouble = None;
         self.quiet = false;
         self.is_brief = false;
+        self.subthreads = AllSubthreads::default();
         self.scroll = ScrollHandle::new();
         self.reset_unfolded();
     }
@@ -501,6 +505,9 @@ impl Shell {
         let key = self.side.tool().unwrap_or_default();
         let is_said_above = self.has_trial_trouble(cx);
         let body = match (view, self.side_trouble(cx)) {
+            _ if at.is_none() && self.side.subthreads.open => {
+                self.render_all_subthreads(window, cx)
+            }
             _ if at.is_none() => self.render_overview(window, cx),
             _ if at == Some(Key::Things) => self.render_all_things(cx),
             (None, Some(_)) if is_said_above => div().into_any_element(),

@@ -171,8 +171,8 @@ shortcuts! {
     main "shift-n" => NextWaiting, "Next thread that needs you, or is unread";
     ctrl "tab" => NextThread, "Next thread";
     ctrl "shift-tab" => PreviousThread, "Previous thread";
-    main "[" => ThreadAbove, "Thread above, skipping subthreads";
-    main "]" => ThreadBelow, "Thread below, skipping subthreads";
+    main "[" => ThreadAbove, "Thread above";
+    main "]" => ThreadBelow, "Thread below";
     main "1" => OpenNth(1), "First thread. 2 to 9 open those below it";
     alone "escape" => Dismiss, "Close whatever's open. Press twice to stop the agent";
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";

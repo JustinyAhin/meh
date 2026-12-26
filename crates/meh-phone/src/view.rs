@@ -247,8 +247,6 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                         "for_you": row.state.is_for_you(),
                         "working": row.is_working && synced && !disconnected,
                         "says": row.says,
-                        "depth": row.depth,
-                        "goes_on": row.goes_on,
                         "project": row.project,
                         "detail": row.detail,
                         "pr": row.pr,
@@ -317,6 +315,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                     "in_another_project": meh_client::project_elsewhere(index, *id).is_some(),
                     "parent": summary.parent,
                     "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
+                    "top": sidebar::top_of(index, showing, *id),
                     "last_active_ms": summary.last_active_ms,
                 }),
             )
@@ -498,17 +497,12 @@ mod tests {
             },
         );
         let rows = &view["sections"][0]["rows"];
-        assert_eq!(
-            (&rows[0]["depth"], &rows[0]["goes_on"]),
-            (&json!(0), &json!(true))
-        );
-        assert_eq!(rows[0]["working"], false);
-        assert_eq!(
-            (&rows[1]["depth"], &rows[1]["goes_on"]),
-            (&json!(1), &json!(false))
-        );
-        assert_eq!(rows[1]["working"], true);
-        assert_eq!(rows[1]["state"], "working");
+        assert_eq!(rows.as_array().map(Vec::len), Some(1));
+        assert_eq!(rows[0]["thread"], json!(parent));
+        assert_eq!(rows[0]["working"], true);
+        assert_eq!(rows[0]["state"], "working");
+        assert_eq!(view["threads"][parent.to_string()]["top"], json!(parent));
+        assert_eq!(view["threads"][child.to_string()]["top"], json!(parent));
         assert_eq!(view["threads"][parent.to_string()]["stoppable"], false);
         assert_eq!(view["threads"][child.to_string()]["stoppable"], true);
         let asks = |thread: ThreadId| &view["threads"][thread.to_string()]["asks_to_archive"];

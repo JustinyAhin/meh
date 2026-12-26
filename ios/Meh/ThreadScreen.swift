@@ -167,6 +167,7 @@ struct ThreadScreen: View {
             switch shot.panel {
             case nil: gateway.screens(of: thread)?.first.map { OpenPanel(thread: thread, page: .screen($0.ref, title: $0.title)) }
             case "things": shown?.all.map { _ in OpenPanel(thread: thread, page: .all) }
+            case "subthreads": shown?.subthreads.map { _ in OpenPanel(thread: thread, page: .subthreads) }
             case "thing": shown?.things.first { $0.opens?.thing != nil }?.page.map { OpenPanel(thread: thread, page: $0) }
             case let panel: shown?.panels.first { $0.panel == panel }.map { its in
                 OpenPanel(thread: thread, looking: Looking(on: Where(thread: thread, panel: its.panel), name: its.name))

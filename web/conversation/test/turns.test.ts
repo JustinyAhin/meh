@@ -310,20 +310,22 @@ test("a subthread is in the conversation once it has a result, and a line in the
   assert.deepEqual(is(shown(of(said("m"), finished))), ["message", "said"]);
 });
 
-test("what's still going is what the gateway says, with what needs you first and then the oldest", () => {
+test("only subthreads that need you show above the message box, oldest first", () => {
   const turns = turnsOf(you("a"), started, begin("s"), said("m"), finished);
-  turns.showSubthreads({ a: now("working", { began_ms: 2 }), b: now("working", { began_ms: 1 }), c: now("needs_you", { began_ms: 3 }), d: now("later", { began_ms: 0 }), e: now("quiet"), f: now("unread"), g: now("failed") });
-  assert.deepEqual(turns.going.map(({ thread }) => thread), ["c", "d", "b", "a"]);
+  turns.showSubthreads({ a: now("working", { began_ms: 2 }), b: now("working", { began_ms: 1 }), c: now("needs_you", { began_ms: 3 }), d: now("later", { began_ms: 0 }), e: now("quiet"), f: now("unread"), g: now("failed"), h: now("needs_you", { began_ms: 1 }) });
+  assert.deepEqual(turns.going.map(({ thread }) => thread), ["h", "c"]);
   turns.showSubthreads({});
   assert.deepEqual(turns.going, []);
 });
 
-test("a wait for subthreads that are still going isn't said again", () => {
+test("a wait for subthreads that need you isn't said again, while a wait for working ones stays", () => {
   const turns = turnsOf(you("a"), started, begin("s"), said("m"), finished);
   const waits: Wait[] = [{ id: "w", for: { what: "threads", threads: ["s"] }, text: "them", until_ms: 0 }, { id: "c", for: { what: "checks" }, text: "checks", until_ms: 0 }];
   const left = () => awaited(waits, turns.going).map(({ id }) => id);
   assert.deepEqual(left(), ["w", "c"]);
   turns.showSubthreads({ s: now("working") });
+  assert.deepEqual(left(), ["w", "c"]);
+  turns.showSubthreads({ s: now("needs_you") });
   assert.deepEqual(left(), ["c"]);
 });
 

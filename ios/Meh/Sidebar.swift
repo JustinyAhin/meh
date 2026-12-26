@@ -37,7 +37,6 @@ struct Sidebar: View {
     }
 
     fileprivate static let toIcon: CGFloat = 7
-    fileprivate static let indent: CGFloat = 20
     fileprivate static let face: CGFloat = 18
     fileprivate static let markGap: CGFloat = 8
     fileprivate static let toWords: CGFloat = 33
@@ -228,16 +227,22 @@ struct Sidebar: View {
         visibleFound.formIntersection(alive)
     }
 
+    private var selectedThread: String? {
+        guard case .thread(let open) = place else { return nil }
+        return gateway.threads[open]?.top ?? open
+    }
+
     private func rows(of section: SidebarSection, rings: [String]) -> some View {
         let isPinned = section.group == "pinned"
         let turnCount = max(rings.count, 1)
+        let selected = selectedThread
         return Section {
             ForEach(section.rows) { row in
                 let turnIndex = rings.firstIndex(of: row.thread) ?? 0
                 RowView(
                     row: row,
-                    isPin: isPinned && row.depth == 0,
-                    isOpen: place == .thread(row.thread),
+                    isPin: isPinned,
+                    isOpen: selected == row.thread,
                     turnIndex: turnIndex,
                     turnCount: turnCount
                 ) {
@@ -726,17 +731,11 @@ private struct RowView: View {
     let turnIndex: Int
     let turnCount: Int
     let action: () -> Void
-    @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
-    private var isTop: Bool { row.depth == 0 }
-    private var isLast: Bool { !isTop && !row.goesOn }
-    private var toMark: CGFloat { Sidebar.toIcon + Sidebar.indent * CGFloat(row.depth) }
-    private var height: CGFloat { isPin ? Size.pinnedThread : isTop ? Size.thread : Size.subthread }
+    private var height: CGFloat { isPin ? Size.pinnedThread : Size.thread }
 
     var body: some View {
-        let rest = isTop ? look.thread : look.quiet
-        let titleSize = isTop ? Size.threadTitle : Size.body
         Button(action: action) {
             HStack(alignment: isPin ? .top : .center, spacing: Sidebar.markGap) {
                 StateMark(
@@ -750,15 +749,10 @@ private struct RowView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(row.title)
-                            .font(.sans(titleSize, row.forYou ? .semibold : .regular))
-                            .foregroundStyle(isOpen || row.forYou ? look.text : rest)
+                            .font(.sans(Size.threadTitle, row.forYou ? .semibold : .regular))
+                            .foregroundStyle(isOpen || row.forYou ? look.text : look.thread)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if !isTop, let project = row.project {
-                            Beside(words: project)
-                                .frame(maxWidth: scale.holds(96), alignment: .trailing)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
                         if row.pr != nil || !row.detail.isEmpty {
                             HStack(spacing: 4) {
                                 if let pr = row.pr { PullRequestIcon(pr: pr) }
@@ -775,8 +769,7 @@ private struct RowView: View {
                     }
                 }
             }
-            .padding(.leading, toMark)
-            .padding(.trailing, Sidebar.toIcon)
+            .padding(.horizontal, Sidebar.toIcon)
             .padding(.vertical, isPin ? 9 : 0)
             .holdsText(height)
             .background {
@@ -790,7 +783,6 @@ private struct RowView: View {
         .accessibilityLabel(row.said)
         .named(row.title)
         .padding(.top, Size.betweenThreads)
-        .padding(.bottom, isLast ? Size.belowFamily : 0)
     }
 }
 

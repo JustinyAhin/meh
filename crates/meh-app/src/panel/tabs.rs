@@ -287,7 +287,7 @@ impl Shell {
     }
 
     pub(super) fn open_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side.tabs.at.is_some() {
+        if self.side.tabs.at.is_some() || self.side.subthreads.open {
             self.side.leave();
             self.side.tabs.at = None;
         }

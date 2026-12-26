@@ -6,7 +6,7 @@ import androidx.compose.runtime.saveable.listSaver
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val ofTheList = listOf("overview", "things", "thing")
+private val ofTheList = listOf("overview", "things", "thing", "subthreads")
 
 sealed interface Place {
     data class Thread(val id: String) : Place
@@ -62,14 +62,30 @@ sealed interface Place {
 }
 
 data class PanelAt(
-    val one: JSONObject? = null, val isAll: Boolean = false, val typed: String = "", val atLeast: Int = 0
+    val one: JSONObject? = null,
+    val isAll: Boolean = false,
+    val isSubthreads: Boolean = false,
+    val typed: String = "",
+    val atLeast: Int = 0
 ) {
-    fun saved() = json("one" to one, "is_all" to isAll, "typed" to typed, "at_least" to atLeast).toString()
+    fun saved() = json(
+        "one" to one,
+        "is_all" to isAll,
+        "is_subthreads" to isSubthreads,
+        "typed" to typed,
+        "at_least" to atLeast
+    ).toString()
 
     companion object {
         fun restored(from: String): PanelAt {
             val saved = JSONObject(from)
-            return PanelAt(saved.obj("one"), saved.bool("is_all"), saved.str("typed"), saved.optInt("at_least"))
+            return PanelAt(
+                saved.obj("one"),
+                saved.bool("is_all"),
+                saved.bool("is_subthreads"),
+                saved.str("typed"),
+                saved.optInt("at_least")
+            )
         }
     }
 }
@@ -111,7 +127,11 @@ class Trail(initial: Place, drawer: Boolean) {
         private set
     val panelPage: String
         get() {
-            val one = panel?.one ?: return if (panel?.isAll == true) "all" else "list"
+            val one = panel?.one ?: return when {
+                panel?.isAll == true -> "all"
+                panel?.isSubthreads == true -> "subthreads"
+                else -> "list"
+            }
             return looking?.run { "look ${now.number}" } ?: one.toString()
         }
 
@@ -165,6 +185,11 @@ class Trail(initial: Place, drawer: Boolean) {
         shows(PanelAt(isAll = true))
     }
 
+    fun listsSubthreads() {
+        allAt = LazyListState()
+        shows(PanelAt(isSubthreads = true))
+    }
+
     fun finds(typed: String) {
         val now = panel ?: return
         val isSame = now.typed.trim() == typed.trim()
@@ -190,7 +215,7 @@ class Trail(initial: Place, drawer: Boolean) {
         when {
             before != null -> looking = before
             now.one != null -> shows(now.copy(one = null))
-            now.isAll -> lists()
+            now.isAll || now.isSubthreads -> lists()
             else -> closePanel()
         }
     }
@@ -200,6 +225,7 @@ class Trail(initial: Place, drawer: Boolean) {
         val thing = listed.rows("things").mapNotNull { row -> row.asPanel() }.firstOrNull { it.has("thing") }
         when {
             which == "things" -> listsAll()
+            which == "subthreads" -> listsSubthreads()
             which == "thing" -> thing?.let(::opens)
             panel != null -> opens(panel)
         }

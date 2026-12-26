@@ -1137,19 +1137,23 @@ impl Shell {
         }
     }
 
-    fn next_thread(
-        &mut self,
-        way: Way,
-        stops_at: impl Fn(&sidebar::Row) -> bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let next = sidebar::next(&self.listed(cx), self.at.thread(), way, stops_at);
+    fn next_thread(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
+        let sections = self.listed(cx);
+        let open = self
+            .at
+            .thread()
+            .and_then(|id| sidebar::top_of(&self.hub.read(cx).index, &self.showing, id));
+        let next = sidebar::next(&sections, open, way);
         self.open_listed(next, window, cx);
     }
 
     fn open_nth(&mut self, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let thread = sidebar::top_threads(&self.listed(cx)).nth(nth - 1);
+        let sections = self.listed(cx);
+        let thread = sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .map(|row| row.thread)
+            .nth(nth - 1);
         self.open_listed(thread, window, cx);
     }
 
@@ -2329,16 +2333,16 @@ impl Render for Shell {
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
             )
             .on_action(cx.listener(|shell, _: &NextThread, window, cx| {
-                shell.next_thread(Way::Down, |_| true, window, cx)
+                shell.next_thread(Way::Down, window, cx)
             }))
             .on_action(cx.listener(|shell, _: &PreviousThread, window, cx| {
-                shell.next_thread(Way::Up, |_| true, window, cx)
+                shell.next_thread(Way::Up, window, cx)
             }))
             .on_action(cx.listener(|shell, _: &ThreadAbove, window, cx| {
-                shell.next_thread(Way::Up, sidebar::Row::is_top, window, cx)
+                shell.next_thread(Way::Up, window, cx)
             }))
             .on_action(cx.listener(|shell, _: &ThreadBelow, window, cx| {
-                shell.next_thread(Way::Down, sidebar::Row::is_top, window, cx)
+                shell.next_thread(Way::Down, window, cx)
             }))
             .on_action(cx.listener(|shell, OpenNth(nth): &OpenNth, window, cx| {
                 shell.open_nth(*nth, window, cx)

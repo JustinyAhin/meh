@@ -75,6 +75,7 @@ private fun PanelPages(
         Box(Modifier.fillMaxSize().comesIn()) {
             when {
                 one == null && panel.isAll -> AllThingsPage(gateway, thread, trail, around)
+                one == null && panel.isSubthreads -> AllSubthreadsPage(gateway, thread, trail, around)
                 one == null -> OverviewPage(gateway, thread, trail, around, showMessage)
                 one.has("thing") -> key(page) { ThingPage(gateway, thread, one, around) }
                 else -> {

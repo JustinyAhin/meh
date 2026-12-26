@@ -145,6 +145,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var panel by mutableStateOf<JSONObject?>(null)
     private var newIn by mutableStateOf<String?>(null)
     private var overview by mutableStateOf<JSONObject?>(null)
+    private var subthreads by mutableStateOf<JSONObject?>(null)
     private var things by mutableStateOf<JSONObject?>(null)
     private var thing by mutableStateOf<JSONObject?>(null)
     val html = HtmlPageController(this)
@@ -325,6 +326,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun hasSomethingNew(thread: String) = newIn == thread
 
     fun overview(thread: String) = overview?.takeIf { it.str("thread") == thread }
+
+    fun subthreads(thread: String) = subthreads?.takeIf { it.str("thread") == thread }
 
     fun things(thread: String) = things?.takeIf { it.str("thread") == thread }
 
@@ -556,6 +559,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "open_panel" -> panel = event
             "something_new" -> newIn = thread.takeIf { event.bool("on") }
             "overview" -> overview = event
+            "subthreads" -> subthreads = event
             "things" -> things = event
             "thing" -> thing = event
             "look" -> if (looking == Where.of(event)) {
@@ -618,6 +622,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         panel = null
         newIn = null
         overview = null
+        subthreads = null
         things = null
         thing = null
         hasQueue = false

@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -48,12 +49,18 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     }
     val listed = gateway.overview(thread)
     val hasTranscript = listed?.bool("has_transcript") == true
-    val subthreads = listed?.rows("subthreads").orEmpty()
+    val subthreads = listed?.obj("subthreads")
+    val subRows = subthreads?.rows("rows").orEmpty()
+    val allSubs = subthreads?.str("all").orEmpty()
+    val workingSubs = remember(subRows) {
+        subRows.filter { it.str("state") == "working" && it.bool("working") }.map { it.str("thread") }
+    }
+    val subTurnCount = workingSubs.size.coerceAtLeast(1)
     val live = listed?.rows("live").orEmpty()
     val things = listed?.rows("things").orEmpty()
     val all = listed?.str("all").orEmpty()
     val says = listed?.str("says").orEmpty()
-    if (hasTranscript || subthreads.isNotEmpty() || things.isNotEmpty() || says.isNotEmpty()) {
+    if (hasTranscript || subthreads != null || things.isNotEmpty() || says.isNotEmpty()) {
         SideEffect { gateway.panelReady = true }
     }
     Column(Modifier.fillMaxSize()) {
@@ -65,24 +72,29 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                     showMessage()
                 }
             }
-            if (subthreads.isNotEmpty()) item("subthreads") { SectionHeading("Subthreads") }
-            items(subthreads, { it.str("thread") }) { child ->
-                ListRow(null, child.str("title"), child.str("detail"), subthread = child) {
-                    trail.opensFromPanel(child.str("thread"))
-                }
-            }
             items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
                 ListRow(
                     panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
                     panel.counts(), hasFailed = panel.bool("failed")
                 ) { trail.opens(panel) }
             }
+            if (subthreads != null) {
+                item("subthreads") { SectionHeading("Subthreads") }
+                items(subRows, { "sub:" + it.str("thread") }) { row ->
+                    val id = row.str("thread")
+                    val turnIndex = workingSubs.indexOf(id).coerceAtLeast(0)
+                    SubthreadPanelRow(row, turnIndex, subTurnCount) { trail.opensFromPanel(id) }
+                }
+                if (allSubs.isNotEmpty()) item("all-subthreads") {
+                    ListRow("list", allSubs, isQuiet = true, hasChevron = true, press = trail::listsSubthreads)
+                }
+            }
             if (live.isNotEmpty() || things.isNotEmpty()) item("from") {
                 SectionHeading(listed?.str("from").orEmpty())
             }
             items(live + things, { it.str("id") }) { ThingRow(it) { open(gateway, thread, trail, it) } }
             if (all.isNotEmpty()) item("all") {
-                ListRow("list", all, isNew = listed?.bool("all_has_news") == true, press = trail::listsAll)
+                ListRow("list", all, isNew = listed?.bool("all_has_news") == true, isQuiet = true, hasChevron = true, press = trail::listsAll)
             }
             if (says.isNotEmpty()) item("says") { Says(says) }
             if (listed?.bool("is_loading") == true) item("loading") { PanelLoading(Modifier.fillMaxWidth().height(48.dp)) }
@@ -97,6 +109,86 @@ private fun SectionHeading(title: String) {
         Modifier.padding(start = 10.dp, top = 18.dp, end = 10.dp, bottom = 4.dp).semantics { heading() },
         style = Type.besideTitle, color = LocalLook.current.quiet
     )
+}
+
+@Composable
+fun AllSubthreadsPage(gateway: Gateway, thread: String, trail: Trail, header: AroundPanel) {
+    val look = LocalLook.current
+    val focus = LocalFocusManager.current
+    val typed = trail.panel?.typed.orEmpty()
+    val words = typed.trim()
+    LaunchedEffect(thread, words) {
+        gateway.ask("list", "thread" to thread, "words" to words, "subthreads" to true)
+    }
+    DisposableEffect(thread) {
+        gateway.panelReady = false
+        onDispose {
+            gateway.panelReady = false
+            gateway.ask("list_away")
+        }
+    }
+    var listed by remember { mutableStateOf<JSONObject?>(null) }
+    val heard = gateway.subthreads(thread)
+    if (heard != null && heard.str("words") == words) listed = heard
+    val groups = listed?.rows("groups").orEmpty()
+    val says = listed?.str("says").orEmpty()
+    if (groups.isNotEmpty() || says.isNotEmpty()) SideEffect { gateway.panelReady = true }
+    val list = trail.allAt
+    val workingIds by remember(groups) {
+        derivedStateOf {
+            val visibleKeys = list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+            val ordered = mutableListOf<String>()
+            for (group in groups) {
+                for (row in group.rows("rows")) {
+                    val id = row.str("thread")
+                    if (row.str("state") == "working" && row.bool("working") &&
+                        visibleKeys.contains("row:$id") && !ordered.contains(id)
+                    ) {
+                        ordered.add(id)
+                    }
+                }
+            }
+            ordered
+        }
+    }
+    val turnCount = workingIds.size.coerceAtLeast(1)
+    LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) focus.clearFocus() }
+    Column(Modifier.fillMaxSize()) {
+        PanelHeader(header, "Subthreads")
+        SearchField(
+            typed, listed?.str("search") ?: "Search subthreads",
+            Modifier.padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 4.dp), hasIcon = true, change = trail::finds
+        )
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = around) {
+            groups.forEachIndexed { index, group ->
+                val name = group.str("name")
+                item("head:$name") {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(start = 10.dp, top = if (index == 0) 10.dp else 18.dp, end = 10.dp, bottom = 4.dp)
+                            .semantics(mergeDescendants = true) { heading() },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(name, Modifier.weight(1f), style = Type.besideTitle, color = look.quiet)
+                        Text(
+                            group.optInt("count").toString(),
+                            style = Type.note.copy(fontFeatureSettings = "tnum"),
+                            color = look.faint
+                        )
+                    }
+                }
+                items(group.rows("rows"), { "row:" + it.str("thread") }) { row ->
+                    val id = row.str("thread")
+                    val turnIndex = workingIds.indexOf(id).coerceAtLeast(0)
+                    SubthreadPanelRow(row, turnIndex, turnCount) {
+                        focus.clearFocus()
+                        trail.opensFromPanel(id)
+                    }
+                }
+            }
+            if (says.isNotEmpty()) item("says") { Says(says) }
+        }
+    }
 }
 
 @Composable
@@ -185,6 +277,66 @@ private fun ThingRow(row: JSONObject, press: () -> Unit) {
 }
 
 @Composable
+private fun SubthreadPanelRow(row: JSONObject, turnIndex: Int, turnCount: Int, press: () -> Unit) {
+    val look = LocalLook.current
+    val group = row.str("group")
+    val isDone = group == "done"
+    val asks = if (group == "needs_you") row.str("asks") else ""
+    val hasAsks = asks.isNotEmpty()
+    val pr = row.obj("pr")
+    val age = row.str("age")
+    val said = listOf(row.str("title"), asks, row.str("says"), age).filter { it.isNotEmpty() }.joinToString(", ")
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .press(action = press)
+            .semantics(mergeDescendants = true) { contentDescription = said }
+            .padding(horizontal = 10.dp, vertical = if (hasAsks) 10.dp else 0.dp),
+        verticalAlignment = if (hasAsks) Alignment.Top else Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(Modifier.padding(top = if (hasAsks) 2.dp else 0.dp)) {
+            StateMark(row.str("state"), row.bool("working"), turnIndex, turnCount, Size.markColumn)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                row.str("title"),
+                style = if (isDone) Type.reading else Type.reading.copy(fontWeight = FontWeight.Medium),
+                color = if (isDone) look.quiet else look.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (hasAsks) {
+                Text(
+                    asks,
+                    style = Type.besideTitle,
+                    color = look.quiet,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (pr != null || age.isNotEmpty()) {
+            Row(
+                Modifier.padding(top = if (hasAsks) 3.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                pr?.let { PullRequestIcon(it) }
+                if (age.isNotEmpty()) {
+                    Text(
+                        age,
+                        style = Type.note.copy(fontFeatureSettings = "tnum"),
+                        color = look.faint,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ListRow(
     icon: String?,
     name: String,
@@ -193,7 +345,8 @@ private fun ListRow(
     counts: Counts? = null,
     isNew: Boolean = false,
     hasFailed: Boolean = false,
-    subthread: JSONObject? = null,
+    isQuiet: Boolean = false,
+    hasChevron: Boolean = false,
     press: () -> Unit
 ) {
     val look = LocalLook.current
@@ -202,25 +355,18 @@ private fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (subthread != null) {
-            Box(Modifier.semantics { contentDescription = subthread.str("says") }) {
-                StateMark(
-                    subthread.str("state"), subthread.bool("is_working"), subthread.optInt("turn_index"),
-                    subthread.optInt("turn_count"), Size.iconAlone
-                )
-            }
-        } else if (icon != null) Icon(icon, Size.iconAlone)
+        if (icon != null) Icon(icon, Size.iconAlone)
         SharesItsRoom(Modifier.weight(1f)) {
-            Text(name, style = Type.reading, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = Type.reading, color = if (isQuiet) look.quiet else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (about.isNotEmpty()) {
                 Text(about, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        subthread?.obj("pr")?.let { PullRequestNumber(it) }
         if (hasFailed) Dot(look.failed, Modifier.semantics { contentDescription = "Failed" })
         if (isNew) Dot(look.news, Modifier.semantics { contentDescription = "New" })
         if (note.isNotEmpty()) Text(note, style = Type.note, color = look.faint, maxLines = 1)
         counts?.let { LineCounts(it) }
+        if (hasChevron) Icon("chevron-right", 16.dp, look.faint)
     }
 }
 

@@ -702,7 +702,7 @@ fn an_idle_coordinator_lists_its_transcript_and_hidden_subthreads() {
         .will_say_to(PANELS, Ok(json!({"tabs": [], "as_of": "1"})));
     let empty = its.list_with(|said| !said["says"].is_null());
     assert_eq!(empty["has_transcript"], false);
-    assert_eq!(empty["subthreads"], json!([]));
+    assert!(empty["subthreads"].is_null());
     its.bench.actor.board.index.beneath(|index| {
         index.threads.get_mut(&parent).unwrap().display.layout =
             meh_proto::thread::ThreadLayout::Coordinator;
@@ -710,7 +710,7 @@ fn an_idle_coordinator_lists_its_transcript_and_hidden_subthreads() {
     its.draws();
     let idle = its.list_with(|said| said["has_transcript"] == true);
     assert!(idle["says"].is_null());
-    assert_eq!(idle["subthreads"], json!([]));
+    assert!(idle["subthreads"].is_null());
     let child = its.bench.thread(None);
     its.bench.actor.board.index.beneath(|index| {
         let listed = index.threads.get_mut(&child).unwrap();
@@ -721,21 +721,20 @@ fn an_idle_coordinator_lists_its_transcript_and_hidden_subthreads() {
         listed.display.hidden_in_sidebar = true;
     });
     its.draws();
-    let overview = its.list_with(|said| said["subthreads"][0]["thread"] == json!(child));
-    let row = &overview["subthreads"][0];
+    let overview = its.list_with(|said| said["subthreads"]["rows"][0]["thread"] == json!(child));
+    let row = &overview["subthreads"]["rows"][0];
     assert_eq!(row["title"], "Fix the login");
     assert_eq!(row["state"], "working");
-    assert_eq!(row["is_working"], true);
-    for field in ["device", "project", "asks", "pr"] {
+    assert_eq!(row["working"], true);
+    for field in ["asks", "age", "pr"] {
         assert!(row.get(field).is_some());
     }
     its.bench
         .actor
         .set_standing(Standing::Offline("timed out".into()));
     its.draws();
-    let offline = its.list_with(|said| said["subthreads"][0]["is_working"] == false);
-    assert_eq!(offline["subthreads"][0]["state"], "working");
-    assert_eq!(offline["subthreads"][0]["turn_count"], 0);
+    let offline = its.list_with(|said| said["subthreads"]["rows"][0]["working"] == false);
+    assert_eq!(offline["subthreads"]["rows"][0]["state"], "working");
 }
 
 #[test]
@@ -756,6 +755,76 @@ fn an_empty_thread_and_an_older_gateway_say_so() {
     let why = sentence(&needs_a_newer_mehd("atlas"));
     let said = its.list_with(|said| said["says"] == json!(why));
     assert_eq!(said["panels"], json!([]));
+}
+
+#[test]
+fn overview_and_all_subthreads_list_direct_children_and_search() {
+    let mut its = listing();
+    let parent = its.thread;
+    let ask = its.bench.thread(None);
+    let work = its.bench.thread(None);
+    let done = its.bench.thread(None);
+    its.bench.actor.board.index.beneath(|index| {
+        let project = index.threads[&parent].project;
+        for (id, title) in [
+            (ask, "Check offsets"),
+            (work, "Parse units"),
+            (done, "Old review"),
+        ] {
+            let listed = index.threads.get_mut(&id).unwrap();
+            listed.project = project;
+            listed.changes(|s| {
+                s.parent = Some(parent);
+                s.title = title.to_owned();
+                s.last_active_ms = 1_000;
+            });
+        }
+        index.threads.get_mut(&ask).unwrap().changes(|s| {
+            s.question = Some(meh_proto::id::QuestionId::made_at(1));
+            s.said = Some("Should -0 C print as 0 C?".to_owned());
+        });
+        index
+            .threads
+            .get_mut(&work)
+            .unwrap()
+            .changes(|s| s.pretend("running", true));
+    });
+    its.lists(json!({}));
+    its.has_things(&[]);
+    its.on_screen(&[]);
+    let said = its.list_with(|said| !said["subthreads"].is_null());
+    assert_eq!(said["subthreads"]["total"], 3);
+    assert_eq!(said["subthreads"]["all"], "All 3");
+    assert_eq!(said["subthreads"]["rows"].as_array().map(Vec::len), Some(2));
+    assert_eq!(said["subthreads"]["rows"][0]["title"], "Check offsets");
+    assert_eq!(
+        said["subthreads"]["rows"][0]["asks"],
+        "Should -0 C print as 0 C?"
+    );
+    assert_eq!(said["subthreads"]["rows"][1]["title"], "Parse units");
+
+    its.heard.clear();
+    its.lists(json!({"words": "", "subthreads": true}));
+    let all = its.until(|said| said["heard"] == "subthreads");
+    assert_eq!(all["search"], "Search 3 subthreads");
+    assert_eq!(all["groups"].as_array().map(Vec::len), Some(3));
+    assert_eq!(all["groups"][0]["name"], "Needs you");
+    assert_eq!(all["groups"][1]["name"], "Working");
+    assert_eq!(all["groups"][2]["name"], "Done");
+
+    its.heard.clear();
+    its.lists(json!({"words": "review", "subthreads": true}));
+    let found = its.until(|said| said["heard"] == "subthreads" && said["words"] == "review");
+    assert_eq!(found["groups"].as_array().map(Vec::len), Some(1));
+    assert_eq!(found["groups"][0]["rows"][0]["title"], "Old review");
+
+    its.bench
+        .actor
+        .told(Told::Offline("nobody answers".to_owned()));
+    its.heard.clear();
+    its.lists(json!({"words": "", "subthreads": true}));
+    let offline = its.until(|said| said["heard"] == "subthreads");
+    assert_eq!(offline["groups"][1]["rows"][0]["working"], false);
 }
 
 #[test]

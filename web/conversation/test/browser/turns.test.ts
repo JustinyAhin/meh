@@ -283,11 +283,13 @@ test("the work before a question folds, and what comes after your answer goes un
   assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .* \d{1,2}:\d\d(?:\s[AP]M)? It builds\. 4 files \+4 −4/);
 });
 
-test("a reply shows at once, and a subthread is a row below that opens it", async () => {
-  const { tab } = await host.open("delegated");
+test("a reply shows at once, and a subthread that needs you is a row below that opens it", async () => {
+  const { tab, scene } = await host.open("delegated");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ')");
   assert.match(turn, /Worked for 54s Splitting it into four tabs now\.[^]*Working for 1m \d\ds Running a command\.$/);
-  assert.match(await tab.run("return document.querySelector('.going').innerText.replace(/\\s+/g, ' ')"), /^Phone-size check 1m ?$/);
+  assert.equal(await tab.run("return document.querySelector('.going').innerText.trim()"), "");
+  await now(tab, scene, "01JTHREADPHONESIZECHECK000", { state: "needs_you", is_working: false, asks: "Check tablet width too?" });
+  assert.match(await tab.run("return document.querySelector('.going').innerText.replace(/\\s+/g, ' ')"), /^Phone-size check Check tablet width too\?$/);
   await tab.run(`${button("Phone-size check")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.name), ["thread"]);
 });
@@ -296,27 +298,31 @@ const rowsOf = (list: string) => `return [...document.querySelectorAll('${list} 
 const now = (tab: Tab, scene: Scene, thread: string, change: object) =>
   tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify({ ...scene.subthreads, [thread]: { ...scene.subthreads![thread], ...change } })} }); ${frame}`);
 
-test("a subthread stays last while it runs, and leaves for its result once that's in", async () => {
+test("a subthread stays last only while it needs you, and leaves for its result once that's in", async () => {
   const { tab, scene } = await host.open("handedOut");
   const lists = async () => [await tab.run<string[]>(rowsOf(".subthreads")), await tab.run<string[]>(rowsOf(".going"))];
-  const [linux, macos] = ["Running Install on Linux 9m", "Running Install on macOS 9m"];
   const windows = "Install on Windows 4m Installs and updates. SmartScreen warns once.";
-  assert.deepEqual(await lists(), [[windows], [linux, macos]]);
-  assert.ok(await tab.run("return document.querySelector('.going').getBoundingClientRect().top > document.querySelector('.log').getBoundingClientRect().bottom - 1"));
+  assert.deepEqual(await lists(), [[windows], []]);
   const thread = "01JTHREADINSTALLLINUX00000";
-  await now(tab, scene, thread, { state: "quiet", is_working: false });
+  await now(tab, scene, thread, { state: "needs_you", is_working: false, asks: "Install the service too?" });
+  assert.deepEqual(await lists(), [[windows], ["Needs you Install on Linux Install the service too?"]]);
+  assert.ok(await tab.run("return document.querySelector('.going').getBoundingClientRect().top > document.querySelector('.log').getBoundingClientRect().bottom - 1"));
+  await now(tab, scene, thread, { state: "quiet", is_working: false, asks: null });
   await teller(tab, scene)({ kind: "subthread_finished", thread, title: "Install on Linux", summary: "It installs.", end: "finished" });
-  assert.deepEqual(await lists(), [[windows, "Install on Linux 9m It installs."], [macos]]);
+  assert.deepEqual(await lists(), [[windows, "Install on Linux 9m It installs."], []]);
 });
 
-test("a long plan and many subthreads show what matters and open to the rest", async () => {
+test("a long plan and many subthreads that need you show what matters and open to the rest", async () => {
   for (const width of [1000, 360]) {
-    const { tab } = await host.open("crowded", { width });
+    const { tab, scene } = await host.open("crowded", { width });
     const count = (list: string) => tab.run<number>(`return document.querySelectorAll('${list} > li').length`);
     const last = (list: string) => tab.run<string>(`return document.querySelector('${list} > li:last-child').innerText.trim()`);
     assert.deepEqual([await count(".plan"), await last(".plan")], [5, "12 done, 4 more"]);
-    assert.deepEqual([await count(".going"), await last(".going")], [5, "17 more"]);
+    assert.equal(await count(".going"), 2);
     assert.match((await tab.run<string[]>(rowsOf(".going")))[0]!, /^Needs you Move payments/);
+    const allNeedYou = Object.fromEntries(Object.entries(scene.subthreads!).map(([thread, one]) => [thread, { ...one, state: "needs_you" }]));
+    await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(allNeedYou)} }); ${frame}`);
+    assert.deepEqual([await count(".going"), await last(".going")], [5, "17 more"]);
     for (const [list, all] of [[".plan", 21], [".going", 22]] as const) {
       const press = `document.querySelector('${list} > .rest > button').click(); ${frame}`;
       await tab.run(press);
@@ -349,35 +355,28 @@ test("when more subthreads need you than are shown, the row that opens them says
   assert.equal(await tab.run(mark), "Needs you");
 });
 
-test("the subthread that needs you is first and says what it asks, until it's answered", async () => {
+test("the subthread that needs you says what it asks, until it's answered", async () => {
   const { tab, scene } = await host.open("needsYou");
   const rows = () => tab.run<string[]>(rowsOf(".going"));
-  const linux = "Goes on later Install on Linux acme-installer, 9m";
   assert.deepEqual(await tab.run(rowsOf(".subthreads")), ["Install on Windows surface-07, #491, 4m Installs and updates. SmartScreen warns once."]);
-  assert.deepEqual(await rows(), ["Needs you Install on macOS acme-installer, mac-mini Which certificate should sign the installer?", linux]);
+  assert.deepEqual(await rows(), ["Needs you Install on macOS acme-installer, mac-mini Which certificate should sign the installer?"]);
   const change = (change: object) => now(tab, scene, "01JTHREADINSTALLMACOS00000", change);
   const flashing = () => tab.run<number>("return document.getAnimations().filter((a) => a.animationName === 'flash').length");
   assert.equal(await flashing(), 0);
   await change({ is_working: true });
   assert.match((await rows())[0]!, /^Needs you, still running Install on macOS/);
   assert.equal(await flashing(), 1, "it asked, and works on");
-  await change({ state: "working", is_working: true, asks: null });
-  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, 9m", linux]);
-  assert.equal(await flashing(), 1);
-  await change({ state: "working", is_working: false, asks: null });
-  assert.deepEqual(await rows(), ["In the background Install on macOS acme-installer, mac-mini, 9m", linux]);
-  assert.equal(await flashing(), 0, "only a command is left");
-  await change({ state: "working", is_working: false, is_away: true, asks: null });
-  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, offline", linux]);
+  await change({ is_working: false, is_away: true });
+  assert.deepEqual(await rows(), ["Needs you Install on macOS acme-installer, mac-mini, offline Which certificate should sign the installer?"]);
   assert.equal(await flashing(), 0, "its device is offline");
-  await change({ state: "working", is_working: true, asks: null });
+  await change({ is_working: true, is_away: false });
   await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms })} }); ${frame}`);
-  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, 9m", linux], "only the thread's own device is offline");
-  assert.equal(await flashing(), 1);
+  assert.equal(await flashing(), 1, "only the thread's own device is offline");
   const cutOff = { says: "Can't reach atlas", since_ms: NOW - 120_000 };
   await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms, cut_off: cutOff })} }); ${frame}`);
-  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, 7m", linux.replace("9m", "7m")], "it stands still since the gateway is away, not since its parent is");
-  assert.equal(await flashing(), 0);
+  assert.equal(await flashing(), 0, "it stands still since the gateway is away");
+  await change({ state: "working", is_working: true, asks: null });
+  assert.deepEqual(await rows(), []);
 });
 
 test("a message from a thread names it and opens it, and stays out of the tray while queued", async () => {
@@ -1094,7 +1093,7 @@ test("a command goes silent by itself when nothing more is heard", async () => {
 
 test("a row of what still runs opens wherever you press it", async () => {
   for (const [platform, width] of [["desktop", 1000], ["mobile", 390]] as const) {
-    const { tab, scene } = await host.open("handedOut", { platform, width });
+    const { tab, scene } = await host.open("needsYou", { platform, width });
     await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
     await tab.run(`${printsOne()} ${atRest}`);
     const dead = await tab.run<string[]>(`return [...document.querySelectorAll(".going > li")].flatMap((row) => {
@@ -1122,13 +1121,15 @@ test("something in the background is stopped from inside its row, and only once"
 test("rows of what still runs are alike: one line, with the time and the arrow in one column", async () => {
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("handedOut", { width });
+    const thread = "01JTHREADINSTALLLINUX00000";
+    await now(tab, scene, thread, { state: "needs_you", is_working: false, asks: null });
     await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite", since_ms: NOW - 9 * 60_000 }] });
     await tab.run(`${printsOne()} ${atRest}`);
     const rows = await tab.run<number[][]>(`return [...document.querySelectorAll(".going > li")].map((row) => {
       const box = (what) => row.querySelector(what).getBoundingClientRect();
       return [row.offsetHeight, box(".took, .facts").right, box(".is-opens").left].map(Math.round);
     })`);
-    assert.equal(rows.length, 3);
+    assert.equal(rows.length, 2);
     for (const row of rows) assert.deepEqual(row, rows[0], `at ${width}`);
   }
 });

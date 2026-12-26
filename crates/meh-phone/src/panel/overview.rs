@@ -1,3 +1,4 @@
+use crate::view::state;
 use meh_client::{
     board::Board,
     now_ms,
@@ -38,6 +39,8 @@ pub struct Listing {
     words: Option<String>,
     #[serde(default)]
     at_least: usize,
+    #[serde(default)]
+    subthreads: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -175,7 +178,7 @@ impl Overview {
         };
         self.is_away = !is_looked_at;
         let on = self.on.as_ref().filter(|_| is_looked_at);
-        let on = on.filter(has_started);
+        let on = on.filter(|on| !on.subthreads).filter(has_started);
         let had = self.held.as_ref();
         let held = on.map(|on| {
             let (newest, all) = (ThingsIn::newest(on.thread), on.all());
@@ -201,6 +204,13 @@ impl Overview {
         let on = self.on.as_ref().filter(|_| !self.is_away)?;
         let threads = &around.board.index.threads;
         let listed = threads.get(&on.thread)?;
+        if on.subthreads {
+            let now = self.all_subthreads(on, around);
+            return (self.told != now).then(|| {
+                self.told.clone_from(&now);
+                now
+            });
+        }
         if let Some(screens) = around.screens {
             self.had = Some((on.thread, screens.to_vec()));
         }
@@ -255,9 +265,19 @@ impl Overview {
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
         let (panels, is_all_quiet) = self.panels(on, index);
-        let threads = subthreads::in_overview(index, on.thread, around.connected);
-        let is_nothing = threads.is_empty()
+        let has_transcript = subthreads::has_transcript(index, on.thread);
+        let unsent = around.board.not_sent();
+        let is_live = around.connected;
+        let subthreads = subthreads::section(index, on.thread, &unsent, now_ms()).map(|sec| {
+            json!({
+                "rows": subthread_rows(&sec.rows, is_live),
+                "total": sec.total,
+                "all": sec.all,
+            })
+        });
+        let is_nothing = !has_transcript
             && is_here
+            && subthreads.is_none()
             && made.live.is_empty()
             && made.things.is_empty()
             && made.all.is_none();
@@ -276,9 +296,9 @@ impl Overview {
         json!({
             "heard": "overview",
             "thread": on.thread,
-            "has_transcript": threads.has_transcript,
-            "subthreads": threads.subthreads,
+            "has_transcript": has_transcript,
             "panels": panels,
+            "subthreads": subthreads,
             "from": from(index, on.thread),
             "live": rows(&made.live, &is_new),
             "things": rows(&made.things, &is_new),
@@ -286,6 +306,33 @@ impl Overview {
             "all_has_news": made.all.is_some() && has_older_news,
             "says": why.or(nothing),
             "is_loading": !is_here && self.is_loading(&things),
+        })
+    }
+
+    fn all_subthreads(&self, on: &Listing, around: &Around) -> Value {
+        let index = &around.board.index;
+        let unsent = around.board.not_sent();
+        let is_live = around.connected;
+        let words = on.words.as_deref().unwrap_or("").trim();
+        let listed = subthreads::all(index, on.thread, &unsent, words, now_ms());
+        let groups: Vec<Value> = listed
+            .groups
+            .into_iter()
+            .map(|group| {
+                json!({
+                    "name": group.name,
+                    "count": group.rows.len(),
+                    "rows": subthread_rows(&group.rows, is_live),
+                })
+            })
+            .collect();
+        json!({
+            "heard": "subthreads",
+            "thread": on.thread,
+            "words": words,
+            "search": listed.search,
+            "groups": groups,
+            "says": listed.says,
         })
     }
 
@@ -381,6 +428,24 @@ impl Overview {
             "is_loading": is_loading,
         })
     }
+}
+
+fn subthread_rows(all: &[subthreads::Row], is_live: bool) -> Vec<Value> {
+    all.iter()
+        .map(|row| {
+            json!({
+                "thread": row.thread,
+                "title": row.title,
+                "group": row.group.key(),
+                "state": state(row.state),
+                "working": row.is_working && is_live,
+                "says": row.says,
+                "asks": row.asks,
+                "age": row.age,
+                "pr": row.pr,
+            })
+        })
+        .collect()
 }
 
 fn from(index: &Index, thread: ThreadId) -> String {
