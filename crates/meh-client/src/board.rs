@@ -39,7 +39,7 @@ use meh_link::{
     },
     client::ClientError,
     place::shown_to_live_in,
-    shared::State,
+    shared::{PromptSource, State},
     words::sentence,
 };
 use meh_proto::{
@@ -983,6 +983,34 @@ impl Board {
 
     pub fn types(&mut self, of: &Of, text: &str) -> bool {
         let is_changed = self.drafts.types(of, text, now_ms());
+        self.has_changed |= is_changed;
+        self.tells_unsaved_drafts();
+        is_changed
+    }
+
+    pub fn replace_prompt(
+        &mut self,
+        text: &str,
+        source: Option<PromptSource>,
+        needs_project: bool,
+    ) -> bool {
+        let is_changed = self
+            .drafts
+            .replace_prompt(text, source, needs_project, now_ms());
+        self.has_changed |= is_changed;
+        self.tells_unsaved_drafts();
+        is_changed
+    }
+
+    pub fn clear_prompt_source(&mut self, of: &Of) -> bool {
+        let is_changed = self.drafts.clear_prompt_source(of, now_ms());
+        self.has_changed |= is_changed;
+        self.tells_unsaved_drafts();
+        is_changed
+    }
+
+    pub fn clear_needs_project(&mut self) -> bool {
+        let is_changed = self.drafts.clear_needs_project(now_ms());
         self.has_changed |= is_changed;
         self.tells_unsaved_drafts();
         is_changed

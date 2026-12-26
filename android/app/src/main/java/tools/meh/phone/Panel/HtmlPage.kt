@@ -23,13 +23,17 @@ import org.json.JSONObject
 const val HTML = "html"
 private val keepsHostFor = 60.seconds
 
+data class OpenPrompt(val number: Int, val project: String?, val needsProject: Boolean)
+
 class HtmlPageController(private val gateway: Gateway) {
     var openStep by mutableStateOf<JSONObject?>(null)
     var openThread by mutableStateOf<String?>(null)
+    var openPrompt by mutableStateOf<OpenPrompt?>(null)
     var confirmation by mutableStateOf<JSONObject?>(null)
         private set
     var hasCrashed by mutableStateOf(false)
         private set
+    private var promptNumber = 0
     private var page: WebPage? = null
     private var closing: Job? = null
 
@@ -37,6 +41,11 @@ class HtmlPageController(private val gateway: Gateway) {
         when (event.str("heard")) {
             "open_html_step" -> openStep = event
             "open_thread_from_html" -> openThread = event.str("thread")
+            "open_prompt_from_html" -> {
+                promptNumber += 1
+                val project = if (event.isNull("project")) null else event.str("project").ifEmpty { null }
+                openPrompt = OpenPrompt(promptNumber, project, event.bool("needs_project"))
+            }
             "reload_page" -> if (event.str("of") == HTML) hasCrashed = false
             "confirm_html_action" -> confirmation = event.takeUnless { it.isNull("question") }
         }

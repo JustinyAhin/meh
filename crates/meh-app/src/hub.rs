@@ -48,6 +48,7 @@ use meh_link::{
     concern::Concern,
     keys::DeviceKey,
     pairing::DeviceKind,
+    shared::PromptSource,
 };
 use meh_proto::id::{DeviceId, FileId, MessageId, QuestionId, ThreadId};
 use std::{
@@ -104,6 +105,7 @@ pub struct Hub {
     network: Network,
     pub board: Board,
     arriving: BTreeMap<Of, usize>,
+    draft_generations: BTreeMap<Of, u64>,
     hearing: Option<Task<()>>,
     pub copies: Copies,
     pub(crate) icons: Icons,
@@ -205,6 +207,7 @@ impl Hub {
             network,
             board,
             arriving: BTreeMap::new(),
+            draft_generations: BTreeMap::new(),
             hearing: None,
             copies,
             icons: Icons::default(),
@@ -300,6 +303,7 @@ impl Hub {
             network,
             board,
             arriving: BTreeMap::new(),
+            draft_generations: BTreeMap::new(),
             hearing: None,
             copies,
             icons: Icons::default(),
@@ -1209,6 +1213,23 @@ impl Hub {
         }
     }
 
+    pub fn replace_prompt(
+        &mut self,
+        text: &str,
+        source: Option<PromptSource>,
+        cx: &mut Context<Self>,
+    ) {
+        *self.draft_generations.entry(Of::New).or_default() += 1;
+        self.board.replace_prompt(text, source, false);
+        cx.notify();
+    }
+
+    pub fn clear_prompt_source(&mut self, of: &Of, cx: &mut Context<Self>) {
+        if self.board.clear_prompt_source(of) {
+            cx.notify();
+        }
+    }
+
     pub fn attach<R>(&mut self, of: Of, reads: Vec<R>, cx: &mut Context<Self>)
     where
         R: FnOnce() -> Result<(String, Vec<u8>), String> + Send + 'static,
@@ -1217,6 +1238,7 @@ impl Hub {
             return;
         }
         *self.arriving.entry(of.clone()).or_default() += reads.len();
+        let generation = self.draft_generations.get(&of).copied().unwrap_or(0);
         let keeper = self.board.drafts().keeper();
         cx.spawn(async move |hub, cx| {
             for read in reads {
@@ -1226,17 +1248,31 @@ impl Hub {
                     keeper.keep(&name, Brings::Bytes(bytes), meh_client::now_ms())
                 });
                 let kept = kept.await;
-                let _ = hub.update(cx, |hub, cx| hub.arrived(&of, kept, cx));
+                let _ = hub.update(cx, |hub, cx| hub.arrived(&of, generation, kept, cx));
             }
         })
         .detach();
     }
 
-    fn arrived(&mut self, of: &Of, kept: Result<Arrived, String>, cx: &mut Context<Self>) {
+    fn arrived(
+        &mut self,
+        of: &Of,
+        generation: u64,
+        kept: Result<Arrived, String>,
+        cx: &mut Context<Self>,
+    ) {
         self.arriving.retain(|its, left| {
             *left -= usize::from(its == of);
             *left > 0
         });
+        let current = self.draft_generations.get(of).copied().unwrap_or(0);
+        if generation != current {
+            if let Ok(file) = kept {
+                file.discard();
+            }
+            cx.notify();
+            return;
+        }
         match kept {
             Ok(file) => self.board.attaches(of, file),
             Err(error) => {

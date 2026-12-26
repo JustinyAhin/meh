@@ -7,6 +7,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     board::Board,
+    drafts::Of,
     html_page::{
         CONTINUE, GATEWAY_IS_AWAY, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey, PageLocation,
         RequestRef,
@@ -15,8 +16,9 @@ use meh_client::{
     views::Clicks,
 };
 use meh_link::api::views::{ClickInPanel, LookAtPanel, Looked, ReadThreadDetails, Saw};
+use meh_proto::{extension::ExtensionId, id::ProjectId};
 use serde_json::Value;
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, sync::Arc, time::Instant};
 use tokio::sync::oneshot;
 
 enum Visible {
@@ -230,6 +232,11 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
             PageAction::Refresh => self.refresh_html_page(cx),
+            PageAction::OpenPrompt {
+                text,
+                project,
+                source,
+            } => self.open_prompt_from_page(text.clone(), *project, source.clone(), window, cx),
             PageAction::RunAction {
                 request,
                 action,
@@ -290,6 +297,61 @@ impl Shell {
                 self.html_refresh_failed(PAGE_IS_GONE, cx);
             }
         }
+    }
+
+    fn open_prompt_from_page(
+        &mut self,
+        text: String,
+        project: Option<ProjectId>,
+        source: Option<(ExtensionId, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (resolved, prompt_source) = {
+            let hub = self.hub.read(cx);
+            let state = &hub.index.state;
+            let prompt_source = source.and_then(|(ext, src)| state.prompt_source(ext, src));
+            let resolved = project
+                .filter(|project| state.projects.contains_key(project))
+                .or_else(|| match self.at {
+                    At::Thread(thread) => {
+                        hub.index.threads.get(&thread).map(|listed| listed.project)
+                    }
+                    _ => None,
+                })
+                .or_else(|| {
+                    prompt_source
+                        .as_ref()
+                        .and_then(|ps| state.prompt_project(ps.extension, &ps.source))
+                });
+            (resolved, prompt_source)
+        };
+        let has_draft = {
+            let hub = self.hub.read(cx);
+            let drafts = hub.drafts();
+            !drafts.text(&Of::New).trim().is_empty()
+                || !drafts.attached(&Of::New).is_empty()
+                || hub.is_arriving(&Of::New)
+        };
+        if !has_draft {
+            return self.open_prompt(text, resolved, prompt_source, window, cx);
+        }
+        self.prompt_enter_guard.arm(Instant::now());
+        let payload = RefCell::new(Some((text, resolved, prompt_source)));
+        let run = then(move |shell, window, cx| {
+            if let Some((text, resolved, prompt_source)) = payload.take() {
+                shell.open_prompt(text, resolved, prompt_source, window, cx);
+            }
+        });
+        self.confirm(
+            "Replace your draft in New thread?",
+            "",
+            "Replace",
+            run,
+            window,
+            cx,
+        );
+        self.has_to_be_read_first();
     }
 
     fn read_page_details(

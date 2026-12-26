@@ -52,16 +52,61 @@ private fun NewThread(
     val look = LocalLook.current
     val projects = gateway.state.rows("projects")
     val last = gateway.lastProject
-    val composing = gateway.start?.str("project").orEmpty()
-    var selected by rememberSaveable(last) { mutableStateOf(last) }
+    val composing = gateway.start?.takeUnless { it.isNull("project") }?.str("project")?.ifEmpty { null }
+    val initialPrompt = gateway.html.openPrompt
+    val needsProject = gateway.newNeedsProject || gateway.html.openPrompt?.needsProject == true
+    var selected by rememberSaveable(last) {
+        mutableStateOf(if (needsProject) "" else initialPrompt?.project ?: composing ?: last)
+    }
     var hasComposed by remember { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
-    val project = projects.find { it.str("id") == selected } ?: projects.firstOrNull()
+    DisposableEffect(Unit) { onDispose { gateway.keepDrafts() } }
+    LaunchedEffect(gateway.html.openPrompt) {
+        val incoming = gateway.html.openPrompt ?: return@LaunchedEffect
+        gateway.html.openPrompt = null
+        gateway.trouble = null
+        if (incoming.needsProject) {
+            selected = ""
+            hasComposed = true
+            if (gateway.start == null || composing != null) {
+                gateway.ask("compose")
+            }
+        } else {
+            selected = incoming.project.orEmpty()
+            hasComposed = true
+            if (incoming.project != null && composing != incoming.project) {
+                gateway.ask("compose", "project" to incoming.project)
+            }
+        }
+    }
+    LaunchedEffect(needsProject) {
+        if (needsProject) {
+            selected = ""
+            hasComposed = true
+            if (gateway.start == null || composing != null) {
+                gateway.ask("compose")
+            }
+        }
+    }
+    val project = if (needsProject) {
+        null
+    } else {
+        projects.find { it.str("id") == selected }
+            ?: projects.find { it.str("id") == composing }
+            ?: projects.firstOrNull()
+    }
     val id = project?.str("id")
     val choices = gateway.start?.takeIf { composing == id }
-    LaunchedEffect(composing) { if (hasComposed && composing.isNotEmpty()) selected = composing }
-    LaunchedEffect(id) {
-        if (id != null && !(hasComposed && composing == id)) {
+    var lastComposing by remember { mutableStateOf(composing) }
+    LaunchedEffect(composing) {
+        val changed = composing != lastComposing
+        lastComposing = composing
+        if (changed && gateway.html.openPrompt == null && !needsProject && hasComposed && composing != null) {
+            selected = composing
+        }
+    }
+    LaunchedEffect(id, needsProject) {
+        if (gateway.html.openPrompt == null && id != null && !needsProject && !(hasComposed && composing == id)) {
             hasComposed = true
             gateway.ask("compose", "project" to id)
         }
@@ -94,10 +139,10 @@ private fun NewThread(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (showSidebar != null) ShowSidebarButton(backToThreads = false, showSidebar)
-            if (project != null) StartingAt(project.str("name"), choices, choosing)
+            if (projects.isNotEmpty()) StartingAt(project?.str("name") ?: "Choose a project", choices, choosing)
         }
         Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
-            if (id == null) {
+            if (projects.isEmpty()) {
                 Text(
                     "There are no projects yet. Add one on your computer, under Settings, then Projects.",
                     Modifier.padding(column.margin), style = Type.reading, color = look.quiet
@@ -115,8 +160,8 @@ private fun NewThread(
                     gateway.trouble?.let { FailedLine(it) }
                 }
                 Composer(
-                    gateway, draft, "What should we work on?", column, canSend = !starting, project = id
-                ) { start(id) }
+                    gateway, draft, "What should we work on?", column, canSend = id != null && !starting, project = id
+                ) { id?.let(::start) }
             }
         }
     }

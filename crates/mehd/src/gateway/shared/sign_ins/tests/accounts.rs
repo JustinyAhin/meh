@@ -514,3 +514,60 @@ async fn an_older_meh_leaves_that_you_signed_out_and_what_may_still_be_live() {
     again.set(shop.removal()).unwrap();
     assert_eq!(is_known(&again), (false, false));
 }
+
+#[tokio::test]
+async fn signing_out_clears_remembered_prompt_projects() {
+    use meh_proto::id::ProjectId;
+
+    let shop = Shop::new().await;
+    let _works = shop.office.works();
+    let project = ProjectId::made_at(1);
+    shop.office
+        .bench
+        .gateway
+        .set(crate::gateway::bench::project(project, "api"))
+        .unwrap();
+    shop.signs_in().await;
+    let extension: ExtensionId = ID.parse().unwrap();
+    let prompt_source = shop
+        .office
+        .bench
+        .gateway
+        .index()
+        .state
+        .prompt_source(extension, "acme/api".into())
+        .expect("prompt source");
+    shop.office
+        .bench
+        .gateway
+        .core()
+        .save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|state| {
+                assert!(state.remember_prompt_project(&prompt_source, project));
+                Ok(())
+            })
+        })
+        .unwrap();
+    let state = shop.office.bench.gateway.index().state;
+    assert_eq!(state.prompt_project(extension, "acme/api"), Some(project));
+    let reopened = shop.office.bench.opened_again().index().state;
+    assert_eq!(
+        reopened.prompt_project(extension, "acme/api"),
+        Some(project)
+    );
+
+    let out = sign_out(
+        shop.office.bench.gateway.clone(),
+        shop.office.caller(),
+        SignOut {
+            connector: shop.whose,
+        },
+        |_, _| (),
+    );
+    meh_testing::soon(out).await.unwrap();
+    let after = shop.office.bench.gateway.index().state;
+    assert!(after.prompt_projects.is_empty());
+    assert_eq!(after.prompt_project(extension, "acme/api"), None);
+    let reopened = shop.office.bench.opened_again().index().state;
+    assert!(reopened.prompt_projects.is_empty());
+}

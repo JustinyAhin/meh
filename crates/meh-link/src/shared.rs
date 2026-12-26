@@ -31,6 +31,7 @@ use meh_proto::{
     readable::{WithLater, in_an_app},
     remote::{github_repository, without_a_user},
     skills::pack_name,
+    ui::html_page::is_valid_prompt_source,
 };
 use meh_telemetry::Uuid;
 pub use newer_command::{NewerCommand, NewerCommands, is_kept_for, is_newer_than, kept_for};
@@ -48,6 +49,7 @@ pub use used_in::UsedIn;
 pub use whose::Whose;
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
+pub const MAX_PROMPT_PROJECTS: usize = 64;
 
 impl State {
     pub fn followed_channel(&self) -> Channel {
@@ -164,6 +166,79 @@ impl State {
         let is_of = |it: &Profile| it.harness == harness && it.account.is(account);
         let mut profiles = self.profiles.iter();
         profiles.find(|(_, it)| is_of(it)).map(|(id, _)| *id)
+    }
+
+    pub fn prompt_source(&self, extension: ExtensionId, source: String) -> Option<PromptSource> {
+        if !self.has_on(extension.as_str())
+            || !self.is_signed_in(extension)
+            || !is_valid_prompt_source(&source)
+        {
+            return None;
+        }
+        Some(PromptSource {
+            extension,
+            installation: self.installation(extension.as_str()),
+            account_since_ms: self
+                .accounts
+                .get(&extension)
+                .map(|account| account.since_ms),
+            source: source.trim().to_owned(),
+        })
+    }
+
+    pub fn prompt_project(&self, extension: ExtensionId, source: &str) -> Option<ProjectId> {
+        if !self.has_on(extension.as_str()) || !self.is_signed_in(extension) {
+            return None;
+        }
+        let entry = self.prompt_projects.get(&extension)?;
+        let installation = self.installation(extension.as_str());
+        let account_since_ms = self
+            .accounts
+            .get(&extension)
+            .map(|account| account.since_ms);
+        if entry.installation != installation || entry.account_since_ms != account_since_ms {
+            return None;
+        }
+        let project = *entry.sources.get(source.trim())?;
+        let is_real = self.projects.contains_key(&project) && !self.is_for_chats(project);
+        is_real.then_some(project)
+    }
+
+    pub fn remember_prompt_project(&mut self, source: &PromptSource, project: ProjectId) -> bool {
+        if !self.has_on(source.extension.as_str())
+            || !self.is_signed_in(source.extension)
+            || !self.projects.contains_key(&project)
+            || self.is_for_chats(project)
+            || !is_valid_prompt_source(&source.source)
+        {
+            return false;
+        }
+        let installation = self.installation(source.extension.as_str());
+        let account_since_ms = self
+            .accounts
+            .get(&source.extension)
+            .map(|account| account.since_ms);
+        if source.installation != installation || source.account_since_ms != account_since_ms {
+            return false;
+        }
+        let entry = self.prompt_projects.entry(source.extension).or_default();
+        if entry.installation != installation || entry.account_since_ms != account_since_ms {
+            entry.installation = installation;
+            entry.account_since_ms = account_since_ms;
+            entry.sources.clear();
+        }
+        let key = source.source.trim();
+        if entry.sources.get(key) == Some(&project) {
+            return false;
+        }
+        while !entry.sources.contains_key(key) && entry.sources.len() >= MAX_PROMPT_PROJECTS {
+            let Some(first) = entry.sources.keys().next().cloned() else {
+                break;
+            };
+            entry.sources.remove(&first);
+        }
+        entry.sources.insert(key.to_owned(), project);
+        true
     }
 
     pub fn telemetry(&self) -> Telemetry {
@@ -564,6 +639,27 @@ pub struct SignedIn {
     pub is_over: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptSource {
+    pub extension: ExtensionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_since_ms: Option<u64>,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PromptProjects {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_since_ms: Option<u64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, ProjectId>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExtensionRepository {}
@@ -655,6 +751,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub options_on: BTreeMap<ExtensionId, BTreeSet<String>>,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub prompt_projects: BTreeMap<ExtensionId, PromptProjects>,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

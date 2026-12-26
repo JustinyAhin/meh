@@ -9,6 +9,8 @@ const report = (name, request) => request.then((result) => note(`${name}: ${JSON
 
 add("thread").onclick = () => report("thread", meh.open({ thread: "a thread" }));
 add("link").onclick = () => report("link", meh.open({ link: "https://example.com" }));
+add("prompt").onclick = () => report("prompt", meh.open({ prompt: "Fix it" }));
+add("prompt-source").onclick = () => report("prompt-source", meh.open({ prompt: { text: "Fix it", source: "sentry:web" } }));
 add("action").onclick = () => report("action", meh.run_action("ask", { about: { a: 1 }, confirm: "Ask it?" }));
 add("copy").onclick = () => report("copy", meh.copy("copied text"));
 add("refresh").onclick = () => report("refresh", meh.refresh());
@@ -27,5 +29,6 @@ meh.on_render(({ at, data, theme, platform }) => {
   report("thread", meh.open({ thread: "a thread" }));
   report("link", meh.open({ link: "https://example.com" }));
   report("copy", meh.copy("copied text"));
+  report("prompt", meh.open({ prompt: "Fix it" }));
   report("question", meh.run_action("ask", { confirm: "Ask it?" }));
 });

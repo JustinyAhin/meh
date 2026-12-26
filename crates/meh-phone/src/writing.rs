@@ -45,3 +45,8 @@ pub fn taken(board: &Board, of: &Of, words: &str) -> [Value; 2] {
     let take = json!({"heard": "take", "key": of.key(), "words": words});
     [take, attached(board, of)]
 }
+
+pub fn replaced(board: &Board, of: &Of, text: &str) -> [Value; 2] {
+    let draft = json!({"heard": "replace_draft", "key": of.key(), "text": text});
+    [draft, attached(board, of)]
+}

@@ -373,6 +373,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
         "updating": underway::mark(&underway).map(mark),
         "unread": lines(index, notifications::unread(index, now)),
         "push_relay": !index.state.no_push_relay,
+        "new_needs_project": board.drafts().needs_project(),
         "history": history.map(|all| {
             let days = all.days(index, now);
             let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));

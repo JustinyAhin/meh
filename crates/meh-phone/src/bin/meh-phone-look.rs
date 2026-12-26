@@ -228,6 +228,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         message: None,
         may_wait: false,
         habitat: None,
+        prompt_source: None,
     };
     link.tell(start).await?;
     Ok(())

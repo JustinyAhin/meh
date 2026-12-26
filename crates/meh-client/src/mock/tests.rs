@@ -156,6 +156,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
             message: None,
             may_wait: false,
             habitat: None,
+            prompt_source: None,
         })
         .await
         .unwrap();

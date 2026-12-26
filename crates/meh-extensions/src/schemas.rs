@@ -67,6 +67,13 @@ fn messages_of_a_page_and_its_host_fit_the_schema() {
         ),
         (open(json!({"kind": "thread", "thread": "a"})), true),
         (open(json!({"kind": "link", "link": "https://a.dev"})), true),
+        (
+            open(
+                json!({"kind": "prompt", "text": "Fix it", "source": "sentry:web", "user_activation": true}),
+            ),
+            true,
+        ),
+        (open(json!({"kind": "prompt"})), false),
         (open(json!({"kind": "panel", "panel": "files"})), false),
         (open(json!({"kind": "thread"})), false),
         (

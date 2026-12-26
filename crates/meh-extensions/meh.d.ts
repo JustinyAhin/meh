@@ -166,9 +166,10 @@ declare module "meh" {
   type DefaultPlain<T> = [T] extends [Json] ? ([Json] extends [T] ? Plain : T) : T;
   export type RenderContext<Data = Json, At = Json> = { readonly at?: At; readonly data: Data; readonly theme: Theme; readonly platform: Platform; readonly threads?: ThreadActivities };
   export type OpenTarget<At = Plain> =
-    | { at: At; replace?: boolean; thread?: undefined; link?: undefined }
-    | { thread: string; at?: undefined; replace?: undefined; link?: undefined }
-    | { link: string; at?: undefined; replace?: undefined; thread?: undefined };
+    | { at: At; replace?: boolean; thread?: undefined; link?: undefined; prompt?: undefined }
+    | { thread: string; at?: undefined; replace?: undefined; link?: undefined; prompt?: undefined }
+    | { link: string; at?: undefined; replace?: undefined; thread?: undefined; prompt?: undefined }
+    | { prompt: string | { text: string; source?: string }; at?: undefined; replace?: undefined; thread?: undefined; link?: undefined };
   export interface Meh<Data = Json, State = Json, At = Json> {
     on_render(fn: (context: RenderContext<Data, At>) => void): void;
     open(target: OpenTarget<DefaultPlain<At>>): Promise<void>;

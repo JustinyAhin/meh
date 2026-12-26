@@ -74,6 +74,7 @@ impl Remote {
             message: None,
             may_wait: false,
             habitat: None,
+            prompt_source: None,
         }
     }
 }

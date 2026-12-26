@@ -13,7 +13,8 @@ use crate::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Destination, Device, For, McpServer, Profile, Project, Setup, SignedIn, Telemetry, UsedIn,
+        Destination, Device, For, MAX_PROMPT_PROJECTS, McpServer, Profile, Project, PromptSource,
+        Setup, SignedIn, Telemetry, UsedIn,
         advanced::{Limit, TemporaryLimit},
     },
 };
@@ -847,4 +848,127 @@ fn an_older_app_hears_that_it_has_to_update() {
         assert!(why.contains("Update it"), "{why}");
         assert!(all.state.show(&change, NOW).is_err());
     }
+}
+
+#[test]
+fn prompt_project_is_validated_capped_and_cleared_when_its_context_changes() {
+    let mut all = All::new();
+    let other = ProjectId::made_at(2);
+    all.state.projects.insert(
+        other,
+        Project {
+            name: "web".into(),
+            ..Project::default()
+        },
+    );
+    let extension: ExtensionId = "sentry".parse().unwrap();
+    let mut kept = Kept::without_files(&Package::new("{}", "a"));
+    kept.installation = Some("1-0".into());
+    all.state.extensions.insert("sentry".into(), kept);
+
+    assert_eq!(all.state.prompt_source(extension, "org/api".into()), None);
+    let stale_source = PromptSource {
+        extension,
+        installation: Some("1-0".into()),
+        account_since_ms: Some(10),
+        source: "org/api".into(),
+    };
+    assert!(
+        !all.state
+            .remember_prompt_project(&stale_source, all.project)
+    );
+
+    all.state.accounts.insert(
+        extension,
+        SignedIn {
+            installation: Some("1-0".into()),
+            since_ms: 10,
+            is_over: false,
+        },
+    );
+
+    let captured = all
+        .state
+        .prompt_source(extension, "org/api".into())
+        .expect("captured source");
+    assert_eq!(captured, stale_source);
+    assert!(!all.state.remember_prompt_project(&captured, all.chats));
+    assert!(
+        !all.state
+            .remember_prompt_project(&captured, ProjectId::made_at(99))
+    );
+    for bad in ["", "   ", "a\nb", "a\u{0000}b", &"a".repeat(129)] {
+        assert_eq!(all.state.prompt_source(extension, bad.into()), None);
+        let bad_source = PromptSource {
+            source: bad.into(),
+            ..captured.clone()
+        };
+        assert!(!all.state.remember_prompt_project(&bad_source, all.project));
+    }
+
+    assert!(all.state.remember_prompt_project(&captured, all.project));
+    assert!(!all.state.remember_prompt_project(&captured, all.project));
+    assert_eq!(
+        all.state.prompt_project(extension, "org/api"),
+        Some(all.project)
+    );
+    assert!(all.state.remember_prompt_project(&captured, other));
+    assert_eq!(all.state.prompt_project(extension, "org/api"), Some(other));
+
+    for i in 0..(MAX_PROMPT_PROJECTS + 5) {
+        let source = all
+            .state
+            .prompt_source(extension, format!("source-{i:03}"))
+            .unwrap();
+        assert!(all.state.remember_prompt_project(&source, all.project));
+    }
+    assert_eq!(
+        all.state.prompt_projects[&extension].sources.len(),
+        MAX_PROMPT_PROJECTS
+    );
+    assert_eq!(
+        all.state.prompt_project(extension, "source-068"),
+        Some(all.project)
+    );
+
+    all.state.accounts.get_mut(&extension).unwrap().since_ms = 20;
+    assert_eq!(all.state.prompt_project(extension, "source-068"), None);
+    assert!(!all.state.remember_prompt_project(&captured, all.project));
+    let wrong_install = PromptSource {
+        installation: Some("2-0".into()),
+        account_since_ms: Some(20),
+        ..captured.clone()
+    };
+    assert!(
+        !all.state
+            .remember_prompt_project(&wrong_install, all.project)
+    );
+
+    let fresh = all
+        .state
+        .prompt_source(extension, "fresh".into())
+        .expect("fresh source");
+    assert!(all.state.remember_prompt_project(&fresh, all.project));
+    assert_eq!(all.state.prompt_projects[&extension].sources.len(), 1);
+    assert_eq!(
+        all.state.prompt_project(extension, "fresh"),
+        Some(all.project)
+    );
+
+    all.state.remove_project(all.project);
+    assert_eq!(all.state.prompt_project(extension, "fresh"), None);
+    assert!(all.state.prompt_projects.is_empty());
+
+    let web = all
+        .state
+        .prompt_source(extension, "org/web".into())
+        .unwrap();
+    assert!(all.state.remember_prompt_project(&web, other));
+    all.does(&Change::TurnExtension {
+        extension: "sentry".into(),
+        on: false,
+    });
+    assert!(all.state.prompt_projects.is_empty());
+    assert_eq!(all.state.prompt_project(extension, "org/web"), None);
+    assert!(!all.state.remember_prompt_project(&web, other));
 }

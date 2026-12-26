@@ -223,6 +223,7 @@ fn start(atlas: &Atlas, text: &str) -> StartThread {
         message: None,
         may_wait: false,
         habitat: None,
+        prompt_source: None,
     }
 }
 

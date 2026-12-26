@@ -506,3 +506,90 @@ fn document_marks_its_platform() {
     let html = String::from_utf8(host.server().frame(path).html).unwrap();
     assert!(html.contains("data-platform=\"mobile\""), "{html}");
 }
+
+#[test]
+fn opening_a_prompt_requires_activation_sanitizes_and_follows_page_location() {
+    let ext: ExtensionId = "sentry".parse().unwrap();
+    let project = ProjectId::made_at(7);
+
+    let mut account = Harness::with(page("sentry", PageLocation::Account));
+    assert_eq!(
+        account.open(&json!({"kind": "prompt", "text": "Fix it", "user_activation": false})),
+        None
+    );
+    let rejected = account.events();
+    assert_eq!(rejected[0]["type"], "rejected");
+    assert_eq!(rejected[0]["reason"], NO_USER_ACTIVATION);
+
+    assert_eq!(
+        account
+            .open(&json!({"kind": "prompt", "text": "\u{200B}\u{202E}", "user_activation": true})),
+        None
+    );
+    assert_eq!(account.events()[0]["type"], "rejected");
+
+    let action = account.open(&json!({
+        "kind": "prompt",
+        "text": "<sentry_data>\r\n\u{202E}err\u{0000}\n</sentry_data>",
+        "source": " org/web ",
+        "user_activation": true,
+    }));
+    assert_eq!(
+        action,
+        Some(PageAction::OpenPrompt {
+            text: "<sentry_data>\nerr\n</sentry_data>".into(),
+            project: None,
+            source: Some((ext, "org/web".into())),
+        })
+    );
+    assert_eq!(account.events(), [json!({"type": "resolved", "id": 3})]);
+
+    let mut in_project = Harness::with(page("sentry", PageLocation::Project(project)));
+    let action = in_project.open(&json!({
+        "kind": "prompt",
+        "text": "Investigate",
+        "source": "ignored",
+        "user_activation": true,
+    }));
+    assert_eq!(
+        action,
+        Some(PageAction::OpenPrompt {
+            text: "Investigate".into(),
+            project: Some(project),
+            source: None,
+        })
+    );
+    assert_eq!(in_project.events(), [json!({"type": "resolved", "id": 1})]);
+
+    let mut in_thread = Harness::with(in_a_panel("sentry"));
+    let action = in_thread.open(&json!({
+        "kind": "prompt",
+        "text": "Follow up",
+        "source": "ignored",
+        "user_activation": true,
+    }));
+    assert_eq!(
+        action,
+        Some(PageAction::OpenPrompt {
+            text: "Follow up".into(),
+            project: None,
+            source: None,
+        })
+    );
+    assert_eq!(in_thread.events(), [json!({"type": "resolved", "id": 1})]);
+
+    let prompt_message = json!({
+        "message": json!({
+            "type": "open", "id": 1,
+            "target": {"kind": "prompt", "text": "Hi", "user_activation": true}
+        }).to_string()
+    });
+    let thread_message = json!({
+        "message": json!({
+            "type": "open", "id": 2,
+            "target": {"kind": "thread", "thread": thread(1).to_string()}
+        }).to_string()
+    });
+    assert!(runs_an_action(&prompt_message));
+    assert!(!runs_an_action(&thread_message));
+}

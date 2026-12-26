@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct Starting {
     project: Option<ProjectId>,
+    choosing_project: bool,
     start: Start,
     told: Value,
 }
@@ -28,12 +29,21 @@ impl Starting {
     pub fn go_to(&mut self, index: &Index, project: ProjectId) {
         self.start = self.start.for_project(index, project, None);
         self.project = Some(project);
+        self.choosing_project = false;
+        self.told = Value::Null;
+    }
+
+    pub fn choose_project(&mut self) {
+        self.start = Start::default();
+        self.project = None;
+        self.choosing_project = true;
         self.told = Value::Null;
     }
 
     pub fn again(&mut self, project: ProjectId, start: Start) {
         self.start = start;
         self.project = Some(project);
+        self.choosing_project = false;
         self.told = Value::Null;
     }
 
@@ -61,8 +71,12 @@ impl Starting {
     }
 
     pub fn find(&self, index: &Index, list: &str, typed: &str) -> Vec<Row> {
-        let all = self.project.map(|project| self.all(index, project));
-        menu::find(all.unwrap_or_default(), list, typed)
+        let all = match self.project {
+            Some(project) => self.all(index, project),
+            None if self.choosing_project => vec![self.projects(index, None)],
+            None => vec![],
+        };
+        menu::find(all, list, typed)
     }
 
     pub fn in_project(&self, index: &Index, project: ProjectId) -> Start {
@@ -73,14 +87,34 @@ impl Starting {
     }
 
     pub fn news(&mut self, index: &Index) -> Option<Value> {
-        let project = self.project?;
-        self.start.complete(index, project, None);
-        let said = self.view(index, project);
+        let said = match self.project {
+            Some(project) => {
+                self.start.complete(index, project, None);
+                self.view(index, project)
+            }
+            None if self.choosing_project => self.choosing_view(index),
+            None => return None,
+        };
         if self.told == said {
             return None;
         }
         self.told.clone_from(&said);
         Some(said)
+    }
+
+    fn choosing_view(&self, index: &Index) -> Value {
+        let lists = with_a_choice(vec![self.projects(index, None)]);
+        json!({
+            "heard": "start",
+            "project": Value::Null,
+            "title": {
+                "name": "Choose a project",
+                "under": [],
+                "said": "Choose a project",
+            },
+            "lists": lists,
+            "notice": Value::Null,
+        })
     }
 
     fn view(&self, index: &Index, project: ProjectId) -> Value {
@@ -117,7 +151,7 @@ impl Starting {
     }
 
     fn all(&self, index: &Index, project: ProjectId) -> Vec<List> {
-        let projects = Some(self.projects(index, project));
+        let projects = Some(self.projects(index, Some(project)));
         let device = self.device(index, project);
         let profile = self.profile(index, project);
         let model = self.model(index, project);
@@ -127,7 +161,7 @@ impl Starting {
             .collect()
     }
 
-    fn projects(&self, index: &Index, project: ProjectId) -> List {
+    fn projects(&self, index: &Index, project: Option<ProjectId>) -> List {
         let state = &index.state;
         let row = |id: ProjectId, name: String, is_chosen: bool| Row {
             mark: Mark::icon(project_icon(index, id)),
@@ -139,10 +173,10 @@ impl Starting {
         };
         let profile = self.start.profile.filter(|_| self.start.picked.profile);
         let chats = recent::chats(index, profile);
-        let is_chat = state.is_for_chats(project);
+        let is_chat = project.is_some_and(|id| state.is_for_chats(id));
         let chat = chats.map(|id| row(id, compose::starts_in(index, id), is_chat));
         let real = compose::projects(index).into_iter();
-        let real = real.map(|its| row(its.id, its.name, its.id == project));
+        let real = real.map(|its| row(its.id, its.name, Some(its.id) == project));
         let rows: Vec<_> = chat.into_iter().chain(real).collect();
         let used = |its: ProjectId| Pick::Project {
             project: chats.filter(|_| state.is_for_chats(its)).unwrap_or(its),
@@ -152,8 +186,14 @@ impl Starting {
             count: rows.len(),
             last_used: recent::each(index, |its| used(its.project)),
         };
-        let mark = Mark::icon(project_icon(index, project));
-        List::new("Project", mark, compose::starts_in(index, project), rows).shortened(&many)
+        let (mark, says) = match project {
+            Some(project) => (
+                Mark::icon(project_icon(index, project)),
+                compose::starts_in(index, project),
+            ),
+            None => (Mark::icon("folder"), "Choose a project".to_owned()),
+        };
+        List::new("Project", mark, says, rows).shortened(&many)
     }
 
     fn device(&self, index: &Index, project: ProjectId) -> Option<List> {

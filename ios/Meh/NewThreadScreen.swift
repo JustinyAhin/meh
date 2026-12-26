@@ -26,7 +26,10 @@ struct NewThreadScreen: View {
         }
         .follows(choosing.showsAll)
         .onChange(of: choosing.picked) { trouble = nil }
-        .onDisappear(perform: choosing.close)
+        .onDisappear {
+            choosing.close()
+            gateway.keepDrafts()
+        }
     }
 
     private var page: some View {
@@ -51,12 +54,44 @@ struct NewThreadScreen: View {
         }
         .frame(maxWidth: .infinity)
         .background(look.ink)
+        .onChange(of: gateway.html.openPrompt, initial: true) { _, incoming in
+            guard let incoming else { return }
+            gateway.html.clearOpenPrompt()
+            trouble = nil
+            if incoming.needsProject {
+                project = nil
+                hasComposed = true
+                if gateway.start == nil || gateway.start?.project != nil {
+                    gateway.tell(["ask": "compose"])
+                }
+            } else {
+                project = incoming.project
+                hasComposed = true
+                if let id = incoming.project, gateway.start?.project != id {
+                    gateway.tell(["ask": "compose", "project": id])
+                }
+            }
+        }
+        .onChange(of: needsProject, initial: true) {
+            guard needsProject else { return }
+            project = nil
+            hasComposed = true
+            if gateway.start == nil || gateway.start?.project != nil {
+                gateway.tell(["ask": "compose"])
+            }
+        }
         .onChange(of: chosen?.id, initial: true) {
-            guard let its = chosen?.id, !hasComposed || gateway.start?.project != its else { return }
+            guard gateway.html.openPrompt == nil, !needsProject,
+                let its = chosen?.id, !hasComposed || gateway.start?.project != its
+            else { return }
             hasComposed = true
             gateway.tell(["ask": "compose", "project": its])
         }
-        .onChange(of: gateway.start?.project) { if let its = gateway.start?.project { project = its } }
+        .onChange(of: gateway.start?.project) {
+            if gateway.html.openPrompt == nil, !needsProject, let its = gateway.start?.project {
+                project = its
+            }
+        }
         .onAppear {
             if let words = Shot.asked?.typed { gateway.type(words, in: Gateway.newThread) }
         }
@@ -150,8 +185,16 @@ struct NewThreadScreen: View {
 
     private var text: String { gateway.drafts[Gateway.newThread, default: ""] }
 
+    private var needsProject: Bool {
+        gateway.newNeedsProject || gateway.html.openPrompt?.needsProject == true
+    }
+
     private var chosen: ProjectInfo? {
-        gateway.projects.first { $0.id == project }
+        if needsProject {
+            return nil
+        }
+        return gateway.projects.first { $0.id == project }
+            ?? gateway.projects.first { $0.id == gateway.start?.project }
             ?? gateway.projects.first { $0.id == lastProject }
             ?? gateway.projects.first
     }

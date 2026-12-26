@@ -67,6 +67,7 @@ const ACCOUNT: &str = "account";
 const DESTINATION: &str = "destination";
 const PAGE_PINNED: &str = "page_pinned";
 const OPTIONS_ON: &str = "extension_options_on";
+const PROMPT_PROJECT: &str = "prompt_project";
 const WORD: &str = "word";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
@@ -329,6 +330,7 @@ impl Settings {
             DESTINATION => put(&mut state.destinations, id, json),
             PAGE_PINNED => put(&mut state.pages_pinned, id, json),
             OPTIONS_ON => put(&mut state.options_on, id, json),
+            PROMPT_PROJECT => put(&mut state.prompt_projects, id, json),
             WORD => put(&mut state.words, id, json),
             DIAGNOSTICS => {
                 state.diagnostics = parse(json).ok()?;
@@ -596,6 +598,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         destinations: _,
         pages_pinned: _,
         options_on: _,
+        prompt_projects: _,
         skills: _,
         asked_skills: _,
         extension_repositories: _,
@@ -647,6 +650,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(DESTINATION, &state.destinations, json))
         .chain(of(PAGE_PINNED, &state.pages_pinned, json))
         .chain(of(OPTIONS_ON, &state.options_on, json))
+        .chain(of(PROMPT_PROJECT, &state.prompt_projects, json))
         .chain(of(WORD, &state.words, json))
         .chain(agents_wanted)
         .chain(updates)

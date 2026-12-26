@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_STATE_BYTES: usize = 4 * 1024;
+pub const MAX_PROMPT_CHARS: usize = 20_000;
+pub const MAX_PROMPT_BYTES: usize = 48 * 1024;
+pub const MAX_SOURCE_LEN: usize = 128;
 pub const MAX_PENDING_REQUESTS: usize = 16;
 pub const NO_ACTIONS: &str = "Only a thread's panel has actions";
 pub const NO_USER_ACTIVATION: &str = "It needs a click or a key";
@@ -50,6 +53,57 @@ pub enum OpenTarget {
     Link {
         link: String,
     },
+    Prompt {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        source: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(feature = "typescript", ts(optional, as = "Option<bool>"))]
+        user_activation: bool,
+    },
+}
+
+pub fn sanitize_prompt(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let c = match c {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                '\n'
+            }
+            c => c,
+        };
+        if is_stripped_prompt_char(c) {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn is_stripped_prompt_char(c: char) -> bool {
+    (c.is_ascii_control() && c != '\n' && c != '\t')
+        || matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{061C}'
+                | '\u{200B}'..='\u{200D}'
+                | '\u{FEFF}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{E0000}'..='\u{E007F}'
+        )
+}
+
+pub fn is_valid_prompt_source(source: &str) -> bool {
+    let trimmed = source.trim();
+    !trimmed.is_empty()
+        && source.chars().count() <= MAX_SOURCE_LEN
+        && !source.chars().any(char::is_control)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -164,6 +218,24 @@ impl PageRequest {
                 let size = serde_json::to_vec(value).map_or(usize::MAX, |json| json.len());
                 (size > MAX_STATE_BYTES).then_some("the state can have 4 KB at most")
             }
+            Self::Open {
+                target: OpenTarget::Prompt { text, source, .. },
+                ..
+            } => {
+                if text.trim().is_empty() {
+                    return Some("the prompt can't be empty");
+                }
+                if text.len() > MAX_PROMPT_BYTES || text.chars().count() > MAX_PROMPT_CHARS {
+                    return Some("the prompt is too big");
+                }
+                if source
+                    .as_deref()
+                    .is_some_and(|source| !is_valid_prompt_source(source))
+                {
+                    return Some("the prompt source isn't valid");
+                }
+                None
+            }
             _ => None,
         }
     }
@@ -200,6 +272,8 @@ mod tests {
             json!({"type": "open", "id": 1, "target": {"kind": "at", "at": null, "replace": true}}),
             json!({"type": "open", "id": 1, "target": {"kind": "thread", "thread": "a"}}),
             json!({"type": "open", "id": 1, "target": {"kind": "link", "link": "https://a.dev"}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it"}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it", "source": "sentry:web", "user_activation": true}}),
             json!({"type": "run_action", "id": 2, "name": "asks", "about": null, "confirm": "Ask?", "user_activation": true}),
             json!({"type": "thread_details", "id": 3, "thread": "a"}),
             json!({"type": "copy", "id": 4, "text": "hello"}),
@@ -221,6 +295,16 @@ mod tests {
             json!({"type": "open", "id": -1, "target": {"kind": "at", "at": 1}}),
             json!({"type": "open", "id": 1, "target": {"kind": "at"}}),
             json!({"type": "open", "id": 1, "target": {"kind": "panel", "panel": "files"}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": ""}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "   \n\t "}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "a".repeat(MAX_PROMPT_CHARS + 1)}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "é".repeat(MAX_PROMPT_BYTES / 2 + 1)}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it", "source": ""}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it", "source": "   "}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it", "source": "a".repeat(MAX_SOURCE_LEN + 1)}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it", "source": "a\nb"}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it", "source": "a\u{0000}b"}}),
+            json!({"type": "open", "id": 1, "target": {"kind": "prompt", "text": "Fix it", "extra": 1}}),
             json!({"type": "open", "id": 1, "target": {"kind": "thread", "thread": "a", "link": "b"}}),
             json!({"type": "open", "target": {"kind": "at", "at": 1}}),
             json!({"type": "run_action", "id": 1, "name": {"name": "asks"}}),
@@ -236,5 +320,21 @@ mod tests {
         ] {
             assert!(parse(&invalid).is_err(), "{invalid:.200}");
         }
+    }
+
+    #[test]
+    fn sanitize_prompt_keeps_xml_fences_and_strips_hidden_controls() {
+        let raw = concat!(
+            "<sentry_data>\r\n",
+            "\tError: \u{0000}\u{0007}\u{001B}\u{007F}boom\r",
+            "\u{202E}bidi\u{2066}\u{2069}\u{200E}\u{200F}\u{061C}",
+            "\u{200B}\u{200C}\u{200D}\u{FEFF}\u{2060}\u{2064}\u{E0001}\u{E007F}",
+            "ok\n</sentry_data>"
+        );
+        assert_eq!(
+            sanitize_prompt(raw),
+            "<sentry_data>\n\tError: boom\nbidiok\n</sentry_data>"
+        );
+        assert_eq!(sanitize_prompt("\u{200B}\u{202E}\u{FEFF}\u{0000}"), "");
     }
 }

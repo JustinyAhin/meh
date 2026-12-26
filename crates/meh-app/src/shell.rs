@@ -8,7 +8,7 @@ use crate::{
     Minimize, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread,
     ShowKeys, Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up,
     ZoomWindow,
-    composer::Composer,
+    composer::{Composer, PromptEnterGuard, is_plain_enter},
     door::LettingIn,
     edge::Held,
     escape::Escape,
@@ -238,6 +238,7 @@ pub struct Shell {
     _ticking: Task<()>,
     taking_keys: Task<()>,
     pub escape: Escape,
+    pub prompt_enter_guard: PromptEnterGuard,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
     launching: Option<Launching>,
@@ -511,6 +512,7 @@ impl Shell {
             taking_keys: Task::ready(()),
             grip: titlebar::Grip::default(),
             escape: Escape::default(),
+            prompt_enter_guard: PromptEnterGuard::default(),
             talk: None,
             talk_key: TalkKey::default(),
             launching: None,
@@ -1306,6 +1308,13 @@ impl Shell {
     pub fn is_used_in_a_page(&mut self, cx: &mut Context<Self>) {
         self.hub.update(cx, Hub::is_used);
         self.is_used(cx);
+    }
+
+    pub fn blocks_prompt_enter(&mut self) -> bool {
+        let in_prompt_context =
+            matches!(self.over, Some(Over::Dialog(_))) || matches!(self.at, At::New(_));
+        self.prompt_enter_guard
+            .blocks_action(Instant::now(), in_prompt_context)
     }
 
     pub fn a_page_was_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2202,7 +2211,18 @@ impl Render for Shell {
             }))
             .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                 shell.is_used(cx);
-                if shell.takes_while_talking(&event.keystroke, window, cx) {
+                let blocks_enter = if is_plain_enter(&event.keystroke) {
+                    if event.is_held {
+                        shell.prompt_enter_guard.mark_held(Instant::now());
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    shell.prompt_enter_guard.on_non_enter();
+                    false
+                };
+                if shell.takes_while_talking(&event.keystroke, window, cx) || blocks_enter {
                     cx.stop_propagation();
                 }
             }))
@@ -2217,6 +2237,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Complete, window, cx| shell.complete(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| {
                 shell.is_used(cx);
+                shell.prompt_enter_guard.on_non_enter();
                 shell.let_go_of_page(cx);
             }))
             .on_mouse_move(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))

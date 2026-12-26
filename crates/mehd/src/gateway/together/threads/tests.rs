@@ -128,6 +128,7 @@ impl Home {
             message: Some(MessageId::made_at(1)),
             may_wait: false,
             habitat: None,
+            prompt_source: None,
         };
         let home = Self {
             bench,
@@ -1423,4 +1424,150 @@ async fn a_trail_nobody_ever_saw_isnt_said_to_be_empty_while_its_device_is_off()
     let read = threads::read_trail(home.gateway.clone(), home.someone(), ReadTrail { thread });
     let refused = soon(read).await.unwrap_err();
     assert!(refused.is_off(), "{refused}");
+}
+
+#[tokio::test]
+async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_and_real_project() {
+    use crate::gateway::{Keep, While, base::secrets::SecretId, together::threads::start_thread};
+    use meh_link::shared::{Project, PromptSource, SignedIn, Whose};
+    use meh_proto::extension::{ExtensionId, Package};
+
+    let mut home = Home::new();
+    let project = home.start.project;
+    let chats = ProjectId::made_at(77);
+    let extension: ExtensionId = "own:acme".parse().unwrap();
+    home.gateway
+        .keeps("own:acme", Package::new(r#"{"name":"Acme"}"#, "a"));
+    home.gateway
+        .core()
+        .save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let secret = SecretId::SignIn {
+                whose: Whose::Extension(extension),
+            };
+            step.secrets().set(&secret, "tok".into(), None)?;
+            step.edit(|state| {
+                let installation = state.installation("own:acme");
+                state.accounts.insert(
+                    extension,
+                    SignedIn {
+                        installation,
+                        since_ms: 10,
+                        is_over: false,
+                    },
+                );
+                state.projects.insert(
+                    chats,
+                    Project {
+                        name: "Chats".into(),
+                        is_for_chats: true,
+                        ..Project::default()
+                    },
+                );
+                Ok(())
+            })
+        })
+        .unwrap();
+    home.says_hello(&home.near, true);
+
+    let captured = home
+        .gateway
+        .index()
+        .state
+        .prompt_source(extension, "org/api".into())
+        .expect("captured source");
+
+    let mut refused = home.start.clone();
+    refused.id = ThreadId::made_at(100);
+    refused.content = vec![];
+    refused.prompt_source = Some(captured.clone());
+    assert!(
+        start_thread(home.gateway.clone(), home.someone(), refused)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        home.gateway
+            .index()
+            .state
+            .prompt_project(extension, "org/api"),
+        None
+    );
+
+    let to_chats_id = ThreadId::made_at(101);
+    let mut to_chats = home.start.clone();
+    to_chats.id = to_chats_id;
+    to_chats.project = chats;
+    to_chats.prompt_source = Some(captured.clone());
+    let mut info = home.gateway.index().workers[&home.near.id].clone();
+    info.projects.has.insert(chats);
+    home.near
+        .reports(&home.gateway, hello(info, BTreeMap::new()));
+    let going = tokio::spawn(start_thread(home.gateway.clone(), home.someone(), to_chats));
+    let order = home
+        .near
+        .is_asked(|what| matches!(what, What::Start(_)))
+        .await;
+    home.near.answers(&home.gateway, order, &to_chats_id);
+    soon(going).await.unwrap().unwrap();
+    assert_eq!(
+        home.gateway
+            .index()
+            .state
+            .prompt_project(extension, "org/api"),
+        None
+    );
+
+    let stale_id = ThreadId::made_at(102);
+    let mut stale_account = home.start.clone();
+    stale_account.id = stale_id;
+    stale_account.prompt_source = Some(PromptSource {
+        account_since_ms: Some(5),
+        ..captured.clone()
+    });
+    let going = tokio::spawn(start_thread(
+        home.gateway.clone(),
+        home.someone(),
+        stale_account,
+    ));
+    let order = home
+        .near
+        .is_asked(|what| matches!(what, What::Start(_)))
+        .await;
+    home.near.answers(&home.gateway, order, &stale_id);
+    soon(going).await.unwrap().unwrap();
+    assert_eq!(
+        home.gateway
+            .index()
+            .state
+            .prompt_project(extension, "org/api"),
+        None
+    );
+
+    let accepted_id = ThreadId::made_at(103);
+    let mut accepted = home.start.clone();
+    accepted.id = accepted_id;
+    accepted.prompt_source = Some(captured);
+    let going = tokio::spawn(start_thread(home.gateway.clone(), home.someone(), accepted));
+    let order = home
+        .near
+        .is_asked(|what| matches!(what, What::Start(_)))
+        .await;
+    home.near.answers(&home.gateway, order, &accepted_id);
+    soon(going).await.unwrap().unwrap();
+    assert_eq!(
+        home.gateway
+            .index()
+            .state
+            .prompt_project(extension, "org/api"),
+        Some(project)
+    );
+
+    home.restarts();
+    assert_eq!(
+        home.gateway
+            .index()
+            .state
+            .prompt_project(extension, "org/api"),
+        Some(project)
+    );
 }

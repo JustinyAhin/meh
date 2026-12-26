@@ -15,9 +15,12 @@ struct MessageField: View {
 
     var body: some View {
         Writing(
-            words: gateway.drafts[draft, default: ""], prompt: prompt, most: most, look: look, scale: scale, skills: skills,
+            words: gateway.drafts[draft, default: ""],
+            cursorAtStart: gateway.draftCursorAtStart[draft, default: 0],
+            prompt: prompt, most: most, look: look, scale: scale, skills: skills,
             type: { gateway.type($0, in: draft) },
-            attach: { gateway.attach($0, to: draft) { Brought.picture($0) } }
+            attach: { gateway.attach($0, to: draft) { Brought.picture($0) } },
+            clearedCursorAtStart: { gateway.draftCursorAtStart.removeValue(forKey: draft) }
         )
         .id(draft)
     }
@@ -25,6 +28,7 @@ struct MessageField: View {
 
 private struct Writing: UIViewRepresentable {
     let words: String
+    let cursorAtStart: Int
     let prompt: String
     let most: Int?
     let look: Look
@@ -32,6 +36,7 @@ private struct Writing: UIViewRepresentable {
     let skills: SkillPicker
     let type: (String) -> Void
     let attach: ([UIImage]) -> Void
+    let clearedCursorAtStart: () -> Void
 
     func makeCoordinator() -> Writer { Writer(skills: skills) }
 
@@ -47,6 +52,18 @@ private struct Writing: UIViewRepresentable {
         view.scale = scale
         view.paint(look)
         view.prompt = prompt
+        if cursorAtStart > 0 {
+            if view.text != words { view.text = words }
+            view.selectedRange = NSRange(location: 0, length: 0)
+            view.setContentOffset(.zero, animated: false)
+            let writer = context.coordinator
+            let clear = clearedCursorAtStart
+            Task { @MainActor in
+                clear()
+                writer.sayCursor(in: view)
+            }
+            return
+        }
         guard view.text != words else { return }
         view.text = words
         view.scrollRangeToVisible(view.selectedRange)

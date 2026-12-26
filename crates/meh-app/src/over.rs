@@ -1055,8 +1055,14 @@ impl Shell {
 
     pub fn take_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_enter_for_sending(cx) {
+            if self.blocks_prompt_enter() {
+                return;
+            }
             self.over = None;
             return self.send(window, cx);
+        }
+        if matches!(self.over, Some(Over::Dialog(_))) && self.blocks_prompt_enter() {
+            return;
         }
         if self.is_server_list_open() {
             return self.confirm_server(window, cx);

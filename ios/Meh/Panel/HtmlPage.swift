@@ -14,6 +14,12 @@ final class HtmlPageController {
         let number: Int
     }
 
+    struct OpenPrompt: Equatable {
+        let number: Int
+        let project: String?
+        let needsProject: Bool
+    }
+
     struct Confirmation {
         let number: Int
         let question: String
@@ -24,6 +30,7 @@ final class HtmlPageController {
     private static let keepsHostFor = Duration.seconds(60)
 
     private(set) var navigation: Navigation?
+    private(set) var openPrompt: OpenPrompt?
     fileprivate(set) var confirmation: Confirmation?
     @ObservationIgnored private var host: PageHost?
     @ObservationIgnored private weak var container: HtmlPageContainer?
@@ -41,6 +48,16 @@ final class HtmlPageController {
 
     func handle(openThread said: [String: Any]) {
         if let thread = said["thread"] as? String { navigate(to: .thread(thread)) }
+    }
+
+    func handle(openPrompt said: [String: Any]) {
+        let project = said["project"] as? String
+        let needsProject = said["needs_project"] as? Bool == true
+        openPrompt = OpenPrompt(number: (openPrompt?.number ?? 0) + 1, project: project, needsProject: needsProject)
+    }
+
+    func clearOpenPrompt() {
+        openPrompt = nil
     }
 
     func handle(confirm said: [String: Any]) {
@@ -79,7 +96,7 @@ final class HtmlPageController {
     }
 
     func disconnect() {
-        (navigation, confirmation) = (nil, nil)
+        (navigation, openPrompt, confirmation) = (nil, nil, nil)
         close()
     }
 

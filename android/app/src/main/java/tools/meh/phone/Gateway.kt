@@ -120,6 +120,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val hasConnectionBox get() = !isShutOut && standing in listOf("offline", "too_old")
     val hasReachabilityIssue get() = standing in listOf("offline", "suspended", "too_old")
     val canLookAgain get() = standing in listOf("connecting", "online", "offline", "suspended")
+    val newNeedsProject get() = state.bool("new_needs_project")
     var start by mutableStateOf<JSONObject?>(null)
         private set
     var models by mutableStateOf(JSONObject())
@@ -157,6 +158,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val pageWaiting = mutableStateMapOf<String, String>()
     val answered = mutableStateMapOf<String, Boolean>()
     val drafts = mutableStateMapOf<String, String>()
+    val draftCursorAtStart = mutableStateMapOf<String, Int>()
     val attached = mutableStateMapOf<String, List<JSONObject>>()
     private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
@@ -170,6 +172,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private var saving: Job? = null
     private val unsaved = mutableSetOf<String>()
     private var draftsSet = 0L
+    private val draftGenerations = mutableMapOf<String, Int>()
     private var asked = 0L
     private val replies = mutableMapOf<Long, CompletableDeferred<Any?>>()
     internal val phone: Long
@@ -391,11 +394,19 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         return request(ask.put("text", drafts[key].orEmpty()).put("files", JSONArray(files)))
     }
 
-    suspend fun attach(key: String, name: String, file: File, set: Long) = try {
-        request(json("ask" to "attach", "key" to key, "name" to name, "path" to file.path, "set" to set))
-    } catch (error: Exception) {
-        file.delete()
-        throw error
+    data class DraftVersion(val set: Long, val generation: Int)
+
+    suspend fun attach(key: String, name: String, file: File, version: DraftVersion): Any? {
+        if (version.set != draftsSet || version.generation != (draftGenerations[key] ?: 0)) {
+            file.delete()
+            return null
+        }
+        return try {
+            request(json("ask" to "attach", "key" to key, "name" to name, "path" to file.path, "set" to version.set))
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
     }
 
     fun detach(key: String, file: JSONObject) {
@@ -403,16 +414,16 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("detach", "key" to key, "file" to file.str("id"))
     }
 
-    suspend fun arrives(key: String, brings: suspend (set: Long) -> Unit) {
+    suspend fun arrives(key: String, brings: suspend (set: DraftVersion) -> Unit) {
         arriving[key] = (arriving[key] ?: 0) + 1
         try {
-            brings(draftsSet)
+            brings(DraftVersion(draftsSet, draftGenerations[key] ?: 0))
         } finally {
             arriving[key] = (arriving[key] ?: 1) - 1
         }
     }
 
-    private fun isArriving(key: String) = (arriving[key] ?: 0) > 0
+    internal fun isArriving(key: String) = (arriving[key] ?: 0) > 0
 
     fun type(key: String, text: String) {
         drafts[key] = text
@@ -560,12 +571,14 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "looks_are_old" -> if (looking == Where.of(event)) old = event
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
-            "open_html_step", "open_thread_from_html", "confirm_html_action" -> html.handle(event)
+            "open_html_step", "open_thread_from_html", "open_prompt_from_html", "confirm_html_action" -> html.handle(event)
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")
             "drafts" -> {
                 val saved = event.obj("drafts") ?: return
                 draftsSet = event.getLong("set")
+                draftGenerations.clear()
+                draftCursorAtStart.clear()
                 saving?.cancel()
                 unsaved.clear()
                 drafts.clear()
@@ -573,6 +586,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 val files = event.obj("attached") ?: return
                 attached.clear()
                 for (id in files.keys()) attached[id] = files.rows(id)
+            }
+            "replace_draft" -> {
+                drafts[key] = event.str("text")
+                unsaved.remove(key)
+                draftGenerations[key] = (draftGenerations[key] ?: 0) + 1
+                draftCursorAtStart[key] = (draftCursorAtStart[key] ?: 0) + 1
+                if (unsaved.isEmpty()) saving?.cancel()
             }
             "take", "put_back" -> {
                 val typed = drafts[key].orEmpty()
@@ -619,6 +639,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         things = null
         thing = null
         hasQueue = false
+        html.openPrompt = null
+        draftCursorAtStart.clear()
         drafts.clear()
         attached.clear()
     }

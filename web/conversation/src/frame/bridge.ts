@@ -2,7 +2,8 @@ import type { PageEvent, PageRequest, Platform, Theme } from "../proto.ts";
 import { MAX_MESSAGE_BYTES, MAX_STATE_BYTES } from "./limits.ts";
 
 type Json = unknown;
-type Target = { at?: Json; replace?: boolean; thread?: string; link?: string };
+type Prompt = string | { text: string; source?: string };
+type Target = { at?: Json; replace?: boolean; thread?: string; link?: string; prompt?: Prompt };
 type RenderContext = { at?: Json; data: Json; threads?: Json; theme: Theme; platform: Platform };
 type Pending = { resolve(result: Json): void; reject(error: Error): void };
 
@@ -112,9 +113,18 @@ addEventListener("keydown", (event) => {
 });
 addEventListener("keyup", ({ key }) => REPORTED_KEY_UP.test(key) && post({ type: "key_up", key }), { capture: true });
 
-const openTarget = ({ at, replace, thread, link }: Target) => {
+const openTarget = ({ at, replace, thread, link, prompt }: Target) => {
   if (thread !== undefined) return { kind: "thread" as const, thread };
   if (link !== undefined) return { kind: "link" as const, link };
+  if (prompt !== undefined) {
+    const { text, source } = typeof prompt === "string" ? { text: prompt, source: undefined } : prompt;
+    return {
+      kind: "prompt" as const,
+      text,
+      ...(source !== undefined && { source }),
+      user_activation: hasActivation(),
+    };
+  }
   return { kind: "at" as const, at, replace: replace === true };
 };
 
@@ -123,7 +133,12 @@ const meh = {
     onRender = listener;
     render();
   },
-  open: (target: Target) => request("open", (id) => ({ type: "open", id, target: openTarget(target) }), target.thread !== undefined || target.link !== undefined),
+  open: (target: Target) =>
+    request(
+      "open",
+      (id) => ({ type: "open", id, target: openTarget(target) }),
+      target.thread !== undefined || target.link !== undefined || target.prompt !== undefined,
+    ),
   run_action: (name: string, { about, confirm }: { about?: Json; confirm?: string } = {}) =>
     request("run_action", (id) => ({ type: "run_action", id, name, about, ...(confirm && { confirm }), user_activation: hasActivation() }), !!confirm),
   thread_details: (thread: string) => request("thread_details", (id) => ({ type: "thread_details", id, thread })),

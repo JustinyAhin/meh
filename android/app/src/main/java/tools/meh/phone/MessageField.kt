@@ -132,8 +132,15 @@ fun MessageField(
 ) {
     val words = drawn.words
     val look = LocalLook.current
-    var field by remember { mutableStateOf(TextFieldValue(words, TextRange(words.length))) }
-    val value = if (field.text == words) field else TextFieldValue(words, TextRange(words.length))
+    val cursorAtStart = gateway.draftCursorAtStart[draft]
+    var field by remember {
+        mutableStateOf(TextFieldValue(words, TextRange(if (cursorAtStart != null) 0 else words.length)))
+    }
+    val value = if (field.text == words) {
+        field
+    } else {
+        TextFieldValue(words, TextRange(if (cursorAtStart != null) 0 else words.length))
+    }
     var focused by remember { mutableStateOf(false) }
     val cursor = value.selection.takeIf { focused && it.collapsed }?.start
     var menu by remember(words, cursor, project) { mutableStateOf<JSONObject?>(null) }
@@ -148,6 +155,13 @@ fun MessageField(
     val highest = with(LocalDensity.current) {
         remember(most, text, this) {
             most?.let { text.measure("\n".repeat(it - 1), Type.reading).size.height.toDp() } ?: Dp.Infinity
+        }
+    }
+    LaunchedEffect(cursorAtStart, words) {
+        if (cursorAtStart != null) {
+            field = TextFieldValue(words, TextRange(0))
+            scroll.scrollTo(0)
+            gateway.draftCursorAtStart.remove(draft)
         }
     }
     LaunchedEffect(scroll.viewportSize, layout, value.selection) {

@@ -1507,6 +1507,7 @@ async fn start(
         message: None,
         may_wait: false,
         habitat: None,
+        prompt_source: None,
     };
     let thread = new.id;
     let title = gist::title(new.title.as_deref(), &new.content);

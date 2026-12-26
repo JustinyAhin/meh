@@ -269,7 +269,8 @@ export type Offer = { title: string, prompt: string, project?: OtherProject };
 export type OpenTarget =
   | { "kind": "at", at: unknown, replace?: boolean }
   | { "kind": "thread", thread: string }
-  | { "kind": "link", link: string };
+  | { "kind": "link", link: string }
+  | { "kind": "prompt", text: string, source?: string, user_activation?: boolean };
 
 export type Opens = "changes" | "thread" | "file" | "page" | "attachment";
 

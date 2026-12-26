@@ -881,6 +881,7 @@ impl Remote {
             message: None,
             may_wait: false,
             habitat: None,
+            prompt_source: None,
         };
         let id = start.id;
         for _ in ["once", "again"] {
@@ -1145,6 +1146,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
         message: None,
         may_wait: false,
         habitat: None,
+        prompt_source: None,
     };
     let gone = r.app.ask(start).await;
     let why = gone.unwrap_err().to_string();
@@ -1966,6 +1968,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         message: None,
         may_wait: false,
         habitat: None,
+        prompt_source: None,
     };
     let parent = remote.app.ask(start).await.unwrap().thread;
     let folder = here.worker().habitat(parent).unwrap().runs_in();
@@ -2306,6 +2309,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
         message: None,
         may_wait: false,
         habitat: None,
+        prompt_source: None,
     };
     let refused = async |on: Where| {
         let result = remote.app.ask(start(on)).await;

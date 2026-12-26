@@ -176,6 +176,14 @@ pub struct Arrived {
     whose: Arc<()>,
 }
 
+impl Arrived {
+    pub fn discard(self) {
+        if let Kept::At(path) = &self.file.kept {
+            delete(path);
+        }
+    }
+}
+
 impl Keeper {
     pub fn keep(&self, name: &str, brings: Brings, now_ms: u64) -> Result<Arrived, String> {
         let failed = |error: io::Error| attached::failed(name, &error.to_string());

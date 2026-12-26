@@ -301,6 +301,7 @@ private struct ViewHeard: Codable {
     let updating: UpdateMark?
     let unread: [NotificationLine]
     let pushRelay: Bool?
+    let newNeedsProject: Bool?
     let history: NotificationHistory?
 }
 
@@ -435,11 +436,13 @@ final class Gateway {
     private(set) var history: NotificationHistory?
     var hasView = false
     var isSynced = false
+    private(set) var newNeedsProject = false
     var pageWaiting: [String: String] = [:]
     var hasQueue = false
     var trouble: String?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
+    var draftCursorAtStart: [String: Int] = [:]
     private(set) var attached: [String: [Attached]] = [:]
     private var arriving: [String: Int] = [:]
     var dragged = 0
@@ -479,6 +482,7 @@ final class Gateway {
     @ObservationIgnored private var unsaved: [String: String] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var draftsSet = 0
+    @ObservationIgnored private var draftGenerations: [String: Int] = [:]
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var lastPathKey: String?
 
@@ -725,9 +729,18 @@ final class Gateway {
         return try await ask(what)
     }
 
-    func attach(_ file: Brought, to key: String, of set: Int) async throws {
+    struct DraftVersion {
+        let set: Int
+        let generation: Int
+    }
+
+    func attach(_ file: Brought, to key: String, of version: DraftVersion) async throws {
+        guard version.set == draftsSet, version.generation == draftGenerations[key, default: 0] else {
+            try? FileManager.default.removeItem(at: file.at)
+            return
+        }
         do {
-            _ = try await ask(["ask": "attach", "key": key, "name": file.name, "path": file.at.path, "set": set])
+            _ = try await ask(["ask": "attach", "key": key, "name": file.name, "path": file.at.path, "set": version.set])
         } catch {
             try? FileManager.default.removeItem(at: file.at)
             throw error
@@ -739,10 +752,10 @@ final class Gateway {
         tell(["ask": "detach", "key": key, "file": file.id])
     }
 
-    func arrives(in key: String, _ brings: (_ set: Int) async throws -> Void) async rethrows {
+    func arrives(in key: String, _ brings: (_ set: DraftVersion) async throws -> Void) async rethrows {
         arriving[key, default: 0] += 1
         defer { arriving[key, default: 1] -= 1 }
-        try await brings(draftsSet)
+        try await brings(DraftVersion(set: draftsSet, generation: draftGenerations[key, default: 0]))
     }
 
     private func isArriving(_ key: String) -> Bool { arriving[key, default: 0] > 0 }
@@ -767,8 +780,10 @@ final class Gateway {
 
     func passOn(pageSaid raw: String, of thing: String) {
         guard let phone else { return }
+        if !unsaved.isEmpty { keepDrafts() }
         let of = thing.isEmpty ? "null" : "\"\(thing)\""
-        let asked = "{\"ask\":\"page_said\",\"of\":\(of),\"said\":\(raw)}"
+        let attaching = isArriving(Self.newThread) ? "true" : "false"
+        let asked = "{\"ask\":\"page_said\",\"of\":\(of),\"attaching_new\":\(attaching),\"said\":\(raw)}"
         meh_phone_ask(phone, asked)
     }
 
@@ -883,6 +898,7 @@ final class Gateway {
         case "clicking": looks.hear(clicking: said)
         case "open_html_step": html.handle(openStep: said)
         case "open_thread_from_html": html.handle(openThread: said)
+        case "open_prompt_from_html": html.handle(openPrompt: said)
         case "confirm_html_action": html.handle(confirm: said)
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
@@ -899,8 +915,20 @@ final class Gateway {
             saving?.cancel()
             (saving, unsaved) = (nil, [:])
             draftsSet = (said["set"] as? NSNumber)?.intValue ?? 0
+            draftGenerations = [:]
+            draftCursorAtStart = [:]
             drafts = said["drafts"] as? [String: String] ?? [:]
             attached = (said["attached"] as? [String: Any] ?? [:]).mapValues(Attached.all)
+        case "replace_draft":
+            guard let key = said["key"] as? String else { return }
+            drafts[key] = said["text"] as? String ?? ""
+            unsaved.removeValue(forKey: key)
+            draftGenerations[key, default: 0] += 1
+            draftCursorAtStart[key, default: 0] += 1
+            if unsaved.isEmpty {
+                saving?.cancel()
+                saving = nil
+            }
         case "put_back":
             changeDraft(said) { words, typed in Words.above(words, typed) }
         case "take":
@@ -978,6 +1006,8 @@ final class Gateway {
         hasView = false
         isSynced = false
         pinnedPages = []
+        newNeedsProject = false
+        draftCursorAtStart = [:]
         sections = []
         threads = [:]
         start = nil
@@ -1033,6 +1063,7 @@ final class Gateway {
         updating = view.updating
         unread = view.unread
         pushRelay = view.pushRelay ?? true
+        newNeedsProject = view.newNeedsProject ?? false
         history = view.history
         isSynced = view.synced
         hasView = true

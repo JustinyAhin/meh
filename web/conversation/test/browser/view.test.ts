@@ -42,7 +42,7 @@ test("a page can't lead anywhere by itself", async () => {
 
 test("another thread, a link, copy and a question need a click or a key, the rest doesn't", async () => {
   const page = await pages.open({ code: controls, data: "by itself" });
-  for (const name of ["thread", "link", "copy", "question"]) await page.untilNoted(`${name}: It needs a click or a key`);
+  for (const name of ["thread", "link", "copy", "prompt", "question"]) await page.untilNoted(`${name}: It needs a click or a key`);
   assert.deepEqual(await page.pageRequests(), [
     { type: "open", id: 1, target: { kind: "at", at: 1, replace: false } },
     { type: "thread_details", id: 2, thread: "a thread" },
@@ -52,13 +52,17 @@ test("another thread, a link, copy and a question need a click or a key, the res
   await page.tab.clickInFrame("#thread");
   await page.tab.clickInFrame("#link");
   await page.tab.clickInFrame("#copy");
+  await page.tab.clickInFrame("#prompt");
+  await page.tab.clickInFrame("#prompt-source");
   await page.tab.clickInFrame("#action");
   await untilRequested(page, "Ask it?");
   assert.deepEqual((await page.pageRequests()).slice(4), [
     { type: "open", id: 5, target: { kind: "thread", thread: "a thread" } },
     { type: "open", id: 6, target: { kind: "link", link: "https://example.com" } },
     { type: "copy", id: 7, text: "copied text" },
-    { type: "run_action", id: 8, name: "ask", about: { a: 1 }, confirm: "Ask it?", user_activation: true },
+    { type: "open", id: 8, target: { kind: "prompt", text: "Fix it", user_activation: true } },
+    { type: "open", id: 9, target: { kind: "prompt", text: "Fix it", source: "sentry:web", user_activation: true } },
+    { type: "run_action", id: 10, name: "ask", about: { a: 1 }, confirm: "Ask it?", user_activation: true },
   ]);
 });
 

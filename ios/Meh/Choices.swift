@@ -81,7 +81,7 @@ struct StartTitle: Codable, Equatable, Sendable {
 }
 
 struct StartChoices: Codable, Equatable, Sendable {
-    let project: String
+    let project: String?
     let title: StartTitle?
     let lists: [ChoiceList]
     let notice: String?

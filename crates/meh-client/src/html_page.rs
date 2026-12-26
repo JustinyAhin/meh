@@ -21,10 +21,11 @@ use meh_link::{
     document::{Document, DocumentOptions},
 };
 use meh_proto::{
+    extension::ExtensionId,
     id::{DeviceId, ProjectId, ThreadId},
     ui::html_page::{
-        MAX_PENDING_REQUESTS, NO_ACTIONS, NO_THREADS, OpenTarget, PageEvent, PageRequest, Platform,
-        Theme, UNKNOWN_THREAD,
+        MAX_PENDING_REQUESTS, NO_ACTIONS, NO_THREADS, NO_USER_ACTIVATION, OpenTarget, PageEvent,
+        PageRequest, Platform, Theme, UNKNOWN_THREAD, sanitize_prompt,
     },
 };
 use rand::RngExt as _;
@@ -44,6 +45,7 @@ const KEEPS_CRASHING: &str = "It keeps crashing";
 const KEEPS_LEAVING: &str = "It went to another address, so meh closed it";
 const INVALID_THREAD: &str = "There's no such thread";
 const INVALID_LINK: &str = "That isn't an address meh opens";
+const EMPTY_PROMPT: &str = "the prompt can't be empty";
 const TOO_MANY_PENDING: &str = "It already waits for too much";
 const NOT_CONFIRMED: &str = "It wasn't confirmed";
 const ABANDONED: &str = "Nobody is there to do it any more";
@@ -105,6 +107,11 @@ pub enum PageAction {
     },
     OpenThread(ThreadId),
     OpenLink(String),
+    OpenPrompt {
+        text: String,
+        project: Option<ProjectId>,
+        source: Option<(ExtensionId, String)>,
+    },
     RunAction {
         request: RequestRef,
         action: Value,
@@ -176,7 +183,14 @@ pub enum FrameEvent {
 
 pub fn runs_an_action(message: &Value) -> bool {
     let request = message["message"].as_str().map(PageRequest::parse);
-    matches!(request, Some(Ok(PageRequest::RunAction { .. })))
+    matches!(
+        request,
+        Some(Ok(PageRequest::RunAction { .. }
+            | PageRequest::Open {
+                target: OpenTarget::Prompt { .. },
+                ..
+            }))
+    )
 }
 
 static SAVED_STATES: Mutex<Vec<(PageKey, Value)>> = Mutex::new(vec![]);
@@ -661,6 +675,46 @@ impl<V: View> PageHost<V> {
                     return Err(INVALID_LINK);
                 }
                 PageAction::OpenLink(link)
+            }
+            OpenTarget::Prompt {
+                text,
+                source,
+                user_activation,
+            } => {
+                if !user_activation {
+                    return Err(NO_USER_ACTIVATION);
+                }
+                let text = sanitize_prompt(&text);
+                if text.trim().is_empty() {
+                    return Err(EMPTY_PROMPT);
+                }
+                let Some(loaded) = &self.loaded else {
+                    return Ok(None);
+                };
+                let (project, source) = match loaded.page.key.location {
+                    PageLocation::Account => {
+                        let source = source
+                            .map(|source| source.trim().to_owned())
+                            .filter(|source| !source.is_empty())
+                            .and_then(|source| {
+                                loaded
+                                    .page
+                                    .key
+                                    .extension
+                                    .parse::<ExtensionId>()
+                                    .ok()
+                                    .map(|extension| (extension, source))
+                            });
+                        (None, source)
+                    }
+                    PageLocation::Project(project) => (Some(project), None),
+                    PageLocation::Thread(_) => (None, None),
+                };
+                PageAction::OpenPrompt {
+                    text,
+                    project,
+                    source,
+                }
             }
             OpenTarget::At { at, replace } => {
                 let Some(loaded) = &mut self.loaded else {

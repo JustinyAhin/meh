@@ -208,10 +208,13 @@ pub async fn start_thread(
     caller: Caller,
     start: StartThread,
 ) -> Result<StartedThread> {
+    let prompt_source = start.prompt_source.clone();
+    let project = start.project;
     let (thread, start) = (
         start.id,
         StartThread {
             sender: None,
+            prompt_source: None,
             ..start
         },
     );
@@ -228,6 +231,17 @@ pub async fn start_thread(
         })
     })?;
     let device = starts_or_waits(&gateway, caller.device(), start).await?;
+    if let Some(prompt_source) = prompt_source {
+        let learned = gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    state.remember_prompt_project(&prompt_source, project);
+                    Ok(())
+                })
+            })
+        });
+        log_error("couldn't remember prompt project", learned);
+    }
     Ok(StartedThread { thread, device })
 }
 

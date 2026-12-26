@@ -99,6 +99,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         destinations,
         pages_pinned,
         options_on,
+        prompt_projects,
         skills,
         asked_skills,
         extension_repositories,
@@ -130,7 +131,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert!(runs_on.is_empty(), "what's from before is on every device");
     assert!(extensions_used_in.is_empty(), "and in every project");
     assert!(accounts.is_empty() && destinations.is_empty() && pages_pinned.is_empty());
-    assert!(asked_skills.is_empty() && options_on.is_empty());
+    assert!(asked_skills.is_empty() && options_on.is_empty() && prompt_projects.is_empty());
     assert!(extension_repositories.is_empty());
 
     let after = include_str!("after.txt");

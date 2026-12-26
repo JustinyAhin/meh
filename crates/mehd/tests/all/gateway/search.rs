@@ -55,6 +55,7 @@ impl Two {
             message: None,
             may_wait: false,
             habitat: None,
+            prompt_source: None,
         };
         let id = start.id;
         let app = &self.remote.app;

@@ -224,6 +224,9 @@ fn index_with_everything() -> Index {
         "picture": "A1", "from": "A1", "opens": ["change"]}]);
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["options_on"] = json!({"coverage": ["X"]});
+    all["state"]["prompt_projects"] = json!({
+        "coverage": {"installation": "1-0", "account_since_ms": 1, "sources": {"S": project}},
+    });
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
     all["state"]["words"] = json!({"X": {"heard_as": ["X"]}});
@@ -309,6 +312,7 @@ fn index_with_everything() -> Index {
             destinations,
             pages_pinned,
             options_on,
+            prompt_projects,
             skills,
             asked_skills,
             extension_repositories,

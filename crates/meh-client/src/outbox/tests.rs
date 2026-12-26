@@ -118,6 +118,7 @@ impl Trial {
             message: None,
             may_wait: false,
             habitat: None,
+            prompt_source: None,
         };
         let (thread, gateway) = (start.id, self.gateway());
         let id = self.outbox.start(gateway, start, None, WRITTEN);

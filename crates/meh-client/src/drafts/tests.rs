@@ -558,3 +558,55 @@ fn a_draft_from_before_that_was_marked_as_a_goal_says_so_in_its_text() {
         assert_eq!(open(&home).text(&of), text, "only once");
     }
 }
+
+#[test]
+fn prompt_source_and_needs_project_live_on_shared_new_draft_and_discard_removes_file() {
+    let home = Folder::new();
+    let mut drafts = open(&home);
+    let source = meh_link::shared::PromptSource {
+        extension: "sentry".parse().unwrap(),
+        installation: Some("1-0".into()),
+        account_since_ms: Some(10),
+        source: "org/api".into(),
+    };
+    attach(&mut drafts, &Of::New, "old.txt", b"old");
+    let stale = drafts
+        .keeper()
+        .keep("stale.txt", Brings::Bytes(b"late".to_vec()), NOW + 1)
+        .unwrap();
+    let stale_path = stale.file.path().unwrap().to_path_buf();
+    assert!(stale_path.exists());
+    stale.discard();
+    assert!(!stale_path.exists());
+
+    assert!(drafts.replace_prompt("Investigate", Some(source.clone()), true, NOW + 2));
+    assert_eq!(drafts.text(&Of::New), "Investigate");
+    assert!(drafts.attached(&Of::New).is_empty());
+    assert_eq!(drafts.prompt_source(&Of::New), Some(&source));
+    assert!(drafts.needs_project());
+    drafts.flush();
+    drop(drafts);
+
+    let mut reopened = open(&home);
+    assert_eq!(reopened.prompt_source(&Of::New), Some(&source));
+    assert!(reopened.needs_project());
+
+    assert!(reopened.clear_needs_project(NOW + 3));
+    assert!(!reopened.needs_project());
+    assert_eq!(reopened.prompt_source(&Of::New), Some(&source));
+
+    let sent = sends(&mut reopened, &Of::New, "Investigate", &[], true);
+    assert_eq!(sent.of, Of::New);
+    assert_eq!(reopened.prompt_source(&Of::New), None);
+    assert!(!reopened.needs_project());
+
+    reopened.replace_prompt("Again", Some(source.clone()), true, NOW + 4);
+    reopened.types(&Of::New, "   ", NOW + 5);
+    assert_eq!(reopened.prompt_source(&Of::New), None);
+    assert!(!reopened.needs_project());
+
+    reopened.replace_prompt("Again", Some(source), true, NOW + 6);
+    reopened.clear_prompt_source(&Of::New, NOW + 7);
+    assert_eq!(reopened.prompt_source(&Of::New), None);
+    assert!(!reopened.needs_project());
+}

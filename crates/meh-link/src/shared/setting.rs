@@ -143,6 +143,11 @@ impl State {
             self.connectors.remove(&connector);
         }
         self.forget_where_its_used(id);
+        for entry in self.prompt_projects.values_mut() {
+            entry.sources.retain(|_, project| *project != id);
+        }
+        self.prompt_projects
+            .retain(|_, entry| !entry.sources.is_empty());
     }
 
     pub fn signs_in(&self, whose: Whose) -> bool {
@@ -282,7 +287,11 @@ impl State {
     }
 
     pub fn forget_what_acts_while_off(&mut self, now_ms: u64) {
-        let act = self.accounts.keys().chain(self.destinations.keys());
+        let act = self
+            .accounts
+            .keys()
+            .chain(self.destinations.keys())
+            .chain(self.prompt_projects.keys());
         let act: BTreeSet<_> = act.map(ToString::to_string).collect();
         let off: Vec<_> = act.intersection(&self.extensions_off).cloned().collect();
         for id in off {
@@ -296,6 +305,7 @@ impl State {
         self.accounts.retain(|its, _| its.as_str() != id);
         self.destinations.retain(|its, _| its.as_str() != id);
         self.options_on.retain(|its, _| its.as_str() != id);
+        self.prompt_projects.retain(|its, _| its.as_str() != id);
         let mut had_choices = false;
         for project in self.projects.values_mut() {
             had_choices |= project.choices.remove(id).is_some();

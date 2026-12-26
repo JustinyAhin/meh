@@ -1,4 +1,5 @@
 use crate::{attached, compose};
+use meh_link::shared::PromptSource;
 use meh_proto::{
     content::Block,
     goal,
@@ -148,6 +149,10 @@ pub struct Draft {
     is_goal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     going: Vec<Going>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_source: Option<PromptSource>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    needs_project: bool,
 }
 
 fn ids(files: &[Attached]) -> impl Iterator<Item = FileId> {
@@ -165,6 +170,8 @@ impl Draft {
             attached: vec![],
             is_goal: false,
             going: vec![],
+            prompt_source: None,
+            needs_project: false,
         }
     }
 
@@ -343,6 +350,14 @@ impl Drafts {
         self.of(of).map_or(&[], |draft| &draft.attached)
     }
 
+    pub fn prompt_source(&self, of: &Of) -> Option<&PromptSource> {
+        self.of(of).and_then(|draft| draft.prompt_source.as_ref())
+    }
+
+    pub fn needs_project(&self) -> bool {
+        self.of(&Of::New).is_some_and(|draft| draft.needs_project)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&Of, &Draft)> {
         self.all.iter()
     }
@@ -374,6 +389,8 @@ impl Drafts {
         let gone = gone.collect();
         if draft.text.trim().is_empty() && draft.attached.is_empty() {
             (draft.id, draft.back) = (DraftId::made_at(now_ms), None);
+            draft.prompt_source = None;
+            draft.needs_project = false;
         }
         let kept = Some(draft.clone()).filter(Draft::is_worth_keeping);
         self.shelf.save(of, kept, gone);
@@ -385,6 +402,36 @@ impl Drafts {
 
     pub fn types(&mut self, of: &Of, text: &str, now_ms: u64) -> bool {
         self.change(of, now_ms, |draft| text.clone_into(&mut draft.text))
+    }
+
+    pub fn replace_prompt(
+        &mut self,
+        text: &str,
+        source: Option<PromptSource>,
+        needs_project: bool,
+        now_ms: u64,
+    ) -> bool {
+        self.change(&Of::New, now_ms, |draft| {
+            draft.id = DraftId::made_at(now_ms);
+            draft.back = None;
+            text.clone_into(&mut draft.text);
+            draft.attached.clear();
+            draft.prompt_source = source;
+            draft.needs_project = needs_project;
+        })
+    }
+
+    pub fn clear_prompt_source(&mut self, of: &Of, now_ms: u64) -> bool {
+        self.change(of, now_ms, |draft| {
+            draft.prompt_source = None;
+            draft.needs_project = false;
+        })
+    }
+
+    pub fn clear_needs_project(&mut self, now_ms: u64) -> bool {
+        self.change(&Of::New, now_ms, |draft| {
+            draft.needs_project = false;
+        })
     }
 
     pub fn attaches(&mut self, of: &Of, brought: Arrived, now_ms: u64) {
@@ -428,6 +475,8 @@ impl Drafts {
         }
         draft.text = compose::above(text, &draft.text);
         draft.attached.splice(0..0, files);
+        draft.prompt_source = None;
+        draft.needs_project = false;
         if !draft.is_worth_keeping() {
             return Ok(());
         }

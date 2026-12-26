@@ -8,7 +8,8 @@ use meh_link::{
 use meh_proto::{
     extension::{Package, Reported, SampledPage, shortened},
     ui::html_page::{
-        NO_ACTIONS, NO_THREADS, OpenTarget, PageEvent, PageRequest, Platform, Theme, UNKNOWN_THREAD,
+        NO_ACTIONS, NO_THREADS, NO_USER_ACTIVATION, OpenTarget, PageEvent, PageRequest, Platform,
+        Theme, UNKNOWN_THREAD, sanitize_prompt,
     },
 };
 use serde::Deserialize as _;
@@ -266,19 +267,43 @@ impl Session<'_> {
                 None => return Ok(false),
             },
             Ok(PageRequest::Open { id, target }) => {
-                self.actions.push(match &target {
-                    OpenTarget::At { at, .. } => format!("It opened {}.", abbreviated(at)),
-                    OpenTarget::Thread { thread } => format!("It opened the thread {thread}."),
-                    OpenTarget::Link { link } => format!("It opened {link}."),
-                });
                 let opened = match target {
                     OpenTarget::At { at, .. } => {
+                        self.actions
+                            .push(format!("It opened {}.", abbreviated(&at)));
                         renders = true;
                         let at = Some(at);
                         let actions = self.state.actions.clone();
                         self.update(PageState { at, actions }).await
                     }
-                    OpenTarget::Thread { .. } | OpenTarget::Link { .. } => Ok(()),
+                    OpenTarget::Thread { thread } => {
+                        self.actions.push(format!("It opened the thread {thread}."));
+                        Ok(())
+                    }
+                    OpenTarget::Link { link } => {
+                        self.actions.push(format!("It opened {link}."));
+                        Ok(())
+                    }
+                    OpenTarget::Prompt {
+                        user_activation: false,
+                        ..
+                    } => Err(NO_USER_ACTIVATION.to_owned()),
+                    OpenTarget::Prompt { text, source, .. } => {
+                        let text = sanitize_prompt(&text);
+                        if text.trim().is_empty() {
+                            Err("the prompt can't be empty".to_owned())
+                        } else {
+                            let from = source
+                                .as_deref()
+                                .map(|source| format!(" from {source}"))
+                                .unwrap_or_default();
+                            self.actions.push(format!(
+                                "It opened a prompt{from}: {}.",
+                                abbreviated(&json!(text))
+                            ));
+                            Ok(())
+                        }
+                    }
                 };
                 (id, opened.map(|()| None))
             }

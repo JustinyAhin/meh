@@ -63,7 +63,9 @@ fun Shell(gateway: Gateway) {
         if (isElsewhere || trail.thread.orEmpty() != next.str("from")) return@LaunchedEffect
         if (next.isNull("thread")) gateway.left = next.str("project") else trail.open(next.str("thread"))
     }
-    LaunchedEffect(gateway.goTo, gateway.startOver, gateway.left, gateway.panel, gateway.notifications.openList) {
+    LaunchedEffect(
+        gateway.goTo, gateway.startOver, gateway.left, gateway.panel, gateway.notifications.openList, gateway.html.openPrompt
+    ) {
         if (gateway.notifications.openList) {
             trail.go(Place.Notifications)
             gateway.notifications.openList = false
@@ -85,6 +87,10 @@ fun Shell(gateway: Gateway) {
             trail.closePanel()
             trail.opens(it)
             gateway.panel = null
+        }
+        gateway.html.openPrompt?.let {
+            focus.clearFocus()
+            trail.go(Place.New)
         }
     }
     LaunchedEffect(trail.place) {

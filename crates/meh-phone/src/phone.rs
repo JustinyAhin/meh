@@ -13,7 +13,7 @@ use crate::{
     paired,
     panel::{
         self, Click, Panel,
-        html_page::HtmlView,
+        html_page::{Confirmed, HtmlView},
         large::{Large, Opens as OpensThing, ShownId},
         overview::{Around as AroundList, is_only_for_a_computer},
     },
@@ -49,7 +49,7 @@ use meh_client::{
     drafts::{self, Brings, Of, Written},
     fence::{Fence, Gates},
     files::{self, Linked, Opened},
-    html_page::{GATEWAY_IS_AWAY, PAGE_IS_GONE, PageAction, RequestRef},
+    html_page::{GATEWAY_IS_AWAY, PAGE_IS_GONE, PageAction, PageLocation, RequestRef},
     link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -90,11 +90,11 @@ use meh_link::{
     habitat::{HabitatKind, Wanted},
     keys::DeviceKey,
     reporting,
-    shared::Where,
+    shared::{PromptSource, Where},
 };
 use meh_proto::{
     content::Block,
-    extension::Notes,
+    extension::{ExtensionId, Notes},
     goal,
     id::{DeviceId, FileId, MessageId, ProfileId, ProjectId, ThreadId},
     thing::{At, Thing},
@@ -155,7 +155,7 @@ enum Done {
     PictureFailed(ThreadId, String),
     KeptBlock(Result<PathBuf, String>),
     Went(u64, Went),
-    Attached(Option<u64>, Of, Result<drafts::Arrived, String>),
+    Attached(Option<u64>, Of, u64, Result<drafts::Arrived, String>),
     Waited,
 }
 
@@ -346,6 +346,8 @@ struct Actor {
     keys: Keys,
     panel: Panel,
     html: HtmlView,
+    arriving: BTreeMap<Of, usize>,
+    draft_generations: BTreeMap<Of, u64>,
     offers: Offers,
     standing: Standing,
     shut_out: ShutOutStore,
@@ -461,6 +463,8 @@ impl Actor {
                 ear: html,
                 of: Some(PageOf::Html),
             }),
+            arriving: BTreeMap::new(),
+            draft_generations: BTreeMap::new(),
             offers: Offers::default(),
             standing: Standing::Unpaired,
             shut_out: ShutOutStore::open(&home),
@@ -614,12 +618,14 @@ impl Actor {
         let _ = std::fs::remove_file(older_drafts::file(&self.home));
     }
 
-    fn attach(&self, id: Option<u64>, of: Of, name: String, brings: Brings) {
+    fn attach(&mut self, id: Option<u64>, of: Of, name: String, brings: Brings) {
+        *self.arriving.entry(of.clone()).or_default() += 1;
+        let generation = self.draft_generations.get(&of).copied().unwrap_or(0);
         let (keeper, done) = (self.board.drafts().keeper(), self.done.clone());
         self.runtime.spawn(async move {
             let keeps = meh_telemetry::blocking(move || keeper.keep(&name, brings, now_ms()));
             let kept = keeps.await.unwrap_or_else(|error| Err(error.to_string()));
-            let _ = done.send(Done::Attached(id, of, kept));
+            let _ = done.send(Done::Attached(id, of, generation, kept));
         });
     }
 
@@ -1172,6 +1178,9 @@ impl Actor {
         self.offers = Offers::default();
         self.notifications.forgets();
         (self.panel, self.large) = (Panel::default(), None);
+        self.draft_generations
+            .values_mut()
+            .for_each(|generation| *generation += 1);
         self.told_new = None;
         self.savings.forgets();
         self.tell(self.savings.said());
@@ -1400,7 +1409,19 @@ impl Actor {
                     _ => {}
                 }
             }
-            Done::Attached(id, of, kept) => {
+            Done::Attached(id, of, generation, kept) => {
+                self.arriving.retain(|its, left| {
+                    *left -= usize::from(its == &of);
+                    *left > 0
+                });
+                let current = self.draft_generations.get(&of).copied().unwrap_or(0);
+                if generation != current {
+                    if let Ok(file) = kept {
+                        file.discard();
+                    }
+                    self.reply(id, Ok(Value::Null));
+                    return;
+                }
                 let kept = kept.map(|file| {
                     self.board.attaches(&of, file);
                     if !self.shut_out.is_shut_out() {
@@ -1687,10 +1708,14 @@ impl Actor {
                 self.look = Look::of(theme, dark);
                 self.dirty = true;
             }
-            Ask::PageSaid { said, of } => {
+            Ask::PageSaid {
+                said,
+                of,
+                attaching_new,
+            } => {
                 return match of {
                     Some(PageOf::Thing(thing)) => self.panels_page_said(thing, said),
-                    Some(PageOf::Html) => self.handle_html_message(&said),
+                    Some(PageOf::Html) => self.handle_html_message(&said, attaching_new),
                     None => self.page_said(said),
                 };
             }
@@ -1719,7 +1744,11 @@ impl Actor {
                     {
                         self.you.is_written_in(thread);
                     }
+                    let needed = of == Of::New && self.board.drafts().needs_project();
                     self.board.types(&of, &text);
+                    if needed && !self.board.drafts().needs_project() {
+                        self.dirty = true;
+                    }
                 }
             }
             Ask::Attach { path, set, .. } if set != self.writing.set() => {
@@ -1822,7 +1851,14 @@ impl Actor {
             } => return self.start(id, project, &text, &files),
             Ask::Tell { thread, command } => self.does(thread, command),
             Ask::Compose { project } => {
-                self.starting.go_to(&self.board.index, project);
+                if self.board.drafts().needs_project() {
+                    self.starting.choose_project();
+                } else {
+                    match project {
+                        Some(project) => self.starting.go_to(&self.board.index, project),
+                        None => self.starting.choose_project(),
+                    }
+                }
                 self.dirty = true;
             }
             Ask::Continue { thread } => {
@@ -1831,6 +1867,9 @@ impl Actor {
                 }
             }
             Ask::Pick { pick } => {
+                if matches!(pick, crate::menu::Pick::Project { .. }) {
+                    self.board.clear_needs_project();
+                }
                 self.starting.pick(&self.board.index, pick);
                 self.dirty = true;
             }
@@ -2045,8 +2084,17 @@ impl Actor {
             }
             Ask::Click(click) => return self.clicks(id, click),
             Ask::AnswerHtmlConfirmation { number, yes } => {
-                if let Some((request, clicks)) = self.html.answer_confirmation(number, yes) {
-                    self.run_html_action(request, clicks);
+                if let Some(confirmed) = self.html.answer_confirmation(number, yes) {
+                    match confirmed {
+                        Confirmed::Action { request, clicks } => {
+                            self.run_html_action(request, *clicks);
+                        }
+                        Confirmed::Prompt {
+                            text,
+                            project,
+                            source,
+                        } => self.apply_prompt_from_html(text, project, source),
+                    }
                 }
             }
             Ask::Picture { thread, path } => return self.picture(id, Linked { thread, path }),
@@ -2198,7 +2246,7 @@ impl Actor {
         self.tell_each(closed);
     }
 
-    fn handle_html_message(&mut self, message: &Value) {
+    fn handle_html_message(&mut self, message: &Value, attaching_new: bool) {
         let action = self.html.handle_message(message);
         self.dirty |= self.html.problem().is_some();
         match action {
@@ -2224,6 +2272,11 @@ impl Actor {
                     self.html.refresh_failed(PAGE_IS_GONE);
                 }
             }
+            Some(PageAction::OpenPrompt {
+                text,
+                project,
+                source,
+            }) => self.open_prompt_from_html(text, project, source, attaching_new),
             Some(PageAction::RunAction {
                 request,
                 action,
@@ -2262,6 +2315,68 @@ impl Actor {
 
     fn open_thread_from_html(&self, thread: ThreadId) {
         self.tell(json!({"heard": "open_thread_from_html", "thread": thread}));
+    }
+
+    fn open_prompt_from_html(
+        &mut self,
+        text: String,
+        project: Option<ProjectId>,
+        source: Option<(ExtensionId, String)>,
+        attaching_new: bool,
+    ) {
+        let state = &self.board.index.state;
+        let thread = self.html.key().and_then(|key| match key.location {
+            PageLocation::Thread(thread) => Some(thread),
+            _ => None,
+        });
+        let prompt_source = source.and_then(|(ext, src)| state.prompt_source(ext, src));
+        let resolved = project
+            .filter(|project| state.projects.contains_key(project))
+            .or_else(|| {
+                thread
+                    .and_then(|thread| self.board.index.threads.get(&thread))
+                    .map(|listed| listed.project)
+            })
+            .or_else(|| {
+                prompt_source
+                    .as_ref()
+                    .and_then(|ps| state.prompt_project(ps.extension, &ps.source))
+            });
+        let has_text = !self.board.drafts().text(&Of::New).trim().is_empty();
+        let has_files = !self.board.drafts().attached(&Of::New).is_empty();
+        let has_in_flight = attaching_new || self.arriving.contains_key(&Of::New);
+        if has_text || has_files || has_in_flight {
+            let confirm = self.html.confirm_prompt(
+                "Replace your draft in New thread?",
+                text,
+                resolved,
+                prompt_source,
+            );
+            self.tell(confirm);
+            return;
+        }
+        self.apply_prompt_from_html(text, resolved, prompt_source);
+    }
+
+    fn apply_prompt_from_html(
+        &mut self,
+        text: String,
+        project: Option<ProjectId>,
+        source: Option<PromptSource>,
+    ) {
+        *self.draft_generations.entry(Of::New).or_default() += 1;
+        self.board.replace_prompt(&text, source, project.is_none());
+        self.tell_each(writing::replaced(&self.board, &Of::New, &text));
+        match project {
+            Some(project) => self.starting.go_to(&self.board.index, project),
+            None => self.starting.choose_project(),
+        }
+        self.flush();
+        self.tell(json!({
+            "heard": "open_prompt_from_html",
+            "project": project,
+            "needs_project": project.is_none(),
+        }));
     }
 
     fn run_html_action(&mut self, request: RequestRef, clicks: Clicks<ClickInPanel>) {
@@ -2770,6 +2885,7 @@ impl Actor {
     }
 
     fn fills_in(&mut self, its: FilledIn) {
+        self.board.clear_prompt_source(&Of::New);
         self.starting.again(its.project, its.start);
         self.dirty = true;
         self.tell(writing::back(&Of::New, &its.text));
@@ -2840,6 +2956,9 @@ impl Actor {
     }
 
     fn start(&mut self, id: Option<u64>, project: ProjectId, text: &str, files: &[FileId]) {
+        if self.board.drafts().needs_project() {
+            return self.reply(id, Err("Choose a project first.".into()));
+        }
         let text = text.trim();
         if text.is_empty() && files.is_empty() {
             return self.reply(id, Err("Say what it should do first".into()));
@@ -2863,6 +2982,9 @@ impl Actor {
             Ok(written) => written,
             Err(why) => return self.reply(id, Err(why)),
         };
+        let prompt_source = (!self.board.index.state.is_for_chats(project))
+            .then(|| self.board.drafts().prompt_source(&Of::New).cloned())
+            .flatten();
         let start = StartThread {
             id: ThreadId::made_at(now_ms()),
             on,
@@ -2877,6 +2999,7 @@ impl Actor {
             message: None,
             may_wait: false,
             habitat: None,
+            prompt_source,
         };
         let thread = start.id;
         self.starting = Starting::default();

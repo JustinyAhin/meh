@@ -109,7 +109,13 @@ class WebPage(
                     val said = message.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                     if (said != null) {
                         if ("ready" in listOf(said.str("call"), said.str("type"))) isReady(true)
-                        gateway.ask("page_said", "said" to said, "of" to of.ifEmpty { null })
+                        gateway.keepDrafts()
+                        gateway.ask(
+                            "page_said",
+                            "said" to said,
+                            "of" to of.ifEmpty { null },
+                            "attaching_new" to gateway.isArriving("new")
+                        )
                     }
                 }
             }

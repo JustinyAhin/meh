@@ -1234,6 +1234,14 @@ impl Mock {
             thread: start.id,
             listed: Box::new(listed),
         }));
+        if let Some(source) = &start.prompt_source
+            && world
+                .index
+                .state
+                .remember_prompt_project(source, start.project)
+        {
+            world.says_settings();
+        }
         drop(world);
         agent::respond_to_prompt(self.clone(), start.id, prompt);
         reply(&StartedThread {

@@ -295,7 +295,9 @@ impl Bench {
         let (of, bytes) = (Of::keyed(key).expect("a key"), bytes.to_vec());
         let keeper = self.actor.board.drafts().keeper();
         let kept = keeper.keep(name, Brings::Bytes(bytes), now_ms());
-        self.actor.finished(Done::Attached(None, of, kept));
+        let generation = self.actor.draft_generations.get(&of).copied().unwrap_or(0);
+        self.actor
+            .finished(Done::Attached(None, of, generation, kept));
         let told = self.heard().pop().expect("it's told");
         assert_eq!(
             (&told["heard"], &told["key"]),
@@ -984,7 +986,7 @@ fn drafts_notes_and_attachments_still_save_while_blocked_or_removed() {
     );
     bench
         .actor
-        .finished(Done::Attached(Some(90), Of::Thread(thread), kept));
+        .finished(Done::Attached(Some(90), Of::Thread(thread), 0, kept));
     let attached = bench.actor.board.drafts().attached(&Of::Thread(thread));
     assert_eq!(attached.len(), 1);
     let attached_id = attached[0].id;

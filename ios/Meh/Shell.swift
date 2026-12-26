@@ -173,6 +173,11 @@ struct Shell: View {
             }
             if trail.panel == nil { trail.open(incoming.open) } else { withoutMoving { trail.open(incoming.open) } }
         }
+        .onChange(of: gateway.html.openPrompt) { _, incoming in
+            guard incoming != nil else { return }
+            Keyboard.dismiss()
+            trail.go(to: .newThread)
+        }
         .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
             guard let wanted else { return }
             Notifications.shared.wanted = nil

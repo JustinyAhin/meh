@@ -33,7 +33,7 @@ use meh_link::{
     api::{StartThread, profiles::Room, sign_ins::SignInTo},
     habitat::{self, Wanted},
     place,
-    shared::Where,
+    shared::{PromptSource, Where},
 };
 use meh_proto::{
     event::ModelChoice,
@@ -41,10 +41,87 @@ use meh_proto::{
     goal,
     id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, ThreadId},
 };
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
+const REPEAT_FOLLOWS_RELEASE_WITHIN: Duration = Duration::from_millis(40);
+const FIRST_REPEAT_WITHIN: Duration = Duration::from_millis(1200);
+const HANDOFF_COOLDOWN: Duration = Duration::from_millis(600);
+
+#[derive(Default)]
+pub struct PromptEnterGuard {
+    armed_at: Option<Instant>,
+    pressed_at: Option<Instant>,
+    released_since_arm: bool,
+    released_at: Option<Instant>,
+}
+
+impl PromptEnterGuard {
+    pub fn arm(&mut self, now: Instant) {
+        self.armed_at = Some(now);
+        self.pressed_at = Some(now);
+        self.released_since_arm = false;
+    }
+
+    pub fn release_enter(&mut self, now: Instant) {
+        self.pressed_at = None;
+        self.released_at = Some(now);
+        if self.armed_at.is_some() {
+            self.released_since_arm = true;
+        }
+    }
+
+    pub fn mark_held(&mut self, now: Instant) {
+        self.pressed_at = Some(now);
+    }
+
+    pub fn on_non_enter(&mut self) {
+        self.armed_at = None;
+        self.pressed_at = None;
+        self.released_since_arm = false;
+    }
+
+    pub fn blocks_action(&mut self, now: Instant, in_prompt_context: bool) -> bool {
+        if self.armed_at.is_none() && !in_prompt_context {
+            return false;
+        }
+        let is_down = self
+            .pressed_at
+            .is_some_and(|at| now.duration_since(at) < FIRST_REPEAT_WITHIN);
+        let repeat_after_release = self
+            .released_at
+            .is_some_and(|at| now.duration_since(at) < REPEAT_FOLLOWS_RELEASE_WITHIN);
+        if is_down || repeat_after_release {
+            self.pressed_at = Some(now);
+            return true;
+        }
+        if let Some(armed_at) = self.armed_at
+            && !self.released_since_arm
+            && now.duration_since(armed_at) < HANDOFF_COOLDOWN
+        {
+            self.pressed_at = Some(now);
+            return true;
+        }
+        self.armed_at = None;
+        self.released_since_arm = false;
+        self.pressed_at = Some(now);
+        false
+    }
+}
+
+pub fn is_plain_enter(keystroke: &Keystroke) -> bool {
+    keystroke.key == "enter"
+        && !keystroke.modifiers.shift
+        && !keystroke.modifiers.control
+        && !keystroke.modifiers.platform
+        && !keystroke.modifiers.alt
+}
 
 #[derive(Clone)]
 struct Card {
@@ -101,7 +178,11 @@ impl Composer {
                         field.replace(edit.insert, window, cx);
                     }
                 }),
-                InputEvent::PressEnter { shift: false, .. } => shell.send(window, cx),
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if !shell.blocks_prompt_enter() {
+                        shell.send(window, cx);
+                    }
+                }
                 _ => {}
             },
         )
@@ -619,6 +700,12 @@ impl Shell {
             Err(why) => return self.cant(sentence(&why), cx),
         };
         let last = on.clone();
+        let prompt_source = {
+            let hub = self.hub.read(cx);
+            (!hub.index.state.is_for_chats(project))
+                .then(|| hub.drafts().prompt_source(&Of::New).cloned())
+                .flatten()
+        };
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
             on,
@@ -633,6 +720,7 @@ impl Shell {
             message: None,
             may_wait: false,
             habitat: None,
+            prompt_source,
         };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
@@ -665,6 +753,34 @@ impl Shell {
         }
     }
 
+    pub fn open_prompt(
+        &mut self,
+        text: String,
+        project: Option<ProjectId>,
+        source: Option<PromptSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prompt_enter_guard.arm(Instant::now());
+        if self.over.is_some() {
+            self.dismiss(window, cx);
+        }
+        self.hub
+            .update(cx, |hub, cx| hub.replace_prompt(&text, source, cx));
+        self.composer.untouched = None;
+        self.go(At::New(project), window, cx);
+        if !matches!(self.at, At::New(_)) {
+            return;
+        }
+        self.composer.shown.clone_from(&text);
+        self.composer.field.update(cx, |field, cx| {
+            field.set_value(lists::content(text), window, cx);
+            field.set_selected_range(0..0, cx);
+        });
+        self.composer.focus(window, cx);
+        self.follow_draft(window, cx);
+    }
+
     pub fn begin_thread(
         &mut self,
         project: ProjectId,
@@ -675,6 +791,8 @@ impl Shell {
         if self.over.is_some() {
             self.dismiss(window, cx);
         }
+        self.hub
+            .update(cx, |hub, cx| hub.clear_prompt_source(&Of::New, cx));
         self.go(At::New(Some(project)), window, cx);
         if self.at != At::New(Some(project)) {
             return;
@@ -1148,6 +1266,8 @@ impl Shell {
         let Some(FilledIn { project, start, .. }) = filled else {
             return;
         };
+        self.hub
+            .update(cx, |hub, cx| hub.clear_prompt_source(&Of::New, cx));
         self.go(At::New(Some(project)), window, cx);
         self.start_with(|its| *its = start, window, cx);
     }
@@ -1270,4 +1390,58 @@ fn read_file(path: &std::path::Path) -> Result<(String, Vec<u8>), String> {
     attached::fits(&name, about.len())?;
     let bytes = std::fs::read(path).map_err(|error| failed(&error))?;
     Ok((name, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn held_enter_stays_blocked_after_prompt_handoff_and_on_dialog() {
+        let mut guard = PromptEnterGuard::default();
+        let t0 = Instant::now();
+        guard.arm(t0);
+        assert!(guard.blocks_action(t0 + Duration::from_millis(50), true));
+        assert!(guard.blocks_action(t0 + Duration::from_millis(450), true));
+        assert!(guard.blocks_action(t0 + Duration::from_millis(900), true));
+        assert!(guard.blocks_action(t0 + Duration::from_millis(1800), true));
+
+        guard.release_enter(t0 + Duration::from_millis(1850));
+        assert!(guard.blocks_action(t0 + Duration::from_millis(1860), true));
+        guard.release_enter(t0 + Duration::from_millis(1900));
+        assert!(!guard.blocks_action(t0 + Duration::from_millis(1960), true));
+
+        assert!(guard.blocks_action(t0 + Duration::from_millis(2000), true));
+        guard.release_enter(t0 + Duration::from_millis(2050));
+        assert!(!guard.blocks_action(t0 + Duration::from_millis(2150), true));
+    }
+
+    #[test]
+    fn non_enter_input_clears_handoff_cooldown_while_still_blocking_held_enter() {
+        let mut guard = PromptEnterGuard::default();
+        let t0 = Instant::now();
+        guard.arm(t0);
+        guard.on_non_enter();
+        assert!(!guard.blocks_action(t0 + Duration::from_millis(20), true));
+        assert!(guard.blocks_action(t0 + Duration::from_millis(50), true));
+        guard.mark_held(t0 + Duration::from_millis(80));
+        assert!(guard.blocks_action(t0 + Duration::from_millis(100), true));
+    }
+
+    #[test]
+    fn thread_composer_enter_outside_prompt_context_is_not_blocked() {
+        let mut guard = PromptEnterGuard::default();
+        let t0 = Instant::now();
+        assert!(!guard.blocks_action(t0, false));
+        assert!(!guard.blocks_action(t0 + Duration::from_millis(20), false));
+    }
+
+    #[test]
+    fn modified_enter_is_not_treated_as_plain_enter() {
+        assert!(is_plain_enter(&Keystroke::parse("enter").unwrap()));
+        assert!(!is_plain_enter(&Keystroke::parse("shift-enter").unwrap()));
+        assert!(!is_plain_enter(&Keystroke::parse("ctrl-enter").unwrap()));
+        assert!(!is_plain_enter(&Keystroke::parse("cmd-enter").unwrap()));
+    }
 }

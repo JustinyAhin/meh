@@ -24,6 +24,7 @@ impl Shell {
     pub fn a_key_was_released(&mut self, key: &str, cx: &mut Context<Self>) {
         match key {
             "escape" => self.escape.release(Instant::now()),
+            "enter" => self.prompt_enter_guard.release_enter(Instant::now()),
             KEY if self.talk_key.is_down => {
                 self.talk_key.lifts = Some(cx.spawn(async move |shell, cx| {
                     let timer = cx

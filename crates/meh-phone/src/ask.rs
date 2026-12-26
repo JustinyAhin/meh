@@ -112,6 +112,8 @@ pub enum Ask {
         said: Value,
         #[serde(default)]
         of: Option<PageOf>,
+        #[serde(default)]
+        attaching_new: bool,
     },
     PageCrashed {
         #[serde(default)]
@@ -129,7 +131,8 @@ pub enum Ask {
         files: Vec<FileId>,
     },
     Compose {
-        project: ProjectId,
+        #[serde(default)]
+        project: Option<ProjectId>,
     },
     Continue {
         thread: ThreadId,
@@ -425,6 +428,7 @@ impl Ask {
             Self::PageSaid {
                 said,
                 of: Some(PageOf::Html),
+                ..
             } if html_page::runs_an_action(said) => WhileLocked::IsRefused,
             Self::PageSaid { said, .. } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }

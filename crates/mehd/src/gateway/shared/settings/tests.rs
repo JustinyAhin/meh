@@ -9,8 +9,8 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Connector, Destination, Device, Export, ExtensionRepository, McpServer, Profile, Skills,
-        UsedIn, words::Word,
+        Connector, Destination, Device, Export, ExtensionRepository, McpServer, Profile,
+        PromptProjects, Skills, UsedIn, words::Word,
     },
 };
 use meh_proto::{
@@ -151,6 +151,14 @@ fn some_of_each(state: &mut State) {
     state
         .options_on
         .insert("own:agent".parse().unwrap(), options);
+    state.prompt_projects.insert(
+        "own:agent".parse().unwrap(),
+        PromptProjects {
+            installation: Some("1-0".into()),
+            account_since_ms: Some(5),
+            sources: [("org/api".to_owned(), ProjectId::made_at(1))].into(),
+        },
+    );
     state.diagnostics.share = Some(true);
     state.no_updates = true;
     state.no_basic_telemetry = true;
@@ -179,6 +187,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "where it sends threads",
         "that one's page isn't pinned",
         "which of one's options are on",
+        "which project a prompt source uses",
         "diagnostics",
         "updates",
         "basic telemetry",

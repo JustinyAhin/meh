@@ -6,7 +6,11 @@ use meh_client::{
     look::Look,
     views::Clicks,
 };
-use meh_link::api::views::{ClickInPanel, Looked};
+use meh_link::{
+    api::views::{ClickInPanel, Looked},
+    shared::PromptSource,
+};
+use meh_proto::id::ProjectId;
 use serde_json::{Value, json};
 use std::{
     ops::{Deref, DerefMut},
@@ -26,10 +30,21 @@ pub struct Source {
     pub is_fresh: bool,
 }
 
+pub enum Confirmed {
+    Action {
+        request: RequestRef,
+        clicks: Box<Clicks<ClickInPanel>>,
+    },
+    Prompt {
+        text: String,
+        project: Option<ProjectId>,
+        source: Option<PromptSource>,
+    },
+}
+
 struct Confirmation {
     number: u64,
-    request: RequestRef,
-    clicks: Clicks<ClickInPanel>,
+    what: Confirmed,
 }
 
 pub struct HtmlView {
@@ -136,34 +151,61 @@ impl HtmlView {
         question: &str,
         clicks: Clicks<ClickInPanel>,
     ) -> Value {
+        self.ask_confirmation(
+            question,
+            CONTINUE,
+            Confirmed::Action {
+                request,
+                clicks: Box::new(clicks),
+            },
+        )
+    }
+
+    pub fn confirm_prompt(
+        &mut self,
+        question: &str,
+        text: String,
+        project: Option<ProjectId>,
+        source: Option<PromptSource>,
+    ) -> Value {
+        self.ask_confirmation(
+            question,
+            "Replace",
+            Confirmed::Prompt {
+                text,
+                project,
+                source,
+            },
+        )
+    }
+
+    fn ask_confirmation(&mut self, question: &str, button: &str, what: Confirmed) -> Value {
         self.last_number += 1;
         let number = self.last_number;
-        let confirmation = Confirmation {
-            number,
-            request,
-            clicks,
-        };
-        if let Some(before) = self.confirmation.replace(confirmation) {
-            self.host.cancel(before.request);
+        let confirmation = Confirmation { number, what };
+        if let Some(Confirmation {
+            what: Confirmed::Action { request, .. },
+            ..
+        }) = self.confirmation.replace(confirmation)
+        {
+            self.host.cancel(request);
         }
         json!({
             "heard": "confirm_html_action",
             "number": number,
             "question": question,
-            "button": CONTINUE,
+            "button": button,
         })
     }
 
-    pub fn answer_confirmation(
-        &mut self,
-        number: u64,
-        yes: bool,
-    ) -> Option<(RequestRef, Clicks<ClickInPanel>)> {
+    pub fn answer_confirmation(&mut self, number: u64, yes: bool) -> Option<Confirmed> {
         let its = self.confirmation.take_if(|its| its.number == number)?;
         if yes {
-            return Some((its.request, its.clicks));
+            return Some(its.what);
         }
-        self.host.cancel(its.request);
+        if let Confirmed::Action { request, .. } = its.what {
+            self.host.cancel(request);
+        }
         None
     }
 }

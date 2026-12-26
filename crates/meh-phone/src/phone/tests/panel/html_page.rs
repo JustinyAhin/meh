@@ -311,3 +311,401 @@ fn a_page_copies_text_and_refreshes_in_place() {
     assert_eq!(rejected["id"], 3);
     assert_eq!(rejected["reason"], meh_client::html_page::GATEWAY_IS_AWAY);
 }
+
+fn open_account_page(extension: &str, looked: &Looked) -> TestPage {
+    let mut its = shown();
+    its.says.holds("LookAtPage");
+    its.says.holds("StartThread");
+    let mut index = Box::new((*its.bench.actor.board.index).clone());
+    let package = meh_proto::extension::Package::new("{}", "a");
+    let mut kept = meh_proto::extension::Kept::without_files(&package);
+    kept.installation = Some("1-0".into());
+    index.state.extension_facts = None;
+    index.state.extensions.insert(extension.to_owned(), kept);
+    index.state.only_facts();
+    index.state.accounts.insert(
+        extension.parse().unwrap(),
+        meh_link::shared::SignedIn {
+            installation: Some("1-0".into()),
+            since_ms: 10,
+            is_over: false,
+        },
+    );
+    index.views = Some(vec![Place {
+        inside: Inside::Account,
+        name: "Errors".into(),
+        ..place(extension, &[])
+    }]);
+    its.bench.actor.told(Told::News(News::All { index }));
+    its.draws();
+    its.heard.clear();
+    its.says.will_say_to("LookAtPage", Ok(json!(looked)));
+    its.ask(json!({"ask": "look", "page": extension, "step": 1}));
+    its.until(|said| said["heard"] == "look" && said["html"] == true);
+    its.ask(json!({"ask": "page_said", "of": "html", "said": {"type": "ready"}}));
+    let token = its.receives("start")["token"].as_str().expect("one").into();
+    let document = its.receives("load")["document"].clone();
+    let mut page = TestPage {
+        its,
+        token,
+        document,
+    };
+    page.receive(json!({"type": "loaded"}));
+    page.event("render");
+    page
+}
+
+#[test]
+fn a_locked_phone_refuses_a_prompt_from_html() {
+    let mut page = TestPage::open(&rendered("all"));
+    page.its.ask(json!({"ask": "choose_lock", "on": true}));
+    page.its.ask(json!({"ask": "lock"}));
+    page.its.heard.clear();
+    page.request(&json!({
+        "type": "open", "id": 1,
+        "target": {"kind": "prompt", "text": "Fix it", "user_activation": true},
+    }));
+    page.its.hears_no_more("open_prompt_from_html");
+    assert_eq!(page.its.bench.actor.board.drafts().text(&Of::New), "");
+}
+
+#[test]
+fn opening_a_prompt_guards_existing_text_attachment_and_in_flight_attachments_without_resetting_other_drafts()
+ {
+    let mut page = TestPage::open(&rendered("all"));
+    let thread = page.its.thread;
+    let project = page.its.bench.actor.board.index.threads[&thread].project;
+    let set_before = page.its.bench.actor.writing.set();
+
+    page.its
+        .bench
+        .actor
+        .board
+        .types(&Of::Thread(thread), "Unsaved thread draft");
+
+    let file = page
+        .its
+        .bench
+        .actor
+        .board
+        .drafts()
+        .keeper()
+        .keep("note.txt", Brings::Bytes(b"hi".to_vec()), 1)
+        .unwrap();
+    page.its.bench.actor.board.attaches(&Of::New, file);
+    page.its.heard.clear();
+
+    page.request(&json!({
+        "type": "open", "id": 1,
+        "target": {"kind": "prompt", "text": "Investigate issue", "user_activation": true},
+    }));
+    assert_eq!(page.event("resolved")["id"], 1);
+    let asks = page.its.hears("confirm_html_action");
+    assert_eq!(asks["question"], "Replace your draft in New thread?");
+    assert_eq!(asks["button"], "Replace");
+    page.its.hears_no_more("open_prompt_from_html");
+
+    page.its.ask(json!({
+        "ask": "answer_html_confirmation", "number": asks["number"], "yes": false
+    }));
+    page.its.hears_no_more("open_prompt_from_html");
+    assert_eq!(
+        page.its.bench.actor.board.drafts().attached(&Of::New).len(),
+        1
+    );
+
+    page.request(&json!({
+        "type": "open", "id": 2,
+        "target": {"kind": "prompt", "text": "Investigate issue", "user_activation": true},
+    }));
+    let number = page.its.hears("confirm_html_action")["number"].clone();
+    page.its.ask(json!({
+        "ask": "answer_html_confirmation", "number": number, "yes": true
+    }));
+    let replaced = page.its.hears("replace_draft");
+    assert_eq!(replaced["key"], "new");
+    assert_eq!(replaced["text"], "Investigate issue");
+    page.its.hears_no_more("drafts");
+    assert_eq!(page.its.bench.actor.writing.set(), set_before);
+    assert_eq!(
+        page.its
+            .bench
+            .actor
+            .board
+            .drafts()
+            .text(&Of::Thread(thread)),
+        "Unsaved thread draft"
+    );
+    let opened = page.its.hears("open_prompt_from_html");
+    assert_eq!(opened["project"], json!(project));
+    assert_eq!(opened["needs_project"], false);
+    assert_eq!(
+        page.its.bench.actor.board.drafts().text(&Of::New),
+        "Investigate issue"
+    );
+    assert!(
+        page.its
+            .bench
+            .actor
+            .board
+            .drafts()
+            .attached(&Of::New)
+            .is_empty()
+    );
+
+    page.its.bench.actor.board.types(&Of::New, "");
+    page.its.heard.clear();
+    let generation = page
+        .its
+        .bench
+        .actor
+        .draft_generations
+        .get(&Of::New)
+        .copied()
+        .unwrap_or(0);
+    *page.its.bench.actor.arriving.entry(Of::New).or_default() += 1;
+    page.request(&json!({
+        "type": "open", "id": 3,
+        "target": {"kind": "prompt", "text": "After in-flight", "user_activation": true},
+    }));
+    let in_flight_confirm = page.its.hears("confirm_html_action");
+    assert_eq!(
+        in_flight_confirm["question"],
+        "Replace your draft in New thread?"
+    );
+    page.its.ask(json!({
+        "ask": "answer_html_confirmation", "number": in_flight_confirm["number"], "yes": true
+    }));
+    page.its.hears("open_prompt_from_html");
+
+    let stale = page
+        .its
+        .bench
+        .actor
+        .board
+        .drafts()
+        .keeper()
+        .keep("stale.txt", Brings::Bytes(b"late".to_vec()), 2)
+        .unwrap();
+    page.its.heard.clear();
+    page.its
+        .bench
+        .actor
+        .finished(Done::Attached(Some(77), Of::New, generation, Ok(stale)));
+    assert_eq!(page.its.hears("reply")["id"], 77);
+    assert!(
+        page.its
+            .bench
+            .actor
+            .board
+            .drafts()
+            .attached(&Of::New)
+            .is_empty()
+    );
+    assert!(!page.its.bench.actor.arriving.contains_key(&Of::New));
+
+    page.its.bench.actor.board.types(&Of::New, "");
+    page.its.heard.clear();
+    let request = json!({
+        "type": "open",
+        "id": 4,
+        "target": {"kind": "prompt", "text": "Native read in flight", "user_activation": true},
+    });
+    page.its.ask(json!({
+        "ask": "page_said",
+        "of": "html",
+        "attaching_new": true,
+        "said": {
+            "type": "message",
+            "token": page.token,
+            "document": page.document,
+            "message": request.to_string(),
+        }
+    }));
+    let native_confirm = page.its.hears("confirm_html_action");
+    assert_eq!(
+        native_confirm["question"],
+        "Replace your draft in New thread?"
+    );
+    page.its.hears_no_more("open_prompt_from_html");
+}
+
+#[test]
+fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_source_on_start() {
+    let mut page = open_account_page("sentry", &rendered("all"));
+    let project = page.its.bench.actor.board.index.threads[&page.its.thread].project;
+    let chats = ProjectId::made_at(99);
+    let device = DeviceId::made_at(1);
+    let profile = ProfileId::made_at(1);
+    let mut index = Box::new((*page.its.bench.actor.board.index).clone());
+    index.state.devices.insert(
+        device,
+        meh_link::shared::Device::new(
+            "laptop".into(),
+            meh_link::pairing::DeviceKind::Computer,
+            meh_link::keys::DeviceKey::generate().public(),
+        ),
+    );
+    index.workers.insert(
+        device,
+        meh_link::api::WorkerInfo {
+            online: true,
+            projects: meh_link::api::ProjectsThere {
+                has: [project, chats].into(),
+                ..meh_link::api::ProjectsThere::default()
+            },
+            agents: meh_link::api::AgentsThere {
+                profiles: [profile].into(),
+                ..meh_link::api::AgentsThere::default()
+            },
+            ..meh_link::api::WorkerInfo::default()
+        },
+    );
+    index.state.profiles.insert(
+        profile,
+        meh_link::shared::Profile {
+            name: "Claude".into(),
+            harness: meh_proto::profile::Harness::ClaudeCode,
+            account: meh_proto::profile::Account::Subscription {
+                email: None,
+                plan: None,
+                organization: None,
+            },
+            group: None,
+        },
+    );
+    index.state.projects.insert(
+        project,
+        meh_link::shared::Project {
+            name: "api".into(),
+            remote: Some("git@x:y.git".into()),
+            ..meh_link::shared::Project::default()
+        },
+    );
+    index.state.projects.insert(
+        chats,
+        meh_link::shared::Project {
+            name: "Chats".into(),
+            is_for_chats: true,
+            ..meh_link::shared::Project::default()
+        },
+    );
+    page.its.bench.actor.told(Told::News(News::All { index }));
+    page.its.draws();
+    page.its.heard.clear();
+
+    page.request(&json!({
+        "type": "open", "id": 1,
+        "target": {"kind": "prompt", "text": "Fix crash", "source": "org/api", "user_activation": true},
+    }));
+    let view = page.its.hears("view");
+    assert_eq!(view["new_needs_project"], true);
+    let start = page.its.hears("start");
+    assert_eq!(start["project"], Value::Null);
+    assert_eq!(start["title"]["name"], "Choose a project");
+    let opened = page.its.hears("open_prompt_from_html");
+    assert_eq!(opened["project"], Value::Null);
+    assert_eq!(opened["needs_project"], true);
+
+    page.its.heard.clear();
+    page.its.ask(json!({"ask": "compose", "project": project}));
+    page.its.draws();
+    assert_eq!(page.its.hears("view")["new_needs_project"], true);
+    assert_eq!(page.its.hears("start")["project"], Value::Null);
+
+    page.its.heard.clear();
+    page.its
+        .ask(json!({"id": 9, "ask": "start", "project": project, "text": "Fix crash"}));
+    assert_eq!(page.its.hears("reply")["error"], "Choose a project first.");
+    assert!(page.its.asked("StartThread").is_empty());
+
+    page.its.heard.clear();
+    page.its
+        .ask(json!({"ask": "pick", "pick": {"kind": "project", "project": project}}));
+    page.its.draws();
+    assert_eq!(page.its.hears("view")["new_needs_project"], false);
+    assert_eq!(page.its.hears("start")["project"], json!(project));
+
+    let drain_outbox = |page: &mut TestPage| {
+        while page.its.bench.actor.board.waiting() > 0 {
+            let it = page
+                .its
+                .bench
+                ._runtime
+                .block_on(meh_testing::soon(page.its.bench.happened.recv()))
+                .expect("outbox settles");
+            page.its.bench.actor.happened(it);
+            page.its.draws();
+        }
+    };
+
+    let mut switched = Box::new((*page.its.bench.actor.board.index).clone());
+    switched
+        .state
+        .accounts
+        .get_mut(&"sentry".parse().unwrap())
+        .unwrap()
+        .since_ms = 20;
+    page.its
+        .bench
+        .actor
+        .told(Told::News(News::All { index: switched }));
+    page.its.draws();
+
+    page.its
+        .says
+        .will_say_to("StartThread", Ok(json!({"thread": ThreadId::made_at(10)})));
+    page.its
+        .ask(json!({"id": 10, "ask": "start", "project": project, "text": "Fix crash"}));
+    assert_eq!(page.its.hears("reply")["error"], Value::Null);
+    drain_outbox(&mut page);
+    let sent = page.its.asks("StartThread", 1);
+    assert_eq!(
+        sent[0]["prompt_source"],
+        json!({
+            "extension": "sentry",
+            "installation": "1-0",
+            "account_since_ms": 10,
+            "source": "org/api",
+        })
+    );
+
+    page.request(&json!({
+        "type": "open", "id": 2,
+        "target": {"kind": "prompt", "text": "Chat crash", "source": "org/api", "user_activation": true},
+    }));
+    page.its.hears("open_prompt_from_html");
+    page.its.heard.clear();
+    page.its
+        .ask(json!({"id": 110, "ask": "start", "project": chats, "text": "Chat crash"}));
+    assert_eq!(page.its.hears("reply")["error"], "Choose a project first.");
+    assert!(page.its.asked("StartThread").is_empty());
+
+    page.its
+        .ask(json!({"ask": "pick", "pick": {"kind": "project", "project": chats}}));
+    page.its.draws();
+    page.its.heard.clear();
+    page.its
+        .says
+        .will_say_to("StartThread", Ok(json!({"thread": ThreadId::made_at(11)})));
+    page.its
+        .ask(json!({"id": 11, "ask": "start", "project": chats, "text": "Chat crash"}));
+    assert_eq!(page.its.hears("reply")["error"], Value::Null);
+    drain_outbox(&mut page);
+    let chat_sent = page.its.asks("StartThread", 1);
+    assert_eq!(chat_sent[0]["prompt_source"], Value::Null);
+
+    page.request(&json!({
+        "type": "open", "id": 3,
+        "target": {"kind": "prompt", "text": "Cleared draft", "source": "org/api", "user_activation": true},
+    }));
+    page.its.hears("open_prompt_from_html");
+    assert!(page.its.bench.actor.board.drafts().needs_project());
+    page.its.heard.clear();
+    let set = page.its.bench.actor.writing.set();
+    page.its
+        .ask(json!({"ask": "draft", "key": "new", "text": "", "set": set}));
+    page.its.draws();
+    assert!(!page.its.bench.actor.board.drafts().needs_project());
+    assert_eq!(page.its.hears("view")["new_needs_project"], false);
+}

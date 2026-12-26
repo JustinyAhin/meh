@@ -78,7 +78,7 @@ use crate::{
     keys::PublicKey,
     load::Load,
     pairing::Bytes,
-    shared::{McpServer, Profile, State, Where},
+    shared::{McpServer, Profile, PromptSource, State, Where},
 };
 use meh_proto::{
     command::Command,
@@ -906,6 +906,8 @@ pub struct StartThread {
     pub may_wait: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<HabitatKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_source: Option<PromptSource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

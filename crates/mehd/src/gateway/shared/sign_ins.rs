@@ -383,9 +383,14 @@ fn forget_those_for_another_place(step: &mut Step) -> Result<()> {
 
 fn has_no_account(step: &mut Step, whose: Whose) -> Result<()> {
     let id = whose.extension();
-    match id.filter(|id| step.settings().accounts.contains_key(id)) {
+    let has_one = |id: &meh_proto::extension::ExtensionId| {
+        let settings = step.settings();
+        settings.accounts.contains_key(id) || settings.prompt_projects.contains_key(id)
+    };
+    match id.filter(has_one) {
         Some(id) => step.edit(|state| {
             state.accounts.remove(&id);
+            state.prompt_projects.remove(&id);
             Ok(())
         }),
         None => Ok(()),
@@ -569,9 +574,16 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
             since_ms,
             is_over: false,
         };
-        state
-            .accounts
-            .extend(whose.extension().map(|id| (id, signed_in)));
+        if let Some(id) = whose.extension() {
+            let changed = state.prompt_projects.get(&id).is_some_and(|its| {
+                its.installation != signed_in.installation
+                    || its.account_since_ms != Some(signed_in.since_ms)
+            });
+            if changed {
+                state.prompt_projects.remove(&id);
+            }
+            state.accounts.insert(id, signed_in);
+        }
         let its = whose.connector();
         let its = its.and_then(|id| state.connectors.get_mut(&id));
         if let Some(McpServer::Http {
