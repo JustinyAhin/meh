@@ -168,7 +168,24 @@ async fn a_click_that_starts_a_thread_says_which() {
     let start = &index.starting[&new].start;
     assert_eq!(start.title.as_deref(), Some("New"));
     assert_eq!(start.notes, [(TOY.to_owned(), json!(7))].into());
+    assert!(!start.is_coordinator);
     assert_eq!(index.starting.len(), 1);
+
+    desk.gateway
+        .set(Change::CoordinatorThreads { on: true })
+        .unwrap();
+    let clicked = desk
+        .clicks(desk.laptop.id, &desk.click("starts", 2))
+        .await
+        .unwrap();
+    let Did::Done {
+        thread: Some(coord),
+        ..
+    } = clicked.did
+    else {
+        panic!("{clicked:?}")
+    };
+    assert!(desk.gateway.index().starting[&coord].start.is_coordinator);
 }
 
 #[tokio::test(flavor = "multi_thread")]

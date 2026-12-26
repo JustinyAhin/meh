@@ -29,7 +29,7 @@ use meh_link::{
     place::{self, NotPlaced, Placing, Why},
     shared::Where,
 };
-use meh_proto::id::{DeviceId, MessageId, ThreadId};
+use meh_proto::id::{DeviceId, MessageId, ProjectId, ThreadId};
 use std::time::Duration;
 
 const NOT_BELOW: &str = "a thread can only start below another one in its project";
@@ -43,9 +43,27 @@ struct Goes {
     within: Duration,
 }
 
+pub fn should_create_coordinator(
+    state: &meh_link::shared::State,
+    project: ProjectId,
+    parent: Option<ThreadId>,
+) -> bool {
+    meh_thread::coordinator::applies_to_new_thread(
+        state.coordinator_threads,
+        parent.is_some(),
+        state.is_for_chats(project),
+        state.is_folder(project),
+    )
+}
+
 pub fn is_below_another_project(index: &Index, start: &StartThread) -> bool {
     let above = start.parent.and_then(|parent| index.threads.get(&parent));
     above.is_some_and(|above| above.project != start.project)
+}
+
+pub fn can_start_from_default_branch(index: &Index, start: &StartThread) -> bool {
+    let above = start.parent.and_then(|parent| index.threads.get(&parent));
+    above.is_some_and(|above| above.summary.is_coordinator && above.project == start.project)
 }
 
 fn placing(view: &View, start: &StartThread) -> Result<Placing> {
@@ -77,6 +95,7 @@ fn places(
     mut start: StartThread,
     from: Option<Commits>,
     parcel: Option<Parcel>,
+    from_default_branch: bool,
 ) -> Result<Goes> {
     let view = core.view();
     view.still_works()?;
@@ -86,6 +105,13 @@ fn places(
         Where::Anywhere | Where::Computer { .. } => None,
     };
     let listed = index.threads.get(&start.id);
+    if let Some(is_coordinator) = listed.map(|its| its.summary.is_coordinator).or_else(|| {
+        view.mine::<threads::State>()
+            .starts
+            .is_coordinator(start.id)
+    }) {
+        start.is_coordinator = is_coordinator;
+    }
     let known = match listed {
         Some(listed) => Some(listed.worker),
         None => {
@@ -121,8 +147,13 @@ fn places(
             let habitat = habitat_on(device);
             may_get(index, device, parcel.as_ref())?;
             can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;
+            let placement = threads::Placement {
+                parent: start.parent,
+                habitat,
+                is_coordinator: start.is_coordinator,
+            };
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                threads::goes_to(step, start.id, device, (start.parent, habitat))?;
+                threads::goes_to(step, start.id, device, placement)?;
                 threads::start_goes(step, start.id, device, start.message)
             })?;
             (device, habitat)
@@ -146,7 +177,7 @@ fn places(
                 extension,
                 parcel,
                 in_another_project: placing.is_below_another_project,
-                from_default_branch: false,
+                from_default_branch,
             },
         ),
     })
@@ -197,8 +228,9 @@ pub async fn starts(
     start: StartThread,
     from: Option<Commits>,
     parcel: Option<Parcel>,
+    from_default_branch: bool,
 ) -> Result<DeviceId> {
-    let goes = gateway.with(|core| places(core, start, from, parcel))?;
+    let goes = gateway.with(|core| places(core, start, from, parcel, from_default_branch))?;
     let (device, order) = (goes.device, goes.order.clone());
     let passed = passes_once_its_back(gateway, by, device, order, goes.within, |_| true).await;
     gateway.with(|core| has_answered(core, &goes, passed))
@@ -209,7 +241,7 @@ pub async fn start_thread(
     caller: Caller,
     start: StartThread,
 ) -> Result<StartedThread> {
-    let (thread, start) = (
+    let (thread, mut start) = (
         start.id,
         StartThread {
             sender: None,
@@ -217,17 +249,29 @@ pub async fn start_thread(
         },
     );
     validate_initial_message(&start.content, true).map_err(Failure::from)?;
-    gateway.with(|core| {
+    let is_coordinator = gateway.with(|core| {
         let view = core.view();
         let above = start.parent.map(|parent| view.index().threads.get(&parent));
         if above.is_some_and(|above| above.is_none_or(|above| above.project != start.project)) {
             return Err(Failure::from(NOT_BELOW).into());
         }
+        let is_coordinator = view
+            .index()
+            .threads
+            .get(&thread)
+            .map(|its| its.summary.is_coordinator)
+            .or_else(|| view.mine::<threads::State>().starts.is_coordinator(thread))
+            .or_else(|| threads::starting(&view, thread).map(|its| its.start.is_coordinator))
+            .unwrap_or_else(|| {
+                should_create_coordinator(&view.index().state, start.project, start.parent)
+            });
         core.act(&caller, Keep::Soon, |step| {
             step.log_anyway(format!("started thread {thread}"));
             Ok(())
-        })
+        })?;
+        Ok::<_, GatewayError>(is_coordinator)
     })?;
+    start.is_coordinator = is_coordinator;
     let device = starts_or_waits(&gateway, caller.device(), start).await?;
     Ok(StartedThread { thread, device })
 }
@@ -255,9 +299,11 @@ async fn starts_or_waits(
     };
     let may_wait = start.may_wait && start.parent.is_none();
     let Some(message) = start.message.filter(|_| may_wait) else {
-        return starts(gateway, Some(by), start, None, None).await.map(Some);
+        return starts(gateway, Some(by), start, None, None, false)
+            .await
+            .map(Some);
     };
-    match starts(gateway, Some(by), start.clone(), None, None).await {
+    match starts(gateway, Some(by), start.clone(), None, None, false).await {
         Err(error) if comes_later(&error) => {
             let mut start = start;
             let mut content = std::mem::take(&mut start.content);
@@ -378,7 +424,7 @@ fn next_start(core: &mut Core, thread: ThreadId) -> std::result::Result<Option<B
         message: Some(first.id),
         ..its.start
     };
-    match places(core, start, None, None) {
+    match places(core, start, None, None, false) {
         Ok(goes) => Ok(Some(Begins {
             first,
             by,

@@ -21,6 +21,7 @@ use crate::gateway::{
     Result, Step, View,
     base::{
         Tx,
+        coordinator_display::is_active_coordinator,
         kept::{self, KeptKind},
     },
     shared::threads::Turned,
@@ -179,6 +180,12 @@ impl<'a> Now<'a> {
         let mut line = self.and_above(thread);
         line.any(|(_, its)| is_by_hand(its))
     }
+
+    fn is_under_active_coordinator(&self, thread: ThreadId) -> bool {
+        self.and_above(thread)
+            .skip(1)
+            .any(|(_, its)| is_active_coordinator(its))
+    }
 }
 
 fn is_by_hand(listed: &Listed) -> bool {
@@ -202,7 +209,15 @@ fn changed(step: &mut Step, turned: &[Turned], put_back: &BTreeSet<ThreadId>) ->
         let row = step.mine::<State>().unread.get(&its.thread);
         let row = row.filter(|_| !dropped.contains(&its.thread));
         let is_put_away = now.is_put_away_by_you(its.thread);
-        has_changed(step, its, row, put_back.contains(&its.thread), is_put_away)?;
+        let under_active_coordinator = now.is_under_active_coordinator(its.thread);
+        has_changed(
+            step,
+            its,
+            row,
+            put_back.contains(&its.thread),
+            is_put_away,
+            under_active_coordinator,
+        )?;
     }
     Ok(())
 }
@@ -237,6 +252,7 @@ fn has_changed(
     row: Option<&Row>,
     is_put_back: bool,
     is_put_away_by_you: bool,
+    under_active_coordinator: bool,
 ) -> Result<()> {
     let (thread, before, after) = (turned.thread, turned.before.as_ref(), &turned.now);
     let (state, index, now_ms) = (step.mine::<State>(), step.index(), step.now_ms());
@@ -246,6 +262,7 @@ fn has_changed(
         is_away: is_away(last_used_ms(state, index), now_ms),
         is_put_back,
         is_put_away_by_you,
+        under_active_coordinator,
     };
     match next(row, before, thread, after, around) {
         Next::Stay => {}

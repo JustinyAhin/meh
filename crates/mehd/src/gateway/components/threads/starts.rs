@@ -16,6 +16,13 @@ use std::collections::BTreeMap;
 
 const KNOWN_FOR_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub parent: Option<ThreadId>,
+    pub habitat: HabitatKind,
+    pub is_coordinator: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Placed {
     on: Option<DeviceId>,
@@ -26,6 +33,8 @@ struct Placed {
     parent: Option<ThreadId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     habitat: Option<HabitatKind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_coordinator: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,6 +55,13 @@ impl Starts {
 
     pub fn lives_in(&self, thread: ThreadId) -> Option<HabitatKind> {
         self.placed.get(&thread)?.habitat
+    }
+
+    pub fn is_coordinator(&self, thread: ThreadId) -> Option<bool> {
+        self.placed
+            .get(&thread)
+            .filter(|its| !its.is_deleted)
+            .map(|its| its.is_coordinator)
     }
 
     pub fn not_deleted(&self) -> impl Iterator<Item = (ThreadId, (DeviceId, Option<ThreadId>))> {
@@ -113,7 +129,7 @@ pub fn goes_to(
     step: &mut Step,
     thread: ThreadId,
     on: DeviceId,
-    (parent, habitat): (Option<ThreadId>, HabitatKind),
+    placement: Placement,
 ) -> Result<()> {
     drop_old_ones(step)?;
     let (at_ms, is_deleted) = (step.now_ms(), false);
@@ -121,8 +137,9 @@ pub fn goes_to(
         on: Some(on),
         at_ms,
         is_deleted,
-        parent,
-        habitat: Some(habitat),
+        parent: placement.parent,
+        habitat: Some(placement.habitat),
+        is_coordinator: placement.is_coordinator,
     };
     put(step, thread, its)
 }
@@ -141,6 +158,7 @@ pub fn are_deleted(step: &mut Step, all: impl IntoIterator<Item = ThreadId>) -> 
             is_deleted,
             parent: None,
             habitat: None,
+            is_coordinator: false,
         };
         put(step, thread, its)?;
     }

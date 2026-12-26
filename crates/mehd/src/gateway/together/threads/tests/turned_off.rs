@@ -58,7 +58,7 @@ async fn an_agent_thats_off_gets_no_thread_message_or_answer_from_any_app() {
             on,
             ..another.clone()
         };
-        let started = starts(&home.gateway, None, start, None, None).await;
+        let started = starts(&home.gateway, None, start, None, None, false).await;
         assert_eq!(why(started), OFF);
     }
     assert_eq!(why(home.writes(None).await), OFF);
@@ -189,7 +189,7 @@ async fn an_agent_starts_threads_only_where_you_let_it_run() {
     assert_eq!(why(home.writes(None).await), "Codex is off on gpu-2");
     let mut start = home.start.clone();
     (start.id, start.on) = (ThreadId::made_at(2), Where::Computer { id: home.near.id });
-    let started = starts(&home.gateway, None, start, None, None).await;
+    let started = starts(&home.gateway, None, start, None, None, false).await;
     assert_eq!(why(started), "Codex is off on gpu-2");
 }
 

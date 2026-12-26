@@ -42,14 +42,17 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
         listed.summary.seq,
         known.and_then(|its| its.whats_new.clone()),
     );
+    let display = known.map(|its| its.display.clone()).unwrap_or_default();
     let listed = match known {
         Some(known) if known.worker == listed.worker => Listed {
             there: known.there.clone(),
             whats_new,
+            display,
             ..listed
         },
         Some(_) => Listed {
             whats_new,
+            display,
             ..listed
         }
         .is_taken_over(seq),

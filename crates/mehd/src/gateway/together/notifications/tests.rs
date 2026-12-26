@@ -595,6 +595,144 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
 }
 
 #[test]
+fn coordinator_subthreads_notify_only_for_direct_person_only_blockers() {
+    use meh_proto::{
+        event::SecretRequest,
+        id::{ProfileId, SecretRequestId},
+        thread::Summary,
+    };
+
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let (worker, link) = home.worker;
+    let coord = ThreadId::made_at(30);
+    let child = ThreadId::made_at(31);
+    let grandchild = ThreadId::made_at(32);
+
+    let report = |thread: ThreadId, summary: &Summary| {
+        gateway
+            .report(
+                worker,
+                link,
+                vec![Report::Thread {
+                    thread,
+                    project: ProjectId::made_at(1),
+                    summary: Box::new(summary.clone()),
+                }],
+            )
+            .unwrap();
+    };
+    let apply = |summary: &mut Summary, kind: EventKind| {
+        summary.note_what_shows();
+        let event = Event {
+            seq: summary.seq + 1,
+            at_ms: now_ms(),
+            kind,
+        };
+        summary.apply(&event).unwrap();
+    };
+
+    let mut coord_summary = meh_testing::summary("Coordinator", ProfileId::made_at(1), now_ms());
+    coord_summary.is_coordinator = true;
+    report(coord, &coord_summary);
+
+    let mut child_summary = meh_testing::summary("Worker", ProfileId::made_at(1), now_ms());
+    child_summary.parent = Some(coord);
+    report(child, &child_summary);
+
+    let mut grandchild_summary = meh_testing::summary("Nested", ProfileId::made_at(1), now_ms());
+    grandchild_summary.parent = Some(child);
+    report(grandchild, &grandchild_summary);
+
+    apply(&mut child_summary, EventKind::TurnStarted);
+    apply(
+        &mut child_summary,
+        EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+    );
+    apply(
+        &mut child_summary,
+        EventKind::Unread {
+            unread: true,
+            because: None,
+        },
+    );
+    assert_eq!(
+        rings(&home, || {
+            report(child, &child_summary);
+            gateway.tick(now_ms() + 10 * MINUTE_MS);
+        }),
+        0
+    );
+    assert!(!gateway.index().notifications.unread.contains_key(&child));
+
+    apply(&mut child_summary, EventKind::TurnStarted);
+    apply(
+        &mut child_summary,
+        EventKind::Asked {
+            id: QuestionId::made_at(10),
+            question: "Which module?".into(),
+            choices: vec![],
+            pick: None,
+            blocks: false,
+            offer: None,
+        },
+    );
+    apply(
+        &mut child_summary,
+        EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+    );
+    assert_eq!(rings(&home, || report(child, &child_summary)), 0);
+    assert!(!gateway.index().notifications.unread.contains_key(&child));
+
+    let blocking_question = QuestionId::made_at(11);
+    apply(&mut child_summary, EventKind::TurnStarted);
+    apply(
+        &mut child_summary,
+        EventKind::Asked {
+            id: blocking_question,
+            question: "Allow running git push?".into(),
+            choices: vec![],
+            pick: None,
+            blocks: true,
+            offer: None,
+        },
+    );
+    assert_eq!(rings(&home, || report(child, &child_summary)), 1);
+    assert!(gateway.index().notifications.unread.contains_key(&child));
+
+    apply(
+        &mut child_summary,
+        EventKind::Answered {
+            id: blocking_question,
+            answer: "yes".into(),
+            device: home.laptop.id,
+            queued: false,
+            from: None,
+        },
+    );
+    report(child, &child_summary);
+    assert!(!gateway.index().notifications.unread.contains_key(&child));
+
+    apply(
+        &mut grandchild_summary,
+        EventKind::SecretAsked(SecretRequest {
+            id: SecretRequestId::made_at(1),
+            name: "DEPLOY_KEY".into(),
+            why: "deploy".into(),
+            minutes: 60,
+        }),
+    );
+    assert_eq!(rings(&home, || report(grandchild, &grandchild_summary)), 1);
+    assert!(
+        gateway
+            .index()
+            .notifications
+            .unread
+            .contains_key(&grandchild)
+    );
+}
+
+#[test]
 fn a_device_in_doubt_sees_that_something_was_changed_but_never_the_evidence() {
     let home = Home::new();
     let gateway = &home.bench.gateway;

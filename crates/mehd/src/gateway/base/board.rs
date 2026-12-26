@@ -1,6 +1,7 @@
 mod asked_for;
 mod listed;
 
+use super::coordinator_display;
 use crate::now_ms;
 use asked_for::AskedFor;
 use listed::ForApps;
@@ -25,11 +26,13 @@ impl Board {
     pub fn new(index: Index) -> Self {
         let (news, _) = broadcast::channel(NEWS_HELD);
         let states = Some(States::said_by_the_gateway(&index, now_ms()));
-        let index = Index {
+        let mut index = Index {
             states,
             holds_messages: true,
+            supports_coordinator_setting: true,
             ..index
         };
+        coordinator_display::recompute(&mut index);
         Self {
             for_apps: ForApps::of(&index, now_ms()),
             index,
@@ -44,8 +47,29 @@ impl Board {
     }
 
     pub fn show_all(&mut self, news: Vec<News>) {
+        let mut recomputes_display = false;
         for news in &news {
+            recomputes_display |= matches!(
+                news,
+                News::Thread { .. }
+                    | News::ThreadGone { .. }
+                    | News::Starting { .. }
+                    | News::All { .. }
+            );
             self.tell_all(news.clone());
+        }
+        if recomputes_display {
+            for thread in coordinator_display::recompute(&mut self.index) {
+                let Some(listed) = self.index.threads.get(&thread).cloned() else {
+                    continue;
+                };
+                let listed = Box::new(listed);
+                if self.for_apps.has(thread) {
+                    self.say(News::Thread { thread, listed });
+                } else {
+                    self.tell_who_asked(thread, Some(listed));
+                }
+            }
         }
         let states = self.index.states_after(&news, now_ms());
         states.into_iter().for_each(|state| self.tell_all(state));

@@ -169,6 +169,6 @@ pub async fn hands_over(
         habitat: None,
         is_coordinator: false,
     };
-    starts(gateway, Some(caller.device()), start, None, None).await?;
+    starts(gateway, Some(caller.device()), start, None, None, false).await?;
     Ok(Handed::Over)
 }

@@ -53,6 +53,7 @@ ignores:
   - 'crates/mehd/src/outpost/starting.rs'
   - 'crates/mehd/src/tools.rs'
   - 'crates/mehd/src/tools/**'
+  - 'crates/mehd/src/gateway/base/coordinator_display.rs'
   - 'crates/mehd/src/gateway/together/threads/**'
   - 'crates/mehd/src/gateway/components/threads/**'
   - 'crates/**/tests.rs'

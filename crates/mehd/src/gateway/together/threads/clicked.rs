@@ -3,6 +3,7 @@ use super::{
     changing::changes_there,
     delivering, reported,
     sending::is_too_old_to_send,
+    starting::should_create_coordinator,
 };
 use crate::{
     gateway::{
@@ -75,6 +76,7 @@ fn starts_like(view: &View, thread: ThreadId, title: String, notes: Notes) -> Re
     if let Some(why) = picked.err().filter(|why| !why.may_be_later()) {
         return Err(Failure::from(why).into());
     }
+    let is_coordinator = should_create_coordinator(&index.state, project, None);
     Ok(StartThread {
         id: ThreadId::made_at(now_ms()),
         on,
@@ -89,7 +91,7 @@ fn starts_like(view: &View, thread: ThreadId, title: String, notes: Notes) -> Re
         message: Some(MessageId::made_at(now_ms())),
         may_wait: true,
         habitat: Some(habitat),
-        is_coordinator: false,
+        is_coordinator,
     })
 }
 

@@ -4,9 +4,9 @@ use super::{
     notifications::found_on,
     reports,
     threads::{
-        GIVES_UP_AFTER, Sent, adopt_thread, is_below_another_project, passes, searches,
-        sends_or_holds, starts, starts_in_others, stays_open_at_the_gateway, streams_files,
-        waits_for_a_check,
+        GIVES_UP_AFTER, Sent, adopt_thread, can_start_from_default_branch,
+        is_below_another_project, passes, searches, sends_or_holds, starts, starts_in_others,
+        stays_open_at_the_gateway, streams_files, waits_for_a_check,
     },
     views::{reads_panel, tries_extension},
     wanted_skills,
@@ -239,11 +239,23 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
         start,
         from,
         parcel,
-        from_default_branch: _,
+        from_default_branch,
     } = its;
-    let is_in_another = gateway.with(|core| is_below_another_project(core.view().index(), &start));
+    let (is_in_another, can_branch_from_default) = gateway.with(|core| {
+        let view = core.view();
+        let index = view.index();
+        (
+            is_below_another_project(index, &start),
+            can_start_from_default_branch(index, &start),
+        )
+    });
+    let from_default_branch = from_default_branch && can_branch_from_default;
     let from = from.filter(|_| !is_in_another);
-    if from.is_none() && !is_in_another && start.on != (Where::Computer { id: device }) {
+    if from.is_none()
+        && !is_in_another
+        && !from_default_branch
+        && start.on != (Where::Computer { id: device })
+    {
         return Err(Failure::from(WITHOUT_COMMITS).into());
     }
     let by = gateway.lets_in(device, &[Scope::Work])?;
@@ -252,6 +264,7 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
     log_error("couldn't write the audit log", noted);
     let mut start = StartThread {
         habitat: None,
+        is_coordinator: false,
         ..*start
     };
     if start.on != (Where::Computer { id: device }) {
@@ -261,7 +274,7 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
     }
     let is_checked = |view: &View| waits_for_a_check(view, &start);
     comes_back(gateway, LINKS_AGAIN_WITHIN, is_checked).await;
-    starts(gateway, None, start, from, parcel).await
+    starts(gateway, None, start, from, parcel, from_default_branch).await
 }
 
 fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec<UsableProfile> {

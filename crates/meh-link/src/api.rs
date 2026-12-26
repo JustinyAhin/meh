@@ -375,15 +375,25 @@ pub fn threads_below(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
 }
 
 pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
+    let is_coordinator = index
+        .threads
+        .get(&thread)
+        .is_some_and(|listed| listed.summary.is_coordinator);
     let has_news = |id: &ThreadId| {
         let news = index.notifications.unread.get(id);
         news.is_some_and(|news| !news.what.needs_you())
     };
+    let parent_of = |id| index.threads.get(&id)?.summary.parent;
+    let is_descendant = |id: ThreadId, parent: Option<ThreadId>| match is_coordinator {
+        true => ancestors(id, parent_of).any(|ancestor| ancestor == thread),
+        false => parent == Some(thread),
+    };
     let its = index.threads.iter().filter(|(id, listed)| {
         let summary = &listed.summary;
-        let is_below = summary.parent == Some(thread) && listed.status.is_unread;
+        let below = is_descendant(**id, summary.parent);
+        let is_below = below && listed.status.is_unread;
         let is_it = **id == thread && summary.unread.is_some();
-        let is_near = **id == thread || summary.parent == Some(thread);
+        let is_near = **id == thread || below;
         is_it || is_below || (is_near && has_news(id))
     });
     its.map(|(id, listed)| (*id, listed.summary.unread.unwrap_or(listed.summary.seq)))
@@ -1535,5 +1545,63 @@ mod tests {
     fn a_newer_releases_extra_fields_are_ignored() {
         let json = r#"{"id":1,"device":null,"what":"worker","command":{"do":"find_accounts","new":1},"later":true}"#;
         assert!(serde_json::from_str::<Order>(json).is_ok());
+    }
+
+    #[test]
+    fn read_with_collects_all_unread_descendants_for_coordinator_and_handles_cycles() {
+        let worker = DeviceId::made_at(1);
+        let project = ProjectId::made_at(1);
+        let profile = ProfileId::made_at(1);
+        let make = |parent: Option<ThreadId>, is_coordinator: bool, unread: Option<u64>| {
+            let mut summary = meh_testing::summary("T", profile, 1);
+            summary.parent = parent;
+            summary.is_coordinator = is_coordinator;
+            summary.unread = unread;
+            Listed::new(worker, project, summary)
+        };
+
+        let [
+            coord,
+            child,
+            grandchild,
+            plain,
+            plain_child,
+            plain_grand,
+            cyc_a,
+            cyc_b,
+        ] = [1, 2, 3, 4, 5, 6, 7, 8].map(ThreadId::made_at);
+        let mut index = Index::default();
+        index.threads.insert(coord, make(None, true, Some(2)));
+        index
+            .threads
+            .insert(child, make(Some(coord), false, Some(3)));
+        index
+            .threads
+            .insert(grandchild, make(Some(child), false, Some(4)));
+        index.threads.insert(plain, make(None, false, Some(2)));
+        index
+            .threads
+            .insert(plain_child, make(Some(plain), false, Some(3)));
+        index
+            .threads
+            .insert(plain_grand, make(Some(plain_child), false, Some(4)));
+        index
+            .threads
+            .insert(cyc_a, make(Some(cyc_b), false, Some(5)));
+        index
+            .threads
+            .insert(cyc_b, make(Some(cyc_a), false, Some(6)));
+
+        let coord_reads: BTreeSet<ThreadId> = read_with(&index, coord)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(coord_reads, BTreeSet::from([coord, child, grandchild]));
+
+        let plain_reads: BTreeSet<ThreadId> = read_with(&index, plain)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(plain_reads, BTreeSet::from([plain, plain_child]));
     }
 }
