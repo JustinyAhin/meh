@@ -1527,6 +1527,7 @@ fn held() -> EventKind {
     EventKind::Note {
         text: waits_for_you(),
         waits_for_you: true,
+        is_failure: false,
     }
 }
 

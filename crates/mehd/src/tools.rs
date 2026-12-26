@@ -369,6 +369,7 @@ impl Tools {
                         left => sent(left.waits_for_you),
                     }
                 };
+                let is_own_subthread = listed.summary.parent == Some(thread);
                 let told = EventKind::ThreadTold {
                     thread: to,
                     title: listed.summary.title,
@@ -378,7 +379,12 @@ impl Tools {
                 log_error(
                     "couldn't note what a thread was told",
                     worker
-                        .record_tool(thread, told, saved_call(call_id, &reply))
+                        .record_tool_dispatch(
+                            thread,
+                            told,
+                            saved_call(call_id, &reply),
+                            is_own_subthread,
+                        )
                         .await,
                 );
                 Ok(reply)
@@ -1487,10 +1493,12 @@ async fn start(
     } else {
         false
     };
-    let prompt_excerpt = meh_thread::coordinator::truncate_excerpt(
-        &start.prompt,
-        meh_thread::coordinator::MAX_PROMPT_EXCERPT_CHARS,
-    );
+    let prompt_excerpt = own.is_coordinator.then(|| {
+        meh_thread::coordinator::truncate_excerpt(
+            &start.prompt,
+            meh_thread::coordinator::MAX_PROMPT_EXCERPT_CHARS,
+        )
+    });
     let prompt = Block::text(start.prompt);
     let new = StartThread {
         id: new_id,
@@ -1556,7 +1564,7 @@ async fn start(
         thread,
         title: title.clone(),
         files: shown,
-        prompt: Some(prompt_excerpt),
+        prompt: prompt_excerpt,
     };
     log_error(
         "couldn't note that a subthread started",
@@ -1942,5 +1950,88 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(coordinator_plan, "Step 1 of 1 is in progress.");
+    }
+
+    #[tokio::test]
+    async fn coordinator_thread_send_only_tracks_dispatch_for_own_subthreads() {
+        let folder = meh_testing::Folder::new();
+        let outpost = crate::test_worker::outpost(&folder);
+        outpost.worker().hold_turns();
+        let tools = Tools::new();
+        tools.connect(outpost.clone());
+
+        let project = ProjectId::made_at(1);
+        let profile = ProfileId::made_at(1);
+        let repo = folder.repository("repo");
+        let make = |id: ThreadId, parent: Option<ThreadId>, is_coordinator: bool| {
+            crate::worker::NewThread {
+                sandbox: None,
+                id,
+                title: Some("Thread".into()),
+                project,
+                profile,
+                choice: ModelChoice {
+                    model: "m".into(),
+                    effort: None,
+                },
+                repo: repo.clone(),
+                is_chat: false,
+                is_folder: false,
+                is_coordinator,
+                root: outpost.home().worktrees(),
+                from: "HEAD".into(),
+                parent,
+                sender: None,
+                message: None,
+                content: vec![Block::text("do something")],
+                device: Some(DeviceId::made_at(1)),
+                setup: Default::default(),
+                notes: Default::default(),
+            }
+        };
+
+        let coordinator = outpost
+            .worker()
+            .create(make(ThreadId::made_at(10), None, true))
+            .await
+            .unwrap();
+        let unrelated = outpost
+            .worker()
+            .create(make(ThreadId::made_at(11), None, false))
+            .await
+            .unwrap();
+        let own_child = outpost
+            .worker()
+            .create(make(ThreadId::made_at(12), Some(coordinator), false))
+            .await
+            .unwrap();
+
+        tools
+            .run(
+                coordinator,
+                "thread_send",
+                json!({"thread": unrelated.to_string(), "message": "Check this"}),
+            )
+            .await
+            .unwrap();
+        let local_after_unrelated = outpost.worker().local(coordinator).unwrap();
+        assert!(!local_after_unrelated.dispatched_work_in_turn);
+        assert!(
+            !local_after_unrelated
+                .coordinator
+                .dispatches
+                .contains_key(&unrelated)
+        );
+
+        tools
+            .run(
+                coordinator,
+                "thread_send",
+                json!({"thread": own_child.to_string(), "message": "Continue"}),
+            )
+            .await
+            .unwrap();
+        let local_after_child = outpost.worker().local(coordinator).unwrap();
+        assert!(local_after_child.dispatched_work_in_turn);
     }
 }

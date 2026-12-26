@@ -21,7 +21,7 @@ use crate::gateway::{
     Result, Step, View,
     base::{
         Tx,
-        coordinator_display::is_active_coordinator,
+        coordinator_display::{is_active_coordinator, is_unanswered_question},
         kept::{self, KeptKind},
     },
     shared::threads::Turned,
@@ -186,6 +186,11 @@ impl<'a> Now<'a> {
             .skip(1)
             .any(|(_, its)| is_active_coordinator(its))
     }
+
+    fn direct_parent(&self, listed: &Listed) -> Option<&'a Listed> {
+        let parent = listed.summary.parent?;
+        Some(self.get(parent)?.1)
+    }
 }
 
 fn is_by_hand(listed: &Listed) -> bool {
@@ -202,22 +207,110 @@ pub fn is_marked_unread(step: &mut Step, turned: &[Turned]) -> Result<()> {
     changed(step, turned, &put_back)
 }
 
+struct ChangeContext {
+    is_put_back: bool,
+    is_put_away_by_you: bool,
+    under_active_coordinator: bool,
+    unanswered_by_parent: bool,
+    was_unanswered_by_parent: bool,
+}
+
+fn parent_before<'a>(
+    threads: &'a Threads,
+    before_map: &BTreeMap<ThreadId, Option<&'a Listed>>,
+    listed: &Listed,
+) -> Option<&'a Listed> {
+    let parent_id = listed.summary.parent?;
+    if let Some(before) = before_map.get(&parent_id) {
+        return *before;
+    }
+    threads.get(&parent_id)
+}
+
 fn changed(step: &mut Step, turned: &[Turned], put_back: &BTreeSet<ThreadId>) -> Result<()> {
     let now = Now::after(&step.index().threads, turned);
     let dropped = drop_below_put_away(step, turned, &now)?;
-    for its in turned {
+    let changed_ids: BTreeSet<ThreadId> = turned.iter().map(|its| its.thread).collect();
+    let before_map: BTreeMap<ThreadId, Option<&Listed>> = turned
+        .iter()
+        .map(|its| (its.thread, its.before.as_ref()))
+        .collect();
+    let mut affected_children = Vec::new();
+    if !changed_ids.is_empty() {
+        let threads = &step.index().threads;
+        for (&child_id, child_listed) in threads {
+            if changed_ids.contains(&child_id) || child_listed.summary.question.is_none() {
+                continue;
+            }
+            let Some(parent_id) = child_listed.summary.parent else {
+                continue;
+            };
+            if !changed_ids.contains(&parent_id) || !now.is_under_active_coordinator(child_id) {
+                continue;
+            }
+            let unanswered_now =
+                is_unanswered_question(child_listed, now.direct_parent(child_listed));
+            let unanswered_before = is_unanswered_question(
+                child_listed,
+                parent_before(threads, &before_map, child_listed),
+            );
+            if unanswered_now != unanswered_before {
+                affected_children.push((
+                    child_id,
+                    child_listed.clone(),
+                    ChangeContext {
+                        is_put_back: put_back.contains(&child_id),
+                        is_put_away_by_you: now.is_put_away_by_you(child_id),
+                        under_active_coordinator: true,
+                        unanswered_by_parent: unanswered_now,
+                        was_unanswered_by_parent: unanswered_before,
+                    },
+                ));
+            }
+        }
+    }
+    let items: Vec<_> = {
+        let threads = &step.index().threads;
+        turned
+            .iter()
+            .map(|its| {
+                let under_active_coordinator = now.is_under_active_coordinator(its.thread);
+                let unanswered_by_parent = under_active_coordinator
+                    && is_unanswered_question(&its.now, now.direct_parent(&its.now));
+                let was_unanswered_by_parent = its.before.as_ref().is_some_and(|before| {
+                    under_active_coordinator
+                        && is_unanswered_question(
+                            before,
+                            parent_before(threads, &before_map, before),
+                        )
+                });
+                (
+                    its,
+                    ChangeContext {
+                        is_put_back: put_back.contains(&its.thread),
+                        is_put_away_by_you: now.is_put_away_by_you(its.thread),
+                        under_active_coordinator,
+                        unanswered_by_parent,
+                        was_unanswered_by_parent,
+                    },
+                )
+            })
+            .collect()
+    };
+    for (its, context) in items {
         let row = step.mine::<State>().unread.get(&its.thread);
         let row = row.filter(|_| !dropped.contains(&its.thread));
-        let is_put_away = now.is_put_away_by_you(its.thread);
-        let under_active_coordinator = now.is_under_active_coordinator(its.thread);
-        has_changed(
-            step,
-            its,
-            row,
-            put_back.contains(&its.thread),
-            is_put_away,
-            under_active_coordinator,
-        )?;
+        has_changed(step, its, row, context)?;
+    }
+    for (child_id, child_listed, context) in affected_children {
+        let row = step.mine::<State>().unread.get(&child_id);
+        let row = row.filter(|_| !dropped.contains(&child_id));
+        let synthetic = Turned {
+            thread: child_id,
+            before: Some(child_listed.clone()),
+            now: child_listed,
+        };
+        has_changed(step, &synthetic, row, context)?;
     }
     Ok(())
 }
@@ -250,9 +343,7 @@ fn has_changed(
     step: &mut Step,
     turned: &Turned,
     row: Option<&Row>,
-    is_put_back: bool,
-    is_put_away_by_you: bool,
-    under_active_coordinator: bool,
+    context: ChangeContext,
 ) -> Result<()> {
     let (thread, before, after) = (turned.thread, turned.before.as_ref(), &turned.now);
     let (state, index, now_ms) = (step.mine::<State>(), step.index(), step.now_ms());
@@ -260,9 +351,11 @@ fn has_changed(
     let around = Around {
         now_ms,
         is_away: is_away(last_used_ms(state, index), now_ms),
-        is_put_back,
-        is_put_away_by_you,
-        under_active_coordinator,
+        is_put_back: context.is_put_back,
+        is_put_away_by_you: context.is_put_away_by_you,
+        under_active_coordinator: context.under_active_coordinator,
+        unanswered_by_parent: context.unanswered_by_parent,
+        was_unanswered_by_parent: context.was_unanswered_by_parent,
     };
     match next(row, before, thread, after, around) {
         Next::Stay => {}
@@ -275,7 +368,7 @@ fn has_changed(
             if was_read && summary.unread.is_some() && !asks_again {
                 return Ok(());
             }
-            let last = match is_put_back {
+            let last = match context.is_put_back {
                 true => store::last(step.tx(), thread)?,
                 false => None,
             };

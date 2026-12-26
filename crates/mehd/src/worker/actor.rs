@@ -738,9 +738,13 @@ impl Actor {
                     ..Change::default()
                 })?;
             }
-            Command::Record { kind, tool_call } => {
+            Command::Record {
+                kind,
+                tool_call,
+                tracks_dispatch,
+            } => {
                 let mut local = None;
-                if self.summary.is_coordinator {
+                if self.summary.is_coordinator && tracks_dispatch {
                     let mut updated = self.next_local();
                     let mut changed = false;
                     match &kind {
@@ -1570,9 +1574,11 @@ impl Actor {
                         match silence {
                             TurnSilence::Answered => {
                                 local.coordinator.clear_retry(request_id);
+                                local.active_request = None;
                             }
                             TurnSilence::AllowedPending => {
                                 answer_pending = true;
+                                local.coordinator.clear_retry(request_id);
                             }
                             TurnSilence::RetryNeeded => {
                                 answer_pending = true;
@@ -1592,9 +1598,11 @@ impl Actor {
                             }
                             TurnSilence::FallbackFailure => {
                                 local.coordinator.clear_retry(request_id);
+                                local.active_request = None;
                                 change.events.push(EventKind::Note {
                                     text: "The coordinator ended without answering.".to_owned(),
                                     waits_for_you: false,
+                                    is_failure: true,
                                 });
                             }
                         }

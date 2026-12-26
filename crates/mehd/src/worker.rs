@@ -354,6 +354,7 @@ enum Command {
     Record {
         kind: EventKind,
         tool_call: Option<SavedToolCall>,
+        tracks_dispatch: bool,
     },
     NoteDispatched {
         tool_call: Option<SavedToolCall>,
@@ -1828,11 +1829,34 @@ impl Worker {
     pub async fn record_tool(
         &self,
         thread: ThreadId,
-        mut kind: EventKind,
+        kind: EventKind,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
+        let tracks_dispatch = matches!(
+            kind,
+            EventKind::SubthreadStarted { .. } | EventKind::SubthreadAdopted { .. }
+        );
+        self.record_tool_dispatch(thread, kind, tool_call, tracks_dispatch)
+            .await
+    }
+
+    pub async fn record_tool_dispatch(
+        &self,
+        thread: ThreadId,
+        mut kind: EventKind,
+        tool_call: Option<SavedToolCall>,
+        tracks_dispatch: bool,
+    ) -> Result<()> {
         self.shared.media.describe(kind.content_mut()).await;
-        self.ask(thread, Command::Record { kind, tool_call }).await
+        self.ask(
+            thread,
+            Command::Record {
+                kind,
+                tool_call,
+                tracks_dispatch,
+            },
+        )
+        .await
     }
 
     pub async fn note_dispatched(
@@ -1854,6 +1878,7 @@ impl Worker {
                 let forget = Command::Record {
                     kind: EventKind::Noted { by, note },
                     tool_call: None,
+                    tracks_dispatch: false,
                 };
                 self.ask(thread, forget).await?;
             }

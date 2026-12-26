@@ -642,6 +642,10 @@ impl Summary {
         self.question.is_some() || self.secret.is_some()
     }
 
+    pub fn is_blocked(&self) -> bool {
+        self.blocked
+    }
+
     pub fn still_asks(&self, kind: &EventKind) -> bool {
         match kind {
             EventKind::Asked { id, .. } => self.question == Some(*id),
@@ -912,6 +916,7 @@ mod tests {
         let waits = EventKind::Note {
             text: "It waits for you.".into(),
             waits_for_you: true,
+            is_failure: false,
         };
         for ends in [waits, finished(TurnEnd::Interrupted)] {
             let mut log = Log::new();

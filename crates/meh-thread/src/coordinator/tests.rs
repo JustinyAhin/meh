@@ -313,6 +313,49 @@ fn evaluate_turn_silence_distinguishes_person_and_thread_messages() {
     ];
     assert_eq!(
         evaluate_turn_silence(&subthread_finished_only, false, false, 0),
+        TurnSilence::RetryNeeded
+    );
+    assert_eq!(
+        evaluate_turn_silence(&subthread_finished_only, false, false, 1),
+        TurnSilence::FallbackFailure
+    );
+    assert_eq!(
+        evaluate_turn_silence(&subthread_finished_only, true, false, 0),
+        TurnSilence::AllowedPending
+    );
+
+    let answering_only = vec![
+        event(
+            1,
+            EventKind::WaitOver {
+                id: meh_proto::id::WaitId::made_at(1),
+                end: WaitEnd::Happened,
+                note: "Done".into(),
+            },
+        ),
+        event(
+            2,
+            EventKind::Answering {
+                messages: vec![ReplyTarget {
+                    message_id: MessageId::made_at(5),
+                    message_seq: 1,
+                    excerpt: "Run checks".into(),
+                }],
+            },
+        ),
+        event(3, EventKind::TurnStarted),
+        agent_message(4, NOTHING_FOR_YOU),
+    ];
+    assert_eq!(
+        evaluate_turn_silence(&answering_only, false, false, 0),
+        TurnSilence::RetryNeeded
+    );
+    assert_eq!(
+        evaluate_turn_silence(&answering_only, false, false, 1),
+        TurnSilence::FallbackFailure
+    );
+    assert_eq!(
+        evaluate_turn_silence(&answering_only, true, false, 0),
         TurnSilence::AllowedPending
     );
 

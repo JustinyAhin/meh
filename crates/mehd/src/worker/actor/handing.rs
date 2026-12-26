@@ -151,12 +151,13 @@ fn person_request(items: &[Item]) -> Option<ReplyTarget> {
         .next_back()
 }
 
-fn finished_subthreads<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<ThreadId> {
-    items
-        .filter_map(|item| match &item.body {
-            Body::Over { finished, .. } => Some(finished.thread),
-            Body::WaitOver { .. }
-            | Body::WaitCancelled { .. }
+pub(super) fn finished_subthreads<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<ThreadId> {
+    let mut subthreads = Vec::new();
+    for item in items {
+        match &item.body {
+            Body::Over { finished, .. } => subthreads.push(finished.thread),
+            Body::WaitOver { covers, .. } => subthreads.extend(covers.keys().copied()),
+            Body::WaitCancelled { .. }
             | Body::Goal { .. }
             | Body::Message { .. }
             | Body::Answer { .. }
@@ -168,9 +169,10 @@ fn finished_subthreads<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<ThreadI
             | Body::Emptied
             | Body::App { .. }
             | Body::Note { .. }
-            | Body::Past { .. } => None,
-        })
-        .collect()
+            | Body::Past { .. } => {}
+        }
+    }
+    subthreads
 }
 
 pub(super) fn wasnt_taken(handover: &str) -> Change {
@@ -320,7 +322,7 @@ impl Actor {
                         local.coordinator.clear_retry(target.message_id);
                         local.active_request = Some(target);
                         items.push(ItemChange::WithdrawAll(ANSWER_RETRY));
-                    } else {
+                    } else if local.active_request.is_none() {
                         let subthreads = finished_subthreads(going.items());
                         if !subthreads.is_empty() {
                             let targets = local.coordinator.resolve_reply_targets(&subthreads);
@@ -543,20 +545,28 @@ impl Actor {
         if !self.summary.is_coordinator {
             return None;
         }
+        let subthreads = finished_subthreads(going.items());
+        let answering_targets = if subthreads.is_empty() {
+            Vec::new()
+        } else {
+            local.coordinator.resolve_reply_targets(&subthreads)
+        };
         if let Some(target) = person_request(&going.said) {
             local.coordinator.clear_retry(target.message_id);
             local.active_request = Some(target);
             local.dispatched_work_in_turn = false;
             change.items.push(ItemChange::WithdrawAll(ANSWER_RETRY));
-            return None;
+            return (!answering_targets.is_empty()).then_some(EventKind::Answering {
+                messages: answering_targets,
+            });
         }
-        let subthreads = finished_subthreads(going.items());
         if !subthreads.is_empty() {
             local.dispatched_work_in_turn = false;
-            let targets = local.coordinator.resolve_reply_targets(&subthreads);
-            if !targets.is_empty() {
-                local.active_request = targets.first().cloned();
-                return Some(EventKind::Answering { messages: targets });
+            if !answering_targets.is_empty() {
+                local.active_request = answering_targets.first().cloned();
+                return Some(EventKind::Answering {
+                    messages: answering_targets,
+                });
             }
             return None;
         }
@@ -614,15 +624,20 @@ impl Actor {
             .dispatches
             .iter()
             .filter(|(thread_id, _)| !exclude.contains(thread_id))
-            .map(|(thread_id, dispatch)| {
-                let title = self
+            .filter_map(|(thread_id, dispatch)| {
+                let summary = self
                     .shared
                     .store
                     .with(|store| store.summary(*thread_id))
                     .ok()
-                    .flatten()
-                    .map_or_else(|| thread_id.to_string(), |summary| summary.title);
-                SubthreadSummary {
+                    .flatten();
+                if let Some(summary) = &summary
+                    && (summary.archived.is_some() || summary.parent != Some(self.thread))
+                {
+                    return None;
+                }
+                let title = summary.map_or_else(|| thread_id.to_string(), |summary| summary.title);
+                Some(SubthreadSummary {
                     thread_id: *thread_id,
                     title,
                     state: "live status temporarily unavailable".to_owned(),
@@ -632,7 +647,7 @@ impl Actor {
                     is_active: false,
                     has_open_pr: false,
                     last_active_ms: dispatch.request_seq,
-                }
+                })
             })
             .collect()
     }
@@ -691,7 +706,7 @@ impl Actor {
             let news = joined(self.words_of(&going.said, going)).unwrap_or_default();
             let news = match going.is_for_the_goal() || going.is_answer_retry() {
                 true => news,
-                false => self.with_a_quiet_end(news, wakes),
+                false => self.with_a_quiet_end(news, wakes, going),
             };
             let news = Block::text(news);
             return Ok(along.into_iter().chain([news]).collect());
@@ -765,8 +780,11 @@ impl Actor {
         words.collect()
     }
 
-    fn with_a_quiet_end(&self, news: String, wakes: u32) -> String {
+    fn with_a_quiet_end(&self, news: String, wakes: u32, going: &Going) -> String {
         if wakes == 0 || self.summary.parent.is_some() {
+            return news;
+        }
+        if self.summary.is_coordinator && going.items().any(is_coordinator_wakeup_item) {
             return news;
         }
         format!("{news}\n\n{NOBODY_ASKED}")
@@ -787,6 +805,27 @@ impl Actor {
         let choice = &self.summary.choice;
         self.traced.begin(self.thread, harness, choice, content);
         self.shared.trace(self.thread, self.traced.here());
+    }
+}
+
+fn is_coordinator_wakeup_item(item: &Item) -> bool {
+    match &item.body {
+        Body::Over { .. } | Body::WaitOver { .. } => true,
+        Body::Note {
+            is_answer_retry, ..
+        } => *is_answer_retry,
+        Body::WaitCancelled { .. }
+        | Body::Goal { .. }
+        | Body::Message { .. }
+        | Body::Answer { .. }
+        | Body::Secret { .. }
+        | Body::PullRequest(_)
+        | Body::GoOn { .. }
+        | Body::Lost { .. }
+        | Body::Setup { .. }
+        | Body::Emptied
+        | Body::App { .. }
+        | Body::Past { .. } => false,
     }
 }
 

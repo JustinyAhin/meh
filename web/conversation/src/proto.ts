@@ -152,7 +152,7 @@ export type EventKind =
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string, title?: string }
   | { "kind": "screen_used", by: string, id: string, title: string, about?: string, content: Array<Block> }
-  | { "kind": "note", text: string, waits_for_you?: boolean }
+  | { "kind": "note", text: string, waits_for_you?: boolean, is_failure?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean, from?: Sender }
   | { "kind": "question_withdrawn", id: Id, question: string, dismissed?: boolean }

@@ -146,7 +146,7 @@ pub fn evaluate_turn_silence(
     retries_used: u8,
 ) -> TurnSilence {
     let mut last_agent_message: Option<&[Block]> = None;
-    let mut has_person_message = false;
+    let mut requires_answer = false;
     let mut has_thread_or_news = false;
     let mut has_begun = false;
 
@@ -175,8 +175,10 @@ pub fn evaluate_turn_silence(
                 ..
             }
             | EventKind::SecretGiven { .. }
-            | EventKind::SecretDeclined { .. } => {
-                has_person_message = true;
+            | EventKind::SecretDeclined { .. }
+            | EventKind::SubthreadFinished { .. }
+            | EventKind::Answering { .. } => {
+                requires_answer = true;
             }
             EventKind::UserMessage {
                 queued: false,
@@ -207,7 +209,7 @@ pub fn evaluate_turn_silence(
         return TurnSilence::AllowedPending;
     }
 
-    if retries_used == 0 && has_thread_or_news && !has_person_message {
+    if retries_used == 0 && has_thread_or_news && !requires_answer {
         return TurnSilence::AllowedPending;
     }
 
@@ -222,7 +224,6 @@ fn is_non_person_news(kind: &EventKind) -> bool {
     match kind {
         EventKind::WaitOver { end, .. } => *end != WaitEnd::Cancelled,
         EventKind::PrChanged { note, .. } => !note.is_empty(),
-        EventKind::SubthreadFinished { .. } => true,
         _ => false,
     }
 }

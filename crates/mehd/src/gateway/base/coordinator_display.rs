@@ -1,7 +1,7 @@
 use meh_link::api::{Index, Listed, ancestors};
 use meh_proto::{
     id::ThreadId,
-    thread::{ChildBlocker, ChildBlockerReason, Does, Needs, ThreadDisplay, ThreadLayout},
+    thread::{ChildBlocker, ChildBlockerReason, Does, ThreadDisplay, ThreadLayout},
 };
 use std::collections::BTreeMap;
 
@@ -10,9 +10,17 @@ pub fn is_active_coordinator(listed: &Listed) -> bool {
 }
 
 pub fn is_blocking_approval(listed: &Listed) -> bool {
-    listed.summary.question.is_some()
-        && listed.status.needs == Some(Needs::Answer)
-        && listed.status.does == Does::HeldUp
+    listed.summary.question.is_some() && listed.summary.is_blocked()
+}
+
+pub fn is_unanswered_question(listed: &Listed, parent: Option<&Listed>) -> bool {
+    listed.summary.archived.is_none()
+        && listed.summary.question.is_some()
+        && parent.is_some_and(|parent| {
+            !is_active_coordinator(parent)
+                && !parent.status.moves()
+                && parent.status.does != Does::Waits
+        })
 }
 
 fn is_active_descendant(listed: &Listed) -> bool {
@@ -24,7 +32,11 @@ fn is_active_descendant(listed: &Listed) -> bool {
             ))
 }
 
-fn child_blocker(thread_id: ThreadId, listed: &Listed) -> Option<ChildBlocker> {
+fn child_blocker(
+    thread_id: ThreadId,
+    listed: &Listed,
+    parent: Option<&Listed>,
+) -> Option<ChildBlocker> {
     let summary = &listed.summary;
     if summary.archived.is_some() {
         return None;
@@ -45,7 +57,7 @@ fn child_blocker(thread_id: ThreadId, listed: &Listed) -> Option<ChildBlocker> {
             detail: secret.name.clone(),
         });
     }
-    if is_blocking_approval(listed) {
+    if is_blocking_approval(listed) || is_unanswered_question(listed, parent) {
         let detail = if !summary.asked.is_empty() {
             summary.asked.clone()
         } else {
@@ -62,6 +74,15 @@ fn child_blocker(thread_id: ThreadId, listed: &Listed) -> Option<ChildBlocker> {
 }
 
 pub fn recompute(index: &mut Index) -> Vec<ThreadId> {
+    let has_coordinator_state = index.threads.values().any(|listed| {
+        listed.summary.is_coordinator
+            || listed.display.hidden_in_sidebar
+            || !listed.display.is_default()
+    });
+    if !has_coordinator_state {
+        return Vec::new();
+    }
+
     let mut displays: BTreeMap<ThreadId, ThreadDisplay> = index
         .threads
         .iter()
@@ -111,7 +132,11 @@ pub fn recompute(index: &mut Index) -> Vec<ThreadId> {
             display.hidden_in_sidebar = true;
         }
         let is_active = is_active_descendant(listed);
-        let blocker = child_blocker(thread_id, listed);
+        let direct_parent = listed
+            .summary
+            .parent
+            .and_then(|parent_id| index.threads.get(&parent_id));
+        let blocker = child_blocker(thread_id, listed, direct_parent);
         for coordinator_id in active_coordinators {
             let Some(display) = displays.get_mut(&coordinator_id) else {
                 continue;
@@ -621,5 +646,213 @@ mod tests {
         let board = Board::new(index);
         assert_eq!(board.threads[&a].display.layout, ThreadLayout::Coordinator);
         assert!(board.threads[&b].display.hidden_in_sidebar);
+    }
+
+    #[test]
+    fn blocking_approval_with_background_task_still_surfaces_as_child_blocker() {
+        use meh_proto::event::BackgroundTask;
+
+        let [coord, child] = [1, 2].map(ThreadId::made_at);
+        let mut index = Index::default();
+        index.workers.insert(worker(), online_worker());
+        let mut board = Board::new(index);
+
+        let child_listed = make_listed(child, |s| {
+            s.title = "Deploy".into();
+            s.parent = Some(coord);
+            apply_event(s, EventKind::TurnStarted);
+            apply_event(
+                s,
+                EventKind::Background {
+                    tasks: vec![BackgroundTask {
+                        id: "bg1".into(),
+                        subject: "cargo watch".into(),
+                        since_ms: Some(10),
+                        is_left: false,
+                        helper: None,
+                    }],
+                },
+            );
+            apply_event(
+                s,
+                EventKind::Asked {
+                    id: QuestionId::made_at(1),
+                    question: "Allow running deploy script?".into(),
+                    choices: vec![],
+                    pick: None,
+                    blocks: true,
+                    offer: None,
+                },
+            );
+        });
+        assert_eq!(child_listed.status.does, Does::Turn);
+        assert!(child_listed.summary.is_blocked());
+
+        board.show_all(vec![
+            News::Thread {
+                thread: coord,
+                listed: Box::new(make_listed(coord, |s| s.is_coordinator = true)),
+            },
+            News::Thread {
+                thread: child,
+                listed: Box::new(child_listed),
+            },
+        ]);
+
+        assert_eq!(
+            board.threads[&coord].display.child_blockers,
+            vec![ChildBlocker {
+                thread_id: child,
+                title: "Deploy".into(),
+                reason: ChildBlockerReason::Approval,
+                detail: "Allow running deploy script?".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn hidden_grandchild_question_surfaces_when_direct_parent_is_idle() {
+        use meh_proto::{
+            event::{Awaited, Wait},
+            id::WaitId,
+        };
+
+        let [coord, child, grandchild] = [1, 2, 3].map(ThreadId::made_at);
+        let mut index = Index::default();
+        index.workers.insert(worker(), online_worker());
+        let mut board = Board::new(index);
+
+        let grandchild_listed = make_listed(grandchild, |s| {
+            s.title = "Nested".into();
+            s.parent = Some(child);
+            apply_event(s, EventKind::TurnStarted);
+            apply_event(
+                s,
+                EventKind::Asked {
+                    id: QuestionId::made_at(5),
+                    question: "Which endpoint?".into(),
+                    choices: vec![],
+                    pick: None,
+                    blocks: false,
+                    offer: None,
+                },
+            );
+            apply_event(
+                s,
+                EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+            );
+        });
+
+        let running_child = make_listed(child, |s| {
+            s.parent = Some(coord);
+            apply_event(s, EventKind::TurnStarted);
+        });
+
+        board.show_all(vec![
+            News::Thread {
+                thread: coord,
+                listed: Box::new(make_listed(coord, |s| s.is_coordinator = true)),
+            },
+            News::Thread {
+                thread: child,
+                listed: Box::new(running_child),
+            },
+            News::Thread {
+                thread: grandchild,
+                listed: Box::new(grandchild_listed),
+            },
+        ]);
+        assert!(board.threads[&coord].display.child_blockers.is_empty());
+
+        let waiting_child = make_listed(child, |s| {
+            s.parent = Some(coord);
+            apply_event(
+                s,
+                EventKind::Waiting(Wait {
+                    id: WaitId::made_at(1),
+                    what: Awaited::Threads {
+                        threads: vec![grandchild],
+                    },
+                    text: "Waiting".into(),
+                    until_ms: 999999,
+                }),
+            );
+        });
+        board.show(News::Thread {
+            thread: child,
+            listed: Box::new(waiting_child),
+        });
+        assert!(board.threads[&coord].display.child_blockers.is_empty());
+
+        let idle_child = make_listed(child, |s| {
+            s.parent = Some(coord);
+            apply_event(s, EventKind::TurnStarted);
+            apply_event(
+                s,
+                EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+            );
+        });
+        board.show(News::Thread {
+            thread: child,
+            listed: Box::new(idle_child),
+        });
+        assert_eq!(
+            board.threads[&coord].display.child_blockers,
+            vec![ChildBlocker {
+                thread_id: grandchild,
+                title: "Nested".into(),
+                reason: ChildBlockerReason::Approval,
+                detail: "Which endpoint?".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn board_show_broadcasts_computed_display_without_default_flash() {
+        let [coord, child] = [1, 2].map(ThreadId::made_at);
+        let mut index = Index::default();
+        index.workers.insert(worker(), online_worker());
+        let mut board = Board::new(index);
+        let (mut client_index, mut news) = board.follow();
+
+        board.show(News::Thread {
+            thread: coord,
+            listed: Box::new(make_listed(coord, |s| s.is_coordinator = true)),
+        });
+        let coord_events = drain(&mut news);
+        let coord_displays: Vec<_> = coord_events
+            .iter()
+            .filter_map(|item| match item {
+                News::Thread { thread, listed } if *thread == coord => Some(listed.display.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(coord_displays.len(), 1);
+        assert_eq!(coord_displays[0].layout, ThreadLayout::Coordinator);
+        for item in coord_events {
+            client_index.apply(item);
+        }
+
+        board.show(News::Thread {
+            thread: child,
+            listed: Box::new(make_listed(child, |s| {
+                s.parent = Some(coord);
+                apply_event(s, EventKind::TurnStarted);
+            })),
+        });
+        let child_events = drain(&mut news);
+        let child_displays: Vec<_> = child_events
+            .iter()
+            .filter_map(|item| match item {
+                News::Thread { thread, listed } if *thread == child => Some(listed.display.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(child_displays.len(), 1);
+        assert!(child_displays[0].hidden_in_sidebar);
+        for item in child_events {
+            client_index.apply(item);
+        }
+        assert_eq!(client_index, board.for_apps());
     }
 }

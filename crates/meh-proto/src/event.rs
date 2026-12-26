@@ -346,6 +346,7 @@ impl EventKind {
         Self::Note {
             text: text.into(),
             waits_for_you: false,
+            is_failure: false,
         }
     }
 }
@@ -855,6 +856,8 @@ pub enum EventKind {
         text: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits_for_you: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_failure: bool,
     },
     Asked {
         id: QuestionId,

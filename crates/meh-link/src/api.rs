@@ -378,7 +378,7 @@ pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
     let is_coordinator = index
         .threads
         .get(&thread)
-        .is_some_and(|listed| listed.summary.is_coordinator);
+        .is_some_and(|listed| listed.summary.is_coordinator && listed.summary.archived.is_none());
     let has_news = |id: &ThreadId| {
         let news = index.notifications.unread.get(id);
         news.is_some_and(|news| !news.what.needs_you())
@@ -1603,5 +1603,20 @@ mod tests {
             .map(|(id, _)| id)
             .collect();
         assert_eq!(plain_reads, BTreeSet::from([plain, plain_child]));
+
+        let mut archived_coord_index = index.clone();
+        archived_coord_index
+            .threads
+            .get_mut(&coord)
+            .unwrap()
+            .changes(|s| {
+                s.archived = Some(Archived::ByHand);
+                s.archived_at_ms = Some(100);
+            });
+        let archived_coord_reads: BTreeSet<ThreadId> = read_with(&archived_coord_index, coord)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(archived_coord_reads, BTreeSet::from([coord, child]));
     }
 }

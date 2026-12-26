@@ -35,7 +35,12 @@ fn about(status: &Status) -> About {
     }
 }
 
-fn newest(thread: ThreadId, listed: &Listed, under_active_coordinator: bool) -> Option<Newest> {
+fn newest(
+    thread: ThreadId,
+    listed: &Listed,
+    under_active_coordinator: bool,
+    unanswered_by_parent: bool,
+) -> Option<Newest> {
     let summary = &listed.summary;
     let is = |id: String, at_ms, what| {
         Some(Newest {
@@ -57,7 +62,8 @@ fn newest(thread: ThreadId, listed: &Listed, under_active_coordinator: bool) -> 
                     needs_you(summary.said.clone()),
                 );
             }
-            if is_blocking_approval(listed) {
+            if is_blocking_approval(listed) || (unanswered_by_parent && summary.question.is_some())
+            {
                 let question = summary.question.map(|id| format!("asked-{id}"))?;
                 return is(question, since, needs_you(summary.said.clone()));
             }
@@ -106,7 +112,7 @@ fn newest(thread: ThreadId, listed: &Listed, under_active_coordinator: bool) -> 
 
 #[cfg(test)]
 pub fn whats_news(thread: ThreadId, listed: &Listed) -> Option<Happened> {
-    newest(thread, listed, false).map(|new| new.what)
+    newest(thread, listed, false, false).map(|new| new.what)
 }
 
 #[derive(Debug, PartialEq)]
@@ -123,6 +129,8 @@ pub(super) struct Around {
     pub(super) is_put_back: bool,
     pub(super) is_put_away_by_you: bool,
     pub(super) under_active_coordinator: bool,
+    pub(super) unanswered_by_parent: bool,
+    pub(super) was_unanswered_by_parent: bool,
 }
 
 pub(super) fn next(
@@ -133,7 +141,12 @@ pub(super) fn next(
     around: Around,
 ) -> Next {
     let summary = &listed.summary;
-    let Some(new) = newest(thread, listed, around.under_active_coordinator) else {
+    let Some(new) = newest(
+        thread,
+        listed,
+        around.under_active_coordinator,
+        around.unanswered_by_parent,
+    ) else {
         let still_needs_you = row.is_some_and(|row| row.is.what.needs_you());
         let goes_on_unread =
             !around.under_active_coordinator && summary.unread.is_some() && !still_needs_you;
@@ -153,8 +166,13 @@ pub(super) fn next(
         return Next::Put(Box::new(row));
     }
     let was_there = match before {
-        Some(before) => newest(thread, before, around.under_active_coordinator)
-            .is_some_and(|old| old.id == new.id),
+        Some(before) => newest(
+            thread,
+            before,
+            around.under_active_coordinator,
+            around.was_unanswered_by_parent,
+        )
+        .is_some_and(|old| old.id == new.id),
         None => around.now_ms.saturating_sub(new.at_ms) > NEWS_FOR_MS,
     };
     if was_there {
