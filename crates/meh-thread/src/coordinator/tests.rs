@@ -305,6 +305,7 @@ fn evaluate_turn_silence_distinguishes_person_and_thread_messages() {
                 summary: "All good".into(),
                 end: SubthreadEnd::Finished,
                 waits_for_you: false,
+                shown: None,
             },
         ),
         event(2, EventKind::TurnStarted),

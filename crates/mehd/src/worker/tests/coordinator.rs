@@ -116,6 +116,7 @@ async fn subthread_completion_wakes_idle_coordinator_and_emits_answering() {
                 line: Some(5),
                 question: None,
                 from_project: None,
+                shown: None,
             },
             None,
         )
