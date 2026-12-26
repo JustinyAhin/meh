@@ -10,24 +10,28 @@ use crate::{
     runner::{CloseOutcome, GivenBack, NotSent},
     store::{
         Change, Local, StoreError,
-        inbox::{Body, Id, Item, ItemChange, NewItem, PAST, past},
+        inbox::{ANSWER_RETRY, Body, Id, Item, ItemChange, NewItem, PAST, past},
     },
-    worker::{Result, Update, WorkerError},
+    worker::{Result, SubthreadLookupResult, Update, WorkerError},
 };
 use meh_proto::{
-    content::{Block, Data},
-    event::EventKind,
+    content::{Block, Data, texts},
+    event::{EventKind, ReplyTarget},
     gist, goal,
-    id::MessageId,
+    id::{MessageId, ThreadId},
     thread::WaitsForYou,
 };
-use meh_thread::NOBODY_ASKED;
-use std::time::Duration;
+use meh_thread::{
+    NOBODY_ASKED, SubthreadSummary,
+    coordinator::{MAX_REQUEST_EXCERPT_CHARS, format_subthread_context, truncate_excerpt},
+};
+use std::{collections::BTreeSet, time::Duration};
 use tokio::time::timeout;
 use tracing::Instrument;
 
 pub(in crate::worker) const MOST_NOTED: usize = 200_000;
 const BRINGS_COMMITS_WITHIN: Duration = Duration::from_secs(60);
+const SUBTHREAD_CONTEXT_TIMEOUT: Duration = Duration::from_secs(2);
 const MESSAGE_MAY_BE_KNOWN: &str =
     "You may already have had this message. Look before you do it again.";
 
@@ -42,10 +46,14 @@ pub(super) struct Going {
 impl Going {
     fn new(items: Vec<Item>, is_mid_turn: bool) -> Self {
         let are_messages = is_mid_turn || items.iter().any(Item::is_message);
-        let (said, along) = items.into_iter().partition(|item| match are_messages {
-            true => item.is_message(),
-            false => item.starts,
-        });
+        let (said, mut along): (Vec<_>, Vec<_>) =
+            items.into_iter().partition(|item| match are_messages {
+                true => item.is_message(),
+                false => item.starts,
+            });
+        if person_request(&said).is_some() {
+            along.retain(|item| !item.is_answer_retry());
+        }
         Self {
             said,
             along,
@@ -101,6 +109,68 @@ impl Going {
     pub(super) fn carries_on(&self) -> bool {
         self.items().any(Item::goes_on)
     }
+
+    pub(super) fn is_answer_retry(&self) -> bool {
+        self.items().any(Item::is_answer_retry)
+    }
+}
+
+fn person_request(items: &[Item]) -> Option<ReplyTarget> {
+    items
+        .iter()
+        .filter_map(|item| match &item.body {
+            Body::Message {
+                from: None,
+                message,
+                content,
+                ..
+            } => {
+                let text = texts(content).collect::<Vec<_>>().join(" ");
+                Some(ReplyTarget {
+                    message_id: *message,
+                    message_seq: item.event.unwrap_or(0),
+                    excerpt: truncate_excerpt(&text, MAX_REQUEST_EXCERPT_CHARS),
+                })
+            }
+            Body::Message { from: Some(_), .. }
+            | Body::Over { .. }
+            | Body::WaitOver { .. }
+            | Body::WaitCancelled { .. }
+            | Body::Goal { .. }
+            | Body::Answer { .. }
+            | Body::Secret { .. }
+            | Body::PullRequest(_)
+            | Body::GoOn { .. }
+            | Body::Lost { .. }
+            | Body::Setup { .. }
+            | Body::Emptied
+            | Body::App { .. }
+            | Body::Note { .. }
+            | Body::Past { .. } => None,
+        })
+        .next_back()
+}
+
+fn finished_subthreads<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<ThreadId> {
+    items
+        .filter_map(|item| match &item.body {
+            Body::Over { finished, .. } => Some(finished.thread),
+            Body::WaitOver { .. }
+            | Body::WaitCancelled { .. }
+            | Body::Goal { .. }
+            | Body::Message { .. }
+            | Body::Answer { .. }
+            | Body::Secret { .. }
+            | Body::PullRequest(_)
+            | Body::GoOn { .. }
+            | Body::Lost { .. }
+            | Body::Setup { .. }
+            | Body::Emptied
+            | Body::App { .. }
+            | Body::Note { .. }
+            | Body::Past { .. } => None,
+        })
+        .collect()
 }
 
 pub(super) fn wasnt_taken(handover: &str) -> Change {
@@ -229,7 +299,8 @@ impl Actor {
             return;
         }
         self.brings_what_finished(&going).await;
-        let content = self.content_of(&going, 0);
+        let subthread_context = self.coordinator_subthread_context().await;
+        let content = self.content_of(&going, 0, subthread_context.as_deref());
         let Some(session) = self.process.session() else {
             return;
         };
@@ -242,7 +313,27 @@ impl Actor {
                 self.traced.told(&content.unwrap_or_default());
                 let mut local = self.next_local();
                 local.hold.next_turn_is_free = false;
+                let mut events = vec![];
+                let mut items = vec![];
+                if self.summary.is_coordinator {
+                    if let Some(target) = person_request(&going.said) {
+                        local.coordinator.clear_retry(target.message_id);
+                        local.active_request = Some(target);
+                        items.push(ItemChange::WithdrawAll(ANSWER_RETRY));
+                    } else {
+                        let subthreads = finished_subthreads(going.items());
+                        if !subthreads.is_empty() {
+                            let targets = local.coordinator.resolve_reply_targets(&subthreads);
+                            if !targets.is_empty() {
+                                local.active_request = targets.first().cloned();
+                                events.push(EventKind::Answering { messages: targets });
+                            }
+                        }
+                    }
+                }
                 Change {
+                    events,
+                    items,
                     local: Some(local),
                     ..Change::default()
                 }
@@ -280,7 +371,7 @@ impl Actor {
     }
 
     async fn start_turn(&mut self, going: Going, is_counted: bool) {
-        let content = self.content_of(&going, 0).unwrap_or_default();
+        let content = self.content_of(&going, 0, None).unwrap_or_default();
         self.begin_trace(&content);
         let span = self.traced.span();
         self.launch_and_send(going, is_counted)
@@ -311,20 +402,24 @@ impl Actor {
             }
         };
         let handover = new_uuid();
+        let is_counted = is_counted && !going.is_answer_retry();
         local.wakes += u32::from(is_counted);
-        if !self.hand_the_first(&mut local, &going, so_far.is_some(), &handover) {
+        let Some(answering) = self.hand_the_first(&mut local, &going, so_far.is_some(), &handover)
+        else {
             if is_new {
                 self.leave_the_new_one();
             }
             return;
-        }
+        };
         self.brings_what_finished(&going).await;
+        let subthread_context = self.coordinator_subthread_context().await;
         let choice = self.summary.choice.clone();
         let sent = loop {
-            let mut content = match self.content_of(&going, local.wakes) {
-                Ok(content) => content,
-                Err(error) => break Err(NotSent::Refused(error.to_string())),
-            };
+            let mut content =
+                match self.content_of(&going, local.wakes, subthread_context.as_deref()) {
+                    Ok(content) => content,
+                    Err(error) => break Err(NotSent::Refused(error.to_string())),
+                };
             content.splice(0..0, so_far.as_deref().map(note));
             let Some(session) = self.process.session() else {
                 return;
@@ -345,8 +440,11 @@ impl Actor {
                 let thread = self.thread;
                 let _ = self.shared.updates.send(Update::NeedsTitle { thread });
             }
+            let mut events = Vec::new();
+            events.extend(answering);
+            events.extend(going.left_out);
             return self.happened(Change {
-                events: going.left_out,
+                events,
                 ..Change::default()
             });
         };
@@ -406,7 +504,7 @@ impl Actor {
         going: &Going,
         has_a_past: bool,
         handover: &str,
-    ) -> bool {
+    ) -> Option<Option<EventKind>> {
         let session = self.process.session_id();
         let mut change = Change::default();
         let mut ids = going.ids();
@@ -424,6 +522,7 @@ impl Actor {
                 shown_by: None,
             });
         }
+        let answering = self.update_coordinator_on_turn_start(local, going, &mut change);
         local.session = local.session.take().or(session);
         local.hold.next_turn_is_free = false;
         change.items.extend(self.drops_its_interrupt(local));
@@ -432,7 +531,110 @@ impl Actor {
         change.items.extend(going.puts_the_goal_in());
         local.withdraws = self.would_withdraw(going, handover);
         change.local = Some(local.clone());
-        self.hand(change, ids, handover)
+        self.hand(change, ids, handover).then_some(answering)
+    }
+
+    fn update_coordinator_on_turn_start(
+        &self,
+        local: &mut Local,
+        going: &Going,
+        change: &mut Change,
+    ) -> Option<EventKind> {
+        if !self.summary.is_coordinator {
+            return None;
+        }
+        if let Some(target) = person_request(&going.said) {
+            local.coordinator.clear_retry(target.message_id);
+            local.active_request = Some(target);
+            local.dispatched_work_in_turn = false;
+            change.items.push(ItemChange::WithdrawAll(ANSWER_RETRY));
+            return None;
+        }
+        let subthreads = finished_subthreads(going.items());
+        if !subthreads.is_empty() {
+            local.dispatched_work_in_turn = false;
+            let targets = local.coordinator.resolve_reply_targets(&subthreads);
+            if !targets.is_empty() {
+                local.active_request = targets.first().cloned();
+                return Some(EventKind::Answering { messages: targets });
+            }
+            return None;
+        }
+        if going.is_answer_retry() || !going.carries_on() {
+            local.dispatched_work_in_turn = false;
+        }
+        None
+    }
+
+    async fn coordinator_subthread_context(&mut self) -> Option<String> {
+        if !self.summary.is_coordinator {
+            return None;
+        }
+        let project = self
+            .shared
+            .store
+            .with(|store| store.project(self.thread))
+            .ok()?;
+        let fetched = if let Some(lookup) = self.shared.subthread_lookup.get() {
+            timeout(SUBTHREAD_CONTEXT_TIMEOUT, lookup(self.thread, project))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let dispatches = &self.local.coordinator.dispatches;
+        let summaries = match fetched {
+            Some(SubthreadLookupResult {
+                mut summaries,
+                is_complete,
+            }) => {
+                let mut seen = BTreeSet::new();
+                for summary in &mut summaries {
+                    seen.insert(summary.thread_id);
+                    if let Some(dispatch) = dispatches.get(&summary.thread_id)
+                        && !dispatch.last_prompt.is_empty()
+                    {
+                        summary.last_prompt = Some(dispatch.last_prompt.clone());
+                    }
+                }
+                if !is_complete {
+                    summaries.extend(self.fallback_subthread_summaries(&seen));
+                }
+                summaries
+            }
+            None => self.fallback_subthread_summaries(&BTreeSet::new()),
+        };
+        format_subthread_context(&summaries)
+    }
+
+    fn fallback_subthread_summaries(&self, exclude: &BTreeSet<ThreadId>) -> Vec<SubthreadSummary> {
+        self.local
+            .coordinator
+            .dispatches
+            .iter()
+            .filter(|(thread_id, _)| !exclude.contains(thread_id))
+            .map(|(thread_id, dispatch)| {
+                let title = self
+                    .shared
+                    .store
+                    .with(|store| store.summary(*thread_id))
+                    .ok()
+                    .flatten()
+                    .map_or_else(|| thread_id.to_string(), |summary| summary.title);
+                SubthreadSummary {
+                    thread_id: *thread_id,
+                    title,
+                    state: "live status temporarily unavailable".to_owned(),
+                    pr: None,
+                    last_prompt: (!dispatch.last_prompt.is_empty())
+                        .then(|| dispatch.last_prompt.clone()),
+                    is_active: false,
+                    has_open_pr: false,
+                    last_active_ms: dispatch.request_seq,
+                }
+            })
+            .collect()
     }
 
     fn leave_the_new_one(&mut self) {
@@ -440,7 +642,7 @@ impl Actor {
     }
 
     fn start_agent(&mut self, going: &Going) {
-        self.begin_trace(&self.content_of(going, 0).unwrap_or_default());
+        self.begin_trace(&self.content_of(going, 0, None).unwrap_or_default());
         let mut anew = self.next_local();
         anew.leave_session();
         anew.titled = true;
@@ -474,12 +676,20 @@ impl Actor {
         });
     }
 
-    fn content_of(&self, going: &Going, wakes: u32) -> Result<Vec<Block>> {
+    fn content_of(
+        &self,
+        going: &Going,
+        wakes: u32,
+        subthread_context: Option<&str>,
+    ) -> Result<Vec<Block>> {
         let mut along = self.words_of(&going.along, going);
+        if let Some(context) = subthread_context {
+            along.push(context.to_owned());
+        }
         if !going.are_messages {
             let along = joined(along).as_deref().map(note);
             let news = joined(self.words_of(&going.said, going)).unwrap_or_default();
-            let news = match going.is_for_the_goal() {
+            let news = match going.is_for_the_goal() || going.is_answer_retry() {
                 true => news,
                 false => self.with_a_quiet_end(news, wakes),
             };

@@ -256,6 +256,17 @@ impl Outpost {
             receiving: Mutex::default(),
         };
         let outpost = Self(Arc::new(inner));
+        let weak = Arc::downgrade(&outpost.0);
+        outpost
+            .0
+            .worker
+            .set_subthread_lookup(Arc::new(move |thread, project| {
+                let outpost = weak.upgrade().map(Outpost);
+                Box::pin(async move {
+                    let outpost = outpost?;
+                    outpost.coordinator_subthreads(thread, project).await
+                })
+            }));
         outpost.knows_every_branch();
         outpost.knows_whats_newest();
         outpost.knows_every_screen();
@@ -353,6 +364,7 @@ mod tests {
             repo: folder.repository("repo"),
             is_chat: false,
             is_folder: false,
+            is_coordinator: false,
             root: outpost.0.home.0.clone(),
             from: "HEAD".into(),
             parent: None,

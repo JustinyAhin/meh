@@ -92,7 +92,7 @@ pub trait HostCall: Send + Sync {
 }
 
 pub trait SessionSetup: HostCall {
-    fn tools(&self) -> Value;
+    fn tools(&self, thread: ThreadId) -> Value;
     fn instructions(&self, _thread: ThreadId) -> &'static str {
         INSTRUCTIONS
     }

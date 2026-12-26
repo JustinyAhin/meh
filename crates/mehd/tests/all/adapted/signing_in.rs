@@ -259,6 +259,7 @@ impl Device {
             message: None,
             is_chat: false,
             is_folder: false,
+            is_coordinator: false,
             id: ThreadId::made_at(number),
             title: Some("Look".into()),
             setup: Default::default(),

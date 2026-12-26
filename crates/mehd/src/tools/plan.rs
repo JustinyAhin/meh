@@ -155,6 +155,7 @@ pub async fn update(
             let items = whole(items)?;
             if update.scope == Some(Scope::NewTask)
                 && !worker.is_chat(thread)
+                && !worker.is_coordinator(thread)
                 && worker.may_offer(thread).map_err(error_string)? == MayOffer::Yes
             {
                 let why = "a new task starts with a question, not a plan: the person decides \

@@ -48,8 +48,8 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Arrival, Fact, HadSeen, Interrupt, Question, State, What, arrives, had_nothing_for_you,
-    look_again_at,
+    ANSWER_RETRY_PROMPT, Arrival, Fact, HadSeen, Interrupt, Question, State, TurnSilence, What,
+    arrives, evaluate_turn_silence, had_nothing_for_you, look_again_at,
 };
 use process::{Next, Process};
 use std::{
@@ -738,11 +738,83 @@ impl Actor {
                     ..Change::default()
                 })?;
             }
-            Command::Record { kind, tool_call } => self.commit(Change {
-                events: vec![kind],
-                tool_calls: tool_call.into_iter().collect(),
-                ..Change::default()
-            })?,
+            Command::Record { kind, tool_call } => {
+                let mut local = None;
+                if self.summary.is_coordinator {
+                    let mut updated = self.next_local();
+                    let mut changed = false;
+                    match &kind {
+                        EventKind::SubthreadStarted {
+                            thread,
+                            title,
+                            prompt,
+                            ..
+                        } => {
+                            if let Some(req) = updated.active_request.clone() {
+                                updated.coordinator.record_dispatch(
+                                    *thread,
+                                    req.message_id,
+                                    req.message_seq,
+                                    &req.excerpt,
+                                    prompt.as_deref().unwrap_or(title),
+                                );
+                            }
+                            updated.dispatched_work_in_turn = true;
+                            changed = true;
+                        }
+                        EventKind::ThreadTold {
+                            thread, message, ..
+                        } => {
+                            if let Some(req) = updated.active_request.clone() {
+                                updated.coordinator.record_dispatch(
+                                    *thread,
+                                    req.message_id,
+                                    req.message_seq,
+                                    &req.excerpt,
+                                    message,
+                                );
+                            }
+                            updated.dispatched_work_in_turn = true;
+                            changed = true;
+                        }
+                        EventKind::SubthreadAdopted { thread, title } => {
+                            if let Some(req) = updated.active_request.clone() {
+                                updated.coordinator.record_dispatch(
+                                    *thread,
+                                    req.message_id,
+                                    req.message_seq,
+                                    &req.excerpt,
+                                    title,
+                                );
+                            }
+                            updated.dispatched_work_in_turn = true;
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                    if changed {
+                        local = Some(updated);
+                    }
+                }
+                self.commit(Change {
+                    events: vec![kind],
+                    local,
+                    tool_calls: tool_call.into_iter().collect(),
+                    ..Change::default()
+                })?;
+            }
+            Command::NoteDispatched { tool_call } => {
+                let local = self.summary.is_coordinator.then(|| {
+                    let mut updated = self.next_local();
+                    updated.dispatched_work_in_turn = true;
+                    updated
+                });
+                self.commit(Change {
+                    local,
+                    tool_calls: tool_call.into_iter().collect(),
+                    ..Change::default()
+                })?;
+            }
             Command::SaveToolCall(tool_call) => self.commit(Change {
                 tool_calls: vec![tool_call],
                 ..Change::default()
@@ -931,6 +1003,7 @@ impl Actor {
         if !from_a_person {
             local.hold.hears(false);
         }
+        let is_from_person = from.is_none();
         let said = EventKind::UserMessage {
             id,
             content,
@@ -948,11 +1021,16 @@ impl Actor {
         }
         let resumed = resumes.then_some(EventKind::Resumed);
         let paused = held.then_some(EventKind::MessageHeld { id, held });
+        let mut items = vec![];
+        if self.summary.is_coordinator && is_from_person {
+            items.push(ItemChange::WithdrawAll(items::ANSWER_RETRY));
+        }
         let change = Change {
             events: [resumed, Some(said), paused]
                 .into_iter()
                 .flatten()
                 .collect(),
+            items,
             local: Some(local),
             ..Change::default()
         };
@@ -1460,13 +1538,71 @@ impl Actor {
                 let question = local.asks.take().filter(|_| went_well);
                 let secret = local.needs_secret.take().filter(|_| went_well);
                 let asks = question.is_some() || secret.is_some();
-                let nothing_for_you = went_well && !asks && self.had_nothing_for_you();
                 let asked = self.shows_or_holds_back(&mut local, question, secret);
                 change
                     .events
                     .extend(self.finished_plan().filter(|_| went_well));
                 let stuck = self.gets_stuck(&local, end).filter(|_| !asks && !goes_on);
-                let nothing_for_you = nothing_for_you && stuck.is_none();
+                let mut nothing_for_you = false;
+                let mut answer_pending = false;
+                if self.summary.is_coordinator {
+                    let dispatched = std::mem::take(&mut local.dispatched_work_in_turn);
+                    if went_well && !asks && stuck.is_none() {
+                        let has_waiting_starts =
+                            self.waiting_items().iter().any(|item| item.starts);
+                        let request_id = local
+                            .active_request
+                            .as_ref()
+                            .map_or_else(|| MessageId::made_at(0), |req| req.message_id);
+                        let retries_used = local.coordinator.retry_count(request_id);
+                        let turn = self.shared.store.with(|store| store.this_turn(self.thread));
+                        let silence = log_error("couldn't read a turn", turn).map_or(
+                            TurnSilence::Answered,
+                            |turn| {
+                                evaluate_turn_silence(
+                                    &turn,
+                                    dispatched,
+                                    has_waiting_starts,
+                                    retries_used,
+                                )
+                            },
+                        );
+                        match silence {
+                            TurnSilence::Answered => {
+                                local.coordinator.clear_retry(request_id);
+                            }
+                            TurnSilence::AllowedPending => {
+                                answer_pending = true;
+                            }
+                            TurnSilence::RetryNeeded => {
+                                answer_pending = true;
+                                local.coordinator.increment_retry(request_id);
+                                change.items.push(ItemChange::Put {
+                                    item: NewItem {
+                                        id: Id::NextOf(items::ANSWER_RETRY.to_owned()),
+                                        body: Body::Note {
+                                            text: ANSWER_RETRY_PROMPT.to_owned(),
+                                            answers: vec![],
+                                            is_answer_retry: true,
+                                        },
+                                        starts: true,
+                                    },
+                                    shown_by: None,
+                                });
+                            }
+                            TurnSilence::FallbackFailure => {
+                                local.coordinator.clear_retry(request_id);
+                                change.events.push(EventKind::Note {
+                                    text: "The coordinator ended without answering.".to_owned(),
+                                    waits_for_you: false,
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    nothing_for_you =
+                        went_well && !asks && stuck.is_none() && self.had_nothing_for_you();
+                }
                 change.events.extend(asked);
                 change.events.extend(stuck);
                 change.events.push(EventKind::TurnFinished {
@@ -1474,12 +1610,18 @@ impl Actor {
                     usage: usage.clone(),
                     nothing_for_you,
                     goes_on,
-                    answer_pending: false,
+                    answer_pending,
                 });
                 if self.summary.sign_in.is_some() {
                     change.and(self.what_it_leaves(None));
                     self.process.leave();
                 }
+            }
+            EventKind::Background { tasks } => {
+                if self.summary.is_coordinator && !tasks.is_empty() {
+                    local.dispatched_work_in_turn = true;
+                }
+                change.events.push(kind);
             }
             EventKind::Step(step) => {
                 if step.status != StepStatus::Running && step.helper.is_none() {

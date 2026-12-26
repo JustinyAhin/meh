@@ -752,6 +752,7 @@ fn new_thread(
         repo: repo.to_owned(),
         is_chat: false,
         is_folder: false,
+        is_coordinator: false,
         root: trees.to_owned(),
         from: "HEAD".into(),
         parent: None,

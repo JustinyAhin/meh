@@ -23,12 +23,13 @@ use crate::{
     panels::{extension::not_from_the_gateway, reading},
     problem::{self, Exit, Problem},
     processes::Environment,
+    repository,
     runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup, SignInSpec},
     store::SavedToolCall,
     traced,
     worker::{Said, WorkerError},
 };
-use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
+use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions_for};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
@@ -406,7 +407,11 @@ impl Tools {
                 };
                 let left = tell_as_thread(outpost, to, command).await?;
                 let reply = got_its("answer", left.waits_for_you);
-                if let Some(saved) = saved_call(call_id, &reply) {
+                if worker.is_coordinator(thread) {
+                    let _ = worker
+                        .note_dispatched(thread, saved_call(call_id, &reply))
+                        .await;
+                } else if let Some(saved) = saved_call(call_id, &reply) {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }
                 Ok(reply)
@@ -581,6 +586,10 @@ impl Tools {
                 Ok(reply.to_owned())
             }
             "plan_update" => plan::update(outpost, thread, read(arguments)?, call_id).await,
+            "thread_offer" if worker.is_coordinator(thread) => Err(Problem::refused(
+                "a coordinator starts and messages threads directly instead of offering them",
+            )
+            .hint("thread_start or thread_send")),
             "thread_offer" => plan::offer(outpost, thread, read(arguments)?, call_id).await,
             "thread_suggest" => plan::suggest(outpost, thread, read(arguments)?, call_id).await,
             "thread_unsuggest" => plan::unsuggest(outpost, thread, read(arguments)?, call_id).await,
@@ -910,15 +919,21 @@ impl SessionSetup for Arc<Tools> {
         })
     }
 
-    fn tools(&self) -> Value {
-        definitions()
+    fn tools(&self, thread: ThreadId) -> Value {
+        let is_coordinator = self
+            .outpost()
+            .is_ok_and(|outpost| outpost.worker().is_coordinator(thread));
+        definitions_for(is_coordinator)
     }
 
     fn instructions(&self, thread: ThreadId) -> &'static str {
-        let is_chat = self
-            .outpost()
-            .is_ok_and(|outpost| outpost.worker().is_chat(thread));
-        match is_chat {
+        let Ok(outpost) = self.outpost() else {
+            return INSTRUCTIONS;
+        };
+        if outpost.worker().is_coordinator(thread) {
+            return meh_thread::coordinator::INSTRUCTIONS;
+        }
+        match outpost.worker().is_chat(thread) {
             true => CHAT_INSTRUCTIONS,
             false => INSTRUCTIONS,
         }
@@ -1341,14 +1356,22 @@ async fn waits_for_a_sign_in(
     its.any(|computer| computer.its.to_sign_in.iter().any(|name| name == profile))
 }
 
-async fn can_start_there(outpost: &Outpost, project: ProjectId) -> problem::Result<()> {
+async fn can_start_there(
+    outpost: &Outpost,
+    project: ProjectId,
+    is_coordinator: bool,
+) -> problem::Result<()> {
     let all = known_computers(outpost, project).await?;
     if all.is_empty() || all.iter().any(|computer| computer.starts_in_others) {
         return Ok(());
     }
     let why = "a thread can't start one in another project yet. Update meh on the gateway first, \
                then on the devices";
-    Err(Problem::refused(why).hint("thread_offer, so that the person starts it"))
+    let problem = Problem::refused(why);
+    Err(match is_coordinator {
+        true => problem,
+        false => problem.hint("thread_offer, so that the person starts it"),
+    })
 }
 
 async fn start(
@@ -1367,7 +1390,7 @@ async fn start(
     }
     let is_in_another = project != its_own;
     if is_in_another {
-        can_start_there(outpost, project).await?;
+        can_start_there(outpost, project, own.is_coordinator).await?;
     }
     let new_id = call_id
         .and_then(|id| id.parse().ok())
@@ -1434,6 +1457,40 @@ async fn start(
         let sending = offer(outpost, parent, project, files).await?;
         (vec![], Some(from), sending)
     };
+    let from_default_branch = if own.is_coordinator
+        && !is_in_another
+        && !worker.is_chat(parent)
+        && !worker.is_folder(parent)
+    {
+        let local = worker.local(parent).map_err(error_string)?;
+        let tip = match &from {
+            Some(commits) => Ok(commits.commit.clone()),
+            None => worker.habitat_of(parent, &local).comes_back_at().await,
+        };
+        let has_own_commits = match tip {
+            Ok(tip) => {
+                let repo = local.repo;
+                meh_telemetry::blocking(move || {
+                    repository::has_commits_ahead_of_origin_default(&repo, &tip)
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            Err(_) => None,
+        };
+        meh_thread::coordinator::should_branch_from_default(
+            own.is_coordinator,
+            !is_in_another,
+            has_own_commits,
+        )
+    } else {
+        false
+    };
+    let prompt_excerpt = meh_thread::coordinator::truncate_excerpt(
+        &start.prompt,
+        meh_thread::coordinator::MAX_PROMPT_EXCERPT_CHARS,
+    );
     let prompt = Block::text(start.prompt);
     let new = StartThread {
         id: new_id,
@@ -1460,7 +1517,7 @@ async fn start(
         start: Box::new(new),
         from,
         parcel: sending.as_ref().map(|its| its.parcel.clone()),
-        from_default_branch: false,
+        from_default_branch,
     };
     let picked = match outpost.ask_until_answered(ask).await {
         Ok(picked) => picked,
@@ -1499,7 +1556,7 @@ async fn start(
         thread,
         title: title.clone(),
         files: shown,
-        prompt: None,
+        prompt: Some(prompt_excerpt),
     };
     log_error(
         "couldn't note that a subthread started",
@@ -1780,5 +1837,110 @@ mod tests {
         assert_eq!(waits(json!({"on": ["a"]})), json!({"on": ["a"]}));
         let wrong = with_minutes(json!({"deadline": "soon"})).unwrap_err();
         assert_eq!(wrong.exit, Exit::Usage);
+    }
+
+    #[tokio::test]
+    async fn coordinator_tools_instructions_refuse_offer_and_allow_new_task_plan() {
+        let folder = meh_testing::Folder::new();
+        let outpost = crate::no_agents::outpost(&folder);
+        outpost.worker().hold_turns();
+        let tools = Tools::new();
+        tools.connect(outpost.clone());
+
+        let project = ProjectId::made_at(1);
+        let profile = ProfileId::made_at(1);
+        let repo = folder.repository("repo");
+        let make = |id: ThreadId, is_coordinator: bool| crate::worker::NewThread {
+            sandbox: None,
+            id,
+            title: Some("Thread".into()),
+            project,
+            profile,
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo: repo.clone(),
+            is_chat: false,
+            is_folder: false,
+            is_coordinator,
+            root: outpost.home().worktrees(),
+            from: "HEAD".into(),
+            parent: None,
+            sender: None,
+            message: None,
+            content: vec![Block::text("do something")],
+            device: Some(DeviceId::made_at(1)),
+            setup: Default::default(),
+            notes: Default::default(),
+        };
+
+        let regular = outpost
+            .worker()
+            .create(make(ThreadId::made_at(1), false))
+            .await
+            .unwrap();
+        let coordinator = outpost
+            .worker()
+            .create(make(ThreadId::made_at(2), true))
+            .await
+            .unwrap();
+
+        assert_eq!(tools.instructions(regular), INSTRUCTIONS);
+        assert_eq!(
+            tools.instructions(coordinator),
+            meh_thread::coordinator::INSTRUCTIONS
+        );
+
+        let regular_tools = tools.tools(regular);
+        let coordinator_tools = tools.tools(coordinator);
+        assert!(
+            regular_tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "thread_offer")
+        );
+        assert!(
+            !coordinator_tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "thread_offer")
+        );
+
+        let offer_err = tools
+            .run(
+                coordinator,
+                "thread_offer",
+                json!({"title": "Split task", "prompt": "Do it separately"}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(offer_err.exit, Exit::Refused);
+        assert!(
+            offer_err
+                .to_string()
+                .contains("thread_start or thread_send"),
+            "{offer_err}"
+        );
+
+        let plan_args = json!({
+            "items": [{"content": "Check status", "status": "in_progress"}],
+            "scope": "new_task"
+        });
+        let regular_plan_err = tools
+            .run(regular, "plan_update", plan_args.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            regular_plan_err.to_string().contains("thread_offer"),
+            "{regular_plan_err}"
+        );
+        let coordinator_plan = tools
+            .run(coordinator, "plan_update", plan_args)
+            .await
+            .unwrap();
+        assert_eq!(coordinator_plan, "Step 1 of 1 is in progress.");
     }
 }

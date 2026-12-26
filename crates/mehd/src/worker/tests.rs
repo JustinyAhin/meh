@@ -45,6 +45,7 @@ use std::{
 mod answering;
 mod attaching;
 mod cleaning;
+mod coordinator;
 mod editing;
 mod expiring;
 mod goals;
@@ -861,6 +862,7 @@ impl Bench {
             message: None,
             is_chat: false,
             is_folder: false,
+            is_coordinator: false,
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),
