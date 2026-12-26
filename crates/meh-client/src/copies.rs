@@ -199,6 +199,12 @@ impl Copy {
         let (Some(first), Some(last)) = (whole.first(), whole.last()) else {
             return vec![];
         };
+        if self
+            .before()
+            .is_some_and(|before| last.last_seq() + 1 < before)
+        {
+            return vec![];
+        }
         let at = |seq| self.events.partition_point(|event| event.last_seq() < seq);
         let range = at(first.seq)..at(last.last_seq() + 1);
         self.events.splice(range, whole.iter().cloned());
@@ -710,6 +716,8 @@ mod tests {
         copy.add(note(11)).unwrap();
         assert!(copy.add(note(13)).is_err());
 
+        assert!(copy.put_turn(turn(vec![note(2), note(3)])).is_empty());
+        assert_eq!(copy.before(), Some(5));
         assert_eq!(copy.put_older(page(10, Some(2), vec![vec![note(2)]])), []);
         let older = page(10, None, vec![vec![note(1), skipped(2, 4)]]);
         assert_eq!(copy.put_older(older).len(), 2);
