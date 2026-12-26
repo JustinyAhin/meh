@@ -422,7 +422,7 @@ mod tests {
         assert!(!is_descendant(&threads, cycle_b, coordinator));
 
         let folder = meh_testing::Folder::new();
-        let outpost = no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         outpost.worker().hold_turns();
         let repo = folder.repository("repo");
         let make = |id: ThreadId, title: &str, parent: Option<ThreadId>, is_coordinator: bool| {

@@ -267,8 +267,8 @@ mod tests {
     use super::*;
     use crate::{
         git::git,
-        no_agents,
         repository::fixture::{Repo, commit, give_identity},
+        test_worker,
     };
     use meh_link::{
         keys::DeviceKey,
@@ -288,7 +288,7 @@ mod tests {
         git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
         let initial = git(&repo.repo(), ["rev-parse", "HEAD"]).unwrap();
 
-        let outpost = no_agents::outpost(&repo.dir.join("device"));
+        let outpost = test_worker::outpost(&repo.dir.join("device"));
         outpost.worker().hold_turns();
         let project = ProjectId::made_at(1);
         let profile = ProfileId::made_at(1);

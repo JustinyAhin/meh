@@ -1842,7 +1842,7 @@ mod tests {
     #[tokio::test]
     async fn coordinator_tools_instructions_refuse_offer_and_allow_new_task_plan() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::no_agents::outpost(&folder);
+        let outpost = crate::test_worker::outpost(&folder);
         outpost.worker().hold_turns();
         let tools = Tools::new();
         tools.connect(outpost.clone());
