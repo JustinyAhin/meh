@@ -23,11 +23,31 @@ impl Shell {
             self.render_this_app(cx),
             section(
                 "Your threads",
-                [self.habitat_row(HabitatOf::Everything, cx)],
+                [self.habitat_row(HabitatOf::Everything, cx)]
+                    .into_iter()
+                    .chain(self.coordinator_row(cx)),
             ),
             self.render_telemetry(cx),
             self.render_about(cx),
         ]
+    }
+
+    fn coordinator_row(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let index = &self.hub.read(cx).index;
+        if !index.supports_coordinator_setting {
+            return None;
+        }
+        let on = index.state.coordinator_threads;
+        let switch = ui::switch("coordinator", "Coordinator", on, cx).on_click(cx.listener(
+            move |shell, _, _, cx| {
+                shell.change(Change::CoordinatorThreads { on: !on }, cx);
+            },
+        ));
+        Some(Row::new("Coordinator")
+            .beside(Some(ui::experimental(cx)))
+            .detail("Talk to one thread that hands off work and writes back when it has the answer. Applies to new Git project threads.")
+            .control(switch)
+            .render(cx))
     }
 
     fn render_this_app(&self, cx: &mut Context<Self>) -> AnyElement {

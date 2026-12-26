@@ -66,7 +66,8 @@ private fun PanelPages(
         trail.back()
     }
 
-    BackHandler { back() }
+    val besideTranscript = expand != null && !trail.expanded && gateway.isTranscript(thread)
+    BackHandler(!besideTranscript || page != "list") { back() }
     val around = AroundPanel(trail.expanded, expand, if (page == "list") null else ::back, trail::closePanel)
     val (one, looking) = panel.one to trail.looking
     if (looking != null) return LookPage(gateway, trail, looking, pages, around)
@@ -74,7 +75,7 @@ private fun PanelPages(
         Box(Modifier.fillMaxSize().comesIn()) {
             when {
                 one == null && panel.isAll -> AllThingsPage(gateway, thread, trail, around)
-                one == null -> OverviewPage(gateway, thread, trail, around)
+                one == null -> OverviewPage(gateway, thread, trail, around, showMessage)
                 one.has("thing") -> key(page) { ThingPage(gateway, thread, one, around) }
                 else -> {
                     val screen = one.obj("screen") ?: one.obj("at") ?: return@Box

@@ -37,7 +37,7 @@ private fun open(gateway: Gateway, thread: String, trail: Trail, row: JSONObject
 }
 
 @Composable
-fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundPanel) {
+fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundPanel, showMessage: () -> Unit) {
     LaunchedEffect(thread) { gateway.ask("list", "thread" to thread) }
     DisposableEffect(thread) {
         gateway.panelReady = false
@@ -46,16 +46,29 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
             gateway.ask("list_away")
         }
     }
-    val look = LocalLook.current
     val listed = gateway.overview(thread)
+    val hasTranscript = listed?.bool("has_transcript") == true
+    val subthreads = listed?.rows("subthreads").orEmpty()
     val live = listed?.rows("live").orEmpty()
     val things = listed?.rows("things").orEmpty()
     val all = listed?.str("all").orEmpty()
     val says = listed?.str("says").orEmpty()
-    if (things.isNotEmpty() || says.isNotEmpty()) SideEffect { gateway.panelReady = true }
+    if (hasTranscript || things.isNotEmpty() || says.isNotEmpty()) SideEffect { gateway.panelReady = true }
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
+            if (hasTranscript) item("transcript") {
+                ListRow("scroll-text", "Transcript") {
+                    gateway.openTranscript(thread)
+                    showMessage()
+                }
+            }
+            if (subthreads.isNotEmpty()) item("subthreads") { SectionHeading("Subthreads") }
+            items(subthreads, { it.str("thread") }) { child ->
+                ListRow(null, child.str("title"), child.str("detail"), subthread = child) {
+                    trail.opensFromPanel(child.str("thread"))
+                }
+            }
             items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
                 ListRow(
                     panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
@@ -63,11 +76,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 ) { trail.opens(panel) }
             }
             if (live.isNotEmpty() || things.isNotEmpty()) item("from") {
-                Text(
-                    listed?.str("from").orEmpty(),
-                    Modifier.padding(start = 10.dp, top = 18.dp, end = 10.dp, bottom = 4.dp).semantics { heading() },
-                    style = Type.besideTitle, color = look.quiet
-                )
+                SectionHeading(listed?.str("from").orEmpty())
             }
             items(live + things, { it.str("id") }) { ThingRow(it) { open(gateway, thread, trail, it) } }
             if (all.isNotEmpty()) item("all") {
@@ -77,6 +86,15 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
             if (listed?.bool("is_loading") == true) item("loading") { PanelLoading(Modifier.fillMaxWidth().height(48.dp)) }
         }
     }
+}
+
+@Composable
+private fun SectionHeading(title: String) {
+    Text(
+        title,
+        Modifier.padding(start = 10.dp, top = 18.dp, end = 10.dp, bottom = 4.dp).semantics { heading() },
+        style = Type.besideTitle, color = LocalLook.current.quiet
+    )
 }
 
 @Composable
@@ -166,13 +184,14 @@ private fun ThingRow(row: JSONObject, press: () -> Unit) {
 
 @Composable
 private fun ListRow(
-    icon: String,
+    icon: String?,
     name: String,
     about: String = "",
     note: String = "",
     counts: Counts? = null,
     isNew: Boolean = false,
     hasFailed: Boolean = false,
+    subthread: JSONObject? = null,
     press: () -> Unit
 ) {
     val look = LocalLook.current
@@ -181,13 +200,21 @@ private fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, Size.iconAlone)
+        if (subthread != null) {
+            Box(Modifier.semantics { contentDescription = subthread.str("says") }) {
+                StateMark(
+                    subthread.str("state"), subthread.bool("is_working"), subthread.optInt("turn_index"),
+                    subthread.optInt("turn_count"), Size.iconAlone
+                )
+            }
+        } else if (icon != null) Icon(icon, Size.iconAlone)
         SharesItsRoom(Modifier.weight(1f)) {
             Text(name, style = Type.reading, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (about.isNotEmpty()) {
                 Text(about, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        subthread?.obj("pr")?.let { PullRequestNumber(it) }
         if (hasFailed) Dot(look.failed, Modifier.semantics { contentDescription = "Failed" })
         if (isNew) Dot(look.news, Modifier.semantics { contentDescription = "New" })
         if (note.isNotEmpty()) Text(note, style = Type.note, color = look.faint, maxLines = 1)

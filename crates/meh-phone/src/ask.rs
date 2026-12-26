@@ -103,6 +103,11 @@ pub enum Ask {
     Open {
         thread: ThreadId,
     },
+    OpenTranscript {
+        thread: ThreadId,
+        at_seq: Option<u64>,
+    },
+    CloseTranscript,
     Close,
     Chose {
         #[serde(default)]
@@ -432,6 +437,8 @@ impl Ask {
             | Self::Served { .. }
             | Self::Frame { .. }
             | Self::Open { .. }
+            | Self::OpenTranscript { .. }
+            | Self::CloseTranscript
             | Self::OpenLink { .. }
             | Self::OpenPage { .. }
             | Self::OpenThing(_)

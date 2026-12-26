@@ -238,6 +238,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun signIn(to: String) = ask("sign_in", "to" to to)
 
+    fun openTranscript(thread: String) = ask("open_transcript", "thread" to thread)
+
+    fun closeTranscript() = ask("close_transcript")
+
+    fun isTranscript(thread: String) = info(thread)?.bool("is_transcript") == true
+
     fun info(id: String) = state.obj("threads")?.obj(id)
 
     fun link(uri: Uri) {

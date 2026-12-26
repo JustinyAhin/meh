@@ -5,6 +5,8 @@ private let aroundARow: CGFloat = 10
 struct OverviewPage: View {
     @Binding var open: OpenPanel
     let buttons: PanelButtons
+    let showMessage: () -> Void
+    let openThread: (String) -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -14,6 +16,18 @@ struct OverviewPage: View {
         VStack(spacing: 0) {
             PanelHeader(title: "Overview") { buttons }
             RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
+                if shown?.hasTranscript == true {
+                    ListRow(icon: "scroll-text", name: "Transcript") {
+                        gateway.openTranscript(open.thread)
+                        showMessage()
+                    }
+                }
+                if let shown, !shown.subthreads.isEmpty {
+                    heading("Subthreads")
+                    ForEach(shown.subthreads) { child in
+                        ListRow(name: child.title, about: child.detail, subthread: child) { openThread(child.thread) }
+                    }
+                }
                 ForEach(shown?.panels ?? []) { its in
                     ListRow(
                         icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
@@ -21,14 +35,7 @@ struct OverviewPage: View {
                     ) { open.looking = Looking(on: Where(thread: open.thread, panel: its.panel), name: its.name) }
                 }
                 if let shown, !shown.live.isEmpty || !shown.things.isEmpty {
-                    Text(shown.from)
-                        .font(.besideTitle)
-                        .foregroundStyle(look.quiet)
-                        .accessibilityAddTraits(.isHeader)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, aroundARow)
-                        .padding(.top, 18)
-                        .padding(.bottom, 4)
+                    heading(shown.from)
                     ForEach(shown.live + shown.things) { ThingRow(thing: $0, open: $open) }
                 }
                 if let all = shown?.all {
@@ -40,6 +47,17 @@ struct OverviewPage: View {
             }
         }
         .background(look.ink)
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(.besideTitle)
+            .foregroundStyle(look.quiet)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, aroundARow)
+            .padding(.top, 18)
+            .padding(.bottom, 4)
     }
 }
 
@@ -180,26 +198,33 @@ private struct ThingRow: View {
 private struct ListRow: View {
     static let height: CGFloat = 48
 
-    let icon: String
+    var icon: String?
     let name: String
     var about = ""
     var note = ""
     var counts: [Int]?
     var isNew = false
     var hasFailed = false
+    var subthread: Overview.Subthread?
     let action: () -> Void
     @Environment(\.look) private var look
 
     private var says: String {
         let changed = counts.flatMap { $0.count == 2 ? "\($0[0]) added, \($0[1]) removed" : nil }
-        let all = [name, about, hasFailed ? "Failed" : "", isNew ? "New" : "", note, changed ?? ""]
+        let all = [name, subthread?.says ?? "", about, subthread?.pr?.says ?? "", hasFailed ? "Failed" : "", isNew ? "New" : "", note, changed ?? ""]
         return all.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
+                if let child = subthread {
+                    StateMark(
+                        state: child.state, working: child.isWorking, turnIndex: child.turnIndex,
+                        turnCount: child.turnCount, boxSize: Size.iconAlone)
+                } else if let icon {
+                    Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
+                }
                 BesideOrBelow(spacing: 12, isApart: false) {
                     Text(name).font(.reading).foregroundStyle(look.text).lineLimitIfUsual()
                 } second: {
@@ -208,6 +233,7 @@ private struct ListRow: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 12) {
+                    if let pr = subthread?.pr { PullRequestNumber(pr: pr).font(.besideTitle).foregroundStyle(look.quiet) }
                     if hasFailed { Circle().fill(look.failed).frame(width: 8, height: 8) }
                     if isNew { Circle().fill(look.news).frame(width: 8, height: 8) }
                     if !note.isEmpty { Text(note).font(.note).foregroundStyle(look.faint).lineLimit(1) }

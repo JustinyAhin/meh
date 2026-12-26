@@ -189,7 +189,7 @@ private struct PanelPages: View {
 
     var body: some View {
         NavigationStack(path: $open.path) {
-            OverviewPage(open: $open, buttons: buttons)
+            OverviewPage(open: $open, buttons: buttons, showMessage: showMessage, openThread: openThread)
                 .nativeStackRoot(depth: open.path.count)
                 .navigationDestination(for: PanelPage.self) { page in
                     destination(page).nativePushDestination()

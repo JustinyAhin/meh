@@ -692,6 +692,46 @@ fn a_thing_that_went_or_cant_be_brought_says_so() {
 }
 
 #[test]
+fn an_idle_coordinator_lists_its_transcript_and_hidden_subthreads() {
+    let mut its = listing();
+    let parent = its.thread;
+    its.lists(json!({}));
+    its.has_things(&[]);
+    its.on_screen(&[]);
+    its.says
+        .will_say_to(PANELS, Ok(json!({"tabs": [], "as_of": "1"})));
+    let empty = its.list_with(|said| !said["says"].is_null());
+    assert_eq!(empty["has_transcript"], false);
+    assert_eq!(empty["subthreads"], json!([]));
+    its.bench.actor.board.index.beneath(|index| {
+        index.threads.get_mut(&parent).unwrap().display.layout =
+            meh_proto::thread::ThreadLayout::Coordinator;
+    });
+    its.draws();
+    let idle = its.list_with(|said| said["has_transcript"] == true);
+    assert!(idle["says"].is_null());
+    assert_eq!(idle["subthreads"], json!([]));
+    let child = its.bench.thread(None);
+    its.bench.actor.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&child).unwrap();
+        listed.changes(|s| {
+            s.parent = Some(parent);
+            s.pretend("running", true);
+        });
+        listed.display.hidden_in_sidebar = true;
+    });
+    its.draws();
+    let overview = its.list_with(|said| said["subthreads"][0]["thread"] == json!(child));
+    let row = &overview["subthreads"][0];
+    assert_eq!(row["title"], "Fix the login");
+    assert_eq!(row["state"], "working");
+    assert_eq!(row["is_working"], true);
+    for field in ["device", "project", "asks", "pr"] {
+        assert!(row.get(field).is_some());
+    }
+}
+
+#[test]
 fn an_empty_thread_and_an_older_gateway_say_so() {
     let mut its = listing();
     its.lists(json!({}));

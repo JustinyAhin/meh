@@ -33,11 +33,15 @@ struct ThreadScreen: View {
         .follows(card.showsAll)
     }
 
+    private var isTranscript: Bool { info?.isTranscript == true }
+
     private var page: some View {
         VStack(spacing: 0) {
             TopBar(
-                title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
-                profile: profile, device: device, pr: info?.pr, back: back, backToThreads: true
+                title: isTranscript ? "Transcript" : info?.title ?? "",
+                note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
+                profile: profile, device: device, pr: info?.pr,
+                back: isTranscript ? gateway.closeTranscript : back, backToThreads: true
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {
@@ -55,7 +59,9 @@ struct ThreadScreen: View {
                     if let info, let says = info.usageSays {
                         UsageLine(words: says) { gateway.showsUsage = info.profile }
                     }
-                    if info?.expired == true { goesOn } else { composer }
+                    if !isTranscript {
+                        if info?.expired == true { goesOn } else { composer }
+                    }
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
             }
@@ -68,6 +74,7 @@ struct ThreadScreen: View {
             await openForShot()
         }
         .onChange(of: look) { host.setGround(look) }
+        .onChange(of: isTranscript) { if isTranscript { Keyboard.dismiss() } }
         .onChange(of: gateway.dragged) { Keyboard.dismiss() }
         .onChange(of: thread) { stopping = false }
         .onChange(of: info?.stoppable) { _, canStop in

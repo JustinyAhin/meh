@@ -153,6 +153,7 @@ fun Shell(gateway: Gateway) {
         }
         BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
         BackHandler(trail.canGoBack && !(phone && trail.atThreads)) { trail.goesBack() }
+        BackHandler(!covered && trail.thread?.let(gateway::isTranscript) == true) { gateway.closeTranscript() }
         val menu = remember { FocusRequester() }
         val hasMenu = choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll
         CompositionLocalProvider(

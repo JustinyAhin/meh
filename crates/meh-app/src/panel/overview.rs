@@ -6,7 +6,7 @@ use crate::{
     look::{Look, MONO, look},
     names::Named as _,
     over::{Kind, Line},
-    shell::Shell,
+    shell::{At, Shell},
     ui::{self, Ring as _},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -14,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
+    subthreads,
     tabs::Tab,
     views::CHANGE,
     words,
@@ -39,7 +40,12 @@ impl Shell {
         let work = self.render_work(changes.as_deref(), cx);
         let running = self.render_running(&up, cx);
         let made = self.render_made(&up, cx);
-        let is_empty = work.is_none() && running.is_none() && made.is_none() && say.is_empty();
+        let coordinator = self.render_coordinator(cx);
+        let is_empty = coordinator.is_none()
+            && work.is_none()
+            && running.is_none()
+            && made.is_none()
+            && say.is_empty();
         let trouble = self.side_trouble(cx);
         let is_empty = is_empty && trouble.is_none() && self.newest_things().here().is_some();
         let is_heard = self.has_heard_of_panels(cx);
@@ -49,6 +55,7 @@ impl Shell {
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
+            .children(coordinator)
             .when(is_heard, |body| {
                 body.children(tools)
                     .children(work)
@@ -77,6 +84,67 @@ impl Shell {
             )
             .children(self.render_details(&up, window, cx))
             .into_any_element()
+    }
+
+    fn render_coordinator(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let thread = self.side.thread?;
+        let children = subthreads::in_overview(&self.hub.read(cx).index, thread)?;
+        let look = look(cx);
+        let transcript = line("transcript", "Transcript".into(), cx)
+            .items_center()
+            .h(px(32.))
+            .child(ui::icon("scroll-text").text_color(look.quiet))
+            .child(name("Transcript".into()))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_transcript(thread, None, window, cx);
+            }));
+        let rows = children
+            .into_iter()
+            .map(|row| {
+                let (id, child, detail) = (row.thread, row.child, row.detail);
+                let turn = Some((row.turn_index, row.turn_count));
+                let key = SharedString::from(format!("subthread-{id}"));
+                let title = div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(child.title.clone()))
+                    .when(!detail.is_empty(), |title| {
+                        title.child(note(detail, &look).truncate().text_color(look.quiet))
+                    });
+                line(key, child.title, cx)
+                    .items_center()
+                    .min_h(px(32.))
+                    .child(div().flex().flex_none().w(px(16.)).justify_center().child(
+                        ui::mark_in_turn(child.state, child.is_working, turn, &look, cx),
+                    ))
+                    .child(title)
+                    .children(child.pr.map(|pr| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(ui::pr(pr.icon, pr.tone, &look))
+                            .child(note(pr.words, &look))
+                    }))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        if shell.is_side_alone(window) {
+                            shell.close_side(window, cx);
+                        }
+                        shell.go(At::Thread(id), window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .child(list(vec![transcript.into_any_element()]))
+                .when(!rows.is_empty(), |body| {
+                    body.child(section(ui::label("Subthreads", cx), rows))
+                }),
+        )
     }
 
     fn without_a_place(&self, changes: Option<&String>) -> (Vec<&Plugin>, Vec<&Plugin>) {

@@ -7,6 +7,7 @@ use meh_client::{
     },
     pleasantries::{Moment, say},
     query::{Fresh, LiveQueries, SAYS_LOADING_AFTER, Shows},
+    subthreads,
     tabs::{Key, Tab, not_on},
     things::ThingsIn,
     views::{needs_a_newer_gateway, places},
@@ -253,8 +254,14 @@ impl Overview {
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
         let (panels, is_all_quiet) = self.panels(on, index);
-        let is_nothing =
-            is_here && made.live.is_empty() && made.things.is_empty() && made.all.is_none();
+        let children = subthreads::in_overview(index, on.thread);
+        let has_transcript = children.is_some();
+        let subthreads = children.unwrap_or_default();
+        let is_nothing = !has_transcript
+            && is_here
+            && made.live.is_empty()
+            && made.things.is_empty()
+            && made.all.is_none();
         let why = around.why_none.map(sentence);
         let why_not = why_no_things.or_else(|| around.why_no_screens.map(str::to_owned));
         let why = why.or(why_not.filter(|_| is_here));
@@ -270,6 +277,8 @@ impl Overview {
         json!({
             "heard": "overview",
             "thread": on.thread,
+            "has_transcript": has_transcript,
+            "subthreads": subthreads,
             "panels": panels,
             "from": from(index, on.thread),
             "live": rows(&made.live, &is_new),

@@ -2,7 +2,7 @@ use crate::{project_elsewhere, project_name, pull_request::Together};
 use meh_link::api::{Index, Listed};
 use meh_proto::{
     id::ThreadId,
-    thread::{Needs, State},
+    thread::{Needs, State, ThreadLayout},
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -19,6 +19,57 @@ pub struct Now {
     pub device: Option<String>,
     pub project: Option<String>,
     pub pr: Option<Together>,
+}
+
+impl Now {
+    fn detail(&self) -> String {
+        [
+            self.asks.as_deref(),
+            self.project.as_deref(),
+            self.device.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+}
+
+#[derive(Serialize)]
+pub struct OverviewRow {
+    pub thread: ThreadId,
+    #[serde(flatten)]
+    pub child: Now,
+    pub detail: String,
+    pub turn_index: usize,
+    pub turn_count: usize,
+    pub says: &'static str,
+}
+
+pub fn in_overview(index: &Index, thread: ThreadId) -> Option<Vec<OverviewRow>> {
+    let listed = index.threads.get(&thread)?;
+    if listed.display.layout != ThreadLayout::Coordinator {
+        return None;
+    }
+    let children = of(index, thread);
+    let moves = |child: &Now| child.state == State::Working && child.is_working;
+    let turn_count = children.values().filter(|child| moves(child)).count();
+    let mut next = 0;
+    let rows = children.into_iter().map(|(thread, child)| {
+        let turn_index = next;
+        if moves(&child) {
+            next += 1;
+        }
+        OverviewRow {
+            thread,
+            detail: child.detail(),
+            child,
+            turn_index,
+            turn_count,
+            says: crate::sidebar::says(&index.threads[&thread].status),
+        }
+    });
+    Some(rows.collect())
 }
 
 pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {

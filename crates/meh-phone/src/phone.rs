@@ -915,6 +915,7 @@ impl Actor {
             &view::Context {
                 own,
                 showing: &showing,
+                is_transcript: self.page.is_transcript(),
                 page_project: self.panel.project(),
                 last_project: self.starting.project(),
                 history: self.notifications.history(),
@@ -1801,6 +1802,16 @@ impl Actor {
                 self.waiting = None;
                 self.dirty = true;
             }
+            Ask::OpenTranscript { thread, at_seq } => self.open_transcript(thread, at_seq),
+            Ask::CloseTranscript => {
+                if self.page.is_transcript()
+                    && let Some(thread) = self.page.thread()
+                {
+                    self.page.open(&self.board, thread, None);
+                    self.waiting = None;
+                    self.flush();
+                }
+            }
             Ask::Close => {
                 self.you.closes(self.page.thread(), now_ms());
                 self.page.close();
@@ -2336,6 +2347,19 @@ impl Actor {
         }
     }
 
+    fn open_transcript(&mut self, thread: ThreadId, at_seq: Option<u64>) {
+        let listed = self.board.index.threads.get(&thread);
+        if self.page.thread() != Some(thread)
+            || !listed
+                .is_some_and(|it| it.display.layout == meh_proto::thread::ThreadLayout::Coordinator)
+        {
+            return;
+        }
+        self.page.open_transcript(&self.board, thread, at_seq);
+        self.waiting = None;
+        self.flush();
+    }
+
     fn page_said(&mut self, said: Value) {
         let thread = self.page.thread();
         let wants = self.page.heard(said, &mut self.board);
@@ -2425,7 +2449,7 @@ impl Actor {
             Wants::Answers { typed, .. } => {
                 self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
             }
-            Wants::OpenTranscript { .. } => {}
+            Wants::OpenTranscript { thread, at_seq } => self.open_transcript(thread, at_seq),
             Wants::Thread(thread) => self.go(thread),
             Wants::ThreadThing {
                 thread,
@@ -2761,6 +2785,9 @@ impl Actor {
     }
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
+        if self.page.is_transcript() && self.page.thread() == Some(thread) {
+            return Err("Go back to the conversation to send a message".into());
+        }
         let listed = self.board.index.threads.get(&thread);
         let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
         match listed.is_some_and(is_starting) && !waits_on_the_gateway {

@@ -15,6 +15,9 @@ pub struct TalkKey {
 
 impl Shell {
     pub fn talk_key_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page.read(cx).is_transcript() {
+            return;
+        }
         self.talk_key.lifts = None;
         if !std::mem::replace(&mut self.talk_key.is_down, true) {
             self.press_to_talk(window, cx);

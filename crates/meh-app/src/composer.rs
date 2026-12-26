@@ -404,6 +404,9 @@ impl Shell {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page.read(cx).is_transcript() {
+            return;
+        }
         if self.talks_here().is_some() {
             return self.stop_talking(cx);
         }

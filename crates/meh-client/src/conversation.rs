@@ -666,6 +666,10 @@ impl<V: View> Conversation<V> {
         self.lock().thread
     }
 
+    pub fn is_transcript(&self) -> bool {
+        self.mode.read_only
+    }
+
     pub fn waiting(&self) -> Waiting {
         match self.keeps_crashing() {
             true => Waiting::Crashed,
@@ -1478,6 +1482,7 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn close(&mut self) {
+        self.mode = ConversationView::default();
         self.opened += 1;
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());

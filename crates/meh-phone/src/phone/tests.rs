@@ -1250,6 +1250,62 @@ fn says(bench: &mut Bench, thread: ThreadId, said: Value) {
 }
 
 #[test]
+fn transcript_navigation_updates_only_the_open_thread() {
+    let mut bench = bench();
+    let parent = bench.thread(None);
+    let child = bench.thread(None);
+    bench.actor.board.index.beneath(|index| {
+        let display = &mut index.threads.get_mut(&parent).unwrap().display;
+        display.layout = meh_proto::thread::ThreadLayout::Coordinator;
+        display.working_count = 2;
+        display
+            .child_blockers
+            .push(meh_proto::thread::ChildBlocker {
+                thread_id: child,
+                title: "Deploy".into(),
+                reason: meh_proto::thread::ChildBlockerReason::Approval,
+                detail: "Release".into(),
+            });
+    });
+    bench.show(parent);
+    let check = |bench: &Bench, active: bool| {
+        let view = bench
+            .heard()
+            .into_iter()
+            .rfind(|event| event["heard"] == "view")
+            .unwrap();
+        let thread = &view["threads"][parent.to_string()];
+        assert_eq!(thread["has_transcript"], true);
+        assert_eq!(thread["is_transcript"], active);
+        assert_eq!(thread["working_count"], 2);
+        assert_eq!(thread["child_blockers"][0]["thread_id"], json!(child));
+        let other = &view["threads"][child.to_string()];
+        assert_eq!(other["has_transcript"], false);
+        assert_eq!(other["is_transcript"], false);
+        assert_eq!(bench.actor.page.is_transcript(), active);
+    };
+    says(
+        &mut bench,
+        parent,
+        json!({"call": "openTranscript", "atSeq": 1}),
+    );
+    check(&bench, true);
+    assert!(bench.actor.can_write_to(parent).is_err());
+    bench.ask(json!({"ask": "close_transcript"}));
+    check(&bench, false);
+    assert_eq!(bench.actor.page.thread(), Some(parent));
+    assert!(bench.actor.can_write_to(parent).is_ok());
+    bench.ask(json!({"ask": "open_transcript", "thread": parent}));
+    check(&bench, true);
+    bench.ask(json!({"ask": "open", "thread": child}));
+    bench.actor.flush();
+    check(&bench, false);
+    bench.ask(json!({"ask": "open_transcript", "thread": parent}));
+    assert_eq!(bench.actor.page.thread(), Some(child));
+    assert!(!bench.actor.page.is_transcript());
+}
+
+#[test]
 fn the_phone_hears_when_back_closes_something_in_the_conversation() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));

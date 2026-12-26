@@ -12,7 +12,22 @@ struct Overview: Decodable, Equatable, Sendable {
         var id: String { panel }
     }
 
+    struct Subthread: Decodable, Equatable, Identifiable, Sendable {
+        let thread: String
+        let title: String
+        let state: RowState
+        let isWorking: Bool
+        let turnIndex: Int
+        let turnCount: Int
+        let says: String
+        let detail: String
+        let pr: PullRequests?
+        var id: String { thread }
+    }
+
     let thread: String
+    let hasTranscript: Bool
+    let subthreads: [Subthread]
     let panels: [Place]
     let from: String
     let live: [ListedThing]
