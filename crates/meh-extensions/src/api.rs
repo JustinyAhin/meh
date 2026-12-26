@@ -5,7 +5,7 @@ use crate::{
         pretend::{Effects, Host, Pretend},
     },
 };
-use meh_proto::extension::{API, Package, SERVERS, TEST, package_of};
+use meh_proto::extension::{API, Package, PageId, SERVERS, TEST, package_of};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -19,6 +19,8 @@ const DRAWS: &str = "draws.json";
 #[derive(Deserialize, Serialize)]
 struct Once {
     call: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<PageId>,
     given: Value,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     at: Value,
@@ -109,9 +111,11 @@ async fn gives(it: &Extension, once: &Once) -> Value {
         ("draws", Pretend::Thread(its)) => {
             as_drawn(it.panel(&its.known_to(&it.id).unwrap(), at, asks).await)
         }
-        ("draws", Pretend::Project(its)) => as_drawn(it.page(&its.known(), at, asks).await),
+        ("draws", Pretend::Project(its)) => {
+            as_drawn(it.page(&its.known(), once.page, at, asks).await)
+        }
         ("draws", Pretend::Account(its)) => {
-            as_drawn(it.page_of_account(&its.known(), at, asks).await)
+            as_drawn(it.page_of_account(&its.known(), once.page, at, asks).await)
         }
         ("settings", Pretend::Account(its)) => {
             let at = Some(at).filter(|at| !at.is_null());
@@ -177,7 +181,7 @@ async fn each_example_of_an_older_interface_still_draws_and_does_the_same() {
         it.has_each_part().unwrap();
         let file = example.join(DRAWS);
         if !file.exists() {
-            assert!(it.is.drawn_parts().is_empty(), "{file:?} isn't there");
+            assert!(!it.is.has_any_drawn_part(), "{file:?} isn't there");
             continue;
         }
         let mut all: Vec<Once> = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();

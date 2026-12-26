@@ -8,6 +8,7 @@ use meh_link::api::{
     views::{Inside, LookAtPage, LookAtPanel, Looked, PageOf, Place, Saw},
 };
 use meh_proto::{
+    extension::PageId,
     id::{ProjectId, ThreadId},
     ui::View,
 };
@@ -24,6 +25,8 @@ pub enum Where {
     },
     Page {
         page: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        named: Option<PageId>,
         #[serde(default)]
         project: Option<ProjectId>,
     },
@@ -43,17 +46,19 @@ impl Where {
 
     pub fn place<'a>(&self, index: &'a Index) -> Option<&'a Place> {
         match self {
-            Self::Panel { panel, .. } => views::place(index, panel, Inside::Thread),
+            Self::Panel { panel, .. } => views::place(index, panel, None, Inside::Thread),
             Self::Page {
                 page,
+                named,
                 project: None,
-            } => views::place(index, page, Inside::Account),
+            } => views::place(index, page, *named, Inside::Account),
             Self::Page {
                 page,
+                named,
                 project: Some(project),
             } => {
                 let is_there = index.state.projects.contains_key(project);
-                views::place(index, page, Inside::Project).filter(|_| is_there)
+                views::place(index, page, *named, Inside::Project).filter(|_| is_there)
             }
         }
     }
@@ -80,8 +85,13 @@ impl Look {
                 at,
                 page_hash: None,
             })),
-            Where::Page { page, project } => Self::Page(board.shows(LookAtPage {
+            Where::Page {
+                page,
+                named,
+                project,
+            } => Self::Page(board.shows(LookAtPage {
                 extension: page,
+                page: named,
                 of: project.map_or(PageOf::Account, |project| PageOf::Project { project }),
                 at,
                 page_hash: None,

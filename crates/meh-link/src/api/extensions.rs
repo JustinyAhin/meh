@@ -21,7 +21,8 @@ use crate::shared::{
 };
 use meh_proto::{
     extension::{
-        self, API, Brings, ExtensionId, GitSource, Kept, Ours, Package, Works, is_own, own_id,
+        self, API, Brings, ExtensionId, GitSource, Kept, Ours, Package, PageId, Works, is_own,
+        ours_in, own_id,
     },
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
@@ -140,6 +141,8 @@ endpoint!(GetExtension: GET "/v2/extensions/{extension}" (extension), Read => sh
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinPage {
     pub extension: ExtensionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageId>,
     pub pinned: bool,
 }
 
@@ -147,11 +150,33 @@ endpoint!(PinPage: PUT "/v2/extensions/{extension}/page/pinned" (extension), Ope
 
 impl Setting for PinPage {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
-        let is_there = state.has_on(self.extension.as_str());
-        match (is_there, self.pinned) {
-            (true, pinned) => drop(state.pages_pinned.insert(self.extension, pinned)),
-            (false, true) => return Err(CantSet::Gone("extension")),
-            (false, false) => {}
+        let id = self.extension.as_str();
+        let is_there = state.has_on(id);
+        match (self.page, is_there, self.pinned) {
+            (None, true, pinned) => drop(state.pages_pinned.insert(self.extension, pinned)),
+            (None, false, true) => return Err(CantSet::Gone("extension")),
+            (None, false, false) => {}
+            (Some(page), true, pinned) => {
+                let has_page = state.has_named_page(id, page);
+                match (has_page, pinned) {
+                    (true, pinned) => {
+                        state
+                            .named_pages_pinned
+                            .entry(self.extension)
+                            .or_default()
+                            .insert(page, pinned);
+                    }
+                    (false, true) => return Err(CantSet::Gone("page")),
+                    (false, false) => {
+                        if let Some(its) = state.named_pages_pinned.get_mut(&self.extension) {
+                            its.remove(&page);
+                        }
+                        state.named_pages_pinned.retain(|_, its| !its.is_empty());
+                    }
+                }
+            }
+            (Some(_), false, true) => return Err(CantSet::Gone("extension")),
+            (Some(_), false, false) => {}
         }
         Ok(())
     }
@@ -159,7 +184,10 @@ impl Setting for PinPage {
     fn describe(&self, state: &State) -> String {
         let did = if self.pinned { "pinned" } else { "unpinned" };
         let name = state.extension_name(self.extension.as_str());
-        format!("{did} the page of {name}")
+        match self.page {
+            None => format!("{did} the page of {name}"),
+            Some(page) => format!("{did} the {page} page of {name}"),
+        }
     }
 }
 
@@ -434,6 +462,18 @@ impl Setting for KeepExtension {
             on.retain(|option| has.contains_key(option));
         }
         state.options_on.retain(|_, on| !on.is_empty());
+        if let Ok(ours) = ours_in(&kept.manifest) {
+            for (_, pinned) in state
+                .named_pages_pinned
+                .iter_mut()
+                .filter(|(id, _)| id.as_str() == self.extension)
+            {
+                pinned.retain(|page, _| ours.pages.contains_key(page));
+            }
+            state
+                .named_pages_pinned
+                .retain(|_, pinned| !pinned.is_empty());
+        }
         state.keep_extension(&self.extension, kept);
         if was_off_in_groups {
             state.stays_off_in_groups(&self.extension);

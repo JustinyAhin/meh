@@ -4,7 +4,10 @@ use super::{
     pretend::{Answer, Host, ItsFile, Pretend, PretendAccount, PretendProject, PretendThread},
 };
 use crate::Ask;
-use meh_proto::folder::Look;
+use meh_proto::{
+    extension::{PageId, PageOf},
+    folder::Look,
+};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -17,6 +20,7 @@ pub struct Otherwise {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Odd {
     pub part: Part,
+    pub page: Option<PageId>,
     pub when: &'static str,
     pub failed: Option<String>,
 }
@@ -143,28 +147,39 @@ fn of_an_account(its: &PretendAccount) -> Vec<Situation> {
 }
 
 impl Kit {
-    pub(super) fn parts(&self) -> Vec<(Part, Value)> {
+    pub(super) fn parts(&self) -> Vec<(Part, Option<PageId>, Value)> {
         let is = &self.it.is;
-        let all = [
-            (is.panel.is_some(), Part::Panel, "thread"),
-            (is.page_of_a_project().is_some(), Part::Page, "project"),
-            (is.page_of_its_account().is_some(), Part::Page, "account"),
-            (is.settings.is_some(), Part::Settings, "account"),
-        ];
-        let there = all.into_iter().filter(|(is_there, ..)| *is_there);
-        there
-            .map(|(_, part, of)| (part, json!({ of: {} })))
-            .collect()
+        let mut all = vec![];
+        if is.panel.is_some() {
+            all.push((Part::Panel, None, json!({"thread": {}})));
+        }
+        for (page_id, page) in is.all_pages() {
+            let of = match page.of {
+                PageOf::Project => "project",
+                PageOf::Account => "account",
+            };
+            all.push((Part::Page, page_id, json!({ of: {} })));
+        }
+        if is.settings.is_some() {
+            all.push((Part::Settings, None, json!({"account": {}})));
+        }
+        all
     }
 
     pub fn odd(&self, samples: &Map<String, Value>) -> Vec<Odd> {
         let reads = self.it.is.scopes.read.is_any();
         let mut all = vec![];
-        for (part, nothing) in self.parts() {
-            if self.lacks(part).is_some() {
+        for (part, page, nothing) in self.parts() {
+            if self.lacks(part, page).is_some() {
                 continue;
             }
-            let sample = samples.get(part.name()).cloned();
+            let sample = match (part, page) {
+                (Part::Page, Some(id)) => samples
+                    .get("pages")
+                    .and_then(|its| its.get(id.as_str()))
+                    .cloned(),
+                _ => samples.get(part.name()).cloned(),
+            };
             let (given, names) = Pretend::sample(part, sample.unwrap_or_default())
                 .or_else(|_| Pretend::sample(part, nothing))
                 .expect("nothing given is fine");
@@ -173,10 +188,15 @@ impl Kit {
                 Pretend::Project(its) => of_a_project(&its),
                 Pretend::Account(its) => of_an_account(&its),
             };
-            all.extend(situations.into_iter().map(|(when, given, otherwise)| Odd {
-                part,
-                when,
-                failed: self.draws_oddly(part, &names, (given, otherwise)).err(),
+            all.extend(situations.into_iter().map(|(when, given, otherwise)| {
+                Odd {
+                    part,
+                    page,
+                    when,
+                    failed: self
+                        .draws_oddly(part, page, &names, (given, otherwise))
+                        .err(),
+                }
             }));
         }
         all
@@ -185,6 +205,7 @@ impl Kit {
     fn draws_oddly(
         &self,
         part: Part,
+        page: Option<PageId>,
         names: &Names,
         (given, otherwise): (Pretend, Otherwise),
     ) -> Result<(), String> {
@@ -205,7 +226,7 @@ impl Kit {
         });
         self.it.forgets();
         let host = host();
-        let drew = ends(host.clone(), Box::pin(self.draws(part, host, None)));
+        let drew = ends(host.clone(), Box::pin(self.draws(part, page, host, None)));
         match (glanced.flatten().map(|why| format!("glance: {why}")), drew) {
             (None, None) => Ok(()),
             (Some(why), None) | (None, Some(why)) => Err(why),

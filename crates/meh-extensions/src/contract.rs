@@ -322,8 +322,10 @@ fn whatever_it_asks_for_only_what_it_may_gets_through() {
                 "glance" => drop(it.glance(&thread, host).await),
                 "panel" => is_fit_to_show(&it.panel(&thread, its, host).await),
                 "click" => drop(it.click(&thread, (go, its), host).await),
-                "page" => is_fit_to_show(&it.page(&project(), its, host).await),
-                "page_of_account" => is_fit_to_show(&it.page_of_account(&in_account(), its, host).await),
+                "page" => is_fit_to_show(&it.page(&project(), None, its, host).await),
+                "page_of_account" => {
+                    is_fit_to_show(&it.page_of_account(&in_account(), None, its, host).await)
+                }
                 "settings" => drop(it.settings(&in_account(), Some(its), host).await),
                 _ => drop(it.click_in_settings(&in_account(), go, Some(its), host).await),
             }
@@ -392,10 +394,10 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
             let _ = now(it.glance(&thread(), host));
         }
         for it in &pages {
-            is_fit_to_show(&now(it.page(&project, at.clone(), host)));
+            is_fit_to_show(&now(it.page(&project, None, at.clone(), host)));
         }
         for it in &account_pages {
-            is_fit_to_show(&now(it.page_of_account(&its, at.clone(), host)));
+            is_fit_to_show(&now(it.page_of_account(&its, None, at.clone(), host)));
         }
         for it in &accounts {
             let around = Around::default();
@@ -414,7 +416,7 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
         assert!(drawn.is_ok(), "{}: {drawn:?}", it.id);
     }
     for it in pages {
-        let drawn = now(it.page(&project, Value::Null, empty));
+        let drawn = now(it.page(&project, None, Value::Null, empty));
         assert!(drawn.is_ok(), "{}: {drawn:?}", it.id);
     }
     for it in accounts {

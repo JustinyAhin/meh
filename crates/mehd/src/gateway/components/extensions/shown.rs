@@ -74,7 +74,7 @@ impl Kind {
             Self::Provider
         } else if ours.account.is_some() {
             Self::Service
-        } else if ours.panel.is_some() || ours.page.is_some() {
+        } else if ours.panel.is_some() || ours.page.is_some() || !ours.pages.is_empty() {
             Self::Panel
         } else {
             Self::Tool

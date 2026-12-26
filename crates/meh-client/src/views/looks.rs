@@ -14,7 +14,7 @@ use meh_link::{
     },
     client::ClientError,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{extension::PageId, id::ThreadId};
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, ClientError>;
@@ -25,13 +25,13 @@ impl Reads for LookAtPanel {}
 impl Reads for LookAtPage {}
 impl Reads for LookAtSettings {}
 
-fn who(index: &Index, extension: &str, inside: Inside) -> Who {
+fn who(index: &Index, extension: &str, page: Option<PageId>, inside: Inside) -> Who {
     let Some(all) = &index.views else {
         return Who::NotYet;
     };
     let its = all
         .iter()
-        .find(|its| its.extension == extension && its.inside == inside);
+        .find(|its| its.extension == extension && its.page == page && its.inside == inside);
     its.map_or(Who::Nobody, |its| Who::Is(its.from.clone()))
 }
 
@@ -114,18 +114,18 @@ macro_rules! looks {
 looks! {
     LookAtPanel: |it, index| match is_being_tried(index, it.thread, &it.panel) {
         true => Who::CantSay,
-        false => who(index, &it.panel, Inside::Thread),
+        false => who(index, &it.panel, None, Inside::Thread),
     },
         with it.thread, typed as is_typed(it.at.as_ref()), waits as Some(What::Panel(it.clone())),
         caches page_hash;
-    LookAtPage: |it, index| who(index, &it.extension, match it.of {
+    LookAtPage: |it, index| who(index, &it.extension, it.page, match it.of {
         PageOf::Project { .. } => Inside::Project,
         PageOf::Account => Inside::Account,
     }), waits as match it.of {
         PageOf::Project { .. } => Some(What::Page(it.clone())),
         PageOf::Account => None,
     }, caches page_hash;
-    LookAtSettings: |it, index| who(index, it.extension.as_str(), Inside::Settings);
+    LookAtSettings: |it, index| who(index, it.extension.as_str(), None, Inside::Settings);
 }
 
 impl Query for GetPanels {

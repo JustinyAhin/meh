@@ -41,6 +41,7 @@ struct Bench {
 fn place_of(extension: &str, inside: Inside, from: &str) -> Place {
     Place {
         extension: extension.to_owned(),
+        page: None,
         inside,
         name: extension.to_owned(),
         icon: "box".into(),
@@ -395,6 +396,7 @@ async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
     let toy = bench.looks("Toy").await;
     let page = LookAtPage {
         extension: "own:toy".into(),
+        page: None,
         of: PageOf::Project {
             project: bench.project,
         },
@@ -453,6 +455,7 @@ async fn whats_in_an_account_is_read_when_its_opened_and_not_waited_for() {
     let mut bench = Bench::new();
     let page = LookAtPage {
         extension: "own:toy".into(),
+        page: None,
         of: PageOf::Account,
         at: None,
         page_hash: None,
@@ -734,12 +737,72 @@ fn a_place_is_there_while_its_extension_is_on() {
     assert!(!needs_a_newer_gateway(&index));
     assert_eq!(what_opens(&index, CHANGE), Some("changes"));
     assert_eq!(what_opens(&index, FILE), None);
-    assert!(place(&index, "sentry", Inside::Account).is_some());
-    assert!(place(&index, "sentry", Inside::Settings).is_none());
+    assert!(place(&index, "sentry", None, Inside::Account).is_some());
+    assert!(place(&index, "sentry", None, Inside::Settings).is_none());
     index.state.extensions_off.insert("changes".to_owned());
     assert_eq!(what_opens(&index, CHANGE), None);
     let mut theirs = place_of("acme/tree", Inside::Thread, "a");
     theirs.opens = vec![FILE.to_owned()];
     index.views = Some(vec![theirs]);
     assert_eq!(what_opens(&index, FILE), Some("acme/tree"));
+}
+
+#[tokio::test]
+async fn named_pin_is_never_sent_to_an_older_gateway() {
+    let mut bench = Bench::new();
+    let sentry: meh_proto::extension::ExtensionId = "sentry".parse().unwrap();
+    let traces: meh_proto::extension::PageId = "traces".parse().unwrap();
+    bench.index.knows_extensions = 18;
+    bench.hears();
+    bench.settles().await;
+    bench.asked("");
+
+    bench.board.change(meh_link::api::extensions::PinPage {
+        extension: sentry,
+        page: Some(traces),
+        pinned: true,
+    });
+    bench.settles().await;
+    assert_eq!(
+        bench.asked("PinPage").len(),
+        0,
+        "named pin must not be sent to an older gateway"
+    );
+    assert!(bench.board.has_an_older_gateway());
+}
+
+#[tokio::test]
+async fn queued_named_pin_waits_for_fresh_capabilities_before_sending() {
+    let mut bench = Bench::new();
+    let sentry: meh_proto::extension::ExtensionId = "sentry".parse().unwrap();
+    let traces: meh_proto::extension::PageId = "traces".parse().unwrap();
+    bench.index.knows_extensions = meh_proto::extension::SINCE_PAGES;
+    bench.hears();
+    bench.settles().await;
+    bench.asked("");
+
+    bench.board.is_cut_off();
+    bench.board.change(meh_link::api::extensions::PinPage {
+        extension: sentry,
+        page: Some(traces),
+        pinned: true,
+    });
+    bench.board.reaches();
+    bench.settles().await;
+    assert_eq!(
+        bench.asked("PinPage").len(),
+        0,
+        "named pin must wait for fresh News::All"
+    );
+    assert!(!bench.board.has_an_older_gateway());
+
+    bench.index.knows_extensions = meh_proto::extension::SINCE_PAGES - 1;
+    bench.hears();
+    bench.settles().await;
+    assert_eq!(
+        bench.asked("PinPage").len(),
+        0,
+        "downgraded gateway must never receive queued named pin"
+    );
+    assert!(bench.board.has_an_older_gateway());
 }

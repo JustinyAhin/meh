@@ -218,17 +218,27 @@ impl Shell {
 
     fn opens_its_page(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pages = self.pages(cx);
-        let page = pages.of_account(id)?;
-        let row = Row::new(page.name.clone())
-            .icon(ui::known_icon(&page.icon), cx)
-            .detail("Across all your projects")
-            .opens(
-                "its-page",
-                cx.listener(move |shell, _, window, cx| {
-                    shell.go(At::PageOfAccount(id), window, cx);
-                }),
-            );
-        Some(group([row.render(cx)]))
+        let rows: Vec<_> = pages
+            .all_of_account(id)
+            .map(|page| {
+                let page_id = page.page;
+                let row_id = match page_id {
+                    None => SharedString::from("its-page"),
+                    Some(page_id) => SharedString::from(format!("its-page-{page_id}")),
+                };
+                Row::new(page.name.clone())
+                    .icon(ui::known_icon(&page.icon), cx)
+                    .detail("Across all your projects")
+                    .opens(
+                        row_id,
+                        cx.listener(move |shell, _, window, cx| {
+                            shell.go(At::PageOfAccount(id, page_id), window, cx);
+                        }),
+                    )
+                    .render(cx)
+            })
+            .collect();
+        (!rows.is_empty()).then(|| group(rows))
     }
 
     fn where_threads_go(&self, id: ExtensionId, cx: &App) -> Option<AnyElement> {

@@ -147,6 +147,10 @@ fn some_of_each(state: &mut State) {
     state
         .pages_pinned
         .insert("own:agent".parse().unwrap(), false);
+    state.named_pages_pinned.insert(
+        "own:agent".parse().unwrap(),
+        [("traces".parse().unwrap(), true)].into(),
+    );
     let options = ["auto_fix".to_owned()].into();
     state
         .options_on
@@ -186,6 +190,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "where one runs",
         "where it sends threads",
         "that one's page isn't pinned",
+        "which of one's named pages are pinned",
         "which of one's options are on",
         "which project a prompt source uses",
         "diagnostics",

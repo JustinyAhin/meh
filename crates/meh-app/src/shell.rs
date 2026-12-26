@@ -94,10 +94,10 @@ pub enum At {
     Device(DeviceId),
     ThreadsOn(DeviceId),
     Project(ProjectId),
-    Extension(ProjectId, ExtensionId),
+    Extension(ProjectId, ExtensionId, Option<meh_proto::extension::PageId>),
     ExtensionSettings(ExtensionId),
     ExtensionRepositories,
-    PageOfAccount(ExtensionId),
+    PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
     Notifications,
     Activity,
     Words,
@@ -132,7 +132,7 @@ impl At {
     pub fn draws_in_an_account(self) -> bool {
         matches!(
             self,
-            Self::ExtensionSettings(_) | Self::Settings(Page::Advanced) | Self::PageOfAccount(_)
+            Self::ExtensionSettings(_) | Self::Settings(Page::Advanced) | Self::PageOfAccount(..)
         )
     }
 
@@ -168,7 +168,7 @@ impl At {
             Self::New(Some(id))
             | Self::Project(id)
             | Self::AddConnector(id)
-            | Self::Extension(id, _) => state.projects.contains_key(&id),
+            | Self::Extension(id, ..) => state.projects.contains_key(&id),
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::KeyModels(key) => state.paid_with(key).next().is_some(),
             Self::ExtensionSettings(id) => {
@@ -177,7 +177,7 @@ impl At {
             Self::Connector(_) | Self::ConnectorTools(_) => self
                 .whose()
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
-            Self::PageOfAccount(id) => state.has_on(id.as_str()),
+            Self::PageOfAccount(id, _) => state.has_on(id.as_str()),
             Self::Skills(mark) => skills::marked(index, mark).is_some(),
             Self::Device(id) | Self::ThreadsOn(id) => state.devices.contains_key(&id),
             _ => true,
@@ -723,7 +723,7 @@ impl Shell {
                 At::Thread(thread) => {
                     meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
                 }
-                At::Extension(..) | At::PageOfAccount(_) => self.name_of_page(cx),
+                At::Extension(..) | At::PageOfAccount(..) => self.name_of_page(cx),
                 _ => None,
             };
             window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
@@ -877,8 +877,8 @@ impl Shell {
         let there = self.back.iter().rev().copied().find(|at| match at {
             At::Thread(thread) => hub.index.threads.contains_key(thread),
             At::New(project) => project.is_none_or(exists),
-            At::Extension(project, id) => exists(*project) && pages.get(*id).is_some(),
-            At::PageOfAccount(id) => pages.of_account(*id).is_some(),
+            At::Extension(project, id, page) => exists(*project) && pages.get(*id, *page).is_some(),
+            At::PageOfAccount(id, page) => pages.of_account(*id, *page).is_some(),
             _ => false,
         });
         match there {
@@ -1007,7 +1007,7 @@ impl Shell {
             At::Thread(thread) => {
                 meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
             }
-            At::Extension(..) | At::PageOfAccount(_) => self.name_of_page(cx),
+            At::Extension(..) | At::PageOfAccount(..) => self.name_of_page(cx),
             _ => None,
         };
         window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
@@ -1493,7 +1493,7 @@ impl Shell {
             At::Thread(thread) => self
                 .render_place(thread, cx)
                 .map(IntoElement::into_any_element),
-            At::Extension(..) | At::PageOfAccount(_) => self
+            At::Extension(..) | At::PageOfAccount(..) => self
                 .render_whose_page(self.at, cx)
                 .map(IntoElement::into_any_element),
             _ => None,
@@ -1888,8 +1888,12 @@ impl Shell {
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
             At::Activity => (self.render_activity(cx), false),
-            At::Extension(project, id) => (self.render_in_project(project, id, window, cx), false),
-            At::PageOfAccount(id) => (self.render_page_of_account(id, window, cx), false),
+            At::Extension(project, id, page) => {
+                (self.render_in_project(project, id, page, window, cx), false)
+            }
+            At::PageOfAccount(id, page) => {
+                (self.render_page_of_account(id, page, window, cx), false)
+            }
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };

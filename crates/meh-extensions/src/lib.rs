@@ -15,8 +15,8 @@ use meh_link::api::views::PageFiles;
 use meh_proto::{
     event::PullRequest,
     extension::{
-        self, API, Brings, Migration, Notes, Ours, Package, PageSource, Program, Service, VIEW,
-        VIEW_CODE, is_experimental, ours_in,
+        self, API, Brings, Migration, Notes, Ours, Package, PageId, PageOf, PageSource, Program,
+        Service, VIEW, VIEW_CODE, is_experimental, ours_in,
     },
     folder::Look,
     id::{ProjectId, ThreadId},
@@ -251,9 +251,13 @@ enum Call {
         at: Value,
     },
     Page {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        page: Option<PageId>,
         at: Value,
     },
     PageOfAccount {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        page: Option<PageId>,
         at: Value,
     },
     Click {
@@ -455,6 +459,11 @@ impl Extension {
         if let Some((what, _)) = all.iter().find(|(_, name)| name.is_some_and(is_unnamed)) {
             return Err(format!("plugin.json: {what} needs a name"));
         }
+        for (id, named_page) in &it.is.pages {
+            if is_unnamed(&named_page.named.name) {
+                return Err(format!("plugin.json: pages.{id} needs a name"));
+            }
+        }
         if it.brings.is_nothing() && it.is.account.is_none() {
             return Err(
                 "plugin.json: it needs a panel, a page, settings, screens or a server".to_owned(),
@@ -493,16 +502,17 @@ impl Extension {
     }
 
     pub fn has_each_part(&self) -> Result<(), String> {
-        self.has_parts(&self.is.drawn_parts())
+        let pages: Vec<_> = self.is.pages.keys().map(PageId::as_str).collect();
+        self.has_parts(&self.is.drawn_parts(), &pages)
     }
 
-    fn has_parts(&self, parts: &[&str]) -> Result<(), String> {
-        if parts.is_empty() {
+    fn has_parts(&self, parts: &[&str], pages: &[&str]) -> Result<(), String> {
+        if parts.is_empty() && pages.is_empty() {
             return Ok(());
         }
         match self
             .wall()?
-            .call(&json!({"call": "check", "parts": parts}))?
+            .call(&json!({"call": "check", "parts": parts, "pages": pages}))?
         {
             Now::Failed(why) => Err(why),
             Now::Said(_) | Now::Asks(_) => Ok(()),
@@ -531,7 +541,7 @@ impl Extension {
     }
 
     pub fn is_only_a_page(&self) -> bool {
-        self.is.panel.is_none() && self.is.page_of_a_project().is_some()
+        self.is.panel.is_none() && self.is.has_any_project_page()
     }
 
     pub async fn glance<F>(
@@ -559,9 +569,9 @@ impl Extension {
         F: Future<Output = Result<Value, String>>,
     {
         if self.is.panel.is_none() {
-            let (title, text) = match self.is.page_of_its_account() {
-                Some(_) => ("It has a page", "It's drawn once you keep it and sign in."),
-                None => ("Nothing open yet", "What it opens gets a panel of its own."),
+            let (title, text) = match self.is.has_any_account_page() {
+                true => ("It has a page", "It's drawn once you keep it and sign in."),
+                false => ("Nothing open yet", "What it opens gets a panel of its own."),
             };
             return Ok(Drawn {
                 view: View::nothing_since(title, text),
@@ -593,6 +603,7 @@ impl Extension {
     pub async fn page<F>(
         &self,
         project: &Project,
+        page: Option<PageId>,
         at: Value,
         host: impl Fn(Ask) -> F,
     ) -> Result<Drawn, String>
@@ -600,13 +611,14 @@ impl Extension {
         F: Future<Output = Result<Value, String>>,
     {
         let of = Of::Project(project);
-        let drew = self.draw(of, &Call::Page { at }, host).await;
+        let drew = self.draw(of, &Call::Page { page, at }, host).await;
         Ok(drew?.drawn)
     }
 
     pub async fn page_of_account<F>(
         &self,
         its: &InAccount,
+        page: Option<PageId>,
         at: Value,
         host: impl Fn(Ask) -> F,
     ) -> Result<Drawn, String>
@@ -614,7 +626,7 @@ impl Extension {
         F: Future<Output = Result<Value, String>>,
     {
         let of = Of::Account(its);
-        let drew = self.draw(of, &Call::PageOfAccount { at }, host).await;
+        let drew = self.draw(of, &Call::PageOfAccount { page, at }, host).await;
         Ok(drew?.drawn)
     }
 
@@ -666,11 +678,14 @@ impl Extension {
 
     fn has_it(&self, call: &Call) -> Result<(), String> {
         let why = match call {
-            Call::Page { .. } if self.is.page_of_a_project().is_none() => {
+            Call::Page { page, .. }
+                if self.is.page_by_id(*page).map(|its| its.of) != Some(PageOf::Project) =>
+            {
                 "it has no page of a project"
             }
-            Call::PageOfAccount { .. }
-                if self.is_tried || self.is.page_of_its_account().is_none() =>
+            Call::PageOfAccount { page, .. }
+                if self.is_tried
+                    || self.is.page_by_id(*page).map(|its| its.of) != Some(PageOf::Account) =>
             {
                 "it has no page of an account"
             }

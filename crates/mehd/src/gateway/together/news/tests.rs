@@ -212,3 +212,109 @@ async fn an_older_client_gets_each_extension_as_it_knows_it() {
     );
     assert_eq!(older.mark, newest.mark, "that's what is added");
 }
+
+#[tokio::test]
+async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let app = Laptop::joins(gateway).id;
+    let caller = || gateway.lets_in(app, &[Scope::Admin]).unwrap();
+    let manifest = serde_json::json!({
+        "name": "multi",
+        "description": "",
+        "extensions": {"tools.meh": {
+            "api": 19,
+            "name": "Multi",
+            "icon": "box",
+            "page": {"name": "Overview"},
+            "pages": {
+                "board": {"name": "Board"},
+                "timeline": {"name": "Timeline"},
+            },
+        }}
+    })
+    .to_string();
+    let package = Package::new(manifest, "export default {};");
+    gateway
+        .set(meh_link::api::extensions::KeepExtension {
+            extension: "own:multi".to_owned(),
+            package,
+            source: None,
+        })
+        .unwrap();
+
+    for asks_for_facts in [false, true] {
+        let old_index = get_index(
+            gateway.clone(),
+            caller(),
+            GetIndex {
+                asks_for_views: true,
+                asks_for_facts,
+                knows_extensions: 18,
+            },
+        )
+        .await
+        .unwrap();
+        let old_multi: Vec<_> = old_index
+            .views
+            .unwrap()
+            .into_iter()
+            .filter(|place| place.extension == "own:multi")
+            .collect();
+        assert_eq!(old_multi.len(), 1, "asks_for_facts={asks_for_facts}");
+        assert_eq!(old_multi[0].page, None);
+
+        let full_views = gateway.index().views.unwrap();
+        let state = Box::new(gateway.index().state);
+        let news = News::State {
+            state,
+            questions: vec![],
+            may_answer: [].into(),
+            views: Some(full_views),
+        };
+        let old_news = as_asked(
+            gateway,
+            news,
+            FollowNews {
+                asks_for_views: true,
+                asks_for_facts,
+                knows_extensions: 18,
+            },
+        );
+        let News::State {
+            views: Some(old_news_views),
+            ..
+        } = old_news
+        else {
+            panic!("expected News::State with views");
+        };
+        let old_news_multi: Vec<_> = old_news_views
+            .into_iter()
+            .filter(|place| place.extension == "own:multi")
+            .collect();
+        assert_eq!(old_news_multi.len(), 1, "asks_for_facts={asks_for_facts}");
+        assert_eq!(old_news_multi[0].page, None);
+    }
+
+    let new_index = get_index(gateway.clone(), caller(), GetIndex::OURS)
+        .await
+        .unwrap();
+    let new_multi: Vec<_> = new_index
+        .views
+        .unwrap()
+        .into_iter()
+        .filter(|place| place.extension == "own:multi")
+        .collect();
+    assert_eq!(new_multi.len(), 3);
+    let page_ids: Vec<_> = new_multi.iter().map(|place| place.page).collect();
+    assert_eq!(
+        page_ids,
+        [
+            None,
+            Some("board".parse().unwrap()),
+            Some("timeline".parse().unwrap())
+        ]
+    );
+    let froms: std::collections::BTreeSet<_> = new_multi.iter().map(|p| &p.from).collect();
+    assert_eq!(froms.len(), 3, "each page has a distinct Place.from");
+}

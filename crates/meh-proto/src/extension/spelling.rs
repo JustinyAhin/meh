@@ -349,6 +349,13 @@ pub fn first_that_says(text: &str, what: &str) -> Option<String> {
     let ours = anything_in(text);
     let mut all = ["", "/panel", "/page", "/server/screens"].into_iter();
     all.find_map(|part| says(&ours, &format!("{part}/{what}")))
+        .or_else(|| {
+            let pages = ours.get("pages")?.as_object()?;
+            pages.values().find_map(|page| {
+                let its = page.get(what)?.as_str()?;
+                (!its.trim().is_empty()).then(|| its.to_owned())
+            })
+        })
 }
 
 pub fn its_provider_says(text: &str, what: &str) -> Option<String> {

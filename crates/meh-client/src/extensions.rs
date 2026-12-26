@@ -3,11 +3,15 @@ use meh_link::{
     api::{Index, views::Inside},
     shared::State,
 };
-use meh_proto::{extension::ExtensionId, id::ProjectId};
+use meh_proto::{
+    extension::{ExtensionId, PageId},
+    id::ProjectId,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
     pub extension: ExtensionId,
+    pub page: Option<PageId>,
     pub name: String,
     pub icon: String,
 }
@@ -15,6 +19,7 @@ pub struct Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageOfAccount {
     pub id: ExtensionId,
+    pub page: Option<PageId>,
     pub by: String,
     pub name: String,
     pub icon: String,
@@ -32,6 +37,7 @@ impl Pages {
         let of_accounts = places(index, Inside::Account).filter_map(|its| {
             Some(PageOfAccount {
                 id: its.extension.parse().ok()?,
+                page: its.page,
                 by: index.state.extension_name(&its.extension),
                 name: its.name.clone(),
                 icon: its.icon.clone(),
@@ -40,6 +46,7 @@ impl Pages {
         let all = places(index, Inside::Project).filter_map(|its| {
             Some(Page {
                 extension: its.extension.parse().ok()?,
+                page: its.page,
                 name: its.name.clone(),
                 icon: its.icon.clone(),
             })
@@ -51,18 +58,27 @@ impl Pages {
         }
     }
 
-    pub fn get(&self, id: ExtensionId) -> Option<&Page> {
-        self.all.iter().find(|page| page.extension == id)
+    pub fn get(&self, id: ExtensionId, page: Option<PageId>) -> Option<&Page> {
+        self.all
+            .iter()
+            .find(|its| its.extension == id && its.page == page)
     }
 
-    pub fn of_account(&self, id: ExtensionId) -> Option<&PageOfAccount> {
-        self.of_accounts.iter().find(|page| page.id == id)
+    pub fn of_account(&self, id: ExtensionId, page: Option<PageId>) -> Option<&PageOfAccount> {
+        self.of_accounts
+            .iter()
+            .find(|its| its.id == id && its.page == page)
+    }
+
+    pub fn all_of_account(&self, id: ExtensionId) -> impl Iterator<Item = &PageOfAccount> {
+        self.of_accounts.iter().filter(move |its| its.id == id)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub extension: ExtensionId,
+    pub page: Option<PageId>,
     pub place: Place,
     pub name: String,
     pub by: String,
@@ -83,28 +99,37 @@ impl InSidebar {
         let is_real = |id: &ProjectId| state.real_projects().any(|(its, _)| its == id);
         let project = pages.here.filter(is_real).or(last.filter(is_real));
         let project = project.or_else(|| Some(compose::projects(index).first()?.id));
-        let listed = |extension: ExtensionId, place, name: &String, icon: &String| {
-            let by = state.extension_name(extension.as_str());
-            Listed {
-                extension,
-                place,
-                name: name.clone(),
-                by: if by == *name { String::new() } else { by },
-                icon: icon.clone(),
-                is_pinned: state.pages_pinned.get(&extension) == Some(&true),
-            }
-        };
+        let listed =
+            |extension: ExtensionId, page: Option<PageId>, place, name: &String, icon: &String| {
+                let by = state.extension_name(extension.as_str());
+                Listed {
+                    extension,
+                    page,
+                    place,
+                    name: name.clone(),
+                    by: if by == *name { String::new() } else { by },
+                    icon: icon.clone(),
+                    is_pinned: state.is_page_pinned(extension, page),
+                }
+            };
         let of_accounts = pages.of_accounts.iter();
         let of_accounts =
             of_accounts.filter(|its| state.has_use_for_a_page(its.id, Inside::Account));
-        let of_accounts = of_accounts
-            .map(|its| listed(its.id, Place::PageOfAccount(its.id), &its.name, &its.icon));
+        let of_accounts = of_accounts.map(|its| {
+            listed(
+                its.id,
+                its.page,
+                Place::PageOfAccount(its.id, its.page),
+                &its.name,
+                &its.icon,
+            )
+        });
         let of_a_project = project.into_iter().flat_map(|project| {
             let all = pages.all.iter();
-            all.map(move |its| (its, Place::Extension(project, its.extension)))
+            all.map(move |its| (its, Place::Extension(project, its.extension, its.page)))
         });
-        let of_a_project =
-            of_a_project.map(|(its, place)| listed(its.extension, place, &its.name, &its.icon));
+        let of_a_project = of_a_project
+            .map(|(its, place)| listed(its.extension, its.page, place, &its.name, &its.icon));
         Self {
             of_accounts: by_name(of_accounts),
             of_a_project: by_name(of_a_project),
@@ -127,7 +152,7 @@ impl InSidebar {
 
 fn by_name(all: impl Iterator<Item = Listed>) -> Vec<Listed> {
     let mut all: Vec<_> = all.collect();
-    all.sort_by_cached_key(|its| (its.name.to_lowercase(), its.extension));
+    all.sort_by_cached_key(|its| (its.name.to_lowercase(), its.extension, its.page));
     all
 }
 
@@ -251,11 +276,13 @@ mod tests {
         let pages = |here| Pages {
             all: vec![Page {
                 extension: graph,
+                page: None,
                 name: "Graph".to_owned(),
                 icon: "network".to_owned(),
             }],
             of_accounts: vec![PageOfAccount {
                 id: errors,
+                page: None,
                 by: "Acme".to_owned(),
                 name: "Errors".to_owned(),
                 icon: "bug".to_owned(),
@@ -266,7 +293,7 @@ mod tests {
             let all = InSidebar::new(index, &pages(here), last);
             all.all().map(|its| its.place).collect::<Vec<_>>()
         };
-        let of = |project| Place::Extension(project, graph);
+        let of = |project| Place::Extension(project, graph, None);
         assert_eq!(shown(&bench.index, Some(web), Some(api)), [of(web)]);
         assert_eq!(shown(&bench.index, None, Some(api)), [of(api)]);
         assert_eq!(shown(&bench.index, None, Some(web)), [of(web)]);
@@ -283,7 +310,7 @@ mod tests {
         state.pages_pinned.insert(errors, true);
         let all = InSidebar::new(&bench.index, &pages(None), Some(web));
         let pinned: Vec<_> = all.pinned().map(|its| its.place).collect();
-        assert_eq!(pinned, [Place::PageOfAccount(errors)]);
+        assert_eq!(pinned, [Place::PageOfAccount(errors, None)]);
         assert!(all.has_more());
         bench.index.state.pages_pinned.insert(graph, true);
         let all = InSidebar::new(&bench.index, &pages(None), Some(web));

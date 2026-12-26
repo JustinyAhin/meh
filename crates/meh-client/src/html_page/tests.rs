@@ -35,6 +35,7 @@ fn page(extension: &str, location: PageLocation) -> Page {
         key: PageKey {
             gateway: device(1),
             extension: extension.to_owned(),
+            page: None,
             from: "one".to_owned(),
             location,
             hash: files.hash(17),
@@ -592,4 +593,37 @@ fn opening_a_prompt_requires_activation_sanitizes_and_follows_page_location() {
     });
     assert!(runs_an_action(&prompt_message));
     assert!(!runs_an_action(&thread_message));
+}
+
+#[test]
+fn two_pages_in_one_extension_have_distinct_keys_and_saved_states() {
+    let traces: meh_proto::extension::PageId = "traces".parse().unwrap();
+    let mut default_page = page("sentry", PageLocation::Account);
+    default_page.key.from = "from-default".to_owned();
+    let mut named_page = page("sentry", PageLocation::Account);
+    named_page.key.page = Some(traces);
+    named_page.key.from = "from-traces".to_owned();
+    assert_ne!(default_page.key, named_page.key);
+
+    let mut harness = Harness::with(default_page.clone());
+    harness.post(&json!({"type": "set_state", "value": {"tab": "issues"}}));
+    harness.host.show(named_page.clone());
+    let commands = harness.commands();
+    assert!(
+        commands.iter().any(|cmd| cmd["type"] == "load"),
+        "switching to named page must load a new document: {commands:?}"
+    );
+    assert_eq!(
+        saved_state(&default_page.key),
+        Some(json!({"tab": "issues"}))
+    );
+    assert_eq!(saved_state(&named_page.key), None);
+
+    harness.finish_loading();
+    harness.post(&json!({"type": "set_state", "value": {"tab": "traces"}}));
+    assert_eq!(
+        saved_state(&default_page.key),
+        Some(json!({"tab": "issues"}))
+    );
+    assert_eq!(saved_state(&named_page.key), Some(json!({"tab": "traces"})));
 }

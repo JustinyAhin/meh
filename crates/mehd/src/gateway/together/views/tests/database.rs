@@ -88,6 +88,7 @@ export default extension<AccountPage>({
 async fn look_account_page(acme: &Acme, at: Option<Value>) -> Result<Looked> {
     let asked = LookAtPage {
         extension: acme.id.as_str().to_owned(),
+        page: None,
         of: PageOf::Account,
         at,
         page_hash: None,
@@ -176,6 +177,7 @@ async fn revocation_during_in_flight_or_queued_render_refuses_db_write() {
                 caller,
                 LookAtPage {
                     extension,
+                    page: None,
                     of: PageOf::Account,
                     at: Some(json!("wait_then_write")),
                     page_hash: None,

@@ -5,7 +5,10 @@ use crate::now_ms;
 use asked_for::AskedFor;
 use listed::ForApps;
 use meh_link::api::{Index, Listed, News, States, Threads};
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::{
+    extension::API,
+    id::{DeviceId, ThreadId},
+};
 use std::{collections::BTreeMap, ops::Deref};
 use tokio::sync::{broadcast, watch};
 
@@ -28,6 +31,7 @@ impl Board {
         let index = Index {
             states,
             holds_messages: true,
+            knows_extensions: API,
             ..index
         };
         Self {

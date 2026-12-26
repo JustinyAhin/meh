@@ -70,16 +70,20 @@ impl DerefMut for HtmlView {
 
 fn page(board: &Board, source: &Source) -> Option<Page> {
     let gateway = board.link.as_ref()?.paired().gateway;
-    let (extension, location) = match &source.place {
-        Where::Panel { thread, panel } => (panel, PageLocation::Thread(*thread)),
-        Where::Page { page, project } => {
+    let (extension, named, location) = match &source.place {
+        Where::Panel { thread, panel } => (panel, None, PageLocation::Thread(*thread)),
+        Where::Page {
+            page,
+            named,
+            project,
+        } => {
             let location = project.map_or(PageLocation::Account, PageLocation::Project);
-            (page, location)
+            (page, *named, location)
         }
     };
     let title = &source.place.place(&board.index)?.name;
     let page = Page::of(
-        (gateway, extension, location),
+        (gateway, extension, named, location),
         (&source.looked.from, source.looked.page.as_deref()?),
         title,
         source.at.as_ref(),

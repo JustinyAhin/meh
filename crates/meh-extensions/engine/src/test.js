@@ -270,21 +270,21 @@
     return { given: rest, db_id: id };
   };
 
-  const draws = async (part, rawGiven, at, stack, effects = NOTHING, inheritedDb = undefined) => {
+  const draws = async (part, rawGiven, at, stack, effects = NOTHING, inheritedDb = undefined, page = undefined) => {
     const { given, db_id } = inheritedDb !== undefined ? { given: rawGiven, db_id: inheritedDb } : extractDb(rawGiven, stack);
-    const drew = await asks({ does: "draws", part, at, db: db_id }, given, stack);
-    return tried({ part, given, at, effects, db_id, ...drew });
+    const drew = await asks({ does: "draws", part, page, at, db: db_id }, given, stack);
+    return tried({ part, page, given, at, effects, db_id, ...drew });
   };
 
   const rowsIn = ({ view, rows, children = [] }) => (view === "rows" ? rows : children.flatMap(rowsIn));
 
   const tried = (its) => {
-    const { part, given, at, text, data, rows, effects, requests, names, db_id } = its;
+    const { part, page, given, at, text, data, rows, effects, requests, names, db_id } = its;
     const goes = async (step, stack) => {
-      const then = await asks({ does: "steps", part, at, data, step, db: db_id }, given, stack);
-      if (!then.effects) return draws(part, given, then.opens, stack, NOTHING, db_id);
+      const then = await asks({ does: "steps", part, page, at, data, step, db: db_id }, given, stack);
+      if (!then.effects) return draws(part, given, then.opens, stack, NOTHING, db_id, page);
       const kind = KINDS.find((kind) => given[kind]);
-      return draws(part, { [kind]: { ...given[kind], ...then.changes } }, at, stack, named(then.effects, then.names), db_id);
+      return draws(part, { [kind]: { ...given[kind], ...then.changes } }, at, stack, named(then.effects, then.names), db_id, page);
     };
     const steps = (step) => waits(goes(step, place()));
     const words = (it) => named(it, names);
@@ -316,7 +316,7 @@
   };
   const render = {
     panel: renders("panel"),
-    page: renders("page"),
+    page: ({ at, page, ...given }) => waits(draws("page", given, at, place(), NOTHING, undefined, page)),
     settings: (given) => waits(draws("settings", given, undefined, place())),
     glance: (given) => waits(glances(given, place())),
   };
@@ -333,15 +333,16 @@
     if (going || unwaited.size) throw new Error("it ended before what it tries or asserts was there: put await before each");
   };
 
-  const drawsASample = async ({ part, but = {}, steps = [], at, actions = [] }) => {
-    const { thread, project, account } = samples[part];
+  const drawsASample = async ({ part, page, but = {}, steps = [], at, actions = [] }) => {
+    const entry = part === "page" && page ? samples.pages?.[page] : samples[part];
+    const { thread, project, account } = entry;
     const about = Object.entries({ thread, project, account }).filter(([, its]) => its);
     const given = Object.fromEntries(about.map(([kind, its]) => [kind, { ...its, ...but }]));
     for (const action of actions) {
-      const { changes } = await asks({ does: "runs", part, action }, given, "");
+      const { changes } = await asks({ does: "runs", part, page, action }, given, "");
       for (const [kind, its] of Object.entries(given)) given[kind] = { ...its, ...changes };
     }
-    let its = await draws(part, given, at, "");
+    let its = await draws(part, given, at, "", NOTHING, undefined, page);
     for (const [step, ...its_own] of steps) its = await its[step](...its_own);
     const { text, data } = its;
     return { text, data };

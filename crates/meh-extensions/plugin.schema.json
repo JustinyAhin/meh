@@ -489,6 +489,17 @@
                     },
                     {
                       "properties": {
+                        "pages": {
+                          "minProperties": 1,
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "pages"
+                      ]
+                    },
+                    {
+                      "properties": {
                         "server": {
                           "properties": {
                             "screens": {
@@ -560,6 +571,65 @@
               "account"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "pages": {
+                "not": {
+                  "additionalProperties": {
+                    "not": {
+                      "properties": {
+                        "of": {
+                          "const": "account"
+                        }
+                      },
+                      "required": [
+                        "of"
+                      ]
+                    }
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "pages"
+            ]
+          },
+          "then": {
+            "properties": {
+              "account": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "account"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "pages": {
+                "minProperties": 1,
+                "type": "object"
+              }
+            },
+            "required": [
+              "pages"
+            ]
+          },
+          "then": {
+            "properties": {
+              "api": {
+                "minimum": 19
+              }
+            },
+            "required": [
+              "api"
+            ]
+          }
         }
       ],
       "properties": {
@@ -602,6 +672,30 @@
               "type": "null"
             }
           ]
+        },
+        "pages": {
+          "additionalProperties": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/Page"
+              },
+              {
+                "properties": {
+                  "name": {
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            ]
+          },
+          "maxProperties": 8,
+          "propertyNames": {
+            "pattern": "^[a-z0-9-]{1,40}$"
+          },
+          "type": "object"
         },
         "panel": {
           "anyOf": [

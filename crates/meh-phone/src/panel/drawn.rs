@@ -527,6 +527,7 @@ mod tests {
     fn toy(opens: &[&str]) -> Place {
         Place {
             extension: "own:toy".to_owned(),
+            page: None,
             inside: meh_link::api::views::Inside::Thread,
             name: "Toy".to_owned(),
             icon: String::new(),

@@ -168,19 +168,22 @@ impl Runs {
     pub async fn draws(&self, of: Of, at: Option<Value>) -> Result<Ran<Drawn>> {
         let answers = |ask| self.host.answer(ask);
         let from_the_start = || at.clone().unwrap_or_default();
-        let said = match &self.given.about {
-            About::Thread(its) => self.it.panel(its, from_the_start(), answers).await,
-            About::Project(its) => self.it.page(its, from_the_start(), answers).await,
-            About::Account(its) if of == Of::Account => {
+        let said = match (&self.given.about, of) {
+            (About::Thread(its), _) => self.it.panel(its, from_the_start(), answers).await,
+            (About::Project(its), Of::Project(_, page)) => {
+                self.it.page(its, page, from_the_start(), answers).await
+            }
+            (About::Account(its), Of::Account(page)) => {
                 self.it
-                    .page_of_account(its, from_the_start(), answers)
+                    .page_of_account(its, page, from_the_start(), answers)
                     .await
             }
-            About::Account(its) => {
+            (About::Account(its), _) => {
                 let view = self.it.settings(its, at, answers).await;
                 let around = Around::default();
                 view.map(|view| Drawn { view, around })
             }
+            _ => Err("that page doesn't match".to_owned()),
         };
         let trail = self.left()?;
         let said = match trail.is_gone {
@@ -431,9 +434,22 @@ pub async fn look_at_page(
         page_hash: asked.page_hash.take(),
     };
     let LookAtPage {
-        extension, of, at, ..
+        extension,
+        page,
+        of,
+        at,
+        ..
     } = asked.clone();
-    looks(gateway, caller, asked, extension, of.into(), at, viewer).await
+    looks(
+        gateway,
+        caller,
+        asked,
+        extension,
+        Of::of_page(of, page),
+        at,
+        viewer,
+    )
+    .await
 }
 
 pub async fn look_at_settings(

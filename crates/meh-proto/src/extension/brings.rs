@@ -41,8 +41,8 @@ impl Brings {
             tools,
             screens: ours.server.screens.is_some(),
             panel: ours.panel.is_some(),
-            page: ours.page_of_a_project().is_some(),
-            page_of_account: ours.page_of_its_account().is_some(),
+            page: ours.has_any_project_page(),
+            page_of_account: ours.has_any_account_page(),
         }
     }
 }

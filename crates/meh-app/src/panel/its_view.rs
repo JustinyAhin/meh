@@ -19,21 +19,31 @@ use meh_link::api::{
     exports::SetExport,
     views::{Clicked, Did, Inside, LookAtPage, LookAtSettings, Looked, PageOf, Saw, SettingsIn},
 };
-use meh_proto::{extension::ExtensionId, ui::View};
+use meh_proto::{
+    extension::{ExtensionId, PageId},
+    ui::View,
+};
 use serde_json::Value;
 use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Settings,
-    Page,
+    Page(Option<PageId>),
 }
 
 impl Part {
     fn inside(self) -> Inside {
         match self {
             Self::Settings => Inside::Settings,
-            Self::Page => Inside::Account,
+            Self::Page(_) => Inside::Account,
+        }
+    }
+
+    fn page(self) -> Option<PageId> {
+        match self {
+            Self::Settings => None,
+            Self::Page(page) => page,
         }
     }
 }
@@ -60,9 +70,10 @@ fn settings(extension: ExtensionId, at: Option<Value>) -> LookAtSettings {
     LookAtSettings { extension, at }
 }
 
-fn page(extension: ExtensionId, at: Option<Value>) -> LookAtPage {
+fn page(extension: ExtensionId, page: Option<PageId>, at: Option<Value>) -> LookAtPage {
     LookAtPage {
         extension: extension.to_string(),
+        page,
         of: PageOf::Account,
         at,
         page_hash: None,
@@ -73,7 +84,7 @@ impl Look {
     fn new(board: &Board, Of { id, part }: Of, at: Option<Value>) -> Self {
         match part {
             Part::Settings => Self::Settings(board.shows(settings(id, at))),
-            Part::Page => Self::Page(board.shows(page(id, at))),
+            Part::Page(its) => Self::Page(board.shows(page(id, its, at))),
         }
     }
 
@@ -174,7 +185,7 @@ impl ItsView {
 
     fn is_somebody_elses(&self, part: Part, now: &DrawnFor) -> bool {
         self.drawn_for.as_ref().is_some_and(|was| match part {
-            Part::Page => was != now,
+            Part::Page(_) => was != now,
             Part::Settings => was.signed_in && was.sign_in != now.sign_in,
         })
     }
@@ -453,7 +464,7 @@ impl Chose {
 impl Shell {
     fn drawn_for(&self, Of { id, part }: Of, cx: &App) -> Option<DrawnFor> {
         let index = &self.hub.read(cx).index;
-        let its = place(index, id.as_str(), part.inside())?;
+        let its = place(index, id.as_str(), part.page(), part.inside())?;
         Some(DrawnFor {
             from: its.from.clone(),
             sign_in: index.state.drawn_for(id).unwrap_or_default(),
@@ -465,7 +476,7 @@ impl Shell {
         let (id, part) = match self.at {
             At::ExtensionSettings(id) => (id, Part::Settings),
             At::Settings(Page::Advanced) => (self.picks_where_threads_go(cx)?, Part::Settings),
-            At::PageOfAccount(id) => (id, Part::Page),
+            At::PageOfAccount(id, page) => (id, Part::Page(page)),
             _ => return None,
         };
         Some(Of { id, part })
@@ -487,12 +498,12 @@ impl Shell {
         self.draws_settings_ahead(cx);
         let its = self.what_is_here_of_an_account(cx);
         let its = its.and_then(|of| Some((of, self.drawn_for(of, cx)?)));
-        if let (At::PageOfAccount(_), None) = (self.at, &its) {
+        if let (At::PageOfAccount(..), None) = (self.at, &its) {
             return self.leaves_a_page_thats_gone(window, cx);
         }
         if self.fields.its_view.starts_over_for(its.as_ref()) {
             self.fields.in_view.clear();
-            if let At::PageOfAccount(_) = self.at {
+            if let At::PageOfAccount(..) = self.at {
                 self.fields.scroll.set_offset(Point::default());
             }
         }
@@ -540,7 +551,7 @@ impl Shell {
         if failed.is_some_and(|(at, why)| self.html_step_failed(&at, &why, cx)) {
             self.fields.its_view.trouble = None;
         }
-        if of.part == Part::Page && was_at.is_some() && was_at != is_at {
+        if matches!(of.part, Part::Page(_)) && was_at.is_some() && was_at != is_at {
             self.fields.scroll.set_offset(Point::default());
         }
         cx.notify();
@@ -705,7 +716,7 @@ impl Shell {
         if let Some(look) = &its.look {
             drop(look.now());
         }
-        let is_instead = of.part == Part::Page && its.failed_elsewhere();
+        let is_instead = matches!(of.part, Part::Page(_)) && its.failed_elsewhere();
         let view = its.view().filter(|_| !is_instead).cloned();
         let is_cut_off = self.hub.read(cx).board.cut_off_since_ms().is_some();
         let trouble = its.trouble.clone();
@@ -734,15 +745,20 @@ impl Shell {
 
     pub fn why_page_is_old(&self) -> Option<String> {
         let why = match self.at {
-            At::PageOfAccount(_) => self.fields.its_view.why_old(),
+            At::PageOfAccount(..) => self.fields.its_view.why_old(),
             At::Extension(..) => self.why_in_project_is_old(),
             _ => None,
         };
         why.map(|why| sentence(&why))
     }
 
-    pub(super) fn drawn_page(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<Rendered> {
-        let part = Part::Page;
+    pub(super) fn drawn_page(
+        &self,
+        id: ExtensionId,
+        page: Option<PageId>,
+        cx: &mut Context<Self>,
+    ) -> Option<Rendered> {
+        let part = Part::Page(page);
         self.drawn_of(Of { id, part }, cx)
     }
 
@@ -955,7 +971,9 @@ mod tests {
             (signed_out.clone(), true, true),
             (drawn_for("its next version"), true, false),
         ] {
-            for (part, starts_over) in [(Part::Page, on_a_page), (Part::Settings, in_settings)] {
+            for (part, starts_over) in
+                [(Part::Page(None), on_a_page), (Part::Settings, in_settings)]
+            {
                 let mut its = shows(part, &danas);
                 let did = its.starts_over_for(Some(&(of(part), now.clone())));
                 let what = (part, &now);

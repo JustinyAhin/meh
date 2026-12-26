@@ -48,8 +48,8 @@ pub use folder::{
 };
 pub use github::{AtGitHub, version_of};
 pub use id::{
-    ExtensionId, NotAnExtension, is_from_an_extension, is_name, is_own, name_of, own_id, ready_tag,
-    tags_which,
+    ExtensionId, NotAPage, NotAnExtension, PageId, is_from_an_extension, is_name, is_own, name_of,
+    own_id, ready_tag, tags_which,
 };
 pub use kept::{GitSource, Kept, Origin};
 pub use notes::{Notes, fits, fits_a_project, has_room, may_note};
@@ -57,7 +57,7 @@ pub use npm::{AtNpm, NpmPackage};
 pub use offered::{OfferedModel, version_in};
 pub use options::{Choice, Options};
 pub use package::{Package, PageSource, ToFetch};
-pub use page::{Page, PageOf};
+pub use page::{MAX_PAGES, Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
@@ -107,6 +107,7 @@ const SINCE_OPTIONS: u32 = 16;
 pub const SINCE_HTML: u32 = 17;
 const SINCE_WHOLE_FOLDERS: u32 = 18;
 pub const SINCE_DATABASE: u32 = 19;
+pub const SINCE_PAGES: u32 = 19;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -114,6 +115,7 @@ pub struct Ours {
     pub scopes: Scopes,
     pub panel: Option<Panel>,
     pub page: Option<Page>,
+    pub pages: BTreeMap<PageId, Page>,
     pub settings: Option<Settings>,
     pub options: Options,
     pub server: AroundServer,
@@ -141,6 +143,8 @@ struct Said {
     panel: Option<Panel>,
     #[serde(default)]
     page: Option<Page>,
+    #[serde(default)]
+    pages: BTreeMap<PageId, Page>,
     #[serde(default)]
     settings: Option<Settings>,
     #[cfg_attr(feature = "schema", schemars(skip))]
@@ -196,6 +200,7 @@ impl TryFrom<Spelled> for Ours {
             scopes,
             mut panel,
             mut page,
+            mut pages,
             settings,
             options,
             mut server,
@@ -223,6 +228,12 @@ impl TryFrom<Spelled> for Ours {
             part.or(&shown_as);
             first.get_or_insert_with(|| part.clone());
         }
+        for named_page in pages.values_mut() {
+            if named_page.named.icon.is_empty() {
+                named_page.named.icon.clone_from(&shown_as.icon);
+            }
+            first.get_or_insert_with(|| named_page.named.clone());
+        }
         shown_as.or(&first.unwrap_or_default());
         let unknown = others.into_keys().next().map(|field| {
             format!("{MANIFEST}: this meh doesn't know {field}. Check its name, or update meh")
@@ -233,6 +244,7 @@ impl TryFrom<Spelled> for Ours {
             scopes,
             panel,
             page,
+            pages,
             settings,
             options,
             server,
@@ -277,8 +289,29 @@ impl Ours {
         self.page_of(PageOf::Account)
     }
 
+    pub fn all_pages(&self) -> impl Iterator<Item = (Option<PageId>, &Page)> {
+        let default = self.page.as_ref().map(|page| (None, page));
+        let named = self.pages.iter().map(|(id, page)| (Some(*id), page));
+        default.into_iter().chain(named)
+    }
+
+    pub fn page_by_id(&self, id: Option<PageId>) -> Option<&Page> {
+        match id {
+            None => self.page.as_ref(),
+            Some(id) => self.pages.get(&id),
+        }
+    }
+
+    pub fn has_any_account_page(&self) -> bool {
+        self.all_pages().any(|(_, page)| page.of == PageOf::Account)
+    }
+
+    pub fn has_any_project_page(&self) -> bool {
+        self.all_pages().any(|(_, page)| page.of == PageOf::Project)
+    }
+
     pub fn reads_its_account(&self) -> bool {
-        self.settings.is_some() || self.page_of_its_account().is_some()
+        self.settings.is_some() || self.has_any_account_page()
     }
 
     pub fn settings_write(&self) -> bool {
@@ -308,12 +341,16 @@ impl Ours {
         there.map(|(name, _)| name).collect()
     }
 
+    pub fn has_any_drawn_part(&self) -> bool {
+        !self.drawn_parts().is_empty() || !self.pages.is_empty()
+    }
+
     pub fn brings_its_folder(&self) -> bool {
         self.api >= SINCE_WHOLE_FOLDERS
     }
 
     fn needs_code(&self) -> bool {
-        !self.drawn_parts().is_empty() || (self.server.screens.is_none() && !self.is_named)
+        self.has_any_drawn_part() || (self.server.screens.is_none() && !self.is_named)
     }
 
     pub fn may_show(&self, files: &[&str]) -> Result<(), String> {
@@ -378,8 +415,9 @@ impl Ours {
                 SINCE_HTML,
             ),
             (self.scopes.database, "scopes.database", SINCE_DATABASE),
+            (!self.pages.is_empty(), "pages", SINCE_PAGES),
             (
-                self.page_of_its_account().is_some(),
+                self.has_any_account_page(),
                 "a page of an account",
                 SINCE_ACCOUNT_PAGES,
             ),
@@ -448,8 +486,18 @@ impl Ours {
         if self.settings.is_some() && !has_an_account {
             return Err(format!("{MANIFEST}: settings needs an account"));
         }
-        if self.page_of_its_account().is_some() && !has_an_account {
+        if self.has_any_account_page() && !has_an_account {
             return Err(format!("{MANIFEST}: a page of an account needs an account"));
+        }
+        if self.pages.len() > MAX_PAGES {
+            return Err(format!(
+                "{MANIFEST}: pages can have at most {MAX_PAGES} entries"
+            ));
+        }
+        for (id, page) in &self.pages {
+            if page.named.name.trim().is_empty() {
+                return Err(format!("{MANIFEST}: pages.{id} needs a name"));
+            }
         }
         let parts = [
             self.panel.as_ref().map_or(Ok(()), Panel::is_all_known),
@@ -635,6 +683,99 @@ mod tests {
         assert_eq!(
             shown(json!({"api": API, "page": page})),
             ["Issues bug", "Issues bug"]
+        );
+    }
+
+    #[test]
+    fn named_pages_validate_names_limits_accounts_and_helpers() {
+        let with = |ours: Value| {
+            let manifest =
+                json!({"name": "toy", "description": "", "extensions": {"tools.meh": ours}});
+            Package::new(manifest.to_string(), "")
+        };
+        let valid = with(json!({
+            "api": API,
+            "name": "Sentry",
+            "icon": "sentry",
+            "account": account(),
+            "page": {"name": "Issues", "of": "account"},
+            "pages": {
+                "traces": {"name": "Traces", "of": "account"},
+                "board": {"name": "Board", "icon": "layout-grid", "of": "project"},
+            },
+        }));
+        assert_eq!(valid.can_be_yours(), Ok(()));
+        let ours = ours_in(&valid.manifest).unwrap();
+        let traces: PageId = "traces".parse().unwrap();
+        let board: PageId = "board".parse().unwrap();
+        assert_eq!(ours.all_pages().count(), 3);
+        assert_eq!(ours.page_by_id(None).unwrap().named.name, "Issues");
+        assert_eq!(ours.page_by_id(Some(traces)).unwrap().named.name, "Traces");
+        assert_eq!(ours.page_by_id(Some(traces)).unwrap().named.icon, "sentry");
+        assert_eq!(
+            ours.page_by_id(Some(board)).unwrap().named.icon,
+            "layout-grid"
+        );
+        assert!(ours.has_any_account_page() && ours.has_any_project_page());
+        assert!(ours.reads_its_account() && ours.needs_code());
+        let brings = valid.brings();
+        assert!(brings.page && brings.page_of_account);
+
+        let only_named = with(json!({
+            "api": API,
+            "pages": {"board": {"name": "Board", "icon": "box"}},
+        }));
+        assert_eq!(only_named.can_be_yours(), Ok(()));
+        let kept = Kept::without_files(&only_named);
+        assert_eq!(kept.name().as_deref(), Some("Board"));
+        assert_eq!(kept.icon().as_deref(), Some("box"));
+
+        let missing_name = with(json!({
+            "api": API,
+            "name": "Sentry",
+            "pages": {"traces": {"of": "project"}},
+        }));
+        assert!(
+            missing_name
+                .is_all_known()
+                .unwrap_err()
+                .contains("pages.traces needs a name")
+        );
+
+        let needs_account = with(json!({
+            "api": API,
+            "name": "Sentry",
+            "pages": {"traces": {"name": "Traces", "of": "account"}},
+        }));
+        assert!(
+            needs_account
+                .is_all_known()
+                .unwrap_err()
+                .contains("needs an account")
+        );
+
+        let older_api = with(json!({
+            "api": 18,
+            "name": "Sentry",
+            "pages": {"board": {"name": "Board"}},
+        }));
+        assert!(
+            older_api
+                .is_all_known()
+                .unwrap_err()
+                .contains("\"api\": 19")
+        );
+
+        let mut too_many = serde_json::Map::new();
+        for n in 0..=MAX_PAGES {
+            too_many.insert(format!("p{n}"), json!({"name": format!("Page {n}")}));
+        }
+        let over_limit = with(json!({"api": API, "name": "Toy", "pages": too_many}));
+        assert!(
+            over_limit
+                .is_all_known()
+                .unwrap_err()
+                .contains("at most 8 entries")
         );
     }
 }

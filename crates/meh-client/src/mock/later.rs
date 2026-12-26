@@ -224,6 +224,7 @@ fn index_with_everything() -> Index {
         "picture": "A1", "from": "A1", "opens": ["change"]}]);
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["options_on"] = json!({"coverage": ["X"]});
+    all["state"]["named_pages_pinned"] = json!({"coverage": {"traces": true}});
     all["state"]["prompt_projects"] = json!({
         "coverage": {"installation": "1-0", "account_since_ms": 1, "sources": {"S": project}},
     });
@@ -239,6 +240,7 @@ fn index_with_everything() -> Index {
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
+    all["knows_extensions"] = json!(meh_proto::extension::API);
     all["state"]["extension_facts"] = facts_of_all();
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(
@@ -282,7 +284,8 @@ fn index_with_everything() -> Index {
             held_messages,
             held_answers,
             starting,
-            slow_move
+            slow_move,
+            knows_extensions
         }
     );
     are_full!(
@@ -311,6 +314,7 @@ fn index_with_everything() -> Index {
             accounts,
             destinations,
             pages_pinned,
+            named_pages_pinned,
             options_on,
             prompt_projects,
             skills,

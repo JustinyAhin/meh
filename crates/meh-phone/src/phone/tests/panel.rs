@@ -23,6 +23,7 @@ struct Shown {
 fn place(extension: &str, opens: &[&str]) -> Place {
     Place {
         extension: extension.to_owned(),
+        page: None,
         inside: Inside::Thread,
         name: "Toy".to_owned(),
         icon: "box".to_owned(),

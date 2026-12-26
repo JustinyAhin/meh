@@ -906,3 +906,90 @@ test("forgot await", async () => {
         "{failed:?}"
     );
 }
+
+#[test]
+fn meh_test_runs_named_pages_and_samples_pages() {
+    let manifest = json!({
+        "name": "multi",
+        "description": "Multi-page extension",
+        "extensions": {"tools.meh": {
+            "api": 19,
+            "name": "Multi",
+            "icon": "box",
+            "account": {
+                "authorize": "https://acme.dev/a",
+                "token": "https://acme.dev/t",
+                "client": "1",
+                "hosts": {"acme.dev": "Bearer"},
+            },
+            "page": {"name": "Overview", "of": "account"},
+            "pages": {
+                "traces": {"name": "Traces", "of": "account"},
+                "board": {"name": "Board", "of": "project"},
+            },
+        }}
+    })
+    .to_string();
+    let main = r#"import { extension, ui, type AccountPage, type Project } from "meh";
+export default extension<AccountPage | Project>({
+  page: {
+    render(its: AccountPage, at) {
+      return ui.text(`overview:${its.account.signed_in}:${at ?? "root"}`);
+    },
+  },
+  pages: {
+    traces: {
+      async render(its: AccountPage, at) {
+        if (!its.account.signed_in) return ui.nothing("Sign in", "Sign in first");
+        if (at === "detail") return ui.under(null, ui.text("trace-detail"));
+        return ui.rows([{ title: "GET /checkout", open: "detail" }]);
+      },
+    },
+    board: {
+      render(project: Project) {
+        return ui.text(`board:${project.name}`);
+      },
+    },
+  },
+});"#;
+    let test_code = r#"import { assert, render, test, type Samples } from "meh/test";
+
+export const samples: Samples = {
+  page: { account: { signed_in: true } },
+  pages: {
+    traces: { account: { signed_in: true } },
+    board: { project: { name: "shop" } },
+  },
+};
+
+test("renders default and named pages", async () => {
+  const overview = await render.page({ account: { signed_in: true } });
+  assert.match(overview.text, /overview:true:root/);
+
+  const traces = await render.page({ account: { signed_in: true }, page: "traces" });
+  assert.match(traces.text, /GET \/checkout/);
+  const detail = await traces.open("GET /checkout");
+  assert.match(detail.text, /trace-detail/);
+
+  const board = await render.page({ project: { name: "shop" }, page: "board" });
+  assert.match(board.text, /board:shop/);
+});
+"#;
+    let package = Package::new(manifest, main);
+    let report::Checked { report, .. } = report::checks(&package, Ok(Some(test_code.to_owned())));
+    for item in &report {
+        assert!(item.is_fine, "{item:?}");
+    }
+    assert!(
+        report
+            .iter()
+            .any(|item| item.what == "Its traces page, with its sample"),
+        "{report:?}"
+    );
+    assert!(
+        report
+            .iter()
+            .any(|item| item.what == "Its board page, with its sample"),
+        "{report:?}"
+    );
+}

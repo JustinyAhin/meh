@@ -863,6 +863,7 @@ impl Mock {
             LookAtPage::NAME => {
                 let LookAtPage {
                     extension,
+                    page: _,
                     of,
                     at,
                     page_hash,

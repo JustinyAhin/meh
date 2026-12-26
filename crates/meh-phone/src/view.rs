@@ -105,8 +105,12 @@ fn place(of: sidebar::Place) -> Option<Value> {
         }
         sidebar::Place::Profile(id) => json!({"profile": id}),
         sidebar::Place::Notifications => json!({"notifications": true}),
-        sidebar::Place::Extension(project, id) => json!({"page": id, "project": project}),
-        sidebar::Place::PageOfAccount(id) => json!({"page": id}),
+        sidebar::Place::Extension(project, id, None) => json!({"page": id, "project": project}),
+        sidebar::Place::Extension(project, id, Some(named)) => {
+            json!({"page": id, "named": named, "project": project})
+        }
+        sidebar::Place::PageOfAccount(id, None) => json!({"page": id}),
+        sidebar::Place::PageOfAccount(id, Some(named)) => json!({"page": id, "named": named}),
         _ => return None,
     })
 }

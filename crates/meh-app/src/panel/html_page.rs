@@ -16,7 +16,10 @@ use meh_client::{
     views::Clicks,
 };
 use meh_link::api::views::{ClickInPanel, LookAtPanel, Looked, ReadThreadDetails, Saw};
-use meh_proto::{extension::ExtensionId, id::ProjectId};
+use meh_proto::{
+    extension::{ExtensionId, PageId},
+    id::ProjectId,
+};
 use serde_json::Value;
 use std::{cell::RefCell, sync::Arc, time::Instant};
 use tokio::sync::oneshot;
@@ -24,11 +27,12 @@ use tokio::sync::oneshot;
 enum Visible {
     Nothing,
     Loading,
-    Page(Source),
+    Page(Box<Source>),
 }
 
 struct Source {
     extension: String,
+    page: Option<PageId>,
     location: PageLocation,
     title: String,
     at: Value,
@@ -69,6 +73,7 @@ impl Shell {
                     .zip(self.side.tool())
                     .map(|(looked, extension)| Source {
                         extension,
+                        page: None,
                         location: PageLocation::Thread(thread),
                         title: tab.unwrap_or_default(),
                         at: self.side.shown_at.clone(),
@@ -76,7 +81,7 @@ impl Shell {
                         is_fresh,
                     })
             }
-            At::Extension(project, _) => match self.in_projects.shown() {
+            At::Extension(project, _, _) => match self.in_projects.shown() {
                 Shows::Before { .. } => return Visible::Loading,
                 now => {
                     let is_fresh = matches!(now.is(), Fresh::Now);
@@ -84,6 +89,7 @@ impl Shell {
                         let of = self.in_projects.asked()?;
                         Some(Source {
                             extension: of.extension.clone(),
+                            page: of.page,
                             location: PageLocation::Project(project),
                             title: title(),
                             at: of.at.clone().unwrap_or_default(),
@@ -93,10 +99,11 @@ impl Shell {
                     })
                 }
             },
-            At::PageOfAccount(id) => {
+            At::PageOfAccount(id, page) => {
                 let is_fresh = !self.fields.its_view.is_awaiting();
                 self.fields.its_view.shown().map(|(looked, at)| Source {
                     extension: id.to_string(),
+                    page,
                     location: PageLocation::Account,
                     title: title(),
                     at,
@@ -106,17 +113,18 @@ impl Shell {
             }
             _ => None,
         };
-        its.map_or(Visible::Nothing, Visible::Page)
+        its.map_or(Visible::Nothing, |its| Visible::Page(Box::new(its)))
     }
 
     pub fn sync_html_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let its = match self.visible_page(cx) {
-            Visible::Page(its) if its.looked.page.is_some() => its,
+            Visible::Page(its) if its.looked.page.is_some() => *its,
             Visible::Loading if self.html.is_visible(cx) => return,
             _ => return self.html.unload(cx),
         };
         let Source {
             extension,
+            page,
             location,
             title,
             at,
@@ -126,7 +134,7 @@ impl Shell {
         if self.link(cx).is_none() || self.hub.read(cx).board.has_lost_its_gateway() {
             self.html_refresh_failed(GATEWAY_IS_AWAY, cx);
         }
-        if self.html.is_the_same(&looked, location, &at) {
+        if self.html.is_the_same(&looked, page, location, &at) {
             let key = self.html.key(cx);
             if is_gone(key.as_ref(), &self.hub.read(cx).board) {
                 return self.html.unload(cx);
@@ -135,20 +143,21 @@ impl Shell {
         }
         let board = &self.hub.read(cx).board;
         let gateway = board.link.as_ref().map(|link| link.paired().gateway);
-        let page = gateway
+        let built = gateway
             .zip(looked.page.as_deref())
-            .and_then(|(gateway, page)| {
+            .and_then(|(gateway, html_page)| {
                 Page::of(
-                    (gateway, &extension, location),
-                    (&looked.from, page),
+                    (gateway, &extension, page, location),
+                    (&looked.from, html_page),
                     &title,
                     Some(&at),
                 )
             });
-        match page.filter(|page| page.key.is_available(board)) {
-            Some(page) => self
-                .html
-                .show(page, (looked, location, at), is_fresh, window, cx),
+        match built.filter(|built| built.key.is_available(board)) {
+            Some(built) => {
+                self.html
+                    .show(built, (looked, page, location, at), is_fresh, window, cx)
+            }
             None => self.html.unload(cx),
         }
     }
@@ -213,7 +222,7 @@ impl Shell {
                 let from = self.html.at().cloned().unwrap_or_default();
                 let history = self.html.history_after((&from, at), *replace, cx);
                 let previous = self.html.history.take();
-                let moved = if *replace && let At::PageOfAccount(_) = self.at {
+                let moved = if *replace && let At::PageOfAccount(..) = self.at {
                     self.replaces_in_its_view(at.clone(), clicked.as_ref(), window, cx)
                 } else {
                     self.look_at(at.clone(), &clicked, window, cx)
@@ -292,7 +301,7 @@ impl Shell {
                     self.html_refresh_failed(PAGE_IS_GONE, cx);
                 }
             }
-            At::PageOfAccount(_) => self.draw_its_view(true, cx),
+            At::PageOfAccount(..) => self.draw_its_view(true, cx),
             _ => {
                 self.html_refresh_failed(PAGE_IS_GONE, cx);
             }
@@ -454,6 +463,7 @@ mod tests {
         let removed = PageKey {
             gateway: DeviceId::made_at(1),
             extension: "graph".into(),
+            page: None,
             from: "one".into(),
             location: PageLocation::Account,
             hash: String::new(),

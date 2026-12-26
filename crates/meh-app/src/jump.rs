@@ -207,8 +207,10 @@ impl Shell {
             Place::Device(id) => self.go(At::Device(id), window, cx),
             Place::Settings(page) => self.go(At::Settings(page), window, cx),
             Place::ProjectSettings(project) => self.go(At::Project(project), window, cx),
-            Place::Extension(project, id) => self.go(At::Extension(project, id), window, cx),
-            Place::PageOfAccount(id) => self.go(At::PageOfAccount(id), window, cx),
+            Place::Extension(project, id, page) => {
+                self.go(At::Extension(project, id, page), window, cx)
+            }
+            Place::PageOfAccount(id, page) => self.go(At::PageOfAccount(id, page), window, cx),
         }
     }
 

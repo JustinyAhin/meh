@@ -14,7 +14,7 @@ use meh_client::{
     sidebar::Place,
 };
 use meh_link::api::extensions::PinPage;
-use meh_proto::extension::ExtensionId;
+use meh_proto::extension::{ExtensionId, PageId};
 
 const UNPIN: Pixels = px(22.);
 
@@ -26,15 +26,32 @@ impl Shell {
 
     fn is_at_page(&self, its: &Listed) -> bool {
         let is_it = match (self.at, its.place) {
-            (At::Extension(_, id), Place::Extension(_, its)) => id == its,
-            (At::PageOfAccount(id), Place::PageOfAccount(its)) => id == its,
+            (At::Extension(_, id, page), Place::Extension(_, its, its_page)) => {
+                (id, page) == (its, its_page)
+            }
+            (At::PageOfAccount(id, page), Place::PageOfAccount(its, its_page)) => {
+                (id, page) == (its, its_page)
+            }
             _ => false,
         };
         is_it && !self.shows_trouble
     }
 
-    pub fn pin_page(&mut self, extension: ExtensionId, pinned: bool, cx: &mut Context<Self>) {
-        self.change(PinPage { extension, pinned }, cx);
+    pub fn pin_page(
+        &mut self,
+        extension: ExtensionId,
+        page: Option<PageId>,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(
+            PinPage {
+                extension,
+                page,
+                pinned,
+            },
+            cx,
+        );
     }
 
     pub(super) fn render_pages_of_extensions(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -60,9 +77,13 @@ impl Shell {
     }
 
     fn render_pinned_page(&self, its: &Listed, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (extension, place) = (its.extension, its.place);
-        let group = SharedString::from(format!("page-{extension}"));
-        let id = SharedString::from(format!("unpin-{extension}"));
+        let (extension, page, place) = (its.extension, its.page, its.place);
+        let key = match page {
+            None => extension.to_string(),
+            Some(page) => format!("{extension}-{page}"),
+        };
+        let group = SharedString::from(format!("page-{key}"));
+        let id = SharedString::from(format!("unpin-{key}"));
         let says = format!("Unpin {}", its.name);
         let unpin = ui::icon_button(id, "pin-off", says, &self.holes, cx)
             .size(UNPIN)
@@ -70,7 +91,7 @@ impl Shell {
             .group_hover(group.clone(), |style| style.opacity(1.))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                shell.pin_page(extension, false, cx);
+                shell.pin_page(extension, page, false, cx);
             }));
         let on = self.is_at_page(its);
         let icon = ui::known_icon(&its.icon);
@@ -102,7 +123,7 @@ impl Shell {
                     place: Some(place),
                     right: its.by.clone(),
                     also: its.by.clone(),
-                    pin: Some((its.extension, its.is_pinned)),
+                    pin: Some((its.extension, its.page, its.is_pinned)),
                     ..Line::new(its.name.clone(), move |shell, window, cx| {
                         shell.go_to_found(place, window, cx);
                     })
@@ -117,7 +138,7 @@ impl Shell {
         &self,
         at: usize,
         name: &str,
-        (extension, is_pinned): (ExtensionId, bool),
+        (extension, page, is_pinned): (ExtensionId, Option<PageId>, bool),
         chosen: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -135,11 +156,11 @@ impl Shell {
             })
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_action(cx.listener(move |shell, _: &Confirm, _, cx| {
-                shell.pin_page(extension, !is_pinned, cx);
+                shell.pin_page(extension, page, !is_pinned, cx);
             }))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                shell.pin_page(extension, !is_pinned, cx);
+                shell.pin_page(extension, page, !is_pinned, cx);
             }))
     }
 }

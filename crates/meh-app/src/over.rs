@@ -209,7 +209,7 @@ pub struct Line {
     pub also: String,
     pub key: Option<char>,
     pub tail: Option<Tail>,
-    pub pin: Option<(ExtensionId, bool)>,
+    pub pin: Option<(ExtensionId, Option<meh_proto::extension::PageId>, bool)>,
     pub sits: Sits,
     pub inside: Vec<Line>,
     pub then: Option<Then>,

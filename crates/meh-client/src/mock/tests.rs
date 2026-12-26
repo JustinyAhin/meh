@@ -439,6 +439,7 @@ async fn sample_html_pages_are_about_threads_that_open() {
     ] {
         let its = LookAtPage {
             extension: extension.to_owned(),
+            page: None,
             of,
             at: None,
             page_hash: None,
@@ -447,6 +448,7 @@ async fn sample_html_pages_are_about_threads_that_open() {
     }
     let details = ReadThreadDetails {
         extension: "graph".to_owned(),
+        page: None,
         thread,
         scope: PageScope::Thread { thread },
         from: String::new(),

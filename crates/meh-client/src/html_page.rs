@@ -21,7 +21,7 @@ use meh_link::{
     document::{Document, DocumentOptions},
 };
 use meh_proto::{
-    extension::ExtensionId,
+    extension::{ExtensionId, PageId},
     id::{DeviceId, ProjectId, ThreadId},
     ui::html_page::{
         MAX_PENDING_REQUESTS, NO_ACTIONS, NO_THREADS, NO_USER_ACTIVATION, OpenTarget, PageEvent,
@@ -70,6 +70,7 @@ impl From<PageOf> for PageLocation {
 pub struct PageKey {
     pub gateway: DeviceId,
     pub extension: String,
+    pub page: Option<PageId>,
     pub from: String,
     pub location: PageLocation,
     pub hash: String,
@@ -79,7 +80,7 @@ impl PageKey {
     pub fn is_available(&self, board: &Board) -> bool {
         let gateway = board.link.as_ref().map(|link| link.paired().gateway);
         let is_from = |inside| {
-            let its = place(&board.index, &self.extension, inside);
+            let its = place(&board.index, &self.extension, self.page, inside);
             its.is_some_and(|its| its.from == self.from)
         };
         let is_there = match self.location {
@@ -239,7 +240,7 @@ pub struct Page {
 
 impl Page {
     pub fn of(
-        (gateway, extension, location): (DeviceId, &str, PageLocation),
+        (gateway, extension, page_id, location): (DeviceId, &str, Option<PageId>, PageLocation),
         (from, page): (&str, &HtmlPage),
         title: &str,
         at: Option<&Value>,
@@ -248,6 +249,7 @@ impl Page {
             key: PageKey {
                 gateway,
                 extension: extension.to_owned(),
+                page: page_id,
                 from: from.to_owned(),
                 location,
                 hash: page.hash.clone(),
@@ -623,6 +625,7 @@ impl<V: View> PageHost<V> {
                     request: RequestRef { document, id },
                     read: ReadThreadDetails {
                         extension: key.extension.clone(),
+                        page: key.page,
                         thread,
                         scope,
                         from: key.from.clone(),

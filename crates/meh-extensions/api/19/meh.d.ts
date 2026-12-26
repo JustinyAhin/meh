@@ -123,6 +123,7 @@ declare module "meh" {
   interface Parts<Of extends Project | Account> {
     panel: Panel;
     page: Page<Json, Of>;
+    pages: Record<string, Page<Json, Of>>;
     settings: Settings;
   }
   export type Extension<Of extends Project | Account = Project> = {
@@ -196,6 +197,9 @@ declare module "meh" {
   }
   export type Color = "--meh-background" | "--meh-raised" | "--meh-raised-more" | "--meh-line" | "--meh-text" | "--meh-quiet" | "--meh-focus" | "--meh-needs-you" | "--meh-failed" | "--meh-news" | "--meh-added" | "--meh-removed" | "--meh-red" | "--meh-green" | "--meh-yellow" | "--meh-blue" | "--meh-magenta" | "--meh-cyan";
   export type Font = "--meh-font" | "--meh-mono";
+  export type Radius = "--meh-radius-control" | "--meh-radius-card" | "--meh-radius-popup" | "--meh-radius-frame";
+  export type Size = "--meh-size-title" | "--meh-size-heading" | "--meh-size-body" | "--meh-size-control" | "--meh-size-note" | "--meh-size-code" | "--meh-control-height";
+  export type Motion = "--meh-duration-quick" | "--meh-duration-usual" | "--meh-duration-slow" | "--meh-easing";
 }
 
 declare module "meh/test" {
@@ -242,6 +246,7 @@ declare module "meh/test" {
   type ProjectInput = { project: MockProject };
   type AccountInput = { account: MockAccount };
   type AccountPageInput = { account: MockAccount; db?: TestDatabase };
+  type NamedPage = { page?: string };
   type AtStep = { at?: Json };
 
   export type Effects = {
@@ -268,13 +273,13 @@ declare module "meh/test" {
 
   export const render: {
     panel(input: ThreadInput & AtStep): Promise<Rendered>;
-    page(input: (ProjectInput | AccountPageInput) & AtStep): Promise<Rendered>;
+    page(input: (ProjectInput | AccountPageInput) & NamedPage & AtStep): Promise<Rendered>;
     settings(input: AccountInput): Promise<Rendered>;
     glance(input: ThreadInput): Promise<Glance | undefined>;
   };
 
   type Sample<Input> = Input & { clicks?: string[] };
-  export type Samples = { panel?: Sample<ThreadInput>; page?: Sample<ProjectInput | AccountInput>; settings?: AccountInput };
+  export type Samples = { panel?: Sample<ThreadInput>; page?: Sample<ProjectInput | AccountInput>; pages?: Record<string, Sample<ProjectInput | AccountInput>>; settings?: AccountInput };
 
   export function test(name: string, run: () => Promise<void> | void): void;
 

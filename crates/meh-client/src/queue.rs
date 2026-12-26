@@ -181,6 +181,7 @@ impl Queue {
     pub fn next(
         &mut self,
         is_online: bool,
+        has_the_list: bool,
         waits_for_messages: impl Fn(ThreadId, u64) -> bool,
     ) -> Vec<(u64, Change)> {
         let mut before = BTreeSet::new();
@@ -193,6 +194,9 @@ impl Queue {
                 continue;
             }
             if !is_online && (waits || waiting.may_be_there) {
+                continue;
+            }
+            if !has_the_list && waiting.change.needs_extension_api().is_some() {
                 continue;
             }
             if let (Lane::Thread(thread), true) = (lane, waiting.change.puts_away())

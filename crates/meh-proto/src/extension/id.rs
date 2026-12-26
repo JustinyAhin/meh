@@ -91,6 +91,72 @@ impl fmt::Debug for ExtensionId {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub struct PageId([u8; LONGEST_NAME]);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("not the ID of a page")]
+pub struct NotAPage;
+
+impl PageId {
+    pub fn as_str(&self) -> &str {
+        let end = self.0.iter().position(|byte| *byte == 0);
+        let its = &self.0[..end.unwrap_or(LONGEST_NAME)];
+        str::from_utf8(its).unwrap_or_default()
+    }
+}
+
+impl FromStr for PageId {
+    type Err = NotAPage;
+
+    fn from_str(id: &str) -> Result<Self, NotAPage> {
+        if !is_name(id) {
+            return Err(NotAPage);
+        }
+        let mut its = [0; LONGEST_NAME];
+        its[..id.len()].copy_from_slice(id.as_bytes());
+        Ok(Self(its))
+    }
+}
+
+impl TryFrom<String> for PageId {
+    type Error = NotAPage;
+
+    fn try_from(id: String) -> Result<Self, NotAPage> {
+        id.parse()
+    }
+}
+
+impl From<PageId> for String {
+    fn from(id: PageId) -> Self {
+        id.as_str().to_owned()
+    }
+}
+
+impl fmt::Display for PageId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for PageId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PageId({self})")
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for PageId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("PageId")
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        String::json_schema(generator)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +174,21 @@ mod tests {
         let too_long = own_id(&"a".repeat(LONGEST_NAME + 1));
         for id in ["", "own:", "Toy", "a/b", "own:own:toy", &too_long] {
             assert_eq!(id.parse::<ExtensionId>(), Err(NotAnExtension), "{id}");
+        }
+    }
+
+    #[test]
+    fn page_id_reads_as_written_and_takes_only_a_name() {
+        let longest = "a".repeat(LONGEST_NAME);
+        for id in ["traces", "error-trends", "v2", &longest] {
+            let its: PageId = id.parse().unwrap();
+            assert_eq!(its.to_string(), id);
+            let json = serde_json::to_string(&its).unwrap();
+            assert_eq!(serde_json::from_str::<PageId>(&json).unwrap(), its);
+        }
+        let too_long = "a".repeat(LONGEST_NAME + 1);
+        for id in ["", "Traces", "own:toy", "a/b", "a_b", "a b", &too_long] {
+            assert_eq!(id.parse::<PageId>(), Err(NotAPage), "{id}");
         }
     }
 }

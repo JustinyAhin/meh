@@ -151,7 +151,7 @@ impl Shell {
 
     fn not_heard_of_yet(&self, id: &str, cx: &App) -> Plugin {
         let index = &self.hub.read(cx).index;
-        let place = place(index, id, Inside::Thread);
+        let place = place(index, id, None, Inside::Thread);
         let tried = || {
             let its = self.tried(cx).filter(|its| its.extension == id)?;
             let tab = its.tab.as_ref()?;
@@ -532,7 +532,7 @@ fn is_gone(index: &Index, tried: &Tried, there: Option<&Panels>, id: &str) -> bo
         }
         Tried::NotKnownYet if is_own(id) => false,
         Tried::Is(Some(tried)) if *tried == id => false,
-        _ => place(index, id, Inside::Thread).is_none(),
+        _ => place(index, id, None, Inside::Thread).is_none(),
     }
 }
 
@@ -551,6 +551,7 @@ mod tests {
         }
         let places = there.iter().map(|id| Place {
             extension: (*id).to_owned(),
+            page: None,
             inside: Inside::Thread,
             name: (*id).to_owned(),
             icon: String::new(),

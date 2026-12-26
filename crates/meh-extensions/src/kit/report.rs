@@ -1,7 +1,7 @@
 use super::{ALL_WORK, Kit, LONGEST_OF_ALL, Part, Ran, odd::Odd, pretend::Pretend};
 use crate::wall::Budget;
 use meh_extension_db::{ExtensionDb, MigrationStep};
-use meh_proto::extension::{Package, Reported, SampledPage, TEST, shortened};
+use meh_proto::extension::{Package, PageId, Reported, SampledPage, TEST, shortened};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -46,12 +46,13 @@ impl From<Vec<Reported>> for Checked {
     }
 }
 
-fn title(part: Part, of_an_account: bool) -> &'static str {
-    match (part, of_an_account) {
-        (Part::Panel, _) => "panel",
-        (Part::Page, false) => "page",
-        (Part::Page, true) => "page of its account",
-        (Part::Settings, _) => "settings",
+fn title(part: Part, page: Option<PageId>, of_an_account: bool) -> String {
+    match (part, page, of_an_account) {
+        (Part::Panel, _, _) => "panel".to_owned(),
+        (Part::Page, None, false) => "page".to_owned(),
+        (Part::Page, None, true) => "page of its account".to_owned(),
+        (Part::Page, Some(id), _) => format!("{id} page"),
+        (Part::Settings, _, _) => "settings".to_owned(),
     }
 }
 
@@ -124,33 +125,53 @@ fn check_migrations(package: &Package) -> Result<String, String> {
 
 fn drawn_with(samples: &Map<String, Value>, are_broken: bool, kit: &Kit) -> Checked {
     let mut all = Checked::default();
-    for (part, of) in kit.parts() {
+    for (part, page, of) in kit.parts() {
         let of_an_account = of.get("account").is_some();
-        let sample = samples.get(part.name()).cloned();
+        let sample = match (part, page) {
+            (Part::Page, Some(id)) => samples
+                .get("pages")
+                .and_then(|its| its.get(id.as_str()))
+                .cloned(),
+            _ => samples.get(part.name()).cloned(),
+        };
         let drew = sample.map(|its| {
             Pretend::sample(part, its.clone())?;
-            let drew = kit.sample(part, &json!({}), &json!([]))?;
-            all.pages.extend(kit.page(part, its, &drew)?);
+            let drew = kit.sample(part, page, &json!({}), &json!([]))?;
+            all.pages.extend(kit.page(part, page, its, &drew)?);
             Ok(drew.text)
         });
-        let drew = match (kit.lacks(part).map(Err).or(drew), of_an_account) {
+        let field = match (part, page) {
+            (Part::Page, Some(id)) => format!("samples.pages.{id}"),
+            _ => format!("samples.{}", part.name()),
+        };
+        let drew = match (kit.lacks(part, page).map(Err).or(drew), of_an_account) {
             (Some(drew), _) => drew,
             (None, true) if !are_broken => Err(format!(
-                "It isn't beside this thread, so draw it here: give it a sample in {TEST}, as samples.{}.",
-                part.name()
+                "It isn't beside this thread, so draw it here: give it a sample in {TEST}, as {field}.",
             )),
             (None, _) => continue,
         };
-        let what = format!("Its {}, with its sample", title(part, of_an_account));
+        let what = format!("Its {}, with its sample", title(part, page, of_an_account));
         all.report.push(found(&what, drew));
     }
     all
 }
 
 fn in_odd_situations(all: Vec<Odd>) -> Result<String, String> {
-    let wrong = all.iter().filter_map(|Odd { part, when, failed }| {
-        Some(format!("{} {when}: {}", part.name(), failed.as_ref()?))
-    });
+    let wrong = all.iter().filter_map(
+        |Odd {
+             part,
+             page,
+             when,
+             failed,
+         }| {
+            let label = match page {
+                Some(id) => format!("pages.{id}"),
+                None => part.name().to_owned(),
+            };
+            Some(format!("{label} {when}: {}", failed.as_ref()?))
+        },
+    );
     counted(all.len(), wrong.collect())?;
     Ok(match all.len() {
         1 => "Fine in the only one.".to_owned(),

@@ -354,7 +354,16 @@ impl Board {
         let (outbox, answers) = (&self.outbox, &self.answers);
         let waits =
             |thread, before_ms| outbox.is_to_send(thread, before_ms) || answers.is_to_send(thread);
-        for (number, change) in self.queue.next(self.is_online, waits) {
+        for (number, change) in self.queue.next(self.is_online, self.has_the_list, waits) {
+            if change
+                .needs_extension_api()
+                .is_some_and(|api| self.index.knows_extensions < api)
+            {
+                let gateway = self.gateway_name();
+                let went = What::ChangeWent(number, Err(ClientError::OlderGateway { gateway }));
+                let _ = self.happens.send(Happened(went));
+                continue;
+            }
             let (asked, happens) = (queue::send(change, link), self.happens.clone());
             let going = async move {
                 let went = What::ChangeWent(number, asked.await);

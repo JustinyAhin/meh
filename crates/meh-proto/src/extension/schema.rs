@@ -1,4 +1,4 @@
-use super::{API, Said, command};
+use super::{API, MAX_PAGES, SINCE_PAGES, Said, command};
 use crate::schema::{also, written};
 use serde_json::{Value, json};
 
@@ -48,6 +48,7 @@ fn is_named() -> Value {
     let has_a_part = [
         has("panel", there.clone()),
         has("page", there.clone()),
+        has("pages", json!({"type": "object", "minProperties": 1})),
         has("server", has("screens", there)),
     ];
     let in_each = json!({"allOf": [has_a_name("panel"), has_a_name("page"),
@@ -62,6 +63,19 @@ pub fn schema() -> Value {
     );
     let there = json!({"type": "object"});
     let its_account = has("page", has("of", json!({"const": "account"})));
+    let pages_account = has(
+        "pages",
+        json!({
+            "type": "object",
+            "not": {
+                "additionalProperties": {
+                    "not": has("of", json!({"const": "account"}))
+                }
+            }
+        }),
+    );
+    let has_pages = has("pages", json!({"type": "object", "minProperties": 1}));
+    let needs_pages_api = has("api", json!({"minimum": SINCE_PAGES}));
     let has_an_account = has("account", there.clone());
     also(
         &mut all,
@@ -69,7 +83,9 @@ pub fn schema() -> Value {
         json!({"additionalProperties": false, "allOf": [
             is_named(),
             needs(has("settings", there), has_an_account.clone()),
-            needs(its_account, has_an_account),
+            needs(its_account, has_an_account.clone()),
+            needs(pages_account, has_an_account),
+            needs(has_pages, needs_pages_api),
         ]}),
     );
     let word = json!({"type": "string", "pattern": WORD});
@@ -83,6 +99,19 @@ pub fn schema() -> Value {
         (
             "Ours/properties/api",
             json!({"minimum": SINCE_A_SCHEMA, "maximum": API}),
+        ),
+        (
+            "Ours/properties/pages",
+            json!({
+                "propertyNames": {"pattern": NAME},
+                "maxProperties": MAX_PAGES,
+                "additionalProperties": {
+                    "allOf": [
+                        {"$ref": "#/definitions/Page"},
+                        has("name", json!({"pattern": NOT_BLANK})),
+                    ]
+                }
+            }),
         ),
         (
             "Reads/anyOf/1/items",

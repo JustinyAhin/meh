@@ -14,10 +14,11 @@ use meh_link::{
     api::{
         Index, News, Scope, States,
         devices::{FollowNews, GetIndex},
+        views::Place,
     },
     shared::State,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{extension::SINCE_PAGES, id::DeviceId};
 use std::time::Duration;
 use tokio::{
     sync::broadcast::error::RecvError,
@@ -64,6 +65,7 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             knows_extensions: asked.knows_extensions,
         };
         as_known(&view, &mut index.state, asked);
+        filter_views(&mut index.views, asked.knows_extensions);
         index
     }))
 }
@@ -95,6 +97,7 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
             devices: [(worker, index.device(worker).into_owned())].into(),
             ..States::default()
         }),
+        knows_extensions: index.knows_extensions,
         ..Index::default()
     }
 }
@@ -133,16 +136,25 @@ fn as_known(view: &View, state: &mut State, asked: FollowNews) {
     extensions::as_known_to_a_client(view, state, asked.knows_extensions);
 }
 
+fn filter_views(views: &mut Option<Vec<Place>>, knows_extensions: u32) {
+    if knows_extensions < SINCE_PAGES
+        && let Some(views) = views
+    {
+        views.retain(|place| place.page.is_none());
+    }
+}
+
 fn as_asked(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
-    let state = match &mut news {
-        News::All { index } => &mut index.state,
-        News::State { state, .. } => state,
+    let (state, views) = match &mut news {
+        News::All { index } => (&mut index.state, &mut index.views),
+        News::State { state, views, .. } => (&mut **state, views),
         _ => return news,
     };
     match asked.asks_for_facts {
         true => state.only_facts(),
         false => gateway.with(|core| as_known(&core.view(), state, asked)),
     }
+    filter_views(views, asked.knows_extensions);
     news
 }
 

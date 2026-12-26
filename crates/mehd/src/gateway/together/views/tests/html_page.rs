@@ -130,9 +130,10 @@ impl Desk {
         let state = self.gateway.index().state;
         let asked = ReadThreadDetails {
             extension: TOY.to_owned(),
+            page: None,
             thread,
             scope,
-            from: state.who_answers(TOY, Inside::Thread).unwrap(),
+            from: state.who_answers(TOY, Inside::Thread, None).unwrap(),
         };
         let looks = read_thread_details(self.gateway.clone(), self.on_the_phone(), asked);
         let its = meh_testing::soon(looks).await?;
@@ -352,6 +353,7 @@ async fn a_page_of_an_account_has_no_threads_and_settings_have_no_page() {
         let (of, at, page_hash) = (PageOf::Account, None, None);
         let asked = LookAtPage {
             extension,
+            page: None,
             of,
             at,
             page_hash,

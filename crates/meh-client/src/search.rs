@@ -88,7 +88,7 @@ impl Typed {
             }
             Place::Project(project)
             | Place::ProjectSettings(project)
-            | Place::Extension(project, _) => project == only,
+            | Place::Extension(project, ..) => project == only,
             _ => false,
         })
     }

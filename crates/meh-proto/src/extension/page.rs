@@ -1,6 +1,8 @@
 use super::Named;
 use serde::Deserialize;
 
+pub const MAX_PAGES: usize = 8;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

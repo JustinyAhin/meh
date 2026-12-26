@@ -228,6 +228,12 @@ pub struct Index {
         skip_serializing_if = "Option::is_none"
     )]
     pub slow_move: Option<moving::SlowMove>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub knows_extensions: u32,
+}
+
+fn is_zero_u32(it: &u32) -> bool {
+    *it == 0
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;

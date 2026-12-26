@@ -102,6 +102,16 @@ impl Change {
             other => other,
         }
     }
+
+    pub fn needs_extension_api(&self) -> Option<u32> {
+        match self {
+            Self::Settings(Wanted::PinPage(meh_link::api::extensions::PinPage {
+                page: Some(_),
+                ..
+            })) => Some(meh_proto::extension::SINCE_PAGES),
+            _ => None,
+        }
+    }
 }
 
 struct Waiting {

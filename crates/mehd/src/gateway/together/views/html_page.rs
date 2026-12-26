@@ -62,7 +62,7 @@ pub fn threads_revision(view: &View, threads: &Threads) -> u64 {
 fn visible_threads(index: &Index, of: Of) -> BTreeSet<ThreadId> {
     let own = match of {
         Of::Thread(thread) => Some(thread),
-        Of::Project(_) | Of::Account | Of::Settings => None,
+        Of::Project(_, _) | Of::Account(_) | Of::Settings => None,
     };
     let all = own.into_iter().chain(threads_of(index, of));
     all.filter(|thread| index.threads.contains_key(thread))
@@ -145,13 +145,14 @@ pub async fn read_thread_details(
 ) -> Result<Value> {
     let ReadThreadDetails {
         extension,
+        page,
         thread,
         scope,
         from,
     } = request;
     let of = match scope {
         PageScope::Thread { thread } => Of::Thread(thread),
-        PageScope::Project { project } => Of::Project(project),
+        PageScope::Project { project } => Of::Project(project, page),
     };
     let versions = versions(&gateway, &caller, &extension, of).await?;
     let given = versions.into_iter().find(|(its, _)| its.from == from);

@@ -23,13 +23,13 @@ use meh_link::api::{
     views::{BeingTried, KeepTried, LookAtPanel, Saw, TriedTab, mark_of},
 };
 use meh_proto::{
-    extension::{self, InFolder, Kept, Package, Reported, TEST, own_id, shortened},
+    extension::{self, InFolder, Kept, Package, PageId, PageOf, Reported, TEST, own_id, shortened},
     folder::{Found as InIt, Look, Watched},
     id::ThreadId,
     ui::{Tab, View as Drawn},
 };
-use serde_json::{Value, json};
-use std::time::Duration;
+use serde_json::{Map, Value, json};
+use std::{collections::BTreeMap, time::Duration};
 use tokio::{sync::Semaphore, time::timeout};
 
 type Said<T> = std::result::Result<T, String>;
@@ -208,6 +208,7 @@ struct Beside {
     glance: Option<Glance>,
     panel: Said<Drawn>,
     page: Option<Said<Drawn>>,
+    pages: BTreeMap<PageId, Said<Drawn>>,
 }
 
 fn to_an_agent(view: &Drawn) -> Value {
@@ -220,20 +221,32 @@ fn to_an_agent(view: &Drawn) -> Value {
 impl Beside {
     fn drew(&self) -> Said<String> {
         let (line, panel) = (&self.glance, self.panel.as_ref().map_err(Clone::clone)?);
+        let has_multiple =
+            self.has_a_panel || usize::from(self.page.is_some()) + self.pages.len() > 1;
         let page = self.page.as_ref().map(|page| {
-            page.as_ref().map_err(|why| match self.has_a_panel {
+            page.as_ref().map_err(|why| match has_multiple {
                 true => format!("page: {why}"),
                 false => why.clone(),
             })
         });
-        let drew = match (self.has_a_panel, page.transpose()?) {
-            (true, Some(page)) => {
-                json!({"overview": line, "panel": to_an_agent(panel), "page": to_an_agent(page)})
-            }
-            (false, Some(page)) => json!({ "page": to_an_agent(page) }),
-            (_, None) => json!({"overview": line, "panel": to_an_agent(panel)}),
-        };
-        Ok(drew.to_string())
+        let page = page.transpose()?;
+        let mut named_pages = Map::new();
+        for (id, drawn) in &self.pages {
+            let drawn = drawn.as_ref().map_err(|why| format!("pages.{id}: {why}"))?;
+            named_pages.insert(id.to_string(), to_an_agent(drawn));
+        }
+        let mut drew = Map::new();
+        if self.has_a_panel || (page.is_none() && named_pages.is_empty()) {
+            drew.insert("overview".to_owned(), json!(line));
+            drew.insert("panel".to_owned(), to_an_agent(panel));
+        }
+        if let Some(page) = page {
+            drew.insert("page".to_owned(), to_an_agent(page));
+        }
+        if !named_pages.is_empty() {
+            drew.insert("pages".to_owned(), Value::Object(named_pages));
+        }
+        Ok(Value::Object(drew).to_string())
     }
 
     fn report(&self) -> Vec<Reported> {
@@ -253,13 +266,17 @@ impl Beside {
         });
         let panel = self
             .has_a_panel
-            .then_some(("Its panel, in this thread", panel));
+            .then_some(("Its panel, in this thread".to_owned(), panel));
         let page = self.page.as_ref().map(|page| {
             let page = page.as_ref().map(|its| says(its, &|drew| drew));
-            ("Its page, for this project", page)
+            ("Its page, for this project".to_owned(), page)
         });
-        let all = panel.into_iter().chain(page);
-        all.map(|(what, drew)| Reported::found(what, drew.map_err(Clone::clone)))
+        let named = self.pages.iter().map(|(id, page)| {
+            let page = page.as_ref().map(|its| says(its, &|drew| drew));
+            (format!("Its {id} page, for this project"), page)
+        });
+        let all = panel.into_iter().chain(page).chain(named);
+        all.map(|(what, drew)| Reported::found(&what, drew.map_err(Clone::clone)))
             .collect()
     }
 }
@@ -310,20 +327,32 @@ async fn runs_all(
             (glance, said.map(|drawn| drawn.view))
         }
     };
-    let goes_on = panel.is_ok() || until == Until::TheEnd;
+    let mut goes_on = panel.is_ok() || until == Until::TheEnd;
     let page = match it.is.page_of_a_project().filter(|_| goes_on) {
         None => None,
         Some(_) => {
-            let of = Of::Project(project);
+            let of = Of::Project(project, None);
             let said = runs(of)?.draws(of, None).await?.said;
+            goes_on = said.is_ok() || until == Until::TheEnd;
             Some(said.map(|drawn| drawn.view))
         }
     };
+    let mut pages = BTreeMap::new();
+    for (id, declared) in &it.is.pages {
+        if declared.of != PageOf::Project || !goes_on {
+            continue;
+        }
+        let of = Of::Project(project, Some(*id));
+        let said = runs(of)?.draws(of, None).await?.said;
+        goes_on = said.is_ok() || until == Until::TheEnd;
+        pages.insert(*id, said.map(|drawn| drawn.view));
+    }
     Ok(Ok(Beside {
         has_a_panel: it.is.panel.is_some(),
         glance,
         panel,
         page,
+        pages,
     }))
 }
 

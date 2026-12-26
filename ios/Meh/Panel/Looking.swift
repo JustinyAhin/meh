@@ -5,6 +5,7 @@ struct Where: Codable, Hashable, Sendable {
     var thread: String?
     var panel: String?
     var page: String?
+    var named: String?
     var project: String?
 
     init(thread: String, panel: String) {
@@ -15,15 +16,16 @@ struct Where: Codable, Hashable, Sendable {
         thread = said["thread"] as? String
         panel = said["panel"] as? String
         page = said["page"] as? String
+        named = said["named"] as? String
         project = said["project"] as? String
     }
 
-    init(page: String) {
-        self.page = page
+    init(page: String, named: String? = nil) {
+        (self.page, self.named) = (page, named)
     }
 
     fileprivate init(_ look: PanelLook) {
-        (thread, panel, page, project) = (look.thread, look.panel, look.page, look.project)
+        (thread, panel, page, named, project) = (look.thread, look.panel, look.page, look.named, look.project)
     }
 
     func asks(_ what: String, _ more: [String: Any] = [:]) -> [String: Any] {
@@ -32,6 +34,7 @@ struct Where: Codable, Hashable, Sendable {
         said["thread"] = thread
         said["panel"] = panel
         said["page"] = page
+        said["named"] = named
         said["project"] = project
         return said
     }

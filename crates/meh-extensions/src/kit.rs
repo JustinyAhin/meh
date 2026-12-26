@@ -12,7 +12,7 @@ use crate::{
 };
 use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
 use meh_proto::{
-    extension::{Migration, Package, TEST},
+    extension::{Migration, Package, PageId, TEST},
     ui::pick::Then,
 };
 use names::Names;
@@ -131,6 +131,8 @@ enum Tries {
 #[derive(Deserialize)]
 struct Given {
     part: Part,
+    #[serde(default)]
+    page: Option<PageId>,
     #[serde(default)]
     given: Value,
     #[serde(default)]
@@ -307,8 +309,11 @@ impl Kit {
         })
     }
 
-    fn lacks(&self, part: Part) -> Option<String> {
-        self.it.has_parts(&[part.name()]).err()
+    fn lacks(&self, part: Part, page: Option<PageId>) -> Option<String> {
+        match (part, page) {
+            (Part::Page, Some(id)) => self.it.has_parts(&[], &[id.as_str()]).err(),
+            _ => self.it.has_parts(&[part.name()], &[]).err(),
+        }
     }
 
     fn has(&self) -> Result<Vec<String>, String> {
@@ -331,8 +336,17 @@ impl Kit {
         Ok(all.collect())
     }
 
-    pub fn sample(&self, part: Part, but: &Value, steps: &Value) -> Result<Sample, String> {
-        let call = json!({"call": "sample", "part": part, "but": but, "steps": steps});
+    pub fn sample(
+        &self,
+        part: Part,
+        page: Option<PageId>,
+        but: &Value,
+        steps: &Value,
+    ) -> Result<Sample, String> {
+        let mut call = json!({"call": "sample", "part": part, "but": but, "steps": steps});
+        if let Some(page) = page {
+            call["page"] = json!(page);
+        }
         shown(&self.runs(&call)?)
     }
 
@@ -409,15 +423,19 @@ impl Kit {
             }
             Tries::Draws { of, at } => {
                 let at = at.map(|at| Names::of(&mut of.given.clone()).known(at));
-                self.starts(of, dbs, |part, host| Box::pin(self.draws(part, host, at)))?
+                self.starts(of, dbs, |part, page, host| {
+                    Box::pin(self.draws(part, page, host, at))
+                })?
             }
             Tries::Runs { of, action } => {
                 let action = Names::of(&mut of.given.clone()).known(action);
-                self.starts(of, dbs, |part, host| {
+                self.starts(of, dbs, |part, _, host| {
                     Box::pin(self.clicks(part, host, action))
                 })?
             }
-            Tries::Glance { of } => self.starts(of, dbs, |_, host| Box::pin(self.glances(host)))?,
+            Tries::Glance { of } => {
+                self.starts(of, dbs, |_, _, host| Box::pin(self.glances(host)))?
+            }
             Tries::Steps { of, at, data, step } => {
                 let names = Names::of(&mut of.given.clone());
                 let drawn = read(&data)?;
@@ -428,7 +446,7 @@ impl Kit {
                 });
                 match taken? {
                     Then::Opens(opens) => return Ok(json!(Said::Opens { opens })),
-                    Then::Does(action) => self.starts(of, dbs, |part, host| {
+                    Then::Does(action) => self.starts(of, dbs, |part, _, host| {
                         Box::pin(self.clicks(part, host, action))
                     })?,
                 }
@@ -452,6 +470,7 @@ impl Kit {
         dbs: &TestDbs,
         run: impl FnOnce(
             Part,
+            Option<PageId>,
             Arc<Host<'a>>,
         ) -> Pin<Box<dyn Future<Output = Result<Said, String>> + 'a>>,
     ) -> Result<Going<'a>, String> {
@@ -468,13 +487,14 @@ impl Kit {
         };
         self.it.forgets();
         let host = Arc::new(Host::with_db(&self.it, given, of.has_a_function, db));
-        let run = run(of.part, host.clone());
+        let run = run(of.part, of.page, host.clone());
         Ok(Going { host, names, run })
     }
 
     async fn draws(
         &self,
         part: Part,
+        page: Option<PageId>,
         host: Arc<Host<'_>>,
         at: Option<Value>,
     ) -> Result<Said, String> {
@@ -484,8 +504,14 @@ impl Kit {
         let call = match (part, &known) {
             (Part::Panel, _) => Call::Panel { at: from_the_start },
             (Part::Settings, _) => Call::Settings { at },
-            (Part::Page, pretend::About::Project(_)) => Call::Page { at: from_the_start },
-            (Part::Page, _) => Call::PageOfAccount { at: from_the_start },
+            (Part::Page, pretend::About::Project(_)) => Call::Page {
+                page,
+                at: from_the_start,
+            },
+            (Part::Page, _) => Call::PageOfAccount {
+                page,
+                at: from_the_start,
+            },
         };
         let of = self.whose(&known);
         let Drew { said, drawn } = self.it.draw(of, &call, |ask| host.answer(ask)).await?;

@@ -45,7 +45,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
             near: latest(index, |its| its.project == id, now),
             ..Preview::default()
         },
-        Place::Extension(id, _) => Preview {
+        Place::Extension(id, ..) => Preview {
             near_is: "Latest threads",
             near: latest(index, |its| its.project == id, now),
             ..Preview::default()
@@ -101,7 +101,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         Place::NewChat => says("A thread without a project."),
         Place::AddProject => says("One you already have."),
         Place::NewProject => says("An empty one, from just a name."),
-        Place::PageOfAccount(_)
+        Place::PageOfAccount(..)
         | Place::NewThread
         | Place::Notifications
         | Place::Activity

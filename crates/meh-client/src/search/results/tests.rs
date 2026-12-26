@@ -185,10 +185,11 @@ fn a_page_is_found_once_for_each_project_and_yours_is_first() {
     bench.thread("Fix the race", |s| s.last_active_ms = NOW);
     let graph = Page {
         extension: "graph".parse().unwrap(),
+        page: None,
         name: "Graph".into(),
         icon: "network".into(),
     };
-    let place = |project| Place::Extension(project, graph.extension);
+    let place = |project| Place::Extension(project, graph.extension, None);
     let found = |typed: &str, here| -> Vec<Place> {
         let all = vec![graph.clone()];
         let pages = Pages {
@@ -219,6 +220,7 @@ fn a_page_of_an_account_is_found_once_however_many_projects_there_are() {
     let id: ExtensionId = "sentry".parse().unwrap();
     let page = PageOfAccount {
         id,
+        page: None,
         by: "Sentry".into(),
         name: "Over time".into(),
         icon: "chart-line".into(),
@@ -230,7 +232,7 @@ fn a_page_of_an_account_is_found_once_however_many_projects_there_are() {
     let found = |typed: &str| {
         let groups = groups(&bench.index, typed, &Looking::default(), &pages, NOW);
         let found = groups.into_iter().flat_map(|group| group.found);
-        let its = |found: &Found| found.place == Place::PageOfAccount(id);
+        let its = |found: &Found| found.place == Place::PageOfAccount(id, None);
         found.filter(its).collect::<Vec<_>>()
     };
     for typed in ["", "over time", "sentry"] {

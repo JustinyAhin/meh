@@ -49,7 +49,7 @@ impl Desk {
             thread: self.thread,
             panel: TOY.to_owned(),
             click: ClickId::made_at(at),
-            from: state.who_answers(TOY, Inside::Thread).unwrap(),
+            from: state.who_answers(TOY, Inside::Thread, None).unwrap(),
             action: json!({"does": does}),
             at: None,
             page_hash: None,

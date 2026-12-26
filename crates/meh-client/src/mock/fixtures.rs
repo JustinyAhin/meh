@@ -195,7 +195,11 @@ pub struct Seed {
 fn as_a_gateway(mut index: Index, now: u64) -> Index {
     super::views::adds(&mut index);
     let states = Some(States::of(&index, now));
-    Index { states, ..index }
+    Index {
+        states,
+        knows_extensions: meh_proto::extension::API,
+        ..index
+    }
 }
 
 pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {

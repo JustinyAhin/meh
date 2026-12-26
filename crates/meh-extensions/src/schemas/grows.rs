@@ -96,7 +96,9 @@ impl<'a> Both<'a> {
         }
         for rule in list(now, "allOf") {
             let mut same = list(then, "allOf").iter();
-            if !same.any(|its| self.lost(its, rule, at).is_empty()) {
+            if !is_only_for_a_new_field(then, rule)
+                && !same.any(|its| self.lost(its, rule, at).is_empty())
+            {
                 all.push(format!("{at} has a new rule"));
             }
         }
@@ -170,6 +172,28 @@ impl<'a> Both<'a> {
         }
         all
     }
+}
+
+fn is_only_for_a_new_field(then: &Value, rule: &Value) -> bool {
+    if then.get("additionalProperties") != Some(&Value::Bool(false)) {
+        return false;
+    }
+    let Some(properties) = then["properties"].as_object() else {
+        return false;
+    };
+    let Some(cond) = rule.get("if") else {
+        return false;
+    };
+    let has_only_if_then = rule
+        .as_object()
+        .is_some_and(|its| its.keys().all(|k| matches!(k.as_str(), "if" | "then")));
+    if !has_only_if_then {
+        return false;
+    }
+    list(cond, "required")
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|name| !properties.contains_key(name))
 }
 
 fn limits(then: &Value, now: &Value, at: &str) -> Vec<String> {

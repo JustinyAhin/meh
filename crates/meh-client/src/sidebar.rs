@@ -490,14 +490,14 @@ pub enum Place {
     Skills(SourceMark),
     Device(DeviceId),
     ProjectSettings(ProjectId),
-    Extension(ProjectId, ExtensionId),
-    PageOfAccount(ExtensionId),
+    Extension(ProjectId, ExtensionId, Option<meh_proto::extension::PageId>),
+    PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
 }
 
 impl Place {
     pub fn icon(self, index: &Index) -> Option<&'static str> {
         Some(match self {
-            Self::Thread(_) | Self::Extension(..) | Self::PageOfAccount(_) => return None,
+            Self::Thread(_) | Self::Extension(..) | Self::PageOfAccount(..) => return None,
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
             Self::NewChat => "message-circle",

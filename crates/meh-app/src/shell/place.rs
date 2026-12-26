@@ -154,11 +154,11 @@ impl Shell {
             .line_height(px(16.))
             .text_color(look.quiet);
         let project = match at {
-            At::Extension(project, _) => project,
-            At::PageOfAccount(id) => {
+            At::Extension(project, ..) => project,
+            At::PageOfAccount(id, page) => {
                 let pages = self.pages(cx);
                 let by = pages
-                    .of_account(id)
+                    .of_account(id, page)
                     .map(|page| page.by.clone())
                     .filter(|by| !by.is_empty())?;
                 return Some(line.child(by));

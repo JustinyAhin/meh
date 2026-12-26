@@ -323,7 +323,7 @@ async fn keeping_one_keeps_exactly_what_was_seen_and_ends_the_trial() {
     assert_eq!(has, shows("Two").mark());
     assert!(desk.there.lock().unwrap().has_stopped);
     let state = desk.gateway.index().state;
-    assert!(state.who_answers(TOY, Inside::Thread).is_some());
+    assert!(state.who_answers(TOY, Inside::Thread, None).is_some());
 }
 
 #[tokio::test]

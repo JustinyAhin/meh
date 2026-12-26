@@ -534,6 +534,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
     let page = async || {
         let asked = LookAtPage {
             extension: extension.as_str().to_owned(),
+            page: None,
             of: PageOf::Account,
             at: None,
             page_hash: None,
@@ -597,4 +598,126 @@ fn a_trace_of_a_threads_tabs_says_what_they_waited_for() {
         let said = format!("{its:?}");
         assert!(!said.contains(TOY) && !said.contains(&thread), "{said}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn multi_page_look_validates_page_declaration_and_renders_each_page() {
+    let (acme, _bench) = Acme::opens().await;
+    let project_id = ProjectId::made_at(42);
+    acme.gateway.set(project(project_id, "shop")).unwrap();
+    let project = project_id;
+    let manifest = json!({
+        "name": "acme",
+        "description": "Acme",
+        "extensions": {"tools.meh": {
+            "api": 19,
+            "name": "Acme",
+            "icon": "box",
+            "account": {
+                "authorize": "https://acme.dev/authorize",
+                "token": "https://acme.dev/token",
+                "client": "c",
+                "hosts": {"acme.dev": "Bearer"},
+            },
+            "page": {"name": "Issues", "of": "account"},
+            "pages": {
+                "traces": {"name": "Traces", "of": "account"},
+                "board": {"name": "Board", "of": "project"},
+            },
+        }}
+    })
+    .to_string();
+    let code = r#"import { extension, ui, type AccountPage, type Project } from "meh";
+export default extension<AccountPage | Project>({
+  page: {
+    render(its: AccountPage) {
+      return ui.text(`default:${its.account.signed_in}`);
+    },
+  },
+  pages: {
+    traces: {
+      render(its: AccountPage) {
+        return ui.text(`traces:${its.account.signed_in}`);
+      },
+    },
+    board: {
+      render(project: Project) {
+        return ui.text(`board:${project.name}`);
+      },
+    },
+  },
+});"#;
+    acme.keeps(Package::new(manifest, code));
+
+    let extension = acme.id.as_str().to_owned();
+    let traces: meh_proto::extension::PageId = "traces".parse().unwrap();
+    let board: meh_proto::extension::PageId = "board".parse().unwrap();
+    let missing: meh_proto::extension::PageId = "missing".parse().unwrap();
+
+    for (page, of) in [
+        (None, PageOf::Project { project }),
+        (Some(traces), PageOf::Project { project }),
+        (Some(board), PageOf::Account),
+        (Some(missing), PageOf::Account),
+        (Some(missing), PageOf::Project { project }),
+    ] {
+        let asked = LookAtPage {
+            extension: extension.clone(),
+            page,
+            of,
+            at: None,
+            page_hash: None,
+        };
+        let err = meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("shows nothing here"), "{page:?} {of:?}: {err}");
+    }
+
+    let board_view = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: Some(board),
+            of: PageOf::Project { project },
+            at: None,
+            page_hash: None,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(says(board_view), "board:shop");
+
+    acme.signs_in().await;
+    let default_view = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: None,
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+        },
+    ))
+    .await
+    .unwrap();
+    let traces_view = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension,
+            page: Some(traces),
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(says(default_view.clone()), "default:true");
+    assert_eq!(says(traces_view.clone()), "traces:true");
+    assert_ne!(default_view.from, traces_view.from);
 }

@@ -147,7 +147,7 @@ fn sentrys() -> BTreeMap<&'static str, Value> {
         ("nobody", &json!({"user_id": null}), json!([])),
     ];
     let draws = |(name, but, steps)| {
-        let drawn = kit.sample(Part::Page, but, &steps);
+        let drawn = kit.sample(Part::Page, None, but, &steps);
         (name, drawn.expect(name).data)
     };
     states.map(draws).into()
@@ -649,4 +649,147 @@ fn a_picker_in_a_panel_stays_in_it_and_can_act_or_open_the_start() {
     assert_eq!((picks.len(), &picks[0]["says"]), (2, &json!("all")));
     let lines = picks[1]["lines"].as_array().expect("lines");
     assert_eq!((lines.len(), &lines[0]["name"]), (1, &json!("New project")));
+}
+
+#[test]
+fn named_pages_appear_in_search_with_named_key_and_open_distinct_views() {
+    let mut its = page();
+    let project = ProjectId::made_at(2);
+    let traces: meh_proto::extension::PageId = "traces".parse().unwrap();
+    let board: meh_proto::extension::PageId = "board".parse().unwrap();
+    let mut traces_place = page_of(SENTRY, Inside::Account, "from-traces");
+    traces_place.page = Some(traces);
+    traces_place.name = "Traces".to_owned();
+    let mut project_named = page_of(TOY, Inside::Project, "from-board");
+    project_named.page = Some(board);
+    project_named.name = "Board".to_owned();
+    let places = vec![
+        page_of(SENTRY, Inside::Account, "from-default"),
+        traces_place,
+        project_named,
+    ];
+    let mut index = Box::new((*its.bench.actor.board.index).clone());
+    index.views = Some(places);
+    index.state.projects.insert(
+        project,
+        Project {
+            name: "calc".to_owned(),
+            ..Project::default()
+        },
+    );
+    its.bench.actor.told(Told::News(News::All { index }));
+    its.heard.clear();
+
+    let looking = meh_client::search::Looking::default();
+    let groups = crate::view::found(&its.bench.actor.board.index, "traces", &looking, 0, true);
+    let rows: Vec<_> = groups
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["found"].as_array().unwrap())
+        .filter(|it| it["place"].get("page").is_some())
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["place"], json!({"page": SENTRY, "named": "traces"}));
+
+    let groups = crate::view::found(&its.bench.actor.board.index, "board", &looking, 0, true);
+    let rows: Vec<_> = groups
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["found"].as_array().unwrap())
+        .filter(|it| it["place"].get("page").is_some())
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]["place"],
+        json!({"page": TOY, "named": "board", "project": project})
+    );
+
+    let text_from = |says: &str, from: &str| Looked {
+        from: from.to_owned(),
+        ..text(says)
+    };
+
+    its.asked(LOOK_AT_PAGE);
+    its.page_answers(&text_from("Default view", "from-default"));
+    its.looks_in_page(1, json!({}));
+    let default_root = its.until(|said| is_look(said) && !said["view"].is_null());
+    assert_eq!(
+        (&default_root["title"], &default_root["view"]["text"]),
+        (&json!("Over time"), &json!("Default view"))
+    );
+    let asked = its.asked(LOOK_AT_PAGE);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].get("page"), None);
+
+    let issue = json!({"issue": 1}).to_string();
+    its.page_answers(&text_from("Issue #1", "from-default"));
+    its.looks_in_page(2, json!({"at": issue, "since": default_root["since"]}));
+    let default_detail =
+        its.until(|said| is_look(said) && said["step"] == 2 && !said["view"].is_null());
+    assert_eq!(default_detail["view"]["text"], "Issue #1");
+    let asked = its.asked(LOOK_AT_PAGE);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].get("page"), None);
+
+    its.page_answers(&text_from("Traces list", "from-traces"));
+    its.looks_in_page(1, json!({"named": "traces"}));
+    let traces_root =
+        its.until(|said| is_look(said) && said["title"] == "Traces" && !said["view"].is_null());
+    assert_eq!(
+        (&traces_root["step"], &traces_root["view"]["text"]),
+        (&json!(1), &json!("Traces list"))
+    );
+    let asked = its.asked(LOOK_AT_PAGE);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["page"], "traces");
+
+    let trace = json!({"trace": "t1"}).to_string();
+    its.page_answers(&text_from("Trace t1", "from-traces"));
+    its.looks_in_page(
+        2,
+        json!({"named": "traces", "at": trace, "since": traces_root["since"]}),
+    );
+    let traces_detail =
+        its.until(|said| is_look(said) && said["step"] == 2 && !said["view"].is_null());
+    assert_eq!(
+        (&traces_detail["title"], &traces_detail["view"]["text"]),
+        (&json!("Traces"), &json!("Trace t1"))
+    );
+    let asked = its.asked(LOOK_AT_PAGE);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["page"], "traces");
+
+    its.looks_in_page(1, json!({"named": "traces"}));
+    let traces_back =
+        its.until(|said| is_look(said) && said["step"] == 1 && !said["view"].is_null());
+    assert_eq!(
+        (&traces_back["title"], &traces_back["view"]["text"]),
+        (&json!("Traces"), &json!("Traces list"))
+    );
+
+    its.looks_in_page(1, json!({}));
+    let default_back =
+        its.until(|said| is_look(said) && said["title"] == "Over time" && !said["view"].is_null());
+    assert_eq!(default_back["view"]["text"], "Default view");
+
+    its.asked(LOOK_AT_PAGE);
+    its.page_answers(&text_from("Project board", "from-board"));
+    its.ask(json!({
+        "ask": "look",
+        "page": TOY,
+        "named": "board",
+        "project": project,
+        "step": 1,
+    }));
+    let board_view =
+        its.until(|said| is_look(said) && said["title"] == "Board" && !said["view"].is_null());
+    assert_eq!(
+        (&board_view["subtitle"], &board_view["view"]["text"]),
+        (&json!("calc"), &json!("Project board"))
+    );
+    let asked = its.asked(LOOK_AT_PAGE);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["page"], "board");
 }

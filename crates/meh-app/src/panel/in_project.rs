@@ -14,7 +14,11 @@ use meh_client::{
     views::{Pick, place},
 };
 use meh_link::api::views::{Inside, LookAtPage, Looked, PageOf, Saw};
-use meh_proto::{extension::ExtensionId, id::ProjectId, ui::View};
+use meh_proto::{
+    extension::{ExtensionId, PageId},
+    id::ProjectId,
+    ui::View,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -30,7 +34,7 @@ struct Left {
 
 #[derive(Default)]
 pub struct InProjects {
-    left: BTreeMap<(ProjectId, ExtensionId), Left>,
+    left: BTreeMap<(ProjectId, ExtensionId, Option<PageId>), Left>,
     look: Option<LiveQuery<LookAtPage>>,
 }
 
@@ -66,7 +70,7 @@ impl Shell {
         let here = match self.at {
             At::Thread(thread) => threads.get(&thread).map(|its| its.project),
             At::New(project) => project,
-            At::Extension(project, _) | At::Project(project) => Some(project),
+            At::Extension(project, ..) | At::Project(project) => Some(project),
             _ => None,
         };
         Pages::of(index, here)
@@ -75,11 +79,11 @@ impl Shell {
     pub fn page_tab(&self, cx: &App) -> Option<(&'static str, String)> {
         let pages = self.pages(cx);
         match self.at {
-            At::Extension(_, id) => pages
-                .get(id)
+            At::Extension(_, id, page) => pages
+                .get(id, page)
                 .map(|page| (ui::known_icon(&page.icon), page.name.clone())),
-            At::PageOfAccount(id) => pages
-                .of_account(id)
+            At::PageOfAccount(id, page) => pages
+                .of_account(id, page)
                 .map(|page| (ui::known_icon(&page.icon), page.name.clone())),
             _ => None,
         }
@@ -97,36 +101,42 @@ impl Shell {
     }
 
     pub fn page_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let At::Extension(project, id) = self.at else {
+        let At::Extension(project, id, page) = self.at else {
             self.in_projects.look = None;
             return;
         };
         let hub = self.hub.read(cx);
         let is_there = hub.index.state.projects.contains_key(&project);
-        let its = place(&hub.index, id.as_str(), Inside::Project).filter(|_| is_there);
+        let its = place(&hub.index, id.as_str(), page, Inside::Project).filter(|_| is_there);
         let Some(its) = its else {
             return self.leaves_a_page_thats_gone(window, cx);
         };
-        let left = self.in_projects.left.entry((project, id)).or_default();
+        let left = self
+            .in_projects
+            .left
+            .entry((project, id, page))
+            .or_default();
         let next = LookAtPage {
             extension: its.extension.clone(),
+            page,
             of: PageOf::Project { project },
             at: Some(left.looking.clone()).filter(|at| !at.is_null()),
             page_hash: None,
         };
-        let is_the_same =
-            |look: &LookAtPage| (&look.extension, look.of) == (&next.extension, next.of);
+        let is_the_same = |look: &LookAtPage| {
+            (&look.extension, look.page, look.of) == (&next.extension, next.page, next.of)
+        };
         match &mut self.in_projects.look {
             Some(look) if *look.of() == next => {}
             Some(look) if is_the_same(look.of()) => look.turns_to(next),
             look => *look = Some(hub.board.shows(next)),
         }
-        self.project_page_stays((project, id), window, cx);
+        self.project_page_stays((project, id, page), window, cx);
     }
 
     fn project_page_stays(
         &mut self,
-        page: (ProjectId, ExtensionId),
+        page: (ProjectId, ExtensionId, Option<PageId>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -152,7 +162,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let At::Extension(project, id) = self.at else {
+        let At::Extension(project, id, page) = self.at else {
             return;
         };
         self.fields.in_view.clear();
@@ -161,7 +171,7 @@ impl Shell {
             looking: open,
             scroll: ScrollHandle::new(),
         };
-        self.in_projects.left.insert((project, id), looking);
+        self.in_projects.left.insert((project, id, page), looking);
         self.page_changed(window, cx);
         cx.notify();
     }
@@ -175,10 +185,11 @@ impl Shell {
         &mut self,
         project: ProjectId,
         id: ExtensionId,
+        page: Option<PageId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(left) = self.in_projects.left.get(&(project, id)) else {
+        let Some(left) = self.in_projects.left.get(&(project, id, page)) else {
             return div().into_any_element();
         };
         let (scroll, is_deep) = (left.scroll.clone(), !left.looking.is_null());
@@ -195,7 +206,7 @@ impl Shell {
             None => now.why_not().map(|why| sentence(&why)),
         };
         let view = shown.as_deref().and_then(seen);
-        let key = format!("{project}:{id:?}");
+        let key = format!("{project}:{id:?}:{page:?}");
         if trouble.is_none() && Self::is_html_page(shown.as_ref()) {
             return fills_a_page(back, self.render_html_page(cx));
         }
@@ -216,7 +227,12 @@ impl Shell {
             }
             (None, None) => div().into_any_element(),
         };
-        on_a_page(format!("page-{project}-{id:?}"), back, body, &scroll)
+        on_a_page(
+            format!("page-{project}-{id:?}-{page:?}"),
+            back,
+            body,
+            &scroll,
+        )
     }
 
     fn back_to(&self, up: Value, cx: &mut Context<Self>) -> Div {
@@ -260,7 +276,7 @@ impl Shell {
         let now = self.in_projects.now();
         let view = match at {
             At::Extension(..) => now.answer().and_then(|its| seen(its)),
-            At::PageOfAccount(_) => self.fields.its_view.view(),
+            At::PageOfAccount(..) => self.fields.its_view.view(),
             _ => None,
         };
         let picks = view.map(View::on_top).unwrap_or_default().iter();
@@ -275,6 +291,7 @@ impl Shell {
     pub fn render_page_of_account(
         &mut self,
         id: ExtensionId,
+        page: Option<PageId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -283,7 +300,7 @@ impl Shell {
             row,
             says,
             up,
-        }) = self.drawn_page(id, cx)
+        }) = self.drawn_page(id, page, cx)
         else {
             return div().into_any_element();
         };
@@ -300,8 +317,12 @@ impl Shell {
             return fills_a_page(above, self.render_html_page(cx));
         }
         let back = up.map(|up| self.back_to(up, cx));
+        let key = match page {
+            None => id.to_string(),
+            Some(page) => format!("{id}-{page}"),
+        };
         let view = view.map(|view| view.below_the_top());
-        let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));
+        let view = view.map(|view| self.render_view(&view, key.clone(), window, cx));
         let waits = self.fields.its_view.is_slow_to_open().then(|| {
             let spinner = ui::spinner(&look(cx));
             div()
@@ -320,7 +341,7 @@ impl Shell {
             .children(view)
             .children(row.map(|row| group([row])));
         let scroll = self.fields.scroll.clone();
-        let page = on_a_page(format!("page-{id}"), back, body, &scroll);
+        let page = on_a_page(format!("page-{key}"), back, body, &scroll);
         div()
             .size_full()
             .relative()

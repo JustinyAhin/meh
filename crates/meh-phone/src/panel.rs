@@ -246,7 +246,7 @@ impl OnScreen {
         let looked = told.looked.as_ref();
         let (before, view) = (told.before(), told.view());
         let (title, subtitle) = match (self.on.place(index), &self.on) {
-            (Some(place), Where::Page { page, project }) => {
+            (Some(place), Where::Page { page, project, .. }) => {
                 let of = match project {
                     Some(project) => project_name(index, *project),
                     None => index.state.extension_name(page),

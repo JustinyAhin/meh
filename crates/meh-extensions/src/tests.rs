@@ -289,7 +289,7 @@ async fn it_shows_only_files_that_it_may_read_and_only_beside_a_thread() {
             None => assert!(drawn.is_ok(), "{at}: {drawn:?}"),
             Some(why) => assert!(drawn.unwrap_err().contains(why), "{at}"),
         }
-        let on_a_page = it.page(&project(), at.clone(), nothing).await;
+        let on_a_page = it.page(&project(), None, at.clone(), nothing).await;
         assert!(on_a_page.unwrap_err().contains("only a panel"), "{at}");
     }
 }
@@ -321,7 +321,7 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
             name: "calc".into(),
         };
         let page = with(11, view);
-        let page = page.page(&project, Value::Null, nothing).await;
+        let page = page.page(&project, None, Value::Null, nothing).await;
         assert!(page.unwrap_err().contains("only a panel"));
     }
     let odd = "ui.search({ label: \"Find\", open: \"src\" }, ui.text(\"Hi\"))";
@@ -355,7 +355,7 @@ async fn a_page_knows_its_project_and_lists_threads_only_if_it_may() {
     let draw = async |scopes: Value, code: &str| {
         let none = async |_| Ok(json!([]));
         let it = with_a_page(&scopes, code);
-        it.page(&project(), json!("b"), none)
+        it.page(&project(), None, json!("b"), none)
             .await
             .map(|it| it.view)
     };
@@ -372,7 +372,7 @@ async fn a_page_knows_its_project_and_lists_threads_only_if_it_may() {
 async fn a_page_has_no_actions_and_has_to_be_there() {
     let draw = async |code: &str| {
         let it = with_a_page(&json!({}), code);
-        let drawn = it.page(&project(), Value::Null, nothing).await;
+        let drawn = it.page(&project(), None, Value::Null, nothing).await;
         drawn.map(|it| it.view).unwrap_err()
     };
     let acts =
@@ -1071,7 +1071,10 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
         let settings = Call::Settings { at: None };
         let (does, about) = (String::new(), None);
         let click = Call::ClickInSettings { does, about };
-        let page = Call::PageOfAccount { at: Value::Null };
+        let page = Call::PageOfAccount {
+            page: None,
+            at: Value::Null,
+        };
         ![settings, click, page].iter().any(|call| ask.is_for(call))
     };
     for ask in [
@@ -1098,12 +1101,15 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
     for other in [
         Call::Glance,
         Call::Panel { at: at.clone() },
-        Call::Page { at },
+        Call::Page { page: None, at },
     ] {
         assert!(!get.is_for(&other) && !sends.is_for(&other), "{other:?}");
         assert!(!posts.is_for(&other), "{other:?}");
     }
-    let page = Call::PageOfAccount { at: Value::Null };
+    let page = Call::PageOfAccount {
+        page: None,
+        at: Value::Null,
+    };
     for view in [Call::Settings { at: None }, page] {
         assert!(get.is_for(&view));
         assert!(!posts.is_for(&view) && !sends.is_for(&view), "only a click");
@@ -1144,13 +1150,21 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
         sends_to: None,
     };
     let host = |_| async { answers(200, json!({"name": "Dana"})) };
-    let drawn = it.page_of_account(&who, json!("a"), host).await.unwrap();
+    let drawn = it
+        .page_of_account(&who, None, json!("a"), host)
+        .await
+        .unwrap();
     assert_eq!(drawn.view, text("account,sends_to,get,db,7,a,Dana"));
     assert_eq!(drawn.around.up, Some(json!(1)));
-    let why = it.page(&project(), Value::Null, host).await.unwrap_err();
+    let why = it
+        .page(&project(), None, Value::Null, host)
+        .await
+        .unwrap_err();
     assert!(why.contains("no page of a project"), "{why}");
     let of_a_project = with_a_page(&json!({}), "page: { render: () => ui.text(\"\") }");
-    let why = of_a_project.page_of_account(&who, Value::Null, host).await;
+    let why = of_a_project
+        .page_of_account(&who, None, Value::Null, host)
+        .await;
     assert!(why.unwrap_err().contains("no page of an account"));
 }
 
@@ -1167,7 +1181,7 @@ async fn a_page_of_an_account_has_an_engine_of_its_own_and_only_shows() {
     let who = signed_in();
     it.settings(&who, None, nothing).await.unwrap();
     let draw = async |at: Value| {
-        let drawn = it.page_of_account(&who, at, nothing).await;
+        let drawn = it.page_of_account(&who, None, at, nothing).await;
         drawn.map(|drawn| drawn.view)
     };
     assert_eq!(draw(Value::Null).await, Ok(text("nothing")));
@@ -1181,7 +1195,9 @@ async fn a_page_of_an_account_has_an_engine_of_its_own_and_only_shows() {
         is_tried: true,
         ..it
     };
-    let drawn = tried.page_of_account(&who, Value::Null, nothing).await;
+    let drawn = tried
+        .page_of_account(&who, None, Value::Null, nothing)
+        .await;
     assert!(drawn.is_err(), "nobody agreed to it");
 }
 
@@ -1210,7 +1226,7 @@ async fn nothing_it_remembers_of_an_account_reaches_another() {
         ..signed_in()
     };
     let page = async |who: &InAccount| {
-        let drawn = it.page_of_account(who, Value::Null, nothing).await;
+        let drawn = it.page_of_account(who, None, Value::Null, nothing).await;
         drawn.unwrap().view
     };
     assert_eq!(page(&dana).await, text("nothing"));
@@ -1229,7 +1245,7 @@ async fn nothing_it_remembers_of_an_account_reaches_another() {
         answer.notified().await;
         answers(200, Value::Null)
     };
-    let late = it.page_of_account(&dana, json!(1), host);
+    let late = it.page_of_account(&dana, None, json!(1), host);
     let meanwhile = async {
         asked.notified().await;
         assert_eq!(page(&theirs("robin")).await, text("nothing"));
@@ -1251,7 +1267,7 @@ async fn a_view_can_show_numbers_and_threads() {
         ) }",
     );
     let draw = async |at: Value| {
-        let drawn = it.page_of_account(&signed_in(), at, nothing).await;
+        let drawn = it.page_of_account(&signed_in(), None, at, nothing).await;
         drawn.map(|drawn| drawn.view)
     };
     let point = |value, says: &str| Point {
@@ -1287,4 +1303,82 @@ async fn a_view_can_show_numbers_and_threads() {
     let uneven = json!({"view": "table", "head": ["a", "b"], "rows": [["1"]]});
     let why = draw(uneven).await.unwrap_err();
     assert!(why.contains("2 to 5 columns"), "{why}");
+}
+
+#[tokio::test]
+async fn named_pages_check_exports_and_render_both_project_and_account_pages() {
+    let manifest = json!({
+        "name": "multi",
+        "description": "Multi-page extension",
+        "extensions": {"tools.meh": {
+            "api": 19,
+            "name": "Multi",
+            "icon": "box",
+            "account": {
+                "authorize": "https://acme.dev/a",
+                "token": "https://acme.dev/t",
+                "client": "1",
+                "hosts": {"acme.dev": "Bearer"},
+            },
+            "page": {"name": "Overview", "of": "account"},
+            "pages": {
+                "traces": {"name": "Traces", "of": "account"},
+                "board": {"name": "Board", "of": "project"},
+            },
+        }}
+    })
+    .to_string();
+    let missing_export = r#"import { extension, ui, type AccountPage } from "meh";
+export default extension<AccountPage>({
+  page: { render: () => ui.text("default") },
+  pages: {
+    traces: { render: () => ui.text("traces") },
+  },
+});"#;
+    let it = Extension::own(&Package::new(manifest.clone(), missing_export)).unwrap();
+    let why = it.has_each_part().unwrap_err();
+    assert!(
+        why.contains("pages.board") && why.contains("pages.board.render"),
+        "{why}"
+    );
+
+    let full_code = r#"import { extension, ui, type AccountPage, type Project } from "meh";
+export default extension<AccountPage | Project>({
+  page: { render: (_, at) => ui.text(`default:${at}`) },
+  pages: {
+    traces: { render: (_, at) => ui.text(`traces:${at}`) },
+    board: { render: (project, at) => ui.text(`board:${project.name}:${at}`) },
+  },
+});"#;
+    let it = Extension::own(&Package::new(manifest, full_code)).unwrap();
+    assert_eq!(it.has_each_part(), Ok(()));
+
+    let traces: extension::PageId = "traces".parse().unwrap();
+    let board: extension::PageId = "board".parse().unwrap();
+    let default_view = it
+        .page_of_account(&signed_in(), None, json!("a"), nothing)
+        .await
+        .unwrap();
+    assert_eq!(default_view.view, text("default:a"));
+    let traces_view = it
+        .page_of_account(&signed_in(), Some(traces), json!("b"), nothing)
+        .await
+        .unwrap();
+    assert_eq!(traces_view.view, text("traces:b"));
+    let board_view = it
+        .page(&project(), Some(board), json!("c"), nothing)
+        .await
+        .unwrap();
+    assert_eq!(board_view.view, text("board:calc:c"));
+
+    let wrong = it
+        .page(&project(), Some(traces), Value::Null, nothing)
+        .await
+        .unwrap_err();
+    assert!(wrong.contains("no page of a project"), "{wrong}");
+    let wrong = it
+        .page_of_account(&signed_in(), Some(board), Value::Null, nothing)
+        .await
+        .unwrap_err();
+    assert!(wrong.contains("no page of an account"), "{wrong}");
 }

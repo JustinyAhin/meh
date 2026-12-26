@@ -22,24 +22,34 @@ use meh_link::{
     place::needs_a_model,
     shared::Where,
 };
-use meh_proto::{event::ModelChoice, extension::ExtensionId, id::ProjectId};
+use meh_proto::{
+    event::ModelChoice,
+    extension::{ExtensionId, PageId},
+    id::ProjectId,
+};
 
 impl Shell {
-    fn projects_of_a_page(&self, chosen: ProjectId, id: ExtensionId, cx: &App) -> Vec<Line> {
+    fn projects_of_a_page(
+        &self,
+        chosen: ProjectId,
+        id: ExtensionId,
+        page: Option<PageId>,
+        cx: &App,
+    ) -> Vec<Line> {
         let projects = compose::projects(&self.hub.read(cx).index).into_iter();
         let line = |project: ProjectChoice| Line {
             icon: Some("folder"),
             on: project.id == chosen,
             ..Line::new(project.name, move |shell, window, cx| {
-                shell.go(At::Extension(project.id, id), window, cx);
+                shell.go(At::Extension(project.id, id, page), window, cx);
             })
         };
         projects.map(line).collect()
     }
 
     pub fn project_lines(&self, cx: &App) -> Vec<Line> {
-        if let At::Extension(project, id) = self.at {
-            return self.projects_of_a_page(project, id, cx);
+        if let At::Extension(project, id, page) = self.at {
+            return self.projects_of_a_page(project, id, page, cx);
         }
         let At::New(chosen) = self.at else {
             return vec![];

@@ -7,7 +7,7 @@ use super::{
 use crate::{build::hex, shared::State};
 use graph_rows::with_rows_for_graphs;
 use meh_proto::{
-    extension::{API, ExtensionId, Kept, Named, Ours, Page, ours_in},
+    extension::{API, ExtensionId, Kept, Named, Ours, PageId, PageOf as ManifestPageOf, ours_in},
     id::{ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     readable::in_an_app,
@@ -62,6 +62,8 @@ pub enum Inside {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub extension: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageId>,
     #[serde(rename = "in")]
     pub inside: Inside,
     pub name: String,
@@ -75,21 +77,23 @@ pub struct Place {
 }
 
 impl State {
-    fn answers_in(&self, id: &str, kept: &Kept, inside: Inside) -> String {
+    fn answers_in(&self, id: &str, kept: &Kept, inside: Inside, page: Option<PageId>) -> String {
         let its = id.parse::<ExtensionId>().ok();
         let sign_in = its.and_then(|id| self.drawn_for(id));
         let to = its.and_then(|id| self.destinations.get(&id));
         let to = to.map(|to| (to.since_ms, &to.label, &to.value));
         let it = (id, &kept.installation, kept.on_since_ms, &kept.mark);
-        match inside {
-            Inside::Thread | Inside::Project => mark_of(&it),
-            Inside::Account | Inside::Settings => mark_of(&(it, sign_in, to)),
+        match (inside, page) {
+            (Inside::Thread | Inside::Project, None) => mark_of(&it),
+            (Inside::Account | Inside::Settings, None) => mark_of(&(it, sign_in, to)),
+            (Inside::Thread | Inside::Project, Some(page)) => mark_of(&(it, page)),
+            (Inside::Account | Inside::Settings, Some(page)) => mark_of(&(it, sign_in, to, page)),
         }
     }
 
-    pub fn who_answers(&self, id: &str, inside: Inside) -> Option<String> {
+    pub fn who_answers(&self, id: &str, inside: Inside, page: Option<PageId>) -> Option<String> {
         let mut all = self.views(&BTreeMap::new()).into_iter();
-        let its = all.find(|its| its.extension == id && its.inside == inside);
+        let its = all.find(|its| its.extension == id && its.inside == inside && its.page == page);
         its.map(|its| its.from)
     }
 
@@ -107,13 +111,14 @@ impl State {
                 kept.icon().unwrap_or_default().to_owned(),
             );
             let all = places_of(ours, itself).into_iter();
-            all.map(|(inside, name, icon)| Place {
+            all.map(|(inside, page, name, icon)| Place {
                 extension: (*id).clone(),
+                page,
                 inside,
                 picture: drawings.get(&icon).cloned(),
                 name,
                 icon,
-                from: self.answers_in(id, kept, inside),
+                from: self.answers_in(id, kept, inside, page),
                 opens: match (inside, &ours.panel) {
                     (Inside::Thread, Some(panel)) => panel.opens.iter().cloned().collect(),
                     _ => vec![],
@@ -126,19 +131,25 @@ impl State {
 
 type Called = (String, String);
 
-fn places_of(ours: &Ours, itself: Called) -> Vec<(Inside, String, String)> {
+fn places_of(ours: &Ours, itself: Called) -> Vec<(Inside, Option<PageId>, String, String)> {
     let named = |its: &Named| (its.name.clone(), its.icon.clone());
-    let page = |page: &Page| named(&page.named);
-    let panel = ours.panel.as_ref();
-    let all = [
-        (Inside::Thread, panel.map(|its| named(&its.named))),
-        (Inside::Project, ours.page_of_a_project().map(page)),
-        (Inside::Account, ours.page_of_its_account().map(page)),
-        (Inside::Settings, ours.settings.map(|_| itself)),
-    ];
-    let there = all.into_iter();
-    let there = there.filter_map(|(inside, named)| named.map(|(name, icon)| (inside, name, icon)));
-    there.collect()
+    let mut all = vec![];
+    if let Some(panel) = ours.panel.as_ref() {
+        let (name, icon) = named(&panel.named);
+        all.push((Inside::Thread, None, name, icon));
+    }
+    for (page_id, page) in ours.all_pages() {
+        let inside = match page.of {
+            ManifestPageOf::Project => Inside::Project,
+            ManifestPageOf::Account => Inside::Account,
+        };
+        let (name, icon) = named(&page.named);
+        all.push((inside, page_id, name, icon));
+    }
+    if ours.settings.is_some() {
+        all.push((Inside::Settings, None, itself.0, itself.1));
+    }
+    all
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -254,6 +265,8 @@ pub enum PageOf {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LookAtPage {
     pub extension: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageId>,
     pub of: PageOf,
     #[serde(
         default,
@@ -347,6 +360,8 @@ pub enum PageScope {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadThreadDetails {
     pub extension: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageId>,
     pub thread: ThreadId,
     pub scope: PageScope,
     pub from: String,
@@ -671,7 +686,7 @@ mod tests {
                 "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
             }),
         )]);
-        let from = |state: &State, inside| state.who_answers("sentry", inside).unwrap();
+        let from = |state: &State, inside| state.who_answers("sentry", inside, None).unwrap();
         let before = state.clone();
         let to = json!({"label": "shop", "dsn": "https://a@sentry.io/1", "since_ms": 1});
         let to = serde_json::from_value(to).unwrap();

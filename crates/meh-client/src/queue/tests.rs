@@ -68,7 +68,7 @@ impl Queue {
     }
 
     fn sends(&mut self) -> Vec<(u64, Change)> {
-        self.next(true, |_, _| false)
+        self.next(true, true, |_, _| false)
     }
 
     fn sends_one(&mut self) -> (u64, Change) {
@@ -145,7 +145,7 @@ fn an_older_gateway_is_only_asked_when_someone_asks() {
 #[test]
 fn what_only_makes_sense_now_doesnt_wait_for_the_gateway() {
     let mut queue = Queue::holding([stop(1), pin(1)]);
-    let going = queue.next(false, |_, _| false);
+    let going = queue.next(false, false, |_, _| false);
     let [(number, change)] = &going[..] else {
         panic!("{going:?}");
     };
@@ -185,7 +185,7 @@ fn panels_opened_offline_are_told_in_order_later_also_after_a_quit() {
     let mut queue = Queue::open(file(&home));
     queue.add(waiting(opens("files")));
     queue.add(waiting(opens("terminal")));
-    assert_eq!(queue.next(false, |_, _| false), []);
+    assert_eq!(queue.next(false, false, |_, _| false), []);
     drop(queue);
     let mut queue = Queue::open(file(&home));
     for panel in ["files", "terminal"] {
@@ -211,7 +211,7 @@ fn one_that_cant_be_read_loses_no_others() {
 #[test]
 fn it_says_what_it_was_based_on_only_if_it_waited_and_that_wasnt_its_own() {
     let mut queue = Queue::holding([rename(1, "One"), rename(1, "Two")]);
-    assert_eq!(queue.next(false, |_, _| false), []);
+    assert_eq!(queue.next(false, false, |_, _| false), []);
     let first = queue.sends_one();
     assert_eq!(first.1, rename(1, "One"));
     queue.went(first.0, Ok(()));
@@ -224,7 +224,7 @@ fn it_says_what_it_was_based_on_only_if_it_waited_and_that_wasnt_its_own() {
 #[test]
 fn a_thread_is_put_away_after_what_was_written_and_messages_follow_a_choice() {
     let mut queue = Queue::holding([archive(1)]);
-    assert_eq!(queue.next(true, |_, _| true), []);
+    assert_eq!(queue.next(true, true, |_, _| true), []);
     assert_eq!(queue.sends_one().1, archive(1));
 
     let choice = ModelChoice {

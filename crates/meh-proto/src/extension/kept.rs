@@ -1,8 +1,8 @@
 use super::{
     API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
     SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_DATABASE, SINCE_FILES, SINCE_HTML,
-    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS,
-    SINCE_WRITES, Service, ToFetch, ours_in,
+    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES, SINCE_PROGRAMS_OF_OURS,
+    SINCE_WHOLE_FOLDERS, SINCE_WRITES, Service, ToFetch, ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -122,6 +122,9 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     }
     if api < SINCE_OPTIONS {
         all.remove("options");
+    }
+    if api < SINCE_PAGES {
+        all.remove("pages");
     }
     let account = all.get_mut("account");
     let commands = account.and_then(|its| its.get_mut("commands"));
@@ -532,5 +535,42 @@ mod tests {
             Some(Package::LARGEST_SENT_WHOLE + 1024)
         );
         assert_eq!(whole18.mark(), projected18.mark);
+    }
+
+    #[test]
+    fn api_19_downgrade_strips_named_pages_and_keeps_default_page() {
+        let account = json!({
+            "authorize": "https://acme.dev/a",
+            "token": "https://acme.dev/t",
+            "client": "1",
+            "hosts": {"acme.dev": "Bearer"},
+        });
+        let manifest = json!({
+            "name": "sentry",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 19,
+                "name": "Sentry",
+                "icon": "sentry",
+                "account": account,
+                "page": {"name": "Issues", "of": "account"},
+                "pages": {
+                    "traces": {"name": "Traces", "of": "account"},
+                    "board": {"name": "Board", "of": "project"},
+                },
+            }}
+        })
+        .to_string();
+        let full = Package::new(manifest, "export default {};");
+        assert_eq!(full.is_all_known(), Ok(()));
+        let kept = Kept::without_files(&full).with_files_of(&full);
+
+        let downgraded = kept.as_known_to(18).unwrap();
+        assert!(downgraded.is_known_to(18));
+        assert_ne!(downgraded.mark, kept.mark);
+        assert_eq!(downgraded.mark, downgraded.package().unwrap().mark());
+        let ours = ours_in(&downgraded.manifest).unwrap();
+        assert!(ours.pages.is_empty());
+        assert_eq!(ours.page.unwrap().named.name, "Issues");
     }
 }

@@ -11,6 +11,7 @@ use meh_link::api::{
     views::{Inside, Place},
 };
 use meh_proto::{
+    extension::PageId,
     id::ThreadId,
     ui::{MEHS_PANELS, Row, View},
 };
@@ -31,8 +32,13 @@ pub fn places(index: &Index, inside: Inside) -> impl Iterator<Item = &Place> {
     all.filter(move |its| its.inside == inside && index.state.shows(&its.extension))
 }
 
-pub fn place<'a>(index: &'a Index, extension: &str, inside: Inside) -> Option<&'a Place> {
-    places(index, inside).find(|its| its.extension == extension)
+pub fn place<'a>(
+    index: &'a Index,
+    extension: &str,
+    page: Option<PageId>,
+    inside: Inside,
+) -> Option<&'a Place> {
+    places(index, inside).find(|its| its.extension == extension && its.page == page)
 }
 
 pub fn what_opens<'a>(index: &'a Index, what: &str) -> Option<&'a str> {
@@ -59,6 +65,6 @@ pub fn unfolding_rows(view: &View) -> Option<&[Row]> {
 
 pub(crate) fn is_still_there(index: &Index, tried: Option<&str>, panel: &str) -> bool {
     MEHS_PANELS.contains(&panel)
-        || place(index, panel, Inside::Thread).is_some()
+        || place(index, panel, None, Inside::Thread).is_some()
         || tried == Some(panel)
 }

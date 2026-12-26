@@ -8,7 +8,8 @@ use crate::{
 };
 use meh_proto::{
     extension::{
-        API, Agent, ExtensionId, Kept, Needs, Ours, Provider, is_experimental, name_of, ours_in,
+        API, Agent, ExtensionId, Kept, Needs, Ours, PageId, Provider, is_experimental, name_of,
+        ours_in,
     },
     profile::{Harness, Ways},
     readable::in_an_app,
@@ -42,6 +43,8 @@ pub struct Facts {
     pub may_export: bool,
     pub opens: Option<String>,
     pub icon_of_screens: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub pages: BTreeSet<PageId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,6 +159,9 @@ impl Facts {
             may_export: ours.is_some_and(Ours::exports_threads),
             opens: panel.and_then(|panel| panel.opens.clone()),
             icon_of_screens: kept.icon_of_screens(),
+            pages: ours
+                .map(|ours| ours.pages.keys().copied().collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -282,6 +288,17 @@ impl State {
     pub fn only_facts(&mut self) {
         *self = std::mem::take(self).with_facts();
         self.extensions.clear();
+    }
+
+    pub(crate) fn has_named_page(&self, id: &str, page: PageId) -> bool {
+        match &self.extension_facts {
+            Some(all) => all.get(id).is_some_and(|its| its.pages.contains(&page)),
+            None => self
+                .extensions
+                .get(id)
+                .and_then(|kept| ours_in(&kept.manifest).ok())
+                .is_some_and(|ours| ours.pages.contains_key(&page)),
+        }
     }
 
     pub(crate) fn installed_since(&self, id: &str) -> Option<(&Option<String>, u64)> {

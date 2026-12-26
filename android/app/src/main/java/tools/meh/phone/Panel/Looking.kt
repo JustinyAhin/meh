@@ -3,15 +3,31 @@ package tools.meh.phone
 import org.json.JSONObject
 
 data class Where(
-    val thread: String = "", val panel: String = "", val page: String = "", val project: String = ""
+    val thread: String = "",
+    val panel: String = "",
+    val page: String = "",
+    val named: String = "",
+    val project: String = ""
 ) {
     fun asks(what: String, vararg more: Pair<String, Any?>): JSONObject {
-        val all = listOf("thread" to thread, "panel" to panel, "page" to page, "project" to project)
+        val all = listOf(
+            "thread" to thread,
+            "panel" to panel,
+            "page" to page,
+            "named" to named,
+            "project" to project
+        )
         return json("ask" to what, *all.filter { it.second.isNotEmpty() }.toTypedArray(), *more)
     }
 
     companion object {
-        fun of(said: JSONObject) = Where(said.str("thread"), said.str("panel"), said.str("page"), said.str("project"))
+        fun of(said: JSONObject) = Where(
+            said.str("thread"),
+            said.str("panel"),
+            said.str("page"),
+            said.str("named"),
+            said.str("project")
+        )
     }
 }
 

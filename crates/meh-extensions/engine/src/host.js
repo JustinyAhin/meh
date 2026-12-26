@@ -123,12 +123,20 @@
 
   const isFunction = (it) => typeof it === "function";
   const has = (what) => `plugin.json has ${what === "settings" ? what : `a ${what}`}, and main.ts has no`;
+  const hasNamedPages = (it) =>
+    Boolean(it?.pages && typeof it.pages === "object" && Object.values(it.pages).some((page) => isFunction(page?.render)));
 
   const shape = {
     threadOf,
-    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part]?.render)),
+    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part]?.render)) || hasNamedPages(it),
     example: "extension({ panel: { render } })",
-    draws(what) {
+    draws(what, page) {
+      if (what === "page" && page) {
+        if (!isFunction(it.pages?.[page]?.render)) {
+          throw new Error(`plugin.json has pages.${page}, and main.ts has no pages.${page}.render`);
+        }
+        return it.pages[page].render.bind(it.pages[page]);
+      }
       if (!isFunction(it[what]?.render)) throw new Error(`${has(what)} ${what}.render`);
       return it[what].render.bind(it[what]);
     },
@@ -172,10 +180,14 @@
     return null;
   };
 
-  const run = async ({ call, project, account, thread: known, at, does, about, parts }) => {
-    if (call === "check") return void parts.forEach(draws);
-    if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
-    if (call === "page_of_account") return draws("page")({ ...readsOf(account), db: dbOf() }, at ?? undefined);
+  const run = async ({ call, project, account, thread: known, at, does, about, parts, pages, page }) => {
+    if (call === "check") {
+      parts.forEach((part) => draws(part));
+      (pages ?? []).forEach((id) => draws("page", id));
+      return;
+    }
+    if (call === "page") return draws("page", page)(projectOf(project), at ?? undefined);
+    if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), db: dbOf() }, at ?? undefined);
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
     if (call === "click_in_settings") return clicks(actions("settings"), does, clickedOf(account), about);
     const thread = shown(known);

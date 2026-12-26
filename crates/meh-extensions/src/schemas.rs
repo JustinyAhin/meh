@@ -232,6 +232,10 @@ fn whole() -> Value {
         "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "thread_activity": true, "html": true, "database": true},
         "panel": {"name": "Checks", "icon": "box", "opens": "change"},
         "page": {"name": "Errors", "icon": "bug", "of": "account"},
+        "pages": {
+            "traces": {"name": "Traces", "icon": "activity", "of": "account"},
+            "board": {"name": "Board", "icon": "layout-grid", "of": "project"},
+        },
         "settings": {"writes": true},
         "server": {
             "platform": "mac",
@@ -265,6 +269,7 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         json!({"api": API, "panel": named}),
         json!({"api": API, "name": "Toy", "page": {}}),
         json!({"api": API, "name": "Toy", "page": {"of": "project"}, "scopes": {"read": false}}),
+        json!({"api": API, "name": "Toy", "pages": {"traces": {"name": "Traces"}}}),
         json!({"api": API, "panel": {"name": "Toy"}, "scopes": {"read": true}}),
     ];
     let same = |at: &str, to: Value| changed(&whole, at, to);
@@ -308,6 +313,18 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         ("/panel/opens", json!("diff")),
         ("/page/of", json!("thread")),
         ("/page/opens", json!("file")),
+        ("/pages/BadKey", json!({"name": "Bad"})),
+        ("/pages/traces/name", json!("")),
+        ("/pages/traces/name", json!("  ")),
+        ("/pages/traces/of", json!("thread")),
+        (
+            "/pages",
+            json!({
+                "p1": {"name": "P1"}, "p2": {"name": "P2"}, "p3": {"name": "P3"},
+                "p4": {"name": "P4"}, "p5": {"name": "P5"}, "p6": {"name": "P6"},
+                "p7": {"name": "P7"}, "p8": {"name": "P8"}, "p9": {"name": "P9"},
+            }),
+        ),
         ("/settings/reads", json!(true)),
         ("/server/platform", json!("linux")),
         ("/server/runs_on", json!("the_device")),
@@ -374,6 +391,9 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         manifest(&json!({"api": API, "panel": {}})),
         manifest(&json!({"api": API, "name": " ", "panel": {}})),
         manifest(&json!({"api": API, "name": "Toy", "page": {"of": "account"}})),
+        manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {"name": "Traces", "of": "account"}}})),
+        manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {}}})),
+        manifest(&json!({"api": 18, "name": "Toy", "pages": {"traces": {"name": "Traces"}}})),
         changed(&fine[1], "/description", Value::Null),
         since_nothing(&whole),
         json!({"name": "acme", "description": "Acme"}),
@@ -458,7 +478,7 @@ fn examples_draw() -> (Extension, Vec<Value>) {
     ];
     let drew = all
         .iter()
-        .map(|(part, but, steps)| kit.sample(*part, but, steps).unwrap().data);
+        .map(|(part, but, steps)| kit.sample(*part, None, but, steps).unwrap().data);
     let drew = drew.collect();
     (Extension::own(&package).unwrap(), drew)
 }

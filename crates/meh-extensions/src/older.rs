@@ -184,7 +184,7 @@ async fn code_in_the_old_shape_works_as_it_did() {
     let (said, clicked) = clicks(&it, "both", json!("after")).await;
     assert_eq!(clicked, Ok(()));
     assert_eq!(said, what_both_says());
-    let drawn = it.page(&project(), Value::Null, fine).await.unwrap();
+    let drawn = it.page(&project(), None, Value::Null, fine).await.unwrap();
     assert_eq!(text(drawn.view), "Hi calc");
     let at = Some(json!("a"));
     let drawn = it.settings(&in_account(), at, fine).await.unwrap();
@@ -272,7 +272,7 @@ async fn code_in_the_new_shape_works_in_an_older_engine_too() {
         }
         let (_, clicked) = clicks("gone", Value::Null).await;
         assert!(clicked.unwrap_err().contains("no action called gone"));
-        let drawn = it.page(&project(), json!("b"), fine).await.unwrap();
+        let drawn = it.page(&project(), None, json!("b"), fine).await.unwrap();
         assert_eq!(text(drawn.view), "Hey calc b");
         for (at, says) in [
             (None, "Yo true undefined"),
@@ -339,11 +339,14 @@ async fn ours_draw_the_same_in_an_older_engine() {
                 all.push(format!("{:?} {:?}", panel.view, panel.around.up));
             }
             if is.page_of_a_project().is_some() {
-                let page = it.page(&project, Value::Null, empty).await.unwrap();
+                let page = it.page(&project, None, Value::Null, empty).await.unwrap();
                 all.push(format!("{page:?}"));
             }
             if is.page_of_its_account().is_some() {
-                let page = it.page_of_account(&its, Value::Null, empty).await.unwrap();
+                let page = it
+                    .page_of_account(&its, None, Value::Null, empty)
+                    .await
+                    .unwrap();
                 all.push(format!("{page:?}"));
             }
             if is.settings.is_some() {

@@ -5,7 +5,7 @@ use meh_link::api::{
     views::PageFiles,
 };
 use meh_proto::{
-    extension::{Package, SampledPage, TEST},
+    extension::{Package, PageId, SampledPage, TEST},
     id::ThreadId,
     ui::{ThreadRef, View},
 };
@@ -162,6 +162,7 @@ impl Kit {
     pub(super) fn page(
         &self,
         part: Part,
+        page: Option<PageId>,
         given: Value,
         Sample { data, .. }: &Sample,
     ) -> Result<Option<SampledPage>, String> {
@@ -173,7 +174,11 @@ impl Kit {
         let View::Html(its) = read(&names.known(data))?.view else {
             return Ok(None);
         };
-        let wrong = |why| format!("samples.{}.activity in {TEST}: {why}", part.name());
+        let field = match (part, page) {
+            (Part::Page, Some(id)) => format!("samples.pages.{id}"),
+            _ => format!("samples.{}", part.name()),
+        };
+        let wrong = |why| format!("{field}.activity in {TEST}: {why}");
         let items = its.threads.map(|all| {
             let all = all
                 .iter()
@@ -182,12 +187,13 @@ impl Kit {
         });
         let threads = items.transpose().map_err(wrong)?;
         let threads = threads.map(|items| json!(ThreadActivities { items, omitted: 0 }));
-        let place = match (part, &given) {
-            (Part::Page, Pretend::Account(_)) => "page of its account",
-            (part, _) => part.name(),
+        let place = match (part, page, &given) {
+            (Part::Page, Some(id), _) => format!("pages.{id}"),
+            (Part::Page, None, Pretend::Account(_)) => "page of its account".to_owned(),
+            (part, _, _) => part.name().to_owned(),
         };
         let page = SampledPage {
-            place: place.to_owned(),
+            place,
             html,
             code,
             data: its.data,
@@ -212,17 +218,34 @@ pub fn render_sample(
     PageState { at, actions }: &PageState,
 ) -> Result<Option<SampledPage>, String> {
     let kit = Kit::of(package, test)?;
-    let part = match place {
-        "panel" => Part::Panel,
-        _ => Part::Page,
+    let (part, page) = match place {
+        "panel" => (Part::Panel, None),
+        other => match other.strip_prefix("pages.") {
+            Some(id) => (
+                Part::Page,
+                Some(id.parse::<PageId>().map_err(|err| err.to_string())?),
+            ),
+            None => (Part::Page, None),
+        },
     };
-    let given = kit.samples()?.remove(part.name()).unwrap_or_default();
+    let mut samples = kit.samples()?;
+    let given = match page {
+        Some(id) => samples
+            .get_mut("pages")
+            .and_then(Value::as_object_mut)
+            .and_then(|pages| pages.remove(id.as_str()))
+            .unwrap_or_default(),
+        None => samples.remove(part.name()).unwrap_or_default(),
+    };
     let mut call = json!({"call": "sample", "part": part, "actions": actions});
+    if let Some(page) = page {
+        call["page"] = json!(page);
+    }
     if let Some(at) = at {
         call["at"] = at.clone();
     }
     let sample = shown(&kit.runs(&call)?)?;
-    kit.page(part, given, &sample)
+    kit.page(part, page, given, &sample)
 }
 
 fn with_mock_names(names: &Names, page: &SampledPage) -> Result<SampledPage, String> {

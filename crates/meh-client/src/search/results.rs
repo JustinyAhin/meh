@@ -218,7 +218,7 @@ fn elsewhere(index: &Index, place: Place, kind: &str) -> Found {
 
 fn of_a_project(index: &Index, project: ProjectId, page: &Page) -> Found {
     Found {
-        place: Place::Extension(project, page.extension),
+        place: Place::Extension(project, page.extension, page.page),
         title: page.name.clone(),
         icon: Some(page.icon.clone()),
         is: Is::Elsewhere {
@@ -229,7 +229,7 @@ fn of_a_project(index: &Index, project: ProjectId, page: &Page) -> Found {
 
 fn of_an_account(page: &PageOfAccount) -> Found {
     Found {
-        place: Place::PageOfAccount(page.id),
+        place: Place::PageOfAccount(page.id, page.page),
         title: page.name.clone(),
         icon: Some(page.icon.clone()),
         is: Is::Elsewhere {
@@ -338,9 +338,9 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::Device(id) => named(state.devices.get(&id).map(|its| &its.name)),
         Place::Connector(id) => named(state.connectors.get(&id).map(|its| &its.name)),
         Place::Profile(id) => named(state.profiles.get(&id).map(|its| &its.name)),
-        Place::Extension(project, _) => project_name(index, project),
-        Place::PageOfAccount(id) => {
-            let page = views::place(index, id.as_str(), Inside::Account);
+        Place::Extension(project, ..) => project_name(index, project),
+        Place::PageOfAccount(id, page) => {
+            let page = views::place(index, id.as_str(), page, Inside::Account);
             named(page.map(|page| &page.name))
         }
         Place::Skills(mark) => named(skills::marked(index, mark).map(|its| its.is.name).as_ref()),

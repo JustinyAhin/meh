@@ -66,6 +66,7 @@ const USED_IN: &str = "extension_used_in";
 const ACCOUNT: &str = "account";
 const DESTINATION: &str = "destination";
 const PAGE_PINNED: &str = "page_pinned";
+const NAMED_PAGE_PINNED: &str = "named_page_pinned";
 const OPTIONS_ON: &str = "extension_options_on";
 const PROMPT_PROJECT: &str = "prompt_project";
 const WORD: &str = "word";
@@ -329,6 +330,7 @@ impl Settings {
             ACCOUNT => put(&mut state.accounts, id, json),
             DESTINATION => put(&mut state.destinations, id, json),
             PAGE_PINNED => put(&mut state.pages_pinned, id, json),
+            NAMED_PAGE_PINNED => put(&mut state.named_pages_pinned, id, json),
             OPTIONS_ON => put(&mut state.options_on, id, json),
             PROMPT_PROJECT => put(&mut state.prompt_projects, id, json),
             WORD => put(&mut state.words, id, json),
@@ -597,6 +599,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         accounts: _,
         destinations: _,
         pages_pinned: _,
+        named_pages_pinned: _,
         options_on: _,
         prompt_projects: _,
         skills: _,
@@ -649,6 +652,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(ACCOUNT, &state.accounts, json))
         .chain(of(DESTINATION, &state.destinations, json))
         .chain(of(PAGE_PINNED, &state.pages_pinned, json))
+        .chain(of(NAMED_PAGE_PINNED, &state.named_pages_pinned, json))
         .chain(of(OPTIONS_ON, &state.options_on, json))
         .chain(of(PROMPT_PROJECT, &state.prompt_projects, json))
         .chain(of(WORD, &state.words, json))

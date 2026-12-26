@@ -113,6 +113,7 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let thread: String?
     let panel: String?
     let page: String?
+    let named: String?
     let project: String?
     let step: Int?
     let at: String

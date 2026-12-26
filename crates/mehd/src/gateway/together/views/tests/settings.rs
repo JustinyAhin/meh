@@ -55,7 +55,7 @@ impl Office {
             extension: self.acme.id,
             inside: SettingsIn::Its,
             click: ClickId::made_at(1),
-            from: state.who_answers(id, Inside::Settings).unwrap(),
+            from: state.who_answers(id, Inside::Settings, None).unwrap(),
             action: json!({"does": does, "about": about}),
             at: None,
         }

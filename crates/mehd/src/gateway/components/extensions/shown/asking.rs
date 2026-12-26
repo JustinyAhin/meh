@@ -329,9 +329,9 @@ fn to_let_run() -> String {
 fn to_agree_to(it: &Kept) -> String {
     let ours = ours_in(&it.manifest).ok();
     let only_a_page = ours.as_ref().filter(|ours| ours.panel.is_none());
-    let everywhere = if only_a_page.is_some_and(|its| its.page_of_a_project().is_some()) {
+    let everywhere = if only_a_page.is_some_and(|its| its.has_any_project_page()) {
         "You'll have it for every project. Search for it to open it."
-    } else if only_a_page.is_some_and(|its| its.page_of_its_account().is_some()) {
+    } else if only_a_page.is_some_and(|its| its.has_any_account_page()) {
         "Search for it to open it."
     } else {
         "You'll have it in every thread."

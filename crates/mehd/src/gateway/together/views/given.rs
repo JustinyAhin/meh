@@ -18,7 +18,9 @@ use meh_link::{
     },
 };
 use meh_proto::{
-    extension::{ExtensionId, Origin, Package, ours_in, scopes_in},
+    extension::{
+        ExtensionId, Origin, Package, PageId, PageOf as ManifestPageOf, ours_in, scopes_in,
+    },
     folder::Watched,
     id::{ProjectId, ThreadId},
     ui::MEHS_PANELS,
@@ -29,26 +31,31 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
     Thread(ThreadId),
-    Project(ProjectId),
-    Account,
+    Project(ProjectId, Option<PageId>),
+    Account(Option<PageId>),
     Settings,
 }
 
-impl From<PageOf> for Of {
-    fn from(of: PageOf) -> Self {
+impl Of {
+    pub fn of_page(of: PageOf, page: Option<PageId>) -> Self {
         match of {
-            PageOf::Project { project } => Self::Project(project),
-            PageOf::Account => Self::Account,
+            PageOf::Project { project } => Self::Project(project, page),
+            PageOf::Account => Self::Account(page),
         }
     }
-}
 
-impl Of {
+    pub fn page(self) -> Option<PageId> {
+        match self {
+            Self::Project(_, page) | Self::Account(page) => page,
+            Self::Thread(_) | Self::Settings => None,
+        }
+    }
+
     pub fn inside(self) -> Inside {
         match self {
             Self::Thread(_) => Inside::Thread,
-            Self::Project(_) => Inside::Project,
-            Self::Account => Inside::Account,
+            Self::Project(_, _) => Inside::Project,
+            Self::Account(_) => Inside::Account,
             Self::Settings => Inside::Settings,
         }
     }
@@ -101,17 +108,36 @@ fn trial_for(view: &View, caller: &Caller, thread: ThreadId) -> Option<Trial> {
     views::trial(view, thread).filter(|_| may_see_trials(view, caller, thread))
 }
 
-fn is_only_a_page(manifest: &str) -> bool {
-    ours_in(manifest).is_ok_and(|ours| ours.panel.is_none() && ours.page_of_a_project().is_some())
+fn first_project_page(manifest: &str) -> Option<Option<PageId>> {
+    let ours = ours_in(manifest).ok()?;
+    if ours.panel.is_some() {
+        return None;
+    }
+    ours.all_pages()
+        .find(|(_, page)| page.of == ManifestPageOf::Project)
+        .map(|(id, _)| id)
 }
 
 impl Given {
     pub fn now(view: &View, id: &str, of: Of) -> Result<Self> {
         let state = &view.index().state;
-        let from = state.who_answers(id, of.inside());
-        let from = from.ok_or_else(|| isnt_there(id))?;
         let kept = state.extensions.get(id);
         let manifest = kept.map(|kept| &*kept.manifest).unwrap_or_default();
+        if let Of::Project(_, page) | Of::Account(page) = of {
+            let expected = match of {
+                Of::Project(_, _) => ManifestPageOf::Project,
+                Of::Account(_) => ManifestPageOf::Account,
+                _ => unreachable!(),
+            };
+            let declared = ours_in(manifest)
+                .ok()
+                .and_then(|ours| ours.page_by_id(page).map(|its| its.of));
+            if declared != Some(expected) {
+                return Err(isnt_there(id).into());
+            }
+        }
+        let from = state.who_answers(id, of.inside(), of.page());
+        let from = from.ok_or_else(|| isnt_there(id))?;
         Self::that(view, (id, manifest, from), of)
     }
 
@@ -182,7 +208,10 @@ impl Given {
         match &self.tried {
             Some(_) => self.trial(view).is_some(),
             None => {
-                let from = view.index().state.who_answers(&self.id, of.inside());
+                let from = view
+                    .index()
+                    .state
+                    .who_answers(&self.id, of.inside(), of.page());
                 if from.as_ref() != Some(&self.from) {
                     return false;
                 }
@@ -220,14 +249,14 @@ impl Given {
                 let its = Thread::known(thread, &index.threads[&thread], state);
                 (About::Thread(Box::new(its)), threads_of(index, of))
             }
-            Of::Project(project) => {
+            Of::Project(project, _) => {
                 let its = state.projects.get(&project);
                 let its = its.ok_or_else(|| isnt_there(id))?;
                 let name = its.name.clone();
                 let its = Project { id: project, name };
                 (About::Project(its), threads_of(index, of))
             }
-            Of::Account | Of::Settings => (About::Account(in_account(view, id, of)?), vec![]),
+            Of::Account(_) | Of::Settings => (About::Account(in_account(view, id, of)?), vec![]),
         };
         let signed_in = match &about {
             About::Account(its) if its.account.signed_in => Some(SignedIn {
@@ -236,12 +265,13 @@ impl Given {
             }),
             _ => None,
         };
-        let db_access =
-            if of == Of::Account && scopes_in(manifest).is_ok_and(|scopes| scopes.database) {
-                Some(extensions::account_db_access(view, named(id)?)?)
-            } else {
-                None
-            };
+        let db_access = if matches!(of, Of::Account(_))
+            && scopes_in(manifest).is_ok_and(|scopes| scopes.database)
+        {
+            Some(extensions::account_db_access(view, named(id)?)?)
+        } else {
+            None
+        };
         let listed = match scopes_in(manifest).is_ok_and(|scopes| scopes.threads) {
             true => ThreadInList::those(listed, &index.threads),
             false => vec![],
@@ -282,8 +312,8 @@ pub fn threads_of(index: &Index, of: Of) -> Vec<ThreadId> {
             below.retain(|id| its(id) == its(&thread));
             below
         }
-        Of::Project(project) => threads_in(index, project),
-        Of::Account | Of::Settings => vec![],
+        Of::Project(project, _) => threads_in(index, project),
+        Of::Account(_) | Of::Settings => vec![],
     }
 }
 
@@ -341,8 +371,8 @@ fn seq(view: &View, thread: ThreadId) -> u64 {
 
 pub fn where_a_trial_shows(view: &View, thread: ThreadId, manifest: &str) -> Of {
     let project = index_of(view, thread).map(|its| its.project);
-    match project.filter(|_| is_only_a_page(manifest)) {
-        Some(project) => Of::Project(project),
+    match project.zip(first_project_page(manifest)) {
+        Some((project, page)) => Of::Project(project, page),
         None => Of::Thread(thread),
     }
 }
@@ -366,7 +396,7 @@ pub fn now(view: &View, caller: &Caller, what: &What, was: &RestsOn) -> Result<N
         What::Panels(asked) => return Ok(tabs(view, caller, asked)?.now),
         What::Panel(its) if is_mehs(view, &its.panel) => return now_of_mehs(view, its.thread),
         What::Panel(its) => (&its.panel, Of::Thread(its.thread)),
-        What::Page(its) => (&its.extension, its.of.into()),
+        What::Page(its) => (&its.extension, Of::of_page(its.of, its.page)),
     };
     let trial = match of {
         Of::Thread(thread) => trial_for(view, caller, thread).map(|trial| (thread, trial)),
@@ -394,7 +424,7 @@ fn in_account(view: &View, id: &str, of: Of) -> Result<InAccount> {
     let state = &view.index().state;
     let extension = named(id)?;
     let sign_in = state.drawn_for(extension);
-    if sign_in.is_none() && of == Of::Account {
+    if sign_in.is_none() && matches!(of, Of::Account(_)) {
         return Err(account::refused("sign in first"));
     }
     let user_id = sign_in.clone().and_then(|drawn_for| {

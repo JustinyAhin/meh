@@ -750,6 +750,12 @@ pub struct State {
         deserialize_with = "in_an_app::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
+    pub named_pages_pinned: BTreeMap<ExtensionId, BTreeMap<meh_proto::extension::PageId, bool>>,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub options_on: BTreeMap<ExtensionId, BTreeSet<String>>,
     #[serde(
         default,
