@@ -14,8 +14,8 @@ export type Picture = Placed & { key: string; by: Step | string; path?: string }
 
 export type Item = { key: string; at: number; rev: number; workedMs: number } & (
   | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }
-  | { is: "said"; content: Placed[]; live: boolean }
-  | { is: "reply"; content: Placed[] }
+  | { is: "said"; content: Placed[]; live: boolean; targets?: ReplyTarget[] }
+  | { is: "reply"; content: Placed[]; targets?: ReplyTarget[] }
   | { is: "steps"; helper: string | null; name: string; steps: PlacedStep[] }
   | { is: "plan"; items: PlanItem[] }
   | { is: "gallery"; pictures: Picture[] }

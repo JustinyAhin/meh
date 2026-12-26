@@ -565,7 +565,7 @@ let loadingBefore: number | null = null;
 let stoppedBefore: number | null = null;
 
 function requestOlder(automatic: boolean) {
-  if (log.first <= 1 || loadingBefore !== null || turns.filter !== "answers_only") return;
+  if (log.first <= 1 || loadingBefore !== null || (turns.filter !== "answers_only" && stoppedBefore !== log.first)) return;
   loadingBefore = log.first;
   earlier.hidden = false;
   loadEarlier.hidden = true;
@@ -575,7 +575,7 @@ function requestOlder(automatic: boolean) {
 function updateHistory() {
   if (turns.filter !== "answers_only") return;
   const empty = !turns.visible.length && !turns.queue.some(({ from }) => from === "you") && !sending.some(({ from }) => !from);
-  if (empty && stoppedBefore !== log.first) requestOlder(true);
+  if ((empty || turns.needsHistory) && stoppedBefore !== log.first) requestOlder(true);
   earlier.hidden = loadingBefore === null;
   loadEarlier.hidden = log.first <= 1 || loadingBefore !== null;
 }
@@ -628,6 +628,7 @@ function pointAgain(): HTMLElement | null {
 }
 
 function pointAtNothing() {
+  conversation.el.querySelector(".jump-target")?.classList.remove("jump-target");
   pointedOut = null;
   pointOut(null);
 }
@@ -659,7 +660,7 @@ function goToWanted() {
     return;
   }
   if (!words.length) {
-    target.classList.remove("jump-target");
+    conversation.el.querySelector(".jump-target")?.classList.remove("jump-target");
     void target.offsetWidth;
     target.classList.add("jump-target");
   }
@@ -777,10 +778,12 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     whenStill(() => {
       loadingBefore = null;
       if (put(events)) {
+        if (turns.filter === "all") loadEarlier.hidden = true;
         if (returning && scroll.following) openAt(returning);
-      } else if (turns.filter === "answers_only") {
+      } else if (log.first > 1) {
         stoppedBefore = log.first;
-        updateHistory();
+        earlier.hidden = true;
+        loadEarlier.hidden = false;
       }
     });
   },
@@ -992,6 +995,7 @@ box.addEventListener(
     clearTimeout(telling);
     const from = thread;
     telling = setTimeout(() => {
+      if (wanted && context.readOnly) return;
       const place = scroll.place;
       const now = `${thread} ${JSON.stringify(place)}`;
       if (thread !== from || now === told) return;

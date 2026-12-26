@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { failed, finished, log, queued, said, started, step, you } from "../log-of.ts";
+import { delivered, failed, finished, log, queued, said, started, step, you } from "../log-of.ts";
 import { NOW, calls, frame, hostForTests, teller } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
@@ -62,6 +63,20 @@ test("a quote requests contiguous history and updates its excerpt on arrival", a
   assert.deepEqual(tab.errors, []);
 });
 
+test("a quote brings a distant message into view across virtualized turns", async () => {
+  const { tab } = await host.open("coordinator", { width: 500, height: 400, edit(scene) {
+    const history = Array.from({ length: 90 }, (_, i) => [you(`q${i}`), started, said(`a${i}`), finished]).flat();
+    scene.events = log(...history, started, { kind: "answering", messages: [{ message_id: "q10", message_seq: 41, excerpt: "Earlier" }] }, said("last"), finished);
+    scene.summary.seq = scene.events.length;
+  } });
+  const top = await tab.run<number>(`${atRest}
+    document.querySelector(".reply-quote").click();
+    ${atRest}
+    return document.querySelector('.jump-target[data-key="q10"]')?.getBoundingClientRect().top ?? -1`);
+  assert.ok(Math.abs(top - 100) < 2, String(top));
+  assert.deepEqual(tab.errors, []);
+});
+
 test("an empty projection loads earlier turns until visible and redirects hidden finds", async () => {
   const events = log(you("first"), started, finished, started, step("hidden", "read", "config"), { ...finished, answer_pending: true });
   const { tab } = await host.open("coordinator", { edit(scene) {
@@ -76,6 +91,34 @@ test("an empty projection loads earlier turns until visible and redirects hidden
   const requests = await calls(tab);
   assert.ok(requests.some((call) => call.call === "needOlder" && call.before === 4 && call.automatic));
   assert.ok(requests.some((call) => call.call === "openTranscript" && call.atSeq === 5));
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a visible answer still loads the missing message that was delivered to its turn", async () => {
+  const events = log(queued("before", "Before this page"), started, delivered("before"), said("answer"), finished);
+  const { tab } = await host.open("coordinator", { edit(scene) {
+    scene.events = events.slice(1);
+    scene.summary.seq = events.length;
+  } });
+  assert.ok((await calls(tab)).some((call) => call.call === "needOlder" && call.before === 2 && call.automatic));
+  await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(events.slice(0, 1))} }); ${frame}`);
+  assert.equal(await tab.run('return document.querySelector(".log .you").innerText'), "Before this page");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a failed history request in a transcript can resume the pending jump", async () => {
+  const events = log(you("earlier"), started, said("answer"), finished, you("latest"), started, finished);
+  const { tab } = await host.open("transcript", { edit(scene) {
+    scene.events = events.slice(4);
+    scene.summary.seq = events.length;
+  } });
+  await tab.run(`meh.hear({ tell: "find", seq: 3, words: [] });
+    meh.hear({ tell: "older", events: [] }); ${frame}`);
+  assert.equal(await tab.run('return document.querySelector(".load-earlier").checkVisibility()'), true);
+  await tab.run(`document.querySelector(".load-earlier").click();
+    meh.hear({ tell: "older", events: ${JSON.stringify(events.slice(0, 4))} }); ${frame}`);
+  assert.ok((await calls(tab)).some((call) => call.call === "needOlder" && call.before === 5 && !call.automatic));
+  assert.equal(await tab.run('return document.querySelector(".jump-target").dataset.key'), "answer");
   assert.deepEqual(tab.errors, []);
 });
 

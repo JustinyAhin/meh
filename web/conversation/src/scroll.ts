@@ -34,6 +34,7 @@ export class Scroll {
   #waiting: (() => void)[] = [];
   #resting = 0;
   #checking = 0;
+  #jump = 0;
   covered = 0;
 
   constructor(box: HTMLElement, content: HTMLElement, above: HTMLElement, reader: Reader) {
@@ -41,6 +42,7 @@ export class Scroll {
     this.#above = above;
     this.#reader = reader;
     box.addEventListener("scroll", () => this.#scrolled(), { passive: true });
+    for (const type of ["wheel", "pointerdown", "keydown"]) box.addEventListener(type, () => this.#cancelJump(), { passive: true });
     box.addEventListener("touchstart", (touch) => this.#touched(touch.target!), { passive: true });
     const sizes = new ResizeObserver(() => {
       this.settle();
@@ -160,20 +162,38 @@ export class Scroll {
   }
 
   goTo(node: Element, offset: number, smooth = false) {
+    this.#cancelJump();
     this.#land();
     this.#follow(false);
     const top = this.#box.getBoundingClientRect().top + offset;
     if (smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      this.#anchor = null;
-      this.#box.scrollBy({ top: node.getBoundingClientRect().top - top, behavior: "smooth" });
-      return;
+      const distance = node.getBoundingClientRect().top - top;
+      const duration = 200 * Number(getComputedStyle(this.#box).getPropertyValue("--pace"));
+      if (duration && Math.abs(distance) > 1) {
+        const start = performance.now();
+        const move = (now: number) => {
+          if (!node.isConnected) return this.#cancelJump();
+          const progress = Math.max(0, (now - start) / duration);
+          if (progress >= 1) return this.goTo(node, offset);
+          this.#box.scrollTop += node.getBoundingClientRect().top - top - distance * (1 - progress) ** 3;
+          this.#jump = requestAnimationFrame(move);
+        };
+        this.#jump = requestAnimationFrame(move);
+        return;
+      }
     }
     this.#box.scrollTop += node.getBoundingClientRect().top - top;
     this.#anchor = { node, top };
     this.#lastTop = this.#box.scrollTop;
   }
 
+  #cancelJump() {
+    cancelAnimationFrame(this.#jump);
+    this.#jump = 0;
+  }
+
   toBottom() {
+    this.#cancelJump();
     this.#follow(true);
     this.#land();
   }

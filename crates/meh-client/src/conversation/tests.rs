@@ -1416,7 +1416,7 @@ async fn linked_files_and_galleries_open_through_the_shared_viewer() {
     assert!(bench.page.saves_block(at).is_some());
 }
 
-fn coordinator() -> (Bench, ThreadId) {
+fn coordinator(first: u64) -> (Bench, ThreadId) {
     let mut threads = Threads::new();
     let thread = threads.thread("Review releases", |summary| summary.seq = 12);
     let display = &mut threads.index.threads.get_mut(&thread).unwrap().display;
@@ -1432,13 +1432,13 @@ fn coordinator() -> (Bench, ThreadId) {
         });
     let mut bench = bench(threads);
     bench.ready();
-    bench.shows(thread, vec![skips(1, 12)]);
+    bench.shows(thread, vec![skips(first, 12)]);
     (bench, thread)
 }
 
 #[tokio::test]
 async fn transcript_navigation_preserves_each_views_scroll_position() {
-    let (mut bench, thread) = coordinator();
+    let (mut bench, thread) = coordinator(1);
     let summary = bench.page.on_page().unwrap();
     assert_eq!(summary.filter, ConversationFilter::AnswersOnly);
     assert!(!summary.read_only);
@@ -1463,7 +1463,12 @@ async fn transcript_navigation_preserves_each_views_scroll_position() {
     assert_eq!(load["summary"]["read_only"], true);
     assert!(load["place"].is_null());
     assert!(told.iter().any(|it| it["tell"] == "find" && it["seq"] == 9));
+    bench.page.crashed();
+    bench.ready();
+    assert_eq!(bench.told("find")[0]["seq"], 9);
     assert_eq!(bench.says(place("step")), None);
+    bench.page.load();
+    assert!(bench.told("find").is_empty());
     bench.page.open_transcript(&bench.board, thread, Some(4));
     assert_eq!(bench.told("find")[0]["seq"], 4);
     bench.page.open(&bench.board, thread, None);
@@ -1476,9 +1481,14 @@ async fn transcript_navigation_preserves_each_views_scroll_position() {
 
 #[tokio::test]
 async fn transcript_rejects_writes_before_changing_the_board_or_edits() {
-    let (mut bench, thread) = coordinator();
+    let (mut bench, thread) = coordinator(1);
     bench.page.open_transcript(&bench.board, thread, None);
     let message = MessageId::made_at(2);
+    assert!(bench.page.stops(thread).is_none());
+    assert!(bench.page.stops(ThreadId::made_at(99)).is_some());
+    assert!(bench.page.reply(&bench.board, "Yes").is_err());
+    let content = vec![Block::text("Blocked")];
+    assert_eq!(bench.page.write(&mut bench.board, thread, content), None);
     bench.told_all();
     for call in [
         json!({"call":"beginEdit","message":message}),
@@ -1511,12 +1521,7 @@ async fn transcript_rejects_writes_before_changing_the_board_or_edits() {
 
 #[tokio::test]
 async fn automatic_answer_backfill_is_contiguous_and_bounded_per_open() {
-    let (mut bench, thread) = coordinator();
-    let newest = bench.page_of(thread, vec![skips(10, 12)], Some(10));
-    bench.comes(What::News(ThreadNews::Turns {
-        page: newest.into(),
-    }));
-    bench.comes(What::News(ThreadNews::CaughtUp));
+    let (mut bench, thread) = coordinator(10);
     assert!(bench.page.asked_before.is_none());
     let request =
         |before, automatic| json!({"call":"needOlder","before":before,"automatic":automatic});
@@ -1535,6 +1540,12 @@ async fn automatic_answer_backfill_is_contiguous_and_bounded_per_open() {
     bench.says(request(5, false));
     assert_eq!(bench.page.asked_before, Some(5));
     bench.page.open_transcript(&bench.board, thread, None);
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    assert_eq!(bench.page.asked_before, Some(5));
+    bench.comes(What::OlderUnavailable);
+    assert!(bench.page.asked_before.is_none());
+    bench.says(request(5, false));
+    assert_eq!(bench.page.asked_before, Some(5));
     bench.page.open(&bench.board, thread, None);
     assert_eq!(bench.page.backfill_pages, 0);
 }

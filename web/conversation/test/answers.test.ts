@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Turns } from "../src/turns.ts";
 import type { EventKind } from "../src/proto.ts";
-import { delivered, failed, finished, hadNothing, log, queued, replied, said, started, step, you } from "./log-of.ts";
+import { delivered, failed, finished, hadNothing, interrupted, log, queued, replied, said, started, step, you } from "./log-of.ts";
 
 const target = { message_id: "first", message_seq: 1, excerpt: "Original question" };
 const answering: EventKind = { kind: "answering", messages: [target] };
@@ -51,9 +51,31 @@ test("questions, answers, secret requests and failures survive filtering", () =>
   assert.deepEqual(turns.visible.flatMap(({ items }) => items.map(({ is }) => is)), ["message", "secret", "failed", "pause"]);
   const question = answers(started, { kind: "asked", id: "q", question: "Which?", choices: [], pick: null }, pending);
   assert.deepEqual(keys(question), [["q"]]);
-  const fallback = answers(started, answering, silent, { kind: "note", text: "No answer." }, finished);
+  const fallback = answers(started, answering, silent, { kind: "note", text: "The coordinator ended without answering." }, finished);
   assert.deepEqual(keys(fallback), [["4"]]);
   assert.deepEqual(quotes(fallback), [{ seq: 1, text: target.excerpt }]);
+});
+
+test("a notification cannot replace an answer and interrupted steps are not answers", () => {
+  const notice = answers(started, said("a"), { kind: "note", text: "Tests finished" }, finished);
+  assert.deepEqual(keys(notice), [["a"]]);
+  const stopped = answers(started, said("progress"), work, interrupted);
+  assert.deepEqual(keys(stopped), [["4"]]);
+  const paused = answers(started, { kind: "paused", window: "hour", until_ms: 100, auto_resume: true, tries_again: false });
+  assert.deepEqual(keys(paused), [["2"]]);
+});
+
+test("replies keep their own targets as more children finish mid-turn", () => {
+  const next = { ...target, message_id: "second", message_seq: 2, excerpt: "Next" };
+  const turns = answers(started, replied("initial"), answering, replied("a"), { kind: "answering", messages: [next] }, replied("b"), finished);
+  assert.deepEqual(quotes(turns), [{ seq: 1, text: target.excerpt }, { seq: 2, text: next.excerpt }]);
+});
+
+test("missing questions and deliveries need earlier history even beside visible answers", () => {
+  const answer: EventKind = { kind: "answered", id: "q", answer: "Yes", device: "desktop" };
+  assert.equal(answers(started, answer, replied("a")).needsHistory, true);
+  assert.equal(answers(started, delivered("first"), replied("a")).needsHistory, true);
+  assert.equal(answers(queued("first"), started, delivered("first"), replied("a")).needsHistory, false);
 });
 
 test("only a single adjacent target is implicit, even across hidden turns", () => {

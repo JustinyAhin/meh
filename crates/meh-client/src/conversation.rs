@@ -712,6 +712,9 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
+        if self.mode.read_only && self.thread() == Some(thread) {
+            return None;
+        }
         if self.sends_when_stopped() && self.thread() == Some(thread) {
             self.tell(&Tells::SendNow);
             return None;
@@ -1466,9 +1469,11 @@ impl<V: View> Conversation<V> {
     }
 
     fn tell_what_to_find(&mut self) {
-        if let Some((seq, words)) = self.finds.take() {
-            let words = &words;
-            self.tell(&Tells::Find { seq, words });
+        if let Some((seq, words)) = &self.finds {
+            self.tell(&Tells::Find { seq: *seq, words });
+            if !self.mode.read_only {
+                self.finds = None;
+            }
         }
     }
 
@@ -2001,7 +2006,7 @@ impl<V: View> Conversation<V> {
             }
             Said::OpenTranscript { at_seq } => Wants::OpenTranscript { thread, at_seq },
             Said::NeedOlder { before, automatic } => {
-                if self.mode.filter != ConversationFilter::AnswersOnly
+                if (automatic && self.mode.filter != ConversationFilter::AnswersOnly)
                     || self.read(Copy::before).flatten() != Some(before)
                     || self.asked_before == Some(before)
                 {
@@ -2120,6 +2125,7 @@ impl<V: View> Conversation<V> {
                     self.places.remove(&key);
                 }
                 if self.mode.read_only {
+                    self.finds = None;
                     return None;
                 }
                 Wants::Place(place)
@@ -2329,6 +2335,9 @@ impl<V: View> Conversation<V> {
         thread: ThreadId,
         written: impl Into<Written>,
     ) -> Option<MessageId> {
+        if self.mode.read_only && self.thread() == Some(thread) {
+            return None;
+        }
         let id = board.write(thread, written)?;
         self.sends(board, id, || Asking::message(thread, id));
         if self.thread() == Some(thread) {
@@ -2364,6 +2373,9 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn reply(&self, board: &Board, text: &str) -> Result<(), String> {
+        if self.mode.read_only {
+            return Err("This transcript is read-only".into());
+        }
         let asked = self.thread().and_then(|thread| {
             let listed = board.index.threads.get(&thread)?;
             listed.summary.question

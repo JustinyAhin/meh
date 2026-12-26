@@ -79,6 +79,7 @@ export class Turns {
   #newsCount = 0;
   #projection: ReturnType<typeof projectAnswers> | null = null;
   readonly filter: ConversationFilter;
+  needsHistory = false;
   #removed = new Set<Id>();
 
   #changed = new Set<Turn>();
@@ -229,9 +230,13 @@ export class Turns {
         } else this.#take([message], at);
         break;
       }
-      case "delivered":
-        this.#take(this.#unqueue(...event.messages, ...(event.answers ?? [])), at);
+      case "delivered": {
+        const ids = [...event.messages, ...(event.answers ?? [])];
+        const queued = this.#unqueue(...ids);
+        this.needsHistory ||= queued.length < ids.length;
+        this.#take(queued, at);
         break;
+      }
       case "message_edited": {
         const message = this.#heard.get(event.id);
         if (message) message.text = textOf(event.content);
@@ -358,6 +363,7 @@ export class Turns {
       }
       case "answered": {
         const asked = this.#questions.get(event.id);
+        this.needsHistory ||= !asked;
         if (!asked) break;
         this.#questions.delete(event.id);
         asked.item.state = "answered";
@@ -732,8 +738,8 @@ export class Turns {
     }
     turn.answerPending = !!event.answer_pending;
     const last = turn.items.at(-1);
-    if (outcome === "finished" && !turn.answerPending && !event.nothing_for_you && last?.is === "note"
-      && !last.isWork && !last.mark && !last.by && last.key === String(event.seq - 1)) {
+    if (outcome === "finished" && last?.is === "note" && last.key === String(event.seq - 1)
+      && last.text === "The coordinator ended without answering.") {
       turn.failureNote = last;
     }
     this.#close(turn, event.nothing_for_you);
@@ -931,6 +937,7 @@ export class Turns {
 
   #push<F extends Fresh>(turn: Turn, fresh: F, at: number): Of<F["is"]> {
     const item = { ...fresh, at, rev: 0, workedMs: workedAt(turn, at) } as unknown as ItemOf<F["is"]>;
+    if (turn.targets && (item.is === "reply" || item.is === "said")) Object.assign(item, { targets: turn.targets });
     turn.items.splice(turn.items.length - (this.#isYourTurn(turn) ? 1 : 0), 0, item);
     this.#touch(turn);
     return { turn, item };
@@ -1048,6 +1055,7 @@ export class Turns {
 
   #toldOf({ id, device }: { id: Id; device: Id }, at: number, state: "given" | "declined"): Of<"secret"> | null {
     const asked = this.#secrets.get(id);
+    this.needsHistory ||= !asked;
     if (!asked) return null;
     this.#secrets.delete(id);
     Object.assign(asked.item, { state, device, toldAt: at });

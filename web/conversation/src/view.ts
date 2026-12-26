@@ -175,7 +175,7 @@ export class Conversation {
     return this.#shown.filter((shown) => {
       if (shown === last) return false;
       const { top, bottom, height } = shown.view.el.getBoundingClientRect();
-      if ((bottom >= from && top <= to) || inUse(shown.view.el)) return false;
+      if ((bottom >= from && top <= to) || inUse(shown.view.el) || shown.view.el.querySelector(".jump-target")) return false;
       this.#heights[shown.at] = height;
       return true;
     });

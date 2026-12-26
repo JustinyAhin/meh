@@ -1,4 +1,4 @@
-import type { Item, Turn } from "./items.ts";
+import { lastWords, type Item, type Turn } from "./items.ts";
 import type { ReplyTarget } from "./proto.ts";
 
 export type Quote = { seq: number; text: string };
@@ -16,7 +16,7 @@ function visible(item: Item, turn: Turn): boolean {
     case "message":
       return item.from === "you";
     case "said":
-      return turn.state === "done" && item === turn.answer && !turn.failureNote && !turn.answerPending && !turn.quiet;
+      return turn.state === "done" && item === turn.answer && !turn.failureNote && !turn.answerPending && !turn.quiet && item === lastWords(turn.items);
     case "reply":
       return !turn.answerPending && !turn.quiet;
     case "question":
@@ -28,7 +28,7 @@ function visible(item: Item, turn: Turn): boolean {
     case "note":
       return item === turn.failureNote;
     case "pause":
-      return !item.over && item.resumed === null && (!item.auto || !!item.cutOff);
+      return !item.over && item.resumed === null;
     case "stopped":
       return item.canResume;
     default:
@@ -46,7 +46,8 @@ export function projectAnswers(all: Turn[], lookup: (id: string) => string | nul
     const answerQuotes = new Map<string, Quote[]>();
     for (const item of items) {
       if (item.is === "reply" || item.is === "said" || item.is === "failed" || item === turn.failureNote) {
-        answerQuotes.set(item.key, quotes(turn.targets ?? [], previous, lookup));
+        const targets = item.is === "reply" || item.is === "said" ? item.targets : turn.targets;
+        answerQuotes.set(item.key, quotes(targets ?? [], previous, lookup));
       }
       previous = item;
     }
