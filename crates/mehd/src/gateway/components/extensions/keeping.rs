@@ -1,5 +1,6 @@
 use super::{
     Loaded, State,
+    databases::live_revisions_from_step,
     offers::{self, Offer},
     repositories,
     shown::{Agreed, agreed_to},
@@ -38,7 +39,11 @@ pub(super) fn put_package(step: &mut Step, mark: &str, package: &Package) -> Res
 }
 
 pub fn fit(step: &mut Step) -> Result<()> {
+    let live_dbs = live_revisions_from_step(step);
     if step.has_unread_extensions() {
+        step.change(move |state: &mut State| {
+            state.databases.sync_live(live_dbs, false);
+        });
         return Ok(());
     }
     let kept = step.settings().extensions.values();
@@ -47,7 +52,10 @@ pub fn fit(step: &mut Step) -> Result<()> {
     let entries = catalogs.values().flat_map(|its| &its.entries);
     used.extend(entries.map(|its| its.mark.clone()));
     store::keep_only(step.tx(), |mark| used.contains(mark))?;
-    step.change(move |state: &mut State| state.packages.retain(|mark, _| used.contains(mark)));
+    step.change(move |state: &mut State| {
+        state.packages.retain(|mark, _| used.contains(mark));
+        state.databases.sync_live(live_dbs, true);
+    });
     let workers = step.index().workers.iter();
     let changed = workers.filter_map(|(worker, info)| {
         let mut now = info.clone();

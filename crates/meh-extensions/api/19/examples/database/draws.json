@@ -1,0 +1,41 @@
+[
+  {
+    "call": "draws",
+    "given": {
+      "account": {
+        "signed_in": false
+      }
+    },
+    "gives": {
+      "view": "nothing",
+      "title": "Not signed in",
+      "text": "Sign in under Settings > Extensions."
+    }
+  },
+  {
+    "call": "draws",
+    "given": {
+      "account": {
+        "signed_in": true,
+        "responses": {
+          "https://acme.dev/items": {
+            "json": [
+              {
+                "id": 1,
+                "title": "Cached item"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "gives": {
+      "view": "rows",
+      "rows": [
+        {
+          "title": "Cached item"
+        }
+      ]
+    }
+  }
+]

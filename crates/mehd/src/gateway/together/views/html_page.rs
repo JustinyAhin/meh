@@ -15,7 +15,7 @@ use meh_link::api::{
     views::{HtmlPage, PageFiles, PageScope, ReadThreadDetails},
 };
 use meh_proto::{
-    extension::scopes_in,
+    extension::{SINCE_HTML, scopes_in},
     id::ThreadId,
     ui::{Html, ThreadRef, View as Drawn},
 };
@@ -41,9 +41,10 @@ pub struct LoadedFiles {
 impl LoadedFiles {
     pub fn of(extension: &Extension) -> std::result::Result<Option<Self>, String> {
         let files = extension.page_files()?;
+        let api = extension.is.api.min(SINCE_HTML);
         Ok(files.map(|files| Self {
-            api: extension.is.api,
-            hash: files.hash(extension.is.api),
+            api,
+            hash: files.hash(api),
             files,
         }))
     }

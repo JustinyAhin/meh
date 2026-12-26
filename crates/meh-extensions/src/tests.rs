@@ -1145,7 +1145,7 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
     };
     let host = |_| async { answers(200, json!({"name": "Dana"})) };
     let drawn = it.page_of_account(&who, json!("a"), host).await.unwrap();
-    assert_eq!(drawn.view, text("account,sends_to,get,7,a,Dana"));
+    assert_eq!(drawn.view, text("account,sends_to,get,db,7,a,Dana"));
     assert_eq!(drawn.around.up, Some(json!(1)));
     let why = it.page(&project(), Value::Null, host).await.unwrap_err();
     assert!(why.contains("no page of a project"), "{why}");

@@ -1,19 +1,21 @@
 use super::in_settings::InSettings;
 use crate::gateway::{
     Gateway, GatewayError, Result,
+    components::extensions::{self, AccountDbAccess},
     shared::{
         access::Caller,
         account,
         api::{tells, where_it_runs},
     },
 };
+use meh_extension_db::{Cancellation, RenderBudget};
 use meh_extensions::{Ask, OfAccount, Say, ThreadInList};
 use meh_link::{
     answer::read,
     api::{extensions::ReadAccount, for_thread, order, views::mark_of},
 };
 use meh_proto::{
-    extension::ExtensionId,
+    extension::{ExtensionId, Migration},
     folder::{Found, Look, Seen, Watched},
     id::ThreadId,
     ui::html_page::NO_USER_ACTIVATION,
@@ -82,6 +84,10 @@ pub struct Host {
     pub thread: Option<ThreadId>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
+    pub db_access: Option<AccountDbAccess>,
+    pub migrations: Arc<[Migration]>,
+    pub db_budget: Arc<tokio::sync::Mutex<RenderBudget>>,
+    pub cancel: Arc<Cancellation>,
     pub trail: Mutex<Trail>,
     pub clicks: Clicks,
 }
@@ -139,6 +145,41 @@ impl Host {
                 Clicks::InSettings(its) => its.sends_threads_to(to).await,
                 Clicks::None | Clicks::InPanel { .. } => Err(ONLY_A_CLICK.to_owned()),
             },
+            Ask::Db(ask) => {
+                let expected = self
+                    .db_access
+                    .clone()
+                    .ok_or_else(|| "it can't ask for that here".to_owned())?;
+                let mut budget = self.db_budget.clone().lock_owned().await;
+                let pool = self
+                    .gateway
+                    .with(|core| {
+                        let view = core.view();
+                        extensions::validate_account_db_access(&view, &expected)?;
+                        Result::Ok(extensions::databases(&view))
+                    })
+                    .map_err(|error| error.to_string())?;
+                let migrations = Arc::clone(&self.migrations);
+                let cancel = Arc::clone(&self.cancel);
+                let key = expected.key();
+                let revision_mark = expected.package_mark;
+                let answer = meh_telemetry::blocking(move || {
+                    pool.run_account(
+                        &key,
+                        &revision_mark,
+                        &migrations,
+                        &ask,
+                        &mut budget,
+                        Some(&cancel),
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|res| res);
+                self.trail.lock().unwrap().read.push(mark_of(&answer));
+                answer
+            }
         }
     }
 

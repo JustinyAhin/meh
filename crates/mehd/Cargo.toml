@@ -16,6 +16,7 @@ meh-antigravity.workspace = true
 meh-claude.workspace = true
 meh-codex.workspace = true
 meh-harness.workspace = true
+meh-extension-db.workspace = true
 meh-extensions.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true

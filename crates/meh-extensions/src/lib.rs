@@ -10,12 +10,13 @@ pub use kit::{
     page::{PageState, render_sample},
     report::{Checked, checks},
 };
+pub use meh_extension_db::{SqlBatchResult, SqlRow, SqlStatement, SqlValue, SqlWrite};
 use meh_link::api::views::PageFiles;
 use meh_proto::{
     event::PullRequest,
     extension::{
-        self, API, Brings, Notes, Ours, Package, PageSource, Program, Service, VIEW, VIEW_CODE,
-        is_experimental, ours_in,
+        self, API, Brings, Migration, Notes, Ours, Package, PageSource, Program, Service, VIEW,
+        VIEW_CODE, is_experimental, ours_in,
     },
     folder::Look,
     id::{ProjectId, ThreadId},
@@ -58,6 +59,25 @@ pub enum Ask {
     List(List),
     Say(Say),
     Account(OfAccount),
+    Db(DbAsk),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "look", rename_all = "snake_case")]
+pub enum DbAsk {
+    DbQuery {
+        sql: String,
+        #[serde(default)]
+        params: Vec<SqlValue>,
+    },
+    DbExec {
+        sql: String,
+        #[serde(default)]
+        params: Vec<SqlValue>,
+    },
+    DbBatch {
+        statements: Vec<SqlStatement>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -153,6 +173,7 @@ impl Ask {
                 (is.exports_threads(), "settings.exports")
             }
             Self::Account(OfAccount::Post { .. }) => (is.settings_write(), "settings.writes"),
+            Self::Db(_) => (is.scopes.database, "scopes.database"),
         };
         (!has_it).then_some(named)
     }
@@ -171,6 +192,7 @@ impl Ask {
             Self::Account(OfAccount::SendThreadsTo { .. } | OfAccount::Post { .. }) => {
                 matches!(call, Call::ClickInSettings { .. })
             }
+            Self::Db(_) => matches!(call, Call::PageOfAccount { .. }),
         }
     }
 }
@@ -366,6 +388,7 @@ pub struct Extension {
     pub program: Option<Program>,
     pub service: Option<Service>,
     pub brings: Brings,
+    pub migrations: Vec<Migration>,
     pub is_experimental: bool,
     pub is_tried: bool,
     code: String,
@@ -392,6 +415,7 @@ impl Extension {
             program: package.program()?,
             service: package.service()?,
             brings: package.brings(),
+            migrations: package.migrations.clone(),
             is_experimental: is_experimental(&package.manifest),
             is_tried: false,
             code: strip::without_types(&package.code, MAIN)?,
@@ -803,15 +827,18 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        let may = asks
+        let mut items: Vec<(bool, Result<Ask, String>)> = asks
             .iter()
-            .map(|ask| self.may_ask(call, &ask.words, so_far));
-        let mut may: Vec<_> = may.collect();
-        let is_read = |ask: &&mut Ask| matches!(ask, Ask::Account(OfAccount::Get { .. }));
-        let reads = may.iter_mut().flatten().filter(is_read).count() as u32;
+            .map(|ask| {
+                let parsed = self.may_ask(call, &ask.words, so_far);
+                let is_read = matches!(&parsed, Ok(Ask::Account(OfAccount::Get { .. })));
+                (is_read, parsed)
+            })
+            .collect();
+        let reads = items.iter().filter(|(is_read, _)| *is_read).count() as u32;
         if reads == 0 {
-            let mut answers = vec![];
-            for ask in may {
+            let mut answers = Vec::with_capacity(items.len());
+            for (_, ask) in items {
                 answers.push(match ask {
                     Ok(ask) => host(ask).await,
                     Err(why) => Err(why),
@@ -820,26 +847,48 @@ impl Extension {
             return answers;
         }
         let mut at = 0;
-        for may in &mut may {
-            let Ok(Ask::Account(OfAccount::Get {
+        for (is_read, ask) in &mut items {
+            if !*is_read {
+                continue;
+            }
+            if let Ok(Ask::Account(OfAccount::Get {
                 most_requests,
                 within_ms,
                 ..
-            })) = may
-            else {
-                continue;
-            };
-            match so_far.may_still_read(at, reads) {
-                Ok(left) => (*most_requests, *within_ms) = left,
-                Err(why) => *may = Err(why),
+            })) = ask
+            {
+                match so_far.may_still_read(at, reads) {
+                    Ok(left) => (*most_requests, *within_ms) = left,
+                    Err(why) => {
+                        *is_read = false;
+                        *ask = Err(why);
+                    }
+                }
+                at += 1;
             }
-            at += 1;
         }
-        let going = may.into_iter().map(async |ask| Ok(host(ask?).await));
-        let began = Instant::now();
-        let got = together(going).await.into_iter();
-        so_far.has_read_for += began.elapsed();
-        got.map(|got: Result<_, String>| so_far.has_read(got?))
+        let going = items.into_iter().map(async |(is_read, ask)| match ask {
+            Ok(ask) => {
+                let began = is_read.then(Instant::now);
+                let got = host(ask).await;
+                let elapsed = began.map_or(Duration::ZERO, |start| start.elapsed());
+                (is_read, elapsed, got)
+            }
+            Err(why) => (is_read, Duration::ZERO, Err(why)),
+        });
+        let got = together(going).await;
+        let http_elapsed = got
+            .iter()
+            .filter(|(is_read, ..)| *is_read)
+            .map(|(_, elapsed, _)| *elapsed)
+            .max()
+            .unwrap_or(Duration::ZERO);
+        so_far.has_read_for += http_elapsed;
+        got.into_iter()
+            .map(|(is_read, _, res)| match is_read {
+                true => so_far.has_read(res),
+                false => res,
+            })
             .collect()
     }
 

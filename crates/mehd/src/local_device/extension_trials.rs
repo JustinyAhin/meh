@@ -192,9 +192,19 @@ impl LocalDevice {
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
         let tree = habitat.opened().map_err(error_string)?;
         let kept = self.state().extensions.remove(&own_id(name));
-        let kept = kept.and_then(|kept| kept.package());
         let kept = match kept {
-            Some(kept) => Some(self.whole_extension(kept).await?),
+            Some(kept) => match kept.package() {
+                Some(package)
+                    if package.to_fetch.is_none()
+                        && package.migrations.is_empty()
+                        && meh_proto::extension::ours_in(&package.manifest)
+                            .is_ok_and(|ours| ours.scopes.database) =>
+                {
+                    Some(self.download_extension_mark(&kept.mark).await?)
+                }
+                Some(package) => Some(self.whole_extension(package).await?),
+                None => None,
+            },
             None => None,
         };
         let shape = match kept.as_ref().is_some_and(Package::is_in_the_old_shape) {
@@ -465,23 +475,28 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
     if manifest.exists() || code.exists() {
         return Ok(Made::Already);
     }
-    let mut files: BTreeMap<_, _> = TO_CHECK_WITH
-        .map(|(file, text)| (file, text.to_owned()))
+    let mut files: BTreeMap<String, String> = TO_CHECK_WITH
+        .map(|(file, text)| (file.to_owned(), text.to_owned()))
         .into();
     let made = match kept {
         Some(kept) => {
-            files.insert(CODE, kept.code.to_string());
+            files.insert(CODE.to_owned(), kept.code.to_string());
             let more = kept.files.iter();
-            files.extend(more.map(|(path, text)| (&**path, text.to_string())));
+            files.extend(more.map(|(path, text)| (path.clone(), text.to_string())));
             let view = kept.view.iter().flat_map(PageSource::files);
-            files.extend(view.map(|(path, text)| (path, text.to_string())));
-            files.insert(MANIFEST, kept.manifest.to_string());
+            files.extend(view.map(|(path, text)| (path.to_owned(), text.to_string())));
+            let migrations = kept
+                .migrations
+                .iter()
+                .map(|its| (its.path(), its.sql.to_string()));
+            files.extend(migrations);
+            files.insert(MANIFEST.to_owned(), kept.manifest.to_string());
             Made::FromKept
         }
         None => {
-            files.insert(CODE, STARTER.to_owned());
-            files.insert(TEST, ITS_TESTS.to_owned());
-            files.insert(MANIFEST, format!("{:#}\n", starting_with(name)));
+            files.insert(CODE.to_owned(), STARTER.to_owned());
+            files.insert(TEST.to_owned(), ITS_TESTS.to_owned());
+            files.insert(MANIFEST.to_owned(), format!("{:#}\n", starting_with(name)));
             Made::New
         }
     };

@@ -207,7 +207,13 @@ async fn in_an_extensions(
             said: runs.3,
             user_activation,
         };
-        let runs = Runs::loads(runs.0, runs.1, runs.2, clicks)?;
+        let runs = Runs::loads(
+            runs.0,
+            runs.1,
+            runs.2,
+            clicks,
+            Arc::new(meh_extension_db::Cancellation::new()),
+        )?;
         let runs = runs.map_err(refused)?;
         let gateway = &runs.host.gateway;
         let begins = |core: &mut Core| {
@@ -364,7 +370,13 @@ async fn in_its_settings(
     let runs = (gateway.clone(), caller, given.clone(), clicks.clone());
     let what = does.clone();
     let work = move || async move {
-        let runs = Runs::loads(runs.0, runs.1, runs.2, Clicks::InSettings(runs.3))?;
+        let runs = Runs::loads(
+            runs.0,
+            runs.1,
+            runs.2,
+            Clicks::InSettings(runs.3),
+            Arc::new(meh_extension_db::Cancellation::new()),
+        )?;
         let runs = runs.map_err(refused)?;
         let answers = |ask| runs.host.answer(ask);
         Ok(runs

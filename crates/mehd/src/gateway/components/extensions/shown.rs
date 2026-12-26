@@ -11,7 +11,7 @@ pub use asking::{Agreed, asks_of_a_trial};
 pub(super) use permissions::Wants;
 
 use super::{
-    State,
+    State, full_package,
     offers::{self, Offer, recommended},
     repositories::{self as offered, Catalogs},
 };
@@ -284,9 +284,10 @@ impl Shown {
             if !it.is_from_meh()
                 && matches!(it.yours, Yours::Older { .. })
                 && let Some(had) = settings.extensions.get(&it.offer.id)
-                && let Some(old) = state.packages.get(&had.mark)
+                && let Some(old) = full_package(view, &had.mark)
+                && let Some(new) = full_package(view, &it.offer.mark)
             {
-                it.files_changed = asking::files_changed(&old.package, &it.offer.package);
+                it.files_changed = asking::files_changed(&old, &new);
             }
         }
         shown

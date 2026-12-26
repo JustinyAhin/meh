@@ -38,7 +38,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         agents: agents::load(tx, openai)?,
         connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
-        extensions: extensions::load(tx, &apps)?,
+        extensions: extensions::load(tx, &apps, home)?,
         github: github::load(tx)?,
         members: members::load(tx)?,
         flags: flags::load(tx)?,
@@ -100,6 +100,7 @@ pub fn show(view: &mut View) {
     exports::follow(view);
     extensions::show(view);
     extensions::follow(view);
+    extensions::sync_databases(view);
     github::show(view);
     notifications::show(view, now_ms());
     skills::follow(view);

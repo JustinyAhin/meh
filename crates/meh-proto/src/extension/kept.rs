@@ -1,8 +1,8 @@
 use super::{
     API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
-    SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_FILES, SINCE_HTML,
-    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WRITES, Service,
-    ToFetch, ours_in,
+    SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_DATABASE, SINCE_FILES, SINCE_HTML,
+    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS,
+    SINCE_WRITES, Service, ToFetch, ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -100,6 +100,9 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     if api < SINCE_HTML {
         leaves_out("scopes", "html");
         leaves_out("scopes", "thread_activity");
+    }
+    if api < SINCE_DATABASE {
+        leaves_out("scopes", "database");
     }
     if api < SINCE_NAMED_PROVIDERS {
         leaves_out("provider", "name");
@@ -307,15 +310,24 @@ impl Kept {
         let files = code.and((api >= SINCE_FILES).then_some(SINCE_FILES));
         let keeps_its_shape = api >= ONE_SHAPE && !ours.is_in_the_old_shape();
         let shape = keeps_its_shape.then_some(ONE_SHAPE);
-        let least = since.chain(service).chain(files).chain(shape);
+        let needs_folder = api >= SINCE_WHOLE_FOLDERS
+            && self.package().is_some_and(|mut pkg| {
+                pkg.view = pkg.view.filter(|_| api >= SINCE_HTML);
+                pkg.needs_its_folder(&ours)
+            });
+        let whole_folder = needs_folder.then_some(SINCE_WHOLE_FOLDERS);
+        let least = since
+            .chain(service)
+            .chain(files)
+            .chain(shape)
+            .chain(whole_folder);
         let least = least.max().unwrap_or(1);
         let manifest = manifest.written_for(least.min(api))?;
         let is_known = ours_in(&manifest).is_ok_and(|ours| ours.is_all_known().is_ok());
         is_known.then_some(manifest)
     }
 
-    #[must_use]
-    pub fn as_known_to(&self, api: u32) -> Option<Self> {
+    pub fn package_known_to(&self, api: u32) -> Option<Package> {
         if self.to_fetch.is_some() {
             return None;
         }
@@ -330,7 +342,7 @@ impl Kept {
             true => as_an_older_engine_loads_it(&code).into(),
             false => code,
         });
-        let mut kept = Self {
+        let kept = Self {
             manifest,
             code,
             view: self.view.clone().filter(|_| api >= SINCE_HTML),
@@ -341,7 +353,26 @@ impl Kept {
         if api < SINCE_COMMANDS && !package.uses_its_account().ok()? {
             return None;
         }
-        kept.mark = package.mark();
+        if !package.can_be_sent_whole() && api < SINCE_WHOLE_FOLDERS {
+            return None;
+        }
+        Some(package)
+    }
+
+    #[must_use]
+    pub fn as_known_to(&self, api: u32) -> Option<Self> {
+        let whole = self.package_known_to(api)?;
+        let mark = whole.mark();
+        let package = match whole.can_be_sent_whole() {
+            true => whole,
+            false => whole.to_be_fetched(),
+        };
+        let mut kept = Self {
+            manifest: package.manifest.clone(),
+            ..self.clone()
+        }
+        .with_files_of(&package);
+        kept.mark = mark;
         Some(kept)
     }
 
@@ -371,6 +402,7 @@ impl Kept {
             code: self.code.clone()?,
             files: self.files.clone(),
             view: self.view.clone(),
+            migrations: Vec::new(),
             release: self.release.clone(),
             to_fetch: self.to_fetch.clone(),
         })
@@ -424,5 +456,81 @@ mod tests {
         let its = kept(json!({"command": "node", "env": {"TOKEN": "hush"}}));
         assert!(!json!(its).to_string().contains("hush"));
         assert!(!its.runs_a_program(), "one with values isn't taken at all");
+    }
+
+    #[test]
+    fn api_19_projects_across_64kib_boundary_after_stripping_migrations() {
+        use crate::extension::Migration;
+        let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]});
+        let servers = json!({"mcpServers": {"toy": server}}).to_string();
+        let manifest = json!({
+            "name": "toy",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 19,
+                "name": "Toy",
+                "scopes": {"database": true},
+            }}
+        })
+        .to_string();
+        let big_migration = Migration {
+            name: "001_init.sql".to_owned(),
+            sql: format!("CREATE TABLE t (id INT); -- {}", "x".repeat(45 * 1024)).into(),
+        };
+        let medium_server = "a".repeat(30 * 1024);
+        let full = Package {
+            files: [
+                (SERVERS.to_owned(), servers.clone().into()),
+                ("server.mjs".to_owned(), medium_server.into()),
+            ]
+            .into(),
+            migrations: vec![big_migration.clone()],
+            ..Package::new(manifest.clone(), "")
+        };
+        assert_eq!(full.is_all_known(), Ok(()));
+        assert!(!full.can_be_sent_whole());
+
+        let kept = Kept::without_files(&full).with_files_of(&full);
+        assert!(
+            !serde_json::to_string(&kept)
+                .unwrap()
+                .contains("CREATE TABLE")
+        );
+
+        let api17 = kept.as_known_to(17).unwrap();
+        assert!(api17.is_known_to(17));
+        assert!(api17.package().unwrap().to_fetch.is_none());
+        assert!(api17.package().unwrap().migrations.is_empty());
+        assert_eq!(api17.mark, api17.package().unwrap().mark());
+
+        let api18 = kept.as_known_to(18).unwrap();
+        assert!(api18.is_known_to(18));
+        assert!(api18.package().unwrap().to_fetch.is_none());
+        assert_eq!(api18.mark, api18.package().unwrap().mark());
+
+        let huge_server = "b".repeat(Package::LARGEST_SENT_WHOLE + 1024);
+        let huge = Package {
+            files: [
+                (SERVERS.to_owned(), servers.into()),
+                ("server.mjs".to_owned(), huge_server.into()),
+            ]
+            .into(),
+            migrations: vec![big_migration],
+            ..Package::new(manifest, "")
+        };
+        let kept_huge = Kept::without_files(&huge).with_files_of(&huge);
+        assert_eq!(kept_huge.as_known_to(17), None);
+        let projected18 = kept_huge.as_known_to(18).unwrap();
+        assert!(projected18.is_known_to(18));
+        assert!(projected18.package().unwrap().to_fetch.is_some());
+        assert!(projected18.package().unwrap().migrations.is_empty());
+        let whole18 = kept_huge.package_known_to(18).unwrap();
+        assert!(whole18.to_fetch.is_none());
+        assert!(whole18.migrations.is_empty());
+        assert_eq!(
+            whole18.files.get("server.mjs").map(|s| s.len()),
+            Some(Package::LARGEST_SENT_WHOLE + 1024)
+        );
+        assert_eq!(whole18.mark(), projected18.mark);
     }
 }

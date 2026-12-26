@@ -63,6 +63,46 @@
     throw Object.assign(new Error(`${hostOf(url)} answered ${status}`), { status, json: json ?? undefined });
   };
 
+  const checkParam = (value) => {
+    if (value === null) return null;
+    if (typeof value === "string") return value;
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) throw new Error("SQL parameters must be finite numbers");
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+        throw new Error("SQL integer parameter is outside JavaScript's safe integer range");
+      }
+      return value;
+    }
+    throw new Error("SQL parameters can only be null, finite numbers, or strings");
+  };
+
+  const checkParams = (params = []) => {
+    if (!Array.isArray(params)) throw new Error("SQL params must be an array");
+    return params.map(checkParam);
+  };
+
+  const checkStatements = (statements) => {
+    if (!Array.isArray(statements)) throw new Error("db.batch expects an array of statements");
+    return statements.map((item) => {
+      if (!item || typeof item !== "object" || typeof item.sql !== "string") {
+        throw new Error("each batch statement needs a sql string");
+      }
+      return { sql: item.sql, params: checkParams(item.params) };
+    });
+  };
+
+  const dbOf = () => ({
+    query: async (sql, params) => {
+      if (typeof sql !== "string") throw new Error("db.query expects a SQL string");
+      return wants("db_query", { sql, params: checkParams(params) });
+    },
+    exec: async (sql, params) => {
+      if (typeof sql !== "string") throw new Error("db.exec expects a SQL string");
+      return wants("db_exec", { sql, params: checkParams(params) });
+    },
+    batch: async (statements) => wants("db_batch", { statements: checkStatements(statements) }),
+  });
+
   const readsOf = (known) => ({
     ...knownTo(known),
     get: async (url) => answered(String(url), await wants("get", { url: String(url) })),
@@ -135,7 +175,7 @@
   const run = async ({ call, project, account, thread: known, at, does, about, parts }) => {
     if (call === "check") return void parts.forEach(draws);
     if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
-    if (call === "page_of_account") return draws("page")(readsOf(account), at ?? undefined);
+    if (call === "page_of_account") return draws("page")({ ...readsOf(account), db: dbOf() }, at ?? undefined);
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
     if (call === "click_in_settings") return clicks(actions("settings"), does, clickedOf(account), about);
     const thread = shown(known);

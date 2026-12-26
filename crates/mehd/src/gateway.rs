@@ -11,11 +11,13 @@ mod together;
 mod transfer;
 
 #[cfg(test)]
+pub use components::extensions::{DbKey, DbPool};
+#[cfg(test)]
 pub use components::notifications::whats_news;
 pub use components::programs::agent_file;
 pub use components::{
     connectors::{ask as ask_connector, carry as go_through_door, icons},
-    extensions::{App, Apps},
+    extensions::{App, Apps, delete_extension_databases},
     github, programs, updates,
 };
 pub use links::Orders;
@@ -305,7 +307,21 @@ impl Gateway {
                 })?;
         }
         together::start::show(&mut gateway.core().view());
+        let startup_prune = gateway.core().parts.extensions.take_pending_db_prune();
+        if let Some(pool) = startup_prune {
+            pool.prune_orphans_on_disk();
+        }
         Ok(gateway)
+    }
+
+    pub(crate) fn close_extension_databases(&self) {
+        let pool = self.with(|core| components::extensions::databases(&core.view()));
+        pool.close_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn extension_databases(&self) -> DbPool {
+        self.with(|core| components::extensions::databases(&core.view()))
     }
 
     pub fn is_broken(&self) -> bool {
@@ -317,7 +333,16 @@ impl Gateway {
     }
 
     fn with<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
-        work(&mut self.core())
+        let (out, prune) = {
+            let mut core = self.core();
+            let out = work(&mut core);
+            let prune = core.parts.extensions.take_pending_db_prune();
+            (out, prune)
+        };
+        if let Some(pool) = prune {
+            pool.prune_orphans_on_disk();
+        }
+        out
     }
 
     fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {

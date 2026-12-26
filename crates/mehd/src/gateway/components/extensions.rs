@@ -1,3 +1,4 @@
+mod databases;
 mod drawings;
 mod keeping;
 mod offers;
@@ -10,6 +11,12 @@ mod store;
 mod tests;
 mod updating;
 
+pub use databases::{
+    AccountDbAccess, DbPool, account_db_access, delete_all as delete_extension_databases,
+    live_revisions_from_view, validate_account_db_access, validate_package_migrations,
+};
+#[cfg(test)]
+pub use databases::{DbKey, PoolError};
 pub use drawings::sums as drawings;
 #[cfg(test)]
 pub use keeping::put_files;
@@ -31,12 +38,12 @@ use meh_link::{
     place, shared,
 };
 use meh_proto::{
-    extension::{API, Kept, Package, ours_in},
+    extension::{API, Kept, Migration, Package, ours_in},
     id::DeviceId,
 };
 use offers::Offer;
 use repositories::Catalogs;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -44,16 +51,19 @@ pub struct State {
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
     catalogs: Catalogs,
+    databases: DbPool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Loaded {
     package: Package,
     kept: Kept,
+    migrations: Vec<Migration>,
 }
 
 impl Loaded {
     fn of(package: Package) -> Self {
+        let migrations = package.migrations.clone();
         let package = Package {
             release: None,
             ..package
@@ -63,17 +73,38 @@ impl Loaded {
             true => package,
             false => package.to_be_fetched(),
         };
-        Self { package, kept }
+        Self {
+            package,
+            kept,
+            migrations,
+        }
     }
 }
 
-pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
+impl State {
+    pub fn take_pending_db_prune(&self) -> Option<DbPool> {
+        self.databases.take_pending_prune()
+    }
+}
+
+pub fn load(tx: &Tx, apps: &Apps, home: &Path) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
         catalogs: store::catalogs(tx)?,
         offered: offers::all(),
         shipped: shipped::all(apps),
+        databases: DbPool::new(home),
     })
+}
+
+pub fn databases(view: &View) -> DbPool {
+    view.mine::<State>().databases.clone()
+}
+
+pub fn sync_databases(view: &View) {
+    let live = live_revisions_from_view(view);
+    let allow_prune = !view.has_unread_extensions();
+    view.mine::<State>().databases.sync_live(live, allow_prune);
 }
 
 pub fn follow(view: &mut View) {
@@ -108,8 +139,8 @@ pub fn as_known_to_a_client(view: &View, state: &mut shared::State, knows: u32) 
         if kept.is_known_to(knows) {
             continue;
         }
-        let package = newest_if_gone(view, id, kept);
-        if let Some(older) = package.and_then(|package| known_to(knows, package)) {
+        let package = full_newest_if_gone(view, id, kept);
+        if let Some(older) = package.and_then(|package| known_to(knows, &package)) {
             (kept.manifest, kept.mark) = (older.manifest.clone(), older.mark());
         }
     }
@@ -121,7 +152,7 @@ fn known_to(knows: u32, package: &Package) -> Option<Package> {
     if kept.is_known_to(knows) || is_somebodys {
         return None;
     }
-    kept.with_files_of(package).as_known_to(knows)?.package()
+    kept.with_files_of(package).package_known_to(knows)
 }
 
 fn as_older_ones_know_it(package: &Package) -> impl Iterator<Item = Package> {
@@ -134,9 +165,18 @@ fn mark_of_the_one_kept(view: &View, id: &str, mark: String) -> String {
         older.any(|older| older.mark() == mark)
     };
     let kept = view.index().state.extensions.get(id);
-    let kept = kept
-        .filter(|kept| kept.mark != mark && package(view, id).is_some_and(|its| is_older(&its)));
+    let kept = kept.filter(|kept| {
+        kept.mark != mark && full_package(view, &kept.mark).is_some_and(|its| is_older(&its))
+    });
     kept.map_or(mark.clone(), |kept| kept.mark.clone())
+}
+
+fn full_package(view: &View, mark: &str) -> Option<Package> {
+    let loaded = view.mine::<State>().packages.get(mark)?;
+    if loaded.package.to_fetch.is_none() {
+        return Some(loaded.package.clone());
+    }
+    view.read(|db| store::package(db, mark)).ok().flatten()
 }
 
 fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a Package> {
@@ -149,6 +189,16 @@ fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a P
     packages.get(&kept.mark).map(|loaded| &loaded.package)
 }
 
+fn full_newest_if_gone(view: &View, id: &str, kept: &mut Kept) -> Option<Package> {
+    let packages = &view.mine::<State>().packages;
+    if !packages.contains_key(&kept.mark)
+        && let Some(newer) = view.index().state.extensions.get(id)
+    {
+        *kept = newer.clone();
+    }
+    full_package(view, &kept.mark)
+}
+
 fn as_a_device_knows_it(kept: &Kept, knows: u32) -> Option<Kept> {
     match kept.is_known_to(knows) {
         true => Some(kept.clone()),
@@ -158,10 +208,39 @@ fn as_a_device_knows_it(kept: &Kept, knows: u32) -> Option<Kept> {
 
 pub fn mark_on_a_device(view: &View, id: &str, knows: u32) -> Option<String> {
     let kept = view.index().state.extensions.get(id)?.clone();
-    let kept = kept.with_files_of(&package(view, id)?);
+    let package = match kept.is_known_to(knows) {
+        true => package(view, id)?,
+        false => full_package(view, &kept.mark)?,
+    };
+    let kept = kept.with_files_of(&package);
     as_a_device_knows_it(&kept, knows).map(|its| its.mark)
 }
 
+pub fn without_newer_for(view: &View, state: &mut shared::State, knows: u32) {
+    let (off, runs_on) = (&mut state.extensions_off, &mut state.runs_on);
+    state.extensions.retain(|id, kept| {
+        let is_for_agents = kept.is_an_agent() || kept.provider().is_some();
+        let projected = match kept.is_known_to(knows) {
+            true => Some(kept.clone()),
+            false => full_package(view, &kept.mark)
+                .map(|full| kept.clone().with_files_of(&full))
+                .and_then(|full| full.as_known_to(knows))
+                .or_else(|| kept.as_known_to(knows)),
+        };
+        match projected {
+            Some(older) => *kept = older,
+            None if is_for_agents => {
+                off.remove(id);
+                runs_on.remove(id);
+                return false;
+            }
+            None => drop(off.insert(id.clone())),
+        }
+        true
+    });
+}
+
+#[cfg(test)]
 pub fn without_newer(state: &mut shared::State, knows: u32) {
     let (off, runs_on) = (&mut state.extensions_off, &mut state.runs_on);
     state.extensions.retain(|id, kept| {
@@ -229,7 +308,10 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
 pub fn package(view: &View, id: &str) -> Option<Package> {
     let kept = view.index().state.extensions.get(id)?;
     let loaded = view.mine::<State>().packages.get(&kept.mark)?;
-    Some(loaded.package.clone())
+    Some(Package {
+        migrations: loaded.migrations.clone(),
+        ..loaded.package.clone()
+    })
 }
 
 pub fn with_files(view: &View, mut state: shared::State) -> shared::State {

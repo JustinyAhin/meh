@@ -575,7 +575,7 @@
         },
         "api": {
           "format": "uint32",
-          "maximum": 18,
+          "maximum": 19,
           "minimum": 16,
           "type": "integer"
         },
@@ -710,6 +710,10 @@
       "additionalProperties": false,
       "properties": {
         "changes": {
+          "default": false,
+          "type": "boolean"
+        },
+        "database": {
           "default": false,
           "type": "boolean"
         },

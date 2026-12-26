@@ -148,8 +148,7 @@ impl Setting for Adds {
 
 impl Gateway {
     pub(super) fn set(&self, what: impl Setting) -> super::Result<()> {
-        self.core()
-            .save(While::ItMoves, Keep::ForSure, |step| step.set(&what))
+        self.with(|core| core.save(While::ItMoves, Keep::ForSure, |step| step.set(&what)))
     }
 
     pub(super) fn keeps(&self, extension: &str, package: Package) {
@@ -159,9 +158,11 @@ impl Gateway {
             package,
             source: None,
         };
-        let kept = self.core().save(While::ItMoves, Keep::ForSure, |step| {
-            extensions::put_files(step, &keeps.package)?;
-            step.set(&keeps)
+        let kept = self.with(|core| {
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                extensions::put_files(step, &keeps.package)?;
+                step.set(&keeps)
+            })
         });
         kept.unwrap();
     }

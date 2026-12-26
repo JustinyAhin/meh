@@ -2,7 +2,7 @@ use super::{host::SignedIn, html_page::threads_revision};
 use crate::gateway::{
     Result, View,
     components::{
-        extensions,
+        extensions::{self, AccountDbAccess},
         views::{self, Now, RestsOn, Trial},
     },
     shared::{access::Caller, account, api::where_it_runs},
@@ -80,6 +80,7 @@ pub struct Given {
     pub about: About,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
+    pub db_access: Option<AccountDbAccess>,
 }
 
 fn isnt_there(id: &str) -> Failure {
@@ -182,7 +183,13 @@ impl Given {
             Some(_) => self.trial(view).is_some(),
             None => {
                 let from = view.index().state.who_answers(&self.id, of.inside());
-                from.as_ref() == Some(&self.from)
+                if from.as_ref() != Some(&self.from) {
+                    return false;
+                }
+                if let Some(expected) = &self.db_access {
+                    return extensions::validate_account_db_access(view, expected).is_ok();
+                }
+                true
             }
         }
     }
@@ -229,6 +236,12 @@ impl Given {
             }),
             _ => None,
         };
+        let db_access =
+            if of == Of::Account && scopes_in(manifest).is_ok_and(|scopes| scopes.database) {
+                Some(extensions::account_db_access(view, named(id)?)?)
+            } else {
+                None
+            };
         let listed = match scopes_in(manifest).is_ok_and(|scopes| scopes.threads) {
             true => ThreadInList::those(listed, &index.threads),
             false => vec![],
@@ -241,6 +254,7 @@ impl Given {
             about,
             listed,
             signed_in,
+            db_access,
         })
     }
 
@@ -252,7 +266,11 @@ impl Given {
             About::Project(its) => json!(its),
             About::Account(its) => json!(its),
         };
-        mark_of(&(&self.who, about, &self.listed))
+        let db = self
+            .db_access
+            .as_ref()
+            .map(|its| (&its.installation, &its.generation));
+        mark_of(&(&self.who, about, &self.listed, db))
     }
 }
 

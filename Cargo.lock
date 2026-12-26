@@ -6005,11 +6005,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-extension-db"
+version = "0.0.0"
+dependencies = [
+ "meh-testing",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "meh-extensions"
 version = "0.0.0"
 dependencies = [
  "jsonschema",
  "meh-bundle",
+ "meh-extension-db",
  "meh-link",
  "meh-proto",
  "meh-testing",
@@ -6251,6 +6264,7 @@ dependencies = [
  "meh-claude",
  "meh-client",
  "meh-codex",
+ "meh-extension-db",
  "meh-extensions",
  "meh-harness",
  "meh-link",

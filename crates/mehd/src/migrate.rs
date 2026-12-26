@@ -1,4 +1,8 @@
 use crate::{disk_reserve::check_room, log_error, update::rollback};
+use meh_extension_db::migrate::{
+    RunError, apply_steps, run_in_transaction, steps_done as count_done, user_version,
+    with_foreign_keys_disabled,
+};
 use meh_link::icons::sum_of;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::{io::ErrorKind, path::Path};
@@ -92,10 +96,7 @@ pub fn migrate(db: &mut Connection, path: Option<&Path>, steps: &[Step]) -> Resu
         }
         rollback::back_up(db, path)?;
     }
-    let enforced: bool = db.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
-    db.pragma_update(None, "foreign_keys", false)?;
-    let ran = run(db, &name, steps);
-    db.pragma_update(None, "foreign_keys", enforced)?;
+    let ran = with_foreign_keys_disabled(db, |db| run(db, &name, steps));
     if old.is_some() && is_rewritten && ran.is_ok() {
         log_error("couldn't give back what a rewrite took", empty_the_log(db));
     }
@@ -139,27 +140,29 @@ pub fn look<T>(
 }
 
 pub fn is_new(db: &Connection) -> rusqlite::Result<bool> {
-    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
-    Ok(version? == 0)
+    Ok(user_version(db)? == 0)
+}
+
+fn map_run_error(name: &str, error: RunError) -> MigrateError {
+    match error {
+        RunError::TooNew => MigrateError::TooNew(name.to_owned()),
+        RunError::Step { step, why } => MigrateError::Step {
+            name: name.to_owned(),
+            step,
+            why,
+        },
+        RunError::Dangling => MigrateError::Dangling(name.to_owned()),
+        RunError::Sqlite(error) => MigrateError::Sqlite(error),
+    }
 }
 
 fn steps_done(db: &Connection, name: &str, steps: &[Step]) -> Result<usize> {
-    let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    usize::try_from(version)
-        .ok()
-        .filter(|done| *done <= steps.len())
-        .ok_or_else(|| MigrateError::TooNew(name.to_owned()))
+    count_done(db, steps.len()).map_err(|error| map_run_error(name, error))
 }
 
 fn run(db: &mut Connection, name: &str, steps: &[Step]) -> Result<()> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let done = take(&tx, name, steps)?;
-    let dangling = "SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_check)";
-    if tx.query_row(dangling, [], |row| row.get(0))? {
-        return Err(MigrateError::Dangling(name.to_owned()));
-    }
-    tx.pragma_update(None, "user_version", steps.len() as i64)?;
-    tx.commit()?;
+    let done = run_in_transaction(db, steps.len(), |_, _| Ok(()), |tx, at| steps[at].take(tx))
+        .map_err(|error| map_run_error(name, error))?;
     if done > 0 {
         tracing::info!("brought {name} from version {done} to {}", steps.len());
     }
@@ -167,15 +170,8 @@ fn run(db: &mut Connection, name: &str, steps: &[Step]) -> Result<()> {
 }
 
 fn take(tx: &Transaction, name: &str, steps: &[Step]) -> Result<usize> {
-    let done = steps_done(tx, name, steps)?;
-    for (at, step) in steps.iter().enumerate().skip(done) {
-        step.take(tx).map_err(|why| MigrateError::Step {
-            name: name.to_owned(),
-            step: at + 1,
-            why,
-        })?;
-    }
-    Ok(done)
+    apply_steps(tx, steps.len(), |tx, at| steps[at].take(tx))
+        .map_err(|error| map_run_error(name, error))
 }
 
 #[cfg(test)]

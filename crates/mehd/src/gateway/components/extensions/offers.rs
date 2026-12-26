@@ -68,9 +68,20 @@ impl Offer {
         self.repository().map_or(Origin::Meh, Origin::Repository)
     }
 
+    #[cfg(test)]
     pub(super) fn shown(&self, yours: Yours, knows: u32) -> OfferedExtension {
-        let older = known_to(knows, &self.package);
-        let package = older.as_ref().unwrap_or(&self.package);
+        self.shown_with(None, yours, knows)
+    }
+
+    pub(super) fn shown_with(
+        &self,
+        full: Option<&Package>,
+        yours: Yours,
+        knows: u32,
+    ) -> OfferedExtension {
+        let source = full.unwrap_or(&self.package);
+        let older = known_to(knows, source);
+        let package = older.as_ref().unwrap_or(source);
         let manifest: Value = serde_json::from_str(&package.manifest).unwrap_or_default();
         let text = |it: &Value| it.as_str().map(str::to_owned);
         let shown_as = ours_in(&package.manifest).map(|ours| ours.shown_as().clone());

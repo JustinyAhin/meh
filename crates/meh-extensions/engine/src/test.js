@@ -9,6 +9,7 @@
   const LONGEST = 300;
   const KINDS = ["thread", "project", "account"];
   const NOTHING = { sent: [], started: [], saved: [], saved_for_project: [], posted: [], sends_threads_to: [] };
+  const DB_ID = Symbol("db");
 
   const isFunction = (it) => typeof it === "function";
   const isObject = (it) => typeof it === "object" && it !== null;
@@ -180,20 +181,110 @@
     return JSON.parse(JSON.stringify(it), (_, its) => (typeof its === "string" ? back(its) : its));
   };
 
-  const draws = async (part, given, at, stack, effects = NOTHING) => {
-    const drew = await asks({ does: "draws", part, at }, given, stack);
-    return tried({ part, given, at, effects, ...drew });
+  const checkParam = (value, stack) => {
+    if (value === null) return null;
+    if (typeof value === "string") return value;
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) throw thrown("SQL parameters must be finite numbers", stack);
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+        throw thrown("SQL integer parameter is outside JavaScript's safe integer range", stack);
+      }
+      return value;
+    }
+    throw thrown("SQL parameters can only be null, finite numbers, or strings", stack);
+  };
+
+  const checkParams = (params, stack) => {
+    const list = params === undefined ? [] : params;
+    if (!Array.isArray(list)) throw thrown("SQL params must be an array", stack);
+    return list.map((value) => checkParam(value, stack));
+  };
+
+  const checkStatements = (statements, stack) => {
+    if (!Array.isArray(statements)) throw thrown("db.batch expects an array of statements", stack);
+    return statements.map((item) => {
+      if (!item || typeof item !== "object" || typeof item.sql !== "string") {
+        throw thrown("each batch statement needs a sql string", stack);
+      }
+      return { sql: item.sql, params: checkParams(item.params, stack) };
+    });
+  };
+
+  const makeDb = (id, initialVersion) => {
+    let version = initialVersion;
+    return {
+      [DB_ID]: id,
+      get version() {
+        return version;
+      },
+      query: (sql, params) => {
+        const stack = place();
+        return waits(Promise.resolve().then(() => {
+          if (typeof sql !== "string") throw thrown("db.query expects a SQL string", stack);
+          return asks({ does: "db_query", id, sql, params: checkParams(params, stack) }, undefined, stack);
+        }));
+      },
+      exec: (sql, params) => {
+        const stack = place();
+        return waits(Promise.resolve().then(() => {
+          if (typeof sql !== "string") throw thrown("db.exec expects a SQL string", stack);
+          return asks({ does: "db_exec", id, sql, params: checkParams(params, stack) }, undefined, stack);
+        }));
+      },
+      batch: (statements) => {
+        const stack = place();
+        return waits(Promise.resolve().then(() => asks({ does: "db_batch", id, statements: checkStatements(statements, stack) }, undefined, stack)));
+      },
+      migrate: (to) => {
+        const stack = place();
+        return waits(Promise.resolve().then(async () => {
+          if (to !== undefined && (!Number.isInteger(to) || to < 0)) {
+            throw thrown("db.migrate expects a non-negative step number", stack);
+          }
+          const res = await asks({ does: "db_migrate", id, to }, undefined, stack);
+          version = res.version;
+        }));
+      },
+    };
+  };
+
+  const db = {
+    open: (step) => {
+      const stack = place();
+      return waits(Promise.resolve().then(async () => {
+        if (step !== undefined && (!Number.isInteger(step) || step < 0)) {
+          throw thrown("db.open expects a non-negative step number", stack);
+        }
+        const res = await asks({ does: "db_open", step }, undefined, stack);
+        return makeDb(res.id, res.version);
+      }));
+    },
+  };
+
+  const extractDb = (given, stack) => {
+    if (!given || !Object.hasOwn(given, "db")) return { given, db_id: undefined };
+    const { db: handle, ...rest } = given;
+    if (handle === undefined) return { given: rest, db_id: undefined };
+    const id = handle?.[DB_ID];
+    if (typeof id !== "number") throw thrown("db must be a database opened with db.open()", stack);
+    return { given: rest, db_id: id };
+  };
+
+  const draws = async (part, rawGiven, at, stack, effects = NOTHING, inheritedDb = undefined) => {
+    const { given, db_id } = inheritedDb !== undefined ? { given: rawGiven, db_id: inheritedDb } : extractDb(rawGiven, stack);
+    const drew = await asks({ does: "draws", part, at, db: db_id }, given, stack);
+    return tried({ part, given, at, effects, db_id, ...drew });
   };
 
   const rowsIn = ({ view, rows, children = [] }) => (view === "rows" ? rows : children.flatMap(rowsIn));
 
   const tried = (its) => {
-    const { part, given, at, text, data, rows, effects, requests, names } = its;
+    const { part, given, at, text, data, rows, effects, requests, names, db_id } = its;
     const goes = async (step, stack) => {
-      const then = await asks({ does: "steps", part, at, data, step }, given, stack);
-      if (!then.effects) return draws(part, given, then.opens, stack);
+      const then = await asks({ does: "steps", part, at, data, step, db: db_id }, given, stack);
+      if (!then.effects) return draws(part, given, then.opens, stack, NOTHING, db_id);
       const kind = KINDS.find((kind) => given[kind]);
-      return draws(part, { [kind]: { ...given[kind], ...then.changes } }, at, stack, named(then.effects, then.names));
+      return draws(part, { [kind]: { ...given[kind], ...then.changes } }, at, stack, named(then.effects, then.names), db_id);
     };
     const steps = (step) => waits(goes(step, place()));
     const words = (it) => named(it, names);
@@ -264,5 +355,5 @@
   });
   const load = (its) => (samples = its ?? {});
   Object.defineProperty(globalThis, "__load", { get: () => load, set: () => {} });
-  globalThis.__test = { assert, render, test };
+  globalThis.__test = { assert, db, render, test };
 })();

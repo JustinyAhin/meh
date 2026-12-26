@@ -1,4 +1,6 @@
-use meh_proto::extension::{CODE, Kept, Package, PageSource, VIEW, VIEW_CODE};
+use meh_proto::extension::{
+    CODE, Kept, Package, PageSource, VIEW, VIEW_CODE, collect_migrations, is_migration_path,
+};
 use std::collections::BTreeMap;
 
 const ITS_ICON: &str = "icon.svg";
@@ -65,6 +67,18 @@ pub fn package(name: &str) -> Package {
     let view = [VIEW, VIEW_CODE].map(|file| package.files.remove(file));
     let [html, code] = view;
     package.view = PageSource::of(html, code).unwrap_or_else(|why| panic!("{name}: {why}"));
+    let migration_paths: Vec<String> = package
+        .files
+        .keys()
+        .filter(|path| is_migration_path(path))
+        .cloned()
+        .collect();
+    let migration_entries: Vec<_> = migration_paths
+        .into_iter()
+        .filter_map(|path| Some((path.clone(), package.files.remove(&path)?)))
+        .collect();
+    package.migrations =
+        collect_migrations(migration_entries).unwrap_or_else(|why| panic!("{name}: {why}"));
     package
 }
 

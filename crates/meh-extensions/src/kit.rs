@@ -6,12 +6,13 @@ pub mod report;
 mod steps;
 
 use crate::{
-    Action, Ask, Call, Drew, Extension, Of, shown,
+    Action, Ask, Call, Drew, Extension, Of, SqlStatement, SqlValue, shown,
     strip::without_types,
     wall::{Budget, LONGEST_OF_ALL, MOST_WORK, Now, Ready, Wall},
 };
+use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
 use meh_proto::{
-    extension::{Package, TEST},
+    extension::{Migration, Package, TEST},
     ui::pick::Then,
 };
 use names::Names;
@@ -19,14 +20,16 @@ use pretend::{Effects, Host, Known, Need, Pretend};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::BTreeMap,
     future::Future,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context, Poll, Waker},
 };
 use steps::{Step, in_words, read, rows_in_words};
 
 const ALL_WORK: u64 = 20 * MOST_WORK;
+const MAX_TEST_DBS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
@@ -98,6 +101,31 @@ enum Tries {
     GoesOn {
         answers: Known,
     },
+    DbOpen {
+        #[serde(default)]
+        step: Option<usize>,
+    },
+    DbQuery {
+        id: u32,
+        sql: String,
+        #[serde(default)]
+        params: Vec<SqlValue>,
+    },
+    DbExec {
+        id: u32,
+        sql: String,
+        #[serde(default)]
+        params: Vec<SqlValue>,
+    },
+    DbBatch {
+        id: u32,
+        statements: Vec<SqlStatement>,
+    },
+    DbMigrate {
+        id: u32,
+        #[serde(default)]
+        to: Option<usize>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -107,6 +135,91 @@ struct Given {
     given: Value,
     #[serde(default)]
     has_a_function: bool,
+    #[serde(default)]
+    db: Option<u32>,
+}
+
+#[derive(Default)]
+struct TestDbs {
+    next_id: u32,
+    handles: BTreeMap<u32, Arc<Mutex<ExtensionDb>>>,
+}
+
+fn migration_steps(migrations: &[Migration]) -> Vec<MigrationStep<'_>> {
+    migrations
+        .iter()
+        .map(|its| MigrationStep {
+            name: &its.name,
+            sql: &its.sql,
+        })
+        .collect()
+}
+
+impl TestDbs {
+    fn open(
+        &mut self,
+        migrations: &[Migration],
+        has_scope: bool,
+        step: Option<usize>,
+    ) -> Result<(u32, usize), String> {
+        if !has_scope {
+            return Err(
+                "db.open() needs \"database\": true in scopes and SQL files in tools.meh/migrations/"
+                    .to_owned(),
+            );
+        }
+        if self.handles.len() >= MAX_TEST_DBS {
+            return Err(format!("a test can open at most {MAX_TEST_DBS} databases"));
+        }
+        let target = step.unwrap_or(migrations.len());
+        if target > migrations.len() {
+            return Err(format!(
+                "db.open({target}) is past the {} migration(s) in tools.meh/migrations/",
+                migrations.len()
+            ));
+        }
+        let steps = migration_steps(&migrations[..target]);
+        let db = ExtensionDb::open_memory(&steps).map_err(|err| err.to_string())?;
+        let version = db.version().map_err(|err| err.to_string())?;
+        self.next_id += 1;
+        let id = self.next_id;
+        self.handles.insert(id, Arc::new(Mutex::new(db)));
+        Ok((id, version))
+    }
+
+    fn get(&self, id: u32) -> Result<Arc<Mutex<ExtensionDb>>, String> {
+        self.handles
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| "that database handle isn't open".to_owned())
+    }
+
+    fn migrate(
+        &self,
+        id: u32,
+        migrations: &[Migration],
+        to: Option<usize>,
+    ) -> Result<usize, String> {
+        let handle = self.get(id)?;
+        let target = to.unwrap_or(migrations.len());
+        if target > migrations.len() {
+            return Err(format!(
+                "db.migrate({target}) is past the {} migration(s) in tools.meh/migrations/",
+                migrations.len()
+            ));
+        }
+        let steps = migration_steps(&migrations[..target]);
+        let mut db = handle.lock().unwrap();
+        let current = db.version().map_err(|err| err.to_string())?;
+        if target < current {
+            return Err(format!(
+                "db.migrate({target}) can't downgrade from version {current}"
+            ));
+        }
+        db.migrate(&steps, false, None)
+            .map_err(|err| err.to_string())?;
+        db.version().map_err(|err| err.to_string())
+    }
 }
 
 #[derive(Serialize)]
@@ -226,6 +339,7 @@ impl Kit {
     fn runs(&self, call: &Value) -> Result<String, String> {
         let mut wall = self.test.starts()?;
         let mut going = None;
+        let mut dbs = TestDbs::default();
         let mut now = wall.call(call)?;
         loop {
             now = match now {
@@ -234,14 +348,60 @@ impl Kit {
                 Now::Asks(asks) if asks.is_empty() => return Err("It never finished.".to_owned()),
                 Now::Asks(asks) => {
                     let all = asks.into_iter();
-                    wall.answers(all.map(|ask| (ask.id, self.tries(&ask.words, &mut going))))?
+                    wall.answers(
+                        all.map(|ask| (ask.id, self.tries(&ask.words, &mut going, &mut dbs))),
+                    )?
                 }
             };
         }
     }
 
-    fn tries<'a>(&'a self, words: &str, last: &mut Option<Going<'a>>) -> Result<Value, String> {
+    fn tries<'a>(
+        &'a self,
+        words: &str,
+        last: &mut Option<Going<'a>>,
+        dbs: &mut TestDbs,
+    ) -> Result<Value, String> {
         let mut going = match shown(words)? {
+            Tries::DbOpen { step } => {
+                let (id, version) =
+                    dbs.open(&self.it.migrations, self.it.is.scopes.database, step)?;
+                return Ok(json!({ "id": id, "version": version }));
+            }
+            Tries::DbQuery { id, sql, params } => {
+                let handle = dbs.get(id)?;
+                let mut budget = RenderBudget::default();
+                let rows = handle
+                    .lock()
+                    .unwrap()
+                    .query(&sql, &params, &mut budget, None)
+                    .map_err(|err| err.to_string())?;
+                return Ok(json!(rows));
+            }
+            Tries::DbExec { id, sql, params } => {
+                let handle = dbs.get(id)?;
+                let mut budget = RenderBudget::default();
+                let write = handle
+                    .lock()
+                    .unwrap()
+                    .exec(&sql, &params, &mut budget, None)
+                    .map_err(|err| err.to_string())?;
+                return Ok(json!(write));
+            }
+            Tries::DbBatch { id, statements } => {
+                let handle = dbs.get(id)?;
+                let mut budget = RenderBudget::default();
+                let results = handle
+                    .lock()
+                    .unwrap()
+                    .batch(&statements, &mut budget, None)
+                    .map_err(|err| err.to_string())?;
+                return Ok(json!(results));
+            }
+            Tries::DbMigrate { id, to } => {
+                let version = dbs.migrate(id, &self.it.migrations, to)?;
+                return Ok(json!({ "version": version }));
+            }
             Tries::GoesOn { answers } => {
                 let going = last.take().ok_or("there's nothing to go on with")?;
                 going.host.knows(answers);
@@ -249,13 +409,15 @@ impl Kit {
             }
             Tries::Draws { of, at } => {
                 let at = at.map(|at| Names::of(&mut of.given.clone()).known(at));
-                self.starts(of, |part, host| Box::pin(self.draws(part, host, at)))?
+                self.starts(of, dbs, |part, host| Box::pin(self.draws(part, host, at)))?
             }
             Tries::Runs { of, action } => {
                 let action = Names::of(&mut of.given.clone()).known(action);
-                self.starts(of, |part, host| Box::pin(self.clicks(part, host, action)))?
+                self.starts(of, dbs, |part, host| {
+                    Box::pin(self.clicks(part, host, action))
+                })?
             }
-            Tries::Glance { of } => self.starts(of, |_, host| Box::pin(self.glances(host)))?,
+            Tries::Glance { of } => self.starts(of, dbs, |_, host| Box::pin(self.glances(host)))?,
             Tries::Steps { of, at, data, step } => {
                 let names = Names::of(&mut of.given.clone());
                 let drawn = read(&data)?;
@@ -266,9 +428,9 @@ impl Kit {
                 });
                 match taken? {
                     Then::Opens(opens) => return Ok(json!(Said::Opens { opens })),
-                    Then::Does(action) => {
-                        self.starts(of, |part, host| Box::pin(self.clicks(part, host, action)))?
-                    }
+                    Then::Does(action) => self.starts(of, dbs, |part, host| {
+                        Box::pin(self.clicks(part, host, action))
+                    })?,
                 }
             }
         };
@@ -287,6 +449,7 @@ impl Kit {
     fn starts<'a>(
         &'a self,
         mut of: Given,
+        dbs: &TestDbs,
         run: impl FnOnce(
             Part,
             Arc<Host<'a>>,
@@ -294,8 +457,17 @@ impl Kit {
     ) -> Result<Going<'a>, String> {
         let names = Names::of(&mut of.given);
         let given = Pretend::read(of.part, of.given)?;
+        let db = match of.db {
+            Some(id) => {
+                if of.part != Part::Page || !matches!(given, Pretend::Account(_)) {
+                    return Err("db can only be passed to render.page({ account, db })".to_owned());
+                }
+                Some(dbs.get(id)?)
+            }
+            None => None,
+        };
         self.it.forgets();
-        let host = Arc::new(Host::of(&self.it, given, of.has_a_function));
+        let host = Arc::new(Host::with_db(&self.it, given, of.has_a_function, db));
         let run = run(of.part, host.clone());
         Ok(Going { host, names, run })
     }

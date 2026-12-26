@@ -1,11 +1,11 @@
 use super::{
-    State, as_older_ones_know_it, drawings,
+    State, as_older_ones_know_it, drawings, full_package,
     keeping::{CHANGED, add, refused},
     mark_of_the_one_kept,
     offers::{self, recommended},
     repositories,
     shown::{Agreed, Shown},
-    store,
+    store, validate_package_migrations,
 };
 use crate::gateway::{
     Gateway, Keep, Result,
@@ -89,7 +89,15 @@ pub async fn get_offers(
         let view = core.view();
         let (state, settings) = (view.mine::<State>(), &view.index().state);
         let offers = offers::now(state, settings, Version::own()).into_iter();
-        let offers = offers.map(|(offer, yours)| offer.shown(yours, asked.knows_extensions));
+        let offers = offers.map(|(offer, yours)| {
+            let full = offer
+                .package
+                .to_fetch
+                .is_some()
+                .then(|| full_package(&view, &offer.mark))
+                .flatten();
+            offer.shown_with(full.as_ref(), yours, asked.knows_extensions)
+        });
         Ok(OfferedExtensions {
             offers: offers.collect(),
             recommended: recommended(&state.offered),
@@ -133,6 +141,11 @@ pub async fn add_extension(
     let extension = asked.extension();
     if let ExtensionFrom::Tried { package } = &asked.from {
         Extension::tried(package).map_err(|why| refused(&why))?;
+        let to_check = package.clone();
+        meh_telemetry::blocking(move || validate_package_migrations(&to_check))
+            .await
+            .map_err(|why| refused(&why.to_string()))?
+            .map_err(|why| refused(&why))?;
     }
     gateway.with(|core| {
         let agreed = core.act(&caller, Keep::ForSure, |step| add(step, asked))?;
@@ -178,11 +191,12 @@ pub async fn add_from_repository(
 pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage) -> Result<File> {
     gateway.with(|core| {
         let view = core.view();
-        let packages = &view.mine::<State>().packages;
+        let marks: Vec<String> = view.mine::<State>().packages.keys().cloned().collect();
         let older = || {
-            let packages = packages.values().map(|loaded| &loaded.package);
-            let mut older = packages.flat_map(as_older_ones_know_it);
-            older.find(|package| asked.mark == package.mark())
+            marks.iter().find_map(|mark| {
+                let package = full_package(&view, mark)?;
+                as_older_ones_know_it(&package).find(|older| asked.mark == older.mark())
+            })
         };
         let whole = view.read(|db| store::package(db, &asked.mark))?;
         let package = whole.or_else(older);
@@ -197,11 +211,24 @@ pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage
 pub async fn files_for_device(gateway: Gateway, _: Caller, mark: String) -> Result<Vec<u8>> {
     gateway.with(|core| {
         let view = core.view();
-        let mut kept = view.index().state.extensions.values();
-        let is_kept = kept.any(|kept| kept.mark == mark);
-        let package = match is_kept {
-            true => view.read(|db| store::package(db, &mark))?,
-            false => None,
+        let kept_marks: Vec<String> = view
+            .index()
+            .state
+            .extensions
+            .values()
+            .map(|kept| kept.mark.clone())
+            .collect();
+        let exact = kept_marks
+            .contains(&mark)
+            .then(|| view.read(|db| store::package(db, &mark)))
+            .transpose()?
+            .flatten();
+        let package = match exact {
+            Some(package) => Some(package),
+            None => kept_marks.iter().find_map(|kept| {
+                let full = full_package(&view, kept)?;
+                as_older_ones_know_it(&full).find(|older| older.mark() == mark)
+            }),
         };
         let package = package.ok_or(CantSet::Gone("extension"))?;
         Ok(json(&package).into_bytes())

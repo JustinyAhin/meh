@@ -87,12 +87,26 @@ declare module "meh" {
 
   type ViewOf<Of> = Of extends Account ? ViewOfAccount : ViewOfThreads;
 
+  export type SqlValue = null | number | string;
+  export type SqlRow = { readonly [column: string]: SqlValue };
+  export type SqlStatement = { readonly sql: string; readonly params?: readonly SqlValue[] };
+  export type SqlWrite = { readonly changes: number };
+  export type SqlBatchResult = { readonly rows: SqlRow[] } | SqlWrite;
+  export interface Database {
+    query<Row extends SqlRow = SqlRow>(sql: string, params?: readonly SqlValue[]): Promise<Row[]>;
+    exec(sql: string, params?: readonly SqlValue[]): Promise<SqlWrite>;
+    batch(statements: readonly SqlStatement[]): Promise<SqlBatchResult[]>;
+  }
+
   interface AccountKnows {
     readonly account: { readonly signed_in: boolean; readonly user_id?: string };
     readonly sends_to?: Readonly<Choice>;
   }
   export interface Account extends AccountKnows {
     get<T = Json>(url: string): Promise<T>;
+  }
+  export interface AccountPage extends Account {
+    readonly db: Database;
   }
 
   export type Destination = { url: string; pointer: string; label: string; value: Json };
@@ -188,7 +202,7 @@ declare module "meh" {
 }
 
 declare module "meh/test" {
-  import type { Change, Choice, Destination, Glance, Json, Listed, PullRequest, ThreadActivity, ThreadDetails } from "meh";
+  import type { Change, Choice, Database, Destination, Glance, Json, Listed, PullRequest, ThreadActivity, ThreadDetails } from "meh";
 
   type DeepPartial<T> = T extends readonly (infer Item)[] ? DeepPartial<Item>[] : T extends object ? { [Key in keyof T]?: DeepPartial<T[Key]> } : T;
   export type MockActivity = DeepPartial<ThreadActivity> & { thread: string; details?: DeepPartial<ThreadDetails> };
@@ -218,9 +232,19 @@ declare module "meh/test" {
     responses?: Record<string, MockResponse> | ((url: string, request: { method: "GET" | "POST"; body?: Json }) => MockResponse | undefined);
   };
 
+  export interface TestDatabase extends Database {
+    migrate(to?: number): Promise<void>;
+    readonly version: number;
+  }
+
+  export const db: {
+    open(step?: number): Promise<TestDatabase>;
+  };
+
   type ThreadInput = { thread: MockThread };
   type ProjectInput = { project: MockProject };
   type AccountInput = { account: MockAccount };
+  type AccountPageInput = { account: MockAccount; db?: TestDatabase };
   type AtStep = { at?: Json };
 
   export type Effects = {
@@ -247,7 +271,7 @@ declare module "meh/test" {
 
   export const render: {
     panel(input: ThreadInput & AtStep): Promise<Rendered>;
-    page(input: (ProjectInput | AccountInput) & AtStep): Promise<Rendered>;
+    page(input: (ProjectInput | AccountPageInput) & AtStep): Promise<Rendered>;
     settings(input: AccountInput): Promise<Rendered>;
     glance(input: ThreadInput): Promise<Glance | undefined>;
   };

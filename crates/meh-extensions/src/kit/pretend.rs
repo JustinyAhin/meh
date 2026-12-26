@@ -1,8 +1,9 @@
 use super::{Part, names::Names, odd::Otherwise};
 use crate::{
-    Account, Ask, Destination, Extension, GitHub, InAccount, List, OfAccount, Project, Say,
+    Account, Ask, DbAsk, Destination, Extension, GitHub, InAccount, List, OfAccount, Project, Say,
     SendsTo, Thread, ThreadInList,
 };
+use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
 use meh_link::{
     address::{self, LARGEST_ANSWER, is_usual},
     api::{exports::Picked, extensions::WriteToAccount},
@@ -18,7 +19,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::poll_fn,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     task::Poll,
 };
 
@@ -319,6 +320,8 @@ pub struct Host<'a> {
     given: Pretend,
     known: Option<Mutex<Known>>,
     otherwise: Option<Otherwise>,
+    db: Mutex<Option<Arc<Mutex<ExtensionDb>>>>,
+    db_budget: Mutex<RenderBudget>,
     effects: Mutex<Effects>,
     seen: Mutex<Seen>,
 }
@@ -379,11 +382,22 @@ fn missing(ask: &Ask) -> String {
 
 impl<'a> Host<'a> {
     pub fn of(of: &'a Extension, given: Pretend, has_a_function: bool) -> Self {
+        Self::with_db(of, given, has_a_function, None)
+    }
+
+    pub fn with_db(
+        of: &'a Extension,
+        given: Pretend,
+        has_a_function: bool,
+        db: Option<Arc<Mutex<ExtensionDb>>>,
+    ) -> Self {
         Self {
             of,
             given,
             known: has_a_function.then(Mutex::default),
             otherwise: None,
+            db: Mutex::new(db),
+            db_budget: Mutex::default(),
             effects: Mutex::default(),
             seen: Mutex::default(),
         }
@@ -437,6 +451,7 @@ impl<'a> Host<'a> {
                 Pretend::Account(_) => None,
             },
             Ask::Account(ask) => self.in_account(ask).await,
+            Ask::Db(ask) => self.in_db(ask),
         };
         answer.or(otherwise).unwrap_or_else(|| {
             self.seen.lock().unwrap().missing.push(lacks.clone());
@@ -473,6 +488,51 @@ impl<'a> Host<'a> {
     fn account(&self) -> Result<&'a meh_proto::extension::Account, String> {
         let account = self.of.is.account.as_ref();
         account.ok_or_else(|| "it has no account".to_owned())
+    }
+
+    fn in_db(&self, ask: DbAsk) -> Option<Result<Value, String>> {
+        let Pretend::Account(its) = &self.given else {
+            return None;
+        };
+        if !its.signed_in {
+            return Some(Err("sign in first".to_owned()));
+        }
+        let handle = {
+            let mut slot = self.db.lock().unwrap();
+            if let Some(existing) = slot.as_ref() {
+                Arc::clone(existing)
+            } else {
+                let steps: Vec<_> = self
+                    .of
+                    .migrations
+                    .iter()
+                    .map(|its| MigrationStep {
+                        name: &its.name,
+                        sql: &its.sql,
+                    })
+                    .collect();
+                let opened = match ExtensionDb::open_memory(&steps) {
+                    Ok(db) => Arc::new(Mutex::new(db)),
+                    Err(err) => return Some(Err(err.to_string())),
+                };
+                *slot = Some(Arc::clone(&opened));
+                opened
+            }
+        };
+        let mut db = handle.lock().unwrap();
+        let mut budget = self.db_budget.lock().unwrap();
+        let answer = match ask {
+            DbAsk::DbQuery { sql, params } => db
+                .query(&sql, &params, &mut budget, None)
+                .map(|rows| json!(rows)),
+            DbAsk::DbExec { sql, params } => db
+                .exec(&sql, &params, &mut budget, None)
+                .map(|write| json!(write)),
+            DbAsk::DbBatch { statements } => db
+                .batch(&statements, &mut budget, None)
+                .map(|results| json!(results)),
+        };
+        Some(answer.map_err(|err| err.to_string()))
     }
 
     async fn in_account(&self, ask: OfAccount) -> Option<Result<Value, String>> {

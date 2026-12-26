@@ -1,4 +1,5 @@
 mod clicking;
+mod database;
 mod html_page;
 mod settings;
 mod trying;

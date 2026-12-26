@@ -59,7 +59,8 @@ pub fn fits_here(ours: &Ours) -> bool {
 }
 
 fn has_to_be_checked(package: &Package, ours: &Ours) -> bool {
-    package.to_fetch.is_some() || ours.server.has_to_be_checked()
+    (package.to_fetch.is_some() && package.program().ok().flatten().is_some())
+        || ours.server.has_to_be_checked()
 }
 
 fn kept(state: &State, id: &str) -> Option<(Package, Ours)> {

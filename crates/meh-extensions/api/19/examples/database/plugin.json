@@ -1,0 +1,26 @@
+{
+  "name": "cache",
+  "description": "Caches items in an isolated SQLite database",
+  "extensions": {
+    "tools.meh": {
+      "api": 19,
+      "name": "Cache",
+      "page": {
+        "name": "Cache",
+        "icon": "box",
+        "of": "account"
+      },
+      "scopes": {
+        "database": true
+      },
+      "account": {
+        "authorize": "https://acme.dev/authorize",
+        "token": "https://acme.dev/token",
+        "client": "c1",
+        "hosts": {
+          "acme.dev": "Bearer"
+        }
+      }
+    }
+  }
+}

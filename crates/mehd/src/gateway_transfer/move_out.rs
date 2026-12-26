@@ -134,7 +134,7 @@ async fn send_everything(
     };
     handed.map_err(|error| refusal(error.to_string()))?;
     wait_for_start(gateway, own, &paired, PreviousRole::Gateway).await?;
-    save_as_worker(home, paired)?;
+    save_as_worker(home, paired, Some(gateway))?;
     Ok(())
 }
 

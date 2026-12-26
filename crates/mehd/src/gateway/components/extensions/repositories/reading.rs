@@ -1,12 +1,12 @@
-use super::Entry;
+use super::{super::validate_package_migrations, Entry};
 use crate::gateway::shared::{
     github::{CloneError, Contents, EntryKind, Head, RepositoryClone, TreeEntry},
     trouble::Trouble,
 };
 use meh_extensions::Extension;
 use meh_proto::extension::{
-    Brought, Kept, MANIFEST, MOST_FILES, Package, READ_FIRST, SERVERS, as_written, is_name,
-    package_of, too_big, too_many_files,
+    Brought, Kept, MANIFEST, MOST_FILES, Package, READ_FIRST, SERVERS, SINCE_DATABASE, as_written,
+    is_migration_path, is_name, package_of, too_big, too_many_files,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -109,22 +109,52 @@ impl Folder {
         })
     }
 
+    fn has_database_api(&self, contents: &Contents) -> bool {
+        self.text(MANIFEST, contents)
+            .and_then(|manifest| as_written(&manifest)["api"].as_u64())
+            .is_some_and(|api| api >= SINCE_DATABASE as u64)
+    }
+
     fn brought(&self, contents: &Contents) -> Vec<&String> {
+        let has_migrations = self.has_database_api(contents);
         let both = self
             .text(MANIFEST, contents)
             .zip(self.text(SERVERS, contents));
         let brought = both.map(|(manifest, servers)| Brought::by(&manifest, &servers));
         let brought = brought.unwrap_or_default();
-        let its = self.objects.iter().filter(|(path, _)| brought.has(path));
+        let its = self
+            .objects
+            .iter()
+            .filter(|(path, _)| brought.has(path) || (has_migrations && is_migration_path(path)));
         its.map(|(_, object)| object).collect()
     }
 
     fn read(&self, repository: &str, contents: &Contents) -> (Entry, Option<Package>) {
+        let has_migrations = self.has_database_api(contents);
+        let invalid_migration = has_migrations.then(|| {
+            self.objects.iter().find_map(|(path, object)| {
+                if !is_migration_path(path) {
+                    return None;
+                }
+                let bytes = contents.get(object)?;
+                str::from_utf8(bytes)
+                    .is_err()
+                    .then(|| format!("{path} isn't UTF-8 text"))
+            })
+        });
         let paths = self.objects.keys();
-        let texts = paths.filter_map(|path| Some((path.clone(), self.text(path, contents)?)));
-        let read = match self.brought(contents).len() > MOST_FILES {
-            true => Err(too_many_files()),
-            false => package_of(texts.collect()),
+        let texts = paths.filter_map(|path| {
+            if !has_migrations && is_migration_path(path) {
+                return None;
+            }
+            Some((path.clone(), self.text(path, contents)?))
+        });
+        let read = if let Some(Some(why)) = invalid_migration {
+            Err(why)
+        } else if self.brought(contents).len() > MOST_FILES {
+            Err(too_many_files())
+        } else {
+            package_of(texts.collect())
         };
         let mut entry = Entry {
             folder: self.path.trim_end_matches('/').to_owned(),
@@ -142,10 +172,12 @@ impl Folder {
             if let Some(title) = kept.name() {
                 entry.title = title;
             }
-            match package.fits() {
-                true => Extension::tried(&package).map(|_| package),
-                false => Err(too_big()),
+            if !package.fits() {
+                return Err(too_big());
             }
+            Extension::tried(&package)?;
+            validate_package_migrations(&package)?;
+            Ok(package)
         });
         match usable {
             Ok(package) => {
@@ -227,4 +259,142 @@ pub async fn read(clone: &RepositoryClone, head: &Head) -> Result<Reading, Unrea
         Unreadable::ForNow(Trouble::Refused(why))
     })?;
     Ok(Reading { has_skills, ..read })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_utf8_migration_fails_for_api_19_and_is_ignored_for_api_18() {
+        let manifest_19 = json!({
+            "name": "toy",
+            "description": "Toy",
+            "extensions": {"tools.meh": {
+                "api": 19,
+                "name": "Toy",
+                "panel": {"name": "Toy", "icon": "box"},
+                "scopes": {"database": true},
+            }}
+        })
+        .to_string();
+        let code = "import { extension, ui } from \"meh\"; export default extension({ panel: { render: () => ui.nothing(\"ok\") } });";
+        let folder = Folder {
+            path: "extensions/toy/".to_owned(),
+            objects: [
+                ("plugin.json".to_owned(), "m".to_owned()),
+                ("tools.meh/main.ts".to_owned(), "c".to_owned()),
+                (
+                    "tools.meh/migrations/001_init.sql".to_owned(),
+                    "s".to_owned(),
+                ),
+            ]
+            .into(),
+        };
+        let contents: Contents = [
+            ("m".to_owned(), manifest_19.into_bytes()),
+            ("c".to_owned(), code.as_bytes().to_vec()),
+            ("s".to_owned(), vec![0xff, 0xfe]),
+        ]
+        .into();
+        let (entry, package) = folder.read("acme/tools", &contents);
+        assert!(package.is_none());
+        assert!(
+            entry
+                .unusable
+                .as_deref()
+                .is_some_and(|why| why.contains("UTF-8")),
+            "{entry:?}"
+        );
+
+        let manifest_18 = json!({
+            "name": "toy",
+            "description": "Toy",
+            "extensions": {"tools.meh": {
+                "api": 18,
+                "name": "Toy",
+                "panel": {"name": "Toy", "icon": "box"},
+            }}
+        })
+        .to_string();
+        let contents_18: Contents = [
+            ("m".to_owned(), manifest_18.into_bytes()),
+            ("c".to_owned(), code.as_bytes().to_vec()),
+            ("s".to_owned(), vec![0xff, 0xfe]),
+        ]
+        .into();
+        assert!(!folder.brought(&contents_18).contains(&&"s".to_owned()));
+        let (entry_18, package_18) = folder.read("acme/tools", &contents_18);
+        assert!(package_18.is_some(), "{entry_18:?}");
+    }
+
+    #[test]
+    fn api_18_sibling_ignores_migration_blob_shared_with_api_19_sibling() {
+        let manifest_19 = json!({
+            "name": "v19",
+            "description": "V19",
+            "extensions": {"tools.meh": {
+                "api": 19,
+                "name": "V19",
+                "panel": {"name": "V19", "icon": "box"},
+                "scopes": {"database": true},
+            }}
+        })
+        .to_string();
+        let manifest_18 = json!({
+            "name": "v18",
+            "description": "V18",
+            "extensions": {"tools.meh": {
+                "api": 18,
+                "name": "V18",
+                "panel": {"name": "V18", "icon": "box"},
+            }}
+        })
+        .to_string();
+        let code = "import { extension, ui } from \"meh\"; export default extension({ panel: { render: () => ui.nothing(\"ok\") } });";
+        let sql = "CREATE TABLE items (id INTEGER PRIMARY KEY);";
+        let folders = vec![
+            Folder {
+                path: "extensions/v19/".to_owned(),
+                objects: [
+                    ("plugin.json".to_owned(), "m19".to_owned()),
+                    ("tools.meh/main.ts".to_owned(), "c".to_owned()),
+                    (
+                        "tools.meh/migrations/001_init.sql".to_owned(),
+                        "shared_sql".to_owned(),
+                    ),
+                ]
+                .into(),
+            },
+            Folder {
+                path: "extensions/v18/".to_owned(),
+                objects: [
+                    ("plugin.json".to_owned(), "m18".to_owned()),
+                    ("tools.meh/main.ts".to_owned(), "c".to_owned()),
+                    (
+                        "tools.meh/migrations/001_init.sql".to_owned(),
+                        "shared_sql".to_owned(),
+                    ),
+                ]
+                .into(),
+            },
+        ];
+        let contents: Contents = [
+            ("m19".to_owned(), manifest_19.into_bytes()),
+            ("m18".to_owned(), manifest_18.into_bytes()),
+            ("c".to_owned(), code.as_bytes().to_vec()),
+            ("shared_sql".to_owned(), sql.as_bytes().to_vec()),
+        ]
+        .into();
+
+        let reading = read_all("acme/tools", &folders, &contents);
+        assert_eq!(reading.entries.len(), 2);
+        let entry_19 = reading.entries.iter().find(|e| e.name == "v19").unwrap();
+        let entry_18 = reading.entries.iter().find(|e| e.name == "v18").unwrap();
+        assert_eq!(entry_19.unusable, None);
+        assert_eq!(entry_18.unusable, None);
+        assert_eq!(reading.packages[&entry_19.mark].migrations.len(), 1);
+        assert!(reading.packages[&entry_18.mark].migrations.is_empty());
+    }
 }

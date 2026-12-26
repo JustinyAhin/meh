@@ -261,10 +261,7 @@ impl LocalDevice {
         Ok(ready)
     }
 
-    pub(super) async fn whole_extension(&self, package: Package) -> Result<Package, String> {
-        let Some(ToFetch { mark, .. }) = &package.to_fetch else {
-            return Ok(package);
-        };
+    pub(super) async fn download_extension_mark(&self, mark: &str) -> Result<Package, String> {
         let gateway_client = self
             .gateway_client()
             .ok_or("this device isn't connected to the gateway")?;
@@ -274,6 +271,13 @@ impl LocalDevice {
             true => Ok(whole),
             false => Err("the gateway sent other files than it said".to_owned()),
         }
+    }
+
+    pub(super) async fn whole_extension(&self, package: Package) -> Result<Package, String> {
+        let Some(ToFetch { mark, .. }) = &package.to_fetch else {
+            return Ok(package);
+        };
+        self.download_extension_mark(mark).await
     }
 
     async fn unpack_extension(&self, package: Package, root: &Path) -> Result<(), String> {

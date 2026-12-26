@@ -10,7 +10,9 @@ use crate::{
     database_copy::DatabaseCopy,
     disk_reserve::describe_write_error,
     formatting::error_string,
-    gateway::{Gateway, GatewayError, delete_unfinished_copies, empty_secrets},
+    gateway::{
+        Gateway, GatewayError, delete_extension_databases, delete_unfinished_copies, empty_secrets,
+    },
     gateway_client::GatewayClient,
     home::Home,
     log_error,
@@ -381,7 +383,7 @@ pub async fn transfer(
         save_target(&home, &own, &paired, |_| ())?;
         gateway.send_database(to, new.clone(), database).await?;
         wait_for_start(&gateway, &own, &paired, PreviousRole::Worker).await?;
-        save_as_worker(&home, paired)?;
+        save_as_worker(&home, paired, Some(&gateway))?;
         Ok(())
     }
     .await;
@@ -413,7 +415,7 @@ pub async fn finish_interrupted(home: &Home, key: &DeviceKey) -> io::Result<Conf
         PreviousRole::Worker
     };
     if wait_for_answer(to, key, (was, start_timeout()), || ()).await {
-        save_as_worker(home, (**to).clone())?;
+        save_as_worker(home, (**to).clone(), None)?;
     } else {
         Config::clear_transfer_target(home)?;
     }
@@ -440,7 +442,11 @@ fn save_target(
     }
 }
 
-pub(crate) fn save_as_worker(home: &Home, paired: Paired) -> io::Result<()> {
+pub(crate) fn save_as_worker(
+    home: &Home,
+    paired: Paired,
+    gateway: Option<&Gateway>,
+) -> io::Result<()> {
     Config::change(home, |config| {
         config.calls_off.retain(|it| it.gateway != paired.gateway);
         if let Role::Gateway { listen, port, .. } = &config.role {
@@ -454,8 +460,12 @@ pub(crate) fn save_as_worker(home: &Home, paired: Paired) -> io::Result<()> {
             };
         }
     })?;
+    if let Some(gateway) = gateway {
+        gateway.close_extension_databases();
+    }
     rollback::delete_gateway_backups(home);
     delete_secrets(home);
+    delete_extension_databases(&home.0);
     Ok(())
 }
 
@@ -596,6 +606,7 @@ pub fn leave_gateway(config: &mut Config, home: &Home) -> io::Result<()> {
 
 pub fn delete_gateway_data(home: &Home, points: bool) {
     let is_empty = delete_secrets(home);
+    delete_extension_databases(&home.0);
     rollback::delete_gateway_backups_with_secrets(home);
     if !points || !is_empty {
         let database = home.0.join("gateway.db");
@@ -765,5 +776,83 @@ mod tests {
         let refused = save_as_gateway(home, &to, 1, before, database).unwrap_err();
         assert!(refused.starts_with("couldn't keep"), "{refused}");
         assert_eq!(Config::load(home).unwrap(), config);
+    }
+
+    #[test]
+    fn demotion_and_gateway_cleanup_delete_extension_databases() {
+        let home = home();
+        let config = save(&home, |_| Role::Gateway {
+            listen: vec![],
+            port: PORTS.start,
+            from: None,
+            to: None,
+        });
+        let key = DeviceKey::generate();
+        let gateway = Gateway::open(&home.0, config.device, key, "gw").unwrap();
+        let db_dir = home.0.join("extension-dbs");
+        let pool = gateway.extension_databases();
+        let ext: meh_proto::extension::ExtensionId = "own:open-db".parse().unwrap();
+        let db_key = crate::gateway::DbKey::account(ext, "inst".to_owned(), "gen".to_owned());
+        pool.sync_live([(db_key.clone(), "rev1".to_owned())].into(), true);
+        let migration = meh_proto::extension::Migration {
+            name: "001_init.sql".to_owned(),
+            sql: "CREATE TABLE items (id INTEGER PRIMARY KEY);".into(),
+        };
+        let mut budget = meh_extension_db::RenderBudget::default();
+        pool.run_account(
+            &db_key,
+            "rev1",
+            std::slice::from_ref(&migration),
+            &meh_extensions::DbAsk::DbExec {
+                sql: "INSERT INTO items (id) VALUES (1)".to_owned(),
+                params: vec![],
+            },
+            &mut budget,
+            None,
+        )
+        .unwrap();
+        assert!(db_key.path_in(&home.0).exists());
+
+        let bad_home = Home(home.0.join("missing-config-dir"));
+        std::fs::create_dir_all(bad_home.0.join("meh.json")).unwrap();
+        let failed = save_as_worker(&bad_home, paired(config.device, "other"), Some(&gateway));
+        assert!(failed.is_err());
+        assert!(db_key.path_in(&home.0).exists());
+        let still_open = pool
+            .run_account(
+                &db_key,
+                "rev1",
+                std::slice::from_ref(&migration),
+                &meh_extensions::DbAsk::DbQuery {
+                    sql: "SELECT id FROM items".to_owned(),
+                    params: vec![],
+                },
+                &mut budget,
+                None,
+            )
+            .unwrap();
+        assert_eq!(still_open, serde_json::json!([{"id": 1}]));
+
+        save_as_worker(&home, paired(config.device, "other"), Some(&gateway)).unwrap();
+        assert!(!db_dir.exists());
+
+        let after_close = pool.run_account(
+            &db_key,
+            "rev1",
+            &[migration],
+            &meh_extensions::DbAsk::DbQuery {
+                sql: "SELECT * FROM items".to_owned(),
+                params: vec![],
+            },
+            &mut budget,
+            None,
+        );
+        assert!(after_close.is_err());
+        assert!(!db_dir.exists());
+
+        std::fs::create_dir_all(&db_dir).unwrap();
+        std::fs::write(db_dir.join("def.db"), b"data").unwrap();
+        delete_gateway_data(&home, true);
+        assert!(!db_dir.exists());
     }
 }

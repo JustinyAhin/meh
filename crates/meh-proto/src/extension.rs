@@ -8,6 +8,7 @@ mod agent;
 mod brings;
 mod check;
 mod command;
+mod database;
 mod display;
 mod folder;
 mod git;
@@ -36,6 +37,10 @@ pub use agent::{Agent, Installed, Local, PROTOCOL, SignIn};
 pub use brings::{Brings, Tools};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
+pub use database::{
+    MAX_MIGRATION_SIZE, MAX_MIGRATIONS, Migration, collect_migrations, is_migration_path,
+    migration_name_in, migration_number, validate_migrations,
+};
 pub use display::{display, is_experimental};
 pub use folder::{
     Brought, InFolder, MOST_FILES, READ_FIRST, Reported, SampledPage, Tried, check_size,
@@ -70,12 +75,13 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const VIEW: &str = "tools.meh/view.html";
 pub const VIEW_CODE: &str = "tools.meh/view.ts";
+pub const MIGRATIONS: &str = "tools.meh/migrations";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 18;
+pub const API: u32 = 19;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -98,8 +104,9 @@ pub const SINCE_NPM: u32 = 13;
 const SINCE_COMMANDS_AT_NPM: u32 = 14;
 const SINCE_COMMANDS_AT_GITHUB: u32 = 15;
 const SINCE_OPTIONS: u32 = 16;
-const SINCE_HTML: u32 = 17;
+pub const SINCE_HTML: u32 = 17;
 const SINCE_WHOLE_FOLDERS: u32 = 18;
+pub const SINCE_DATABASE: u32 = 19;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -370,6 +377,7 @@ impl Ours {
                 "scopes.thread_activity",
                 SINCE_HTML,
             ),
+            (self.scopes.database, "scopes.database", SINCE_DATABASE),
             (
                 self.page_of_its_account().is_some(),
                 "a page of an account",

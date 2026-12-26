@@ -144,6 +144,7 @@ enum Permission {
     Threads,
     ThreadActivity,
     Html,
+    Database,
     Say,
 }
 
@@ -167,6 +168,7 @@ impl Permission {
             say,
             html,
             thread_activity,
+            database,
         } = scopes;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
@@ -212,6 +214,7 @@ impl Permission {
         all.extend(threads.then_some(Self::Threads));
         all.extend(thread_activity.then_some(Self::ThreadActivity));
         all.extend(html.then_some(Self::Html));
+        all.extend(database.then_some(Self::Database));
         all.extend(say.then_some(Self::Say));
         all
     }
@@ -279,6 +282,7 @@ impl Permission {
             Self::Changes => line("diff", "See what a thread changed"),
             Self::Threads => line("network", "See the threads in a project"),
             Self::Html => line("code-xml", "Show its own HTML pages"),
+            Self::Database => line("file-text", "Keep a database on your gateway"),
             Self::ThreadActivity => line("bot", "See what threads did"),
             Self::Say => line("message-square", "Send messages and start threads"),
         }
@@ -530,6 +534,7 @@ mod tests {
             say: true,
             html: true,
             thread_activity: false,
+            database: true,
         };
         assert_eq!(
             said(&scopes, runs("node server.mjs")),
@@ -539,6 +544,7 @@ mod tests {
                 "See what a thread changed",
                 "See the threads in a project",
                 "Show its own HTML pages",
+                "Keep a database on your gateway",
                 "Send messages and start threads",
             ]
         );

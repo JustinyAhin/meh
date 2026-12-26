@@ -150,6 +150,12 @@ fn gateway_takes(manifest: &Value) -> Result<(), String> {
     if !manifest["extensions"]["tools.meh"]["server"]["screens"].is_null() {
         package.files = kept("screens").files;
     }
+    if manifest["extensions"]["tools.meh"]["scopes"]["database"] == Value::Bool(true) {
+        package.migrations.push(extension::Migration {
+            name: "001_init.sql".to_owned(),
+            sql: "CREATE TABLE items (id INTEGER PRIMARY KEY);".into(),
+        });
+    }
     Extension::own(&package)?;
     package.can_be_yours()
 }
@@ -223,7 +229,7 @@ fn whole() -> Value {
         "api": API,
         "name": "Acme",
         "icon": "box",
-        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "thread_activity": true, "html": true},
+        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "thread_activity": true, "html": true, "database": true},
         "panel": {"name": "Checks", "icon": "box", "opens": "change"},
         "page": {"name": "Errors", "icon": "bug", "of": "account"},
         "settings": {"writes": true},

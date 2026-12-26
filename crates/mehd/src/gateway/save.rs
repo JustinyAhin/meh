@@ -474,11 +474,16 @@ pub struct View<'a> {
     access: &'a mut Access,
     devices: &'a mut Devices,
     secrets: &'a Secrets,
+    has_unread_extensions: bool,
 }
 
 impl View<'_> {
     pub fn index(&self) -> &Index {
         self.board
+    }
+
+    pub fn has_unread_extensions(&self) -> bool {
+        self.has_unread_extensions
     }
 
     pub fn is_listed(&self, thread: ThreadId) -> bool {
@@ -835,6 +840,7 @@ impl Core {
             access: &mut self.access,
             devices: &mut self.devices,
             secrets: &self.secrets,
+            has_unread_extensions: self.settings.has_unread_extensions(),
         }
     }
 }

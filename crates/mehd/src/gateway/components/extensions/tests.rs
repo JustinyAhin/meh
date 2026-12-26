@@ -523,6 +523,7 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
             offered: vec![],
             shipped: vec![],
             catalogs: Catalogs::new(),
+            databases: DbPool::new(Path::new("")),
         };
         let settings = shared::State {
             extensions: kept,
@@ -858,7 +859,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=18&knows_mixed_choices=true&asks_for_views=true";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=19&knows_mixed_choices=true&asks_for_views=true";
     assert_eq!(Links::OURS.path(), path);
 }
 

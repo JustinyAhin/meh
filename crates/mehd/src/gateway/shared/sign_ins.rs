@@ -245,6 +245,19 @@ pub fn user_id(view: &View, whose: Whose) -> Option<String> {
     session.user_id.filter(|_| is_its)
 }
 
+pub fn identity_in_step(
+    step: &mut Step,
+    whose: Whose,
+) -> Option<(Option<String>, Option<String>, Vec<String>)> {
+    let secret = step.secrets().get(&SecretId::SignIn { whose })?;
+    let session = Session::read(secret.reveal())?;
+    let scopes = session.scopes();
+    let user_id = is_its(step.settings(), whose, &session)
+        .then_some(session.user_id)
+        .flatten();
+    Some((user_id, session.who, scopes))
+}
+
 pub fn guarded(view: &View) -> std::result::Result<Sender, &'static str> {
     let http = view.mine::<State>().services.guarded().cloned();
     http.ok_or("meh can't reach the internet from here")
