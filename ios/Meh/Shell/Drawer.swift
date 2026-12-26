@@ -40,7 +40,9 @@ struct Drawer<Main: View, Panel: View>: View {
                 .accessibilityHidden(shown == 0)
                 .gesture(dismissPan)
             Group {
-                if trail.behind.isEmpty {
+                if let thread = trail.place.thread, gateway.threads[thread]?.isTranscript == true {
+                    EdgeStrip().goesBack(gateway.closeTranscript)
+                } else if trail.behind.isEmpty {
                     EdgeStrip(height: gateway.looks.isHtml(trail.page) ? Size.bar : nil).gesture(openDrag)
                 } else {
                     EdgeStrip().goesBack(backToPanel)

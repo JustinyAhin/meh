@@ -60,7 +60,15 @@ struct BesideButtons<Main: View, Panel: View>: View {
 
     private var backStrip: some View {
         EdgeStrip(height: gateway.looks.isHtml(trail.page) ? Size.bar : nil)
-            .goesBack { if trail.last == .place, !trail.behind.isEmpty { backToPanel() } else { act(.back) } }
+            .goesBack {
+                if trail.last == .place, let thread = trail.place.thread, gateway.threads[thread]?.isTranscript == true {
+                    gateway.closeTranscript()
+                } else if trail.last == .place, !trail.behind.isEmpty {
+                    backToPanel()
+                } else {
+                    act(.back)
+                }
+            }
             .allowsHitTesting(trail.last == .panel ? !panelIsDeep : !isPushed)
     }
 

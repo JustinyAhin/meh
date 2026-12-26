@@ -670,6 +670,10 @@ impl<V: View> Conversation<V> {
         self.mode.read_only
     }
 
+    pub fn is_transcript_for(&self, thread: ThreadId) -> bool {
+        self.is_transcript() && self.thread() == Some(thread)
+    }
+
     pub fn waiting(&self) -> Waiting {
         match self.keeps_crashing() {
             true => Waiting::Crashed,
@@ -716,7 +720,7 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
-        if self.mode.read_only && self.thread() == Some(thread) {
+        if self.is_transcript_for(thread) {
             return None;
         }
         if self.sends_when_stopped() && self.thread() == Some(thread) {
@@ -2340,7 +2344,7 @@ impl<V: View> Conversation<V> {
         thread: ThreadId,
         written: impl Into<Written>,
     ) -> Option<MessageId> {
-        if self.mode.read_only && self.thread() == Some(thread) {
+        if self.is_transcript_for(thread) {
             return None;
         }
         let id = board.write(thread, written)?;

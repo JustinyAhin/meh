@@ -1065,6 +1065,7 @@ impl Actor {
         };
         let around = AroundList {
             board: &self.board,
+            connected: self.has_synced && !self.is_disconnected(),
             why_none: why_none.as_deref(),
             screens,
             why_no_screens,
@@ -1785,7 +1786,7 @@ impl Actor {
                 self.you.covers(on);
                 self.dirty = true;
             }
-            Ask::Chose { thread } => self.you.chooses(thread, now_ms()),
+            Ask::Chose { thread } => self.select_thread(thread),
             Ask::Leaving => {
                 self.board.finish_keeping();
                 let ear = self.ear.clone();
@@ -1803,15 +1804,7 @@ impl Actor {
                 self.dirty = true;
             }
             Ask::OpenTranscript { thread, at_seq } => self.open_transcript(thread, at_seq),
-            Ask::CloseTranscript => {
-                if self.page.is_transcript()
-                    && let Some(thread) = self.page.thread()
-                {
-                    self.page.open(&self.board, thread, None);
-                    self.waiting = None;
-                    self.flush();
-                }
-            }
+            Ask::CloseTranscript => self.close_transcript(),
             Ask::Close => {
                 self.you.closes(self.page.thread(), now_ms());
                 self.page.close();
@@ -2360,6 +2353,16 @@ impl Actor {
         self.flush();
     }
 
+    fn close_transcript(&mut self) {
+        if self.page.is_transcript()
+            && let Some(thread) = self.page.thread()
+        {
+            self.page.open(&self.board, thread, None);
+            self.waiting = None;
+            self.flush();
+        }
+    }
+
     fn page_said(&mut self, said: Value) {
         let thread = self.page.thread();
         let wants = self.page.heard(said, &mut self.board);
@@ -2522,8 +2525,15 @@ impl Actor {
         }
     }
 
+    fn select_thread(&mut self, thread: Option<ThreadId>) {
+        self.you.chooses(thread, now_ms());
+        if thread == self.page.thread() {
+            self.close_transcript();
+        }
+    }
+
     fn go(&mut self, thread: ThreadId) {
-        self.you.chooses(Some(thread), now_ms());
+        self.select_thread(Some(thread));
         self.tell(json!({"heard": "go", "thread": thread}));
     }
 
@@ -2785,7 +2795,7 @@ impl Actor {
     }
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
-        if self.page.is_transcript() && self.page.thread() == Some(thread) {
+        if self.page.is_transcript_for(thread) {
             return Err("Go back to the conversation to send a message".into());
         }
         let listed = self.board.index.threads.get(&thread);

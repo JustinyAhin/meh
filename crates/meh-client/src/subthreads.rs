@@ -46,16 +46,32 @@ pub struct OverviewRow {
     pub says: &'static str,
 }
 
-pub fn in_overview(index: &Index, thread: ThreadId) -> Option<Vec<OverviewRow>> {
-    let listed = index.threads.get(&thread)?;
-    if listed.display.layout != ThreadLayout::Coordinator {
-        return None;
+#[derive(Default)]
+pub struct Overview {
+    pub has_transcript: bool,
+    pub subthreads: Vec<OverviewRow>,
+}
+
+impl Overview {
+    pub fn is_empty(&self) -> bool {
+        !self.has_transcript && self.subthreads.is_empty()
+    }
+}
+
+pub fn in_overview(index: &Index, thread: ThreadId, connected: bool) -> Overview {
+    let Some(listed) = index.threads.get(&thread) else {
+        return Overview::default();
+    };
+    let has_transcript = listed.display.layout == ThreadLayout::Coordinator;
+    if !has_transcript && !listed.display.hidden_in_sidebar {
+        return Overview::default();
     }
     let children = of(index, thread);
-    let moves = |child: &Now| child.state == State::Working && child.is_working;
+    let moves = |child: &Now| connected && child.state == State::Working && child.is_working;
     let turn_count = children.values().filter(|child| moves(child)).count();
     let mut next = 0;
-    let rows = children.into_iter().map(|(thread, child)| {
+    let rows = children.into_iter().map(|(thread, mut child)| {
+        child.is_working &= connected;
         let turn_index = next;
         if moves(&child) {
             next += 1;
@@ -69,7 +85,10 @@ pub fn in_overview(index: &Index, thread: ThreadId) -> Option<Vec<OverviewRow>> 
             says: crate::sidebar::says(&index.threads[&thread].status),
         }
     });
-    Some(rows.collect())
+    Overview {
+        has_transcript,
+        subthreads: rows.collect(),
+    }
 }
 
 pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
@@ -120,6 +139,39 @@ mod tests {
     use meh_proto::id::{DeviceId, QuestionId};
     use meh_testing::Pretend as _;
     use serde_json::json;
+
+    #[test]
+    fn hidden_subthreads_list_their_children_without_a_transcript() {
+        let mut bench = Bench::new();
+        let parent = bench.thread("Release", |_| {});
+        let child = bench.thread("Build", |s| s.parent = Some(parent));
+        let nested = bench.thread("Test", |s| s.parent = Some(child));
+        let index = &mut bench.index;
+        index.threads.get_mut(&parent).unwrap().display.layout = ThreadLayout::Coordinator;
+        for id in [child, nested] {
+            index
+                .threads
+                .get_mut(&id)
+                .unwrap()
+                .display
+                .hidden_in_sidebar = true;
+        }
+        let overview = in_overview(index, parent, true);
+        assert!(overview.has_transcript);
+        assert_eq!(overview.subthreads.len(), 1);
+        assert_eq!(overview.subthreads[0].thread, child);
+        let overview = in_overview(index, child, true);
+        assert!(!overview.has_transcript);
+        assert_eq!(overview.subthreads[0].thread, nested);
+        assert!(in_overview(index, nested, true).is_empty());
+        index
+            .threads
+            .get_mut(&child)
+            .unwrap()
+            .display
+            .hidden_in_sidebar = false;
+        assert!(in_overview(index, child, true).is_empty());
+    }
 
     #[test]
     fn a_subthread_says_what_it_asks_and_where_it_is_only_when_thats_elsewhere() {

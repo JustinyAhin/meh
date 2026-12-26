@@ -1255,7 +1255,9 @@ fn transcript_navigation_updates_only_the_open_thread() {
     let parent = bench.thread(None);
     let child = bench.thread(None);
     bench.actor.board.index.beneath(|index| {
-        let display = &mut index.threads.get_mut(&parent).unwrap().display;
+        let listed = index.threads.get_mut(&parent).unwrap();
+        listed.status.can_stop = true;
+        let display = &mut listed.display;
         display.layout = meh_proto::thread::ThreadLayout::Coordinator;
         display.working_count = 2;
         display
@@ -1277,6 +1279,10 @@ fn transcript_navigation_updates_only_the_open_thread() {
         let thread = &view["threads"][parent.to_string()];
         assert_eq!(thread["has_transcript"], true);
         assert_eq!(thread["is_transcript"], active);
+        assert_eq!(thread["stoppable"], !active);
+        if active {
+            assert_eq!(thread["can_set_goal"], false);
+        }
         assert_eq!(thread["working_count"], 2);
         assert_eq!(thread["child_blockers"][0]["thread_id"], json!(child));
         let other = &view["threads"][child.to_string()];
@@ -1295,6 +1301,16 @@ fn transcript_navigation_updates_only_the_open_thread() {
     check(&bench, false);
     assert_eq!(bench.actor.page.thread(), Some(parent));
     assert!(bench.actor.can_write_to(parent).is_ok());
+    for action in [
+        json!({"ask": "chose", "thread": parent}),
+        json!({"ask": "open_link", "url": meh_client::link_to(parent)}),
+    ] {
+        bench.ask(json!({"ask": "open_transcript", "thread": parent}));
+        check(&bench, true);
+        bench.ask(action);
+        check(&bench, false);
+        assert_eq!(bench.actor.page.thread(), Some(parent));
+    }
     bench.ask(json!({"ask": "open_transcript", "thread": parent}));
     check(&bench, true);
     bench.ask(json!({"ask": "open", "thread": child}));

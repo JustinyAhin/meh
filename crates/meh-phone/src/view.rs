@@ -283,12 +283,13 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
             let opens = profile.filter(|_| can_open.contains(&listed_as));
             let of_profile = profile.map(|it| usage::beside_its_name(&it.name, room, now));
             let low = opens.and_then(|it| limits::thread_notice(&it.name, room, now));
+            let is_transcript = is_transcript && showing.open == Some(*id);
             (
                 id.to_string(),
                 json!({
                     "title": summary.title,
                     "has_transcript": listed.display.layout == ThreadLayout::Coordinator,
-                    "is_transcript": is_transcript && showing.open == Some(*id),
+                    "is_transcript": is_transcript,
                     "working_count": listed.display.working_count,
                     "child_blockers": listed.display.child_blockers,
                     "project": listed.project,
@@ -311,8 +312,8 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "expired": summary.has_expired(),
-                    "stoppable": listed.status.can_stop,
-                    "can_set_goal": compose::can_set_a_goal(index, listed),
+                    "stoppable": !is_transcript && listed.status.can_stop,
+                    "can_set_goal": !is_transcript && compose::can_set_a_goal(index, listed),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),

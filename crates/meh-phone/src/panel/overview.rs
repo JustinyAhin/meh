@@ -62,6 +62,7 @@ pub struct Overview {
 
 pub struct Around<'a> {
     pub board: &'a Board,
+    pub connected: bool,
     pub why_none: Option<&'a str>,
     pub screens: Option<&'a [OnScreen]>,
     pub why_no_screens: Option<&'a str>,
@@ -254,10 +255,8 @@ impl Overview {
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
         let (panels, is_all_quiet) = self.panels(on, index);
-        let children = subthreads::in_overview(index, on.thread);
-        let has_transcript = children.is_some();
-        let subthreads = children.unwrap_or_default();
-        let is_nothing = !has_transcript
+        let threads = subthreads::in_overview(index, on.thread, around.connected);
+        let is_nothing = threads.is_empty()
             && is_here
             && made.live.is_empty()
             && made.things.is_empty()
@@ -277,8 +276,8 @@ impl Overview {
         json!({
             "heard": "overview",
             "thread": on.thread,
-            "has_transcript": has_transcript,
-            "subthreads": subthreads,
+            "has_transcript": threads.has_transcript,
+            "subthreads": threads.subthreads,
             "panels": panels,
             "from": from(index, on.thread),
             "live": rows(&made.live, &is_new),

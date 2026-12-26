@@ -40,8 +40,8 @@ impl Shell {
         let work = self.render_work(changes.as_deref(), cx);
         let running = self.render_running(&up, cx);
         let made = self.render_made(&up, cx);
-        let coordinator = self.render_coordinator(cx);
-        let is_empty = coordinator.is_none()
+        let threads = self.render_thread_navigation(cx);
+        let is_empty = threads.is_none()
             && work.is_none()
             && running.is_none()
             && made.is_none()
@@ -55,7 +55,7 @@ impl Shell {
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
-            .children(coordinator)
+            .children(threads)
             .when(is_heard, |body| {
                 body.children(tools)
                     .children(work)
@@ -86,19 +86,27 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_coordinator(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_thread_navigation(&self, cx: &mut Context<Self>) -> Option<Div> {
         let thread = self.side.thread?;
-        let children = subthreads::in_overview(&self.hub.read(cx).index, thread)?;
+        let overview =
+            subthreads::in_overview(&self.hub.read(cx).index, thread, !self.is_disconnected(cx));
+        if overview.is_empty() {
+            return None;
+        }
         let look = look(cx);
-        let transcript = line("transcript", "Transcript".into(), cx)
-            .items_center()
-            .h(px(32.))
-            .child(ui::icon("scroll-text").text_color(look.quiet))
-            .child(name("Transcript".into()))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.open_transcript(thread, None, window, cx);
-            }));
-        let rows = children
+        let transcript = overview.has_transcript.then(|| {
+            let row = line("transcript", "Transcript".into(), cx)
+                .items_center()
+                .h(px(32.))
+                .child(ui::icon("scroll-text").text_color(look.quiet))
+                .child(name("Transcript".into()))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_transcript(thread, None, window, cx);
+                }));
+            list(vec![row.into_any_element()])
+        });
+        let rows = overview
+            .subthreads
             .into_iter()
             .map(|row| {
                 let (id, child, detail) = (row.thread, row.child, row.detail);
@@ -140,7 +148,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(18.))
-                .child(list(vec![transcript.into_any_element()]))
+                .children(transcript)
                 .when(!rows.is_empty(), |body| {
                     body.child(section(ui::label("Subthreads", cx), rows))
                 }),

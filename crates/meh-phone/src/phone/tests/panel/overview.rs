@@ -729,6 +729,13 @@ fn an_idle_coordinator_lists_its_transcript_and_hidden_subthreads() {
     for field in ["device", "project", "asks", "pr"] {
         assert!(row.get(field).is_some());
     }
+    its.bench
+        .actor
+        .set_standing(Standing::Offline("timed out".into()));
+    its.draws();
+    let offline = its.list_with(|said| said["subthreads"][0]["is_working"] == false);
+    assert_eq!(offline["subthreads"][0]["state"], "working");
+    assert_eq!(offline["subthreads"][0]["turn_count"], 0);
 }
 
 #[test]

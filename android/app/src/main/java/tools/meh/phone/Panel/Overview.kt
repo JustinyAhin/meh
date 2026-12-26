@@ -53,7 +53,9 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     val things = listed?.rows("things").orEmpty()
     val all = listed?.str("all").orEmpty()
     val says = listed?.str("says").orEmpty()
-    if (hasTranscript || things.isNotEmpty() || says.isNotEmpty()) SideEffect { gateway.panelReady = true }
+    if (hasTranscript || subthreads.isNotEmpty() || things.isNotEmpty() || says.isNotEmpty()) {
+        SideEffect { gateway.panelReady = true }
+    }
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {

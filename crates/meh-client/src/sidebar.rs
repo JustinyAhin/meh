@@ -329,6 +329,10 @@ fn family_rows(
     rows
 }
 
+fn has_child_blockers(listed: &Listed) -> bool {
+    listed.display.layout == ThreadLayout::Coordinator && !listed.display.child_blockers.is_empty()
+}
+
 fn row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
@@ -336,7 +340,7 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
     let display = &listed.display;
     let coordinator = display.layout == ThreadLayout::Coordinator;
     let (state, is_working, says) = match state {
-        _ if coordinator && !display.child_blockers.is_empty() && state != State::NeedsYou => {
+        _ if has_child_blockers(listed) && state != State::NeedsYou => {
             (State::NeedsYou, listed.status.moves(), "needs you")
         }
         State::Quiet | State::Later if coordinator && display.working_count > 0 => {
@@ -350,11 +354,7 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
         (state != State::Working && summary.last_active_ms > 0)
             .then(|| words::age(summary.last_active_ms, now))
     };
-    let detail = if state == State::Working && listed.status.is != State::Working {
-        None
-    } else {
-        more_urgent_than_its_pr(&listed.status).or_else(age)
-    };
+    let detail = more_urgent_than_its_pr(&listed.status).or_else(age);
     Row {
         thread,
         title: summary.title.clone(),
@@ -450,10 +450,23 @@ fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
     }
 }
 
+fn needs_since(index: &Index, listed: &Listed) -> Option<u64> {
+    let own = listed.status.needs_since_ms;
+    if !has_child_blockers(listed) {
+        return own;
+    }
+    let children = listed
+        .display
+        .child_blockers
+        .iter()
+        .filter_map(|blocker| index.threads.get(&blocker.thread_id)?.status.needs_since_ms);
+    Some(children.chain(own).min().unwrap_or(u64::MAX))
+}
+
 pub fn waiting(index: &Index) -> Vec<ThreadId> {
     let threads = visible_threads(index);
     let mut waiting: Vec<_> = threads
-        .filter_map(|(&id, listed)| Some((listed.status.needs_since_ms?, id)))
+        .filter_map(|(&id, listed)| Some((needs_since(index, listed)?, id)))
         .collect();
     waiting.sort();
     waiting.into_iter().map(|(_, id)| id).collect()
@@ -1737,6 +1750,69 @@ pub(crate) mod tests {
                 detail: String::new(),
             });
         assert_eq!(mark(&bench.index), (State::NeedsYou, false, "needs you"));
+        assert_eq!(waiting(&bench.index), [thread]);
+    }
+
+    #[test]
+    fn working_children_preserve_the_coordinators_paused_detail() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("Release", |_| {});
+        let listed = bench.index.threads.get_mut(&thread).unwrap();
+        listed.display.layout = ThreadLayout::Coordinator;
+        listed.display.working_count = 1;
+        listed.status.is = State::Later;
+        listed.status.does = Does::Paused;
+        let row = row(&bench.index, &Showing::default(), thread, 0);
+        assert_eq!(row.state, State::Working);
+        assert!(row.is_working);
+        assert_eq!(row.detail, "paused");
+    }
+
+    #[test]
+    fn waiting_lists_a_blocked_coordinator_once_at_the_oldest_request() {
+        let mut bench = Bench::new();
+        let parent = bench.thread("Release", |_| {});
+        let child = bench.thread("Build", |s| s.parent = Some(parent));
+        let other = bench.thread("Docs", |_| {});
+        let threads = &mut bench.index.threads;
+        threads.get_mut(&other).unwrap().status.needs_since_ms = Some(5);
+        let listed = threads.get_mut(&child).unwrap();
+        listed.display.hidden_in_sidebar = true;
+        listed.status.needs_since_ms = Some(2);
+        let listed = threads.get_mut(&parent).unwrap();
+        listed.display.layout = ThreadLayout::Coordinator;
+        listed
+            .display
+            .child_blockers
+            .push(meh_proto::thread::ChildBlocker {
+                thread_id: child,
+                title: "Build".into(),
+                reason: meh_proto::thread::ChildBlockerReason::Approval,
+                detail: String::new(),
+            });
+        assert_eq!(waiting(&bench.index), [parent, other]);
+        assert_eq!(need_you(&bench.index, None).as_deref(), Some("2 need you"));
+        assert_eq!(
+            need_you(&bench.index, Some(parent)).as_deref(),
+            Some("1 more needs you")
+        );
+        bench
+            .index
+            .threads
+            .get_mut(&parent)
+            .unwrap()
+            .status
+            .needs_since_ms = Some(8);
+        assert_eq!(waiting(&bench.index), [parent, other]);
+        bench
+            .index
+            .threads
+            .get_mut(&parent)
+            .unwrap()
+            .display
+            .child_blockers
+            .clear();
+        assert_eq!(waiting(&bench.index), [other, parent]);
     }
 
     #[test]
