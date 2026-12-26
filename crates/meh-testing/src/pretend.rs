@@ -27,6 +27,7 @@ pub fn created(title: &str, profile: ProfileId) -> EventKind {
         },
         parent: None,
         is_sandboxed: false,
+        is_coordinator: false,
     }
 }
 

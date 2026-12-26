@@ -146,6 +146,7 @@ fn places(
                 extension,
                 parcel,
                 in_another_project: placing.is_below_another_project,
+                from_default_branch: false,
             },
         ),
     })

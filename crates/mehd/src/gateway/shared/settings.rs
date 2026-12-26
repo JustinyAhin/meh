@@ -73,6 +73,7 @@ const UPDATES: &str = "updates";
 const PUSH_RELAY: &str = "push_relay";
 const BASIC_TELEMETRY: &str = "basic_telemetry";
 const HABITAT: &str = "habitat";
+const COORDINATOR_THREADS: &str = "coordinator_threads";
 const EXPORT: &str = "export";
 const ADVANCED: &str = "advanced";
 pub const LARGER_PARCELS: &str = "UPDATE settings
@@ -181,6 +182,12 @@ struct BasicTelemetry {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 struct Habitat {
     kind: HabitatKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct CoordinatorThreads {
+    #[serde(default)]
+    on: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -356,6 +363,11 @@ impl Settings {
             HABITAT => {
                 let Habitat { kind } = parse(json).ok()?;
                 state.habitat = kind;
+                Some(())
+            }
+            COORDINATOR_THREADS => {
+                let CoordinatorThreads { on } = parse(json).ok()?;
+                state.coordinator_threads = on;
                 Some(())
             }
             ADVANCED => {
@@ -602,6 +614,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         newer_commands: _,
         words: _,
         habitat,
+        coordinator_threads: _,
         off_only_here: _is_only_told_to_workers,
         extension_facts: _are_worked_out,
         install: _has_a_table_of_its_own,
@@ -620,6 +633,9 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .then(|| only(BASIC_TELEMETRY, json(&BasicTelemetry { off: true })));
     let habitat =
         (!habitat.is_the_usual()).then(|| only(HABITAT, json(&Habitat { kind: *habitat })));
+    let coordinator_threads = state
+        .coordinator_threads
+        .then(|| only(COORDINATOR_THREADS, json(&CoordinatorThreads { on: true })));
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
     let agents_wanted =
@@ -653,6 +669,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(push_relay)
         .chain(basic_telemetry)
         .chain(habitat)
+        .chain(coordinator_threads)
         .chain(diagnostics)
         .chain(export)
         .chain(advanced)

@@ -2859,6 +2859,7 @@ impl Actor {
             message: None,
             may_wait: false,
             habitat: None,
+            is_coordinator: false,
         };
         let thread = start.id;
         self.starting = Starting::default();

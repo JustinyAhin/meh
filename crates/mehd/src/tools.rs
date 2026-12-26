@@ -1452,6 +1452,7 @@ async fn start(
         message: None,
         may_wait: false,
         habitat: None,
+        is_coordinator: false,
     };
     let thread = new.id;
     let title = gist::title(new.title.as_deref(), &new.content);
@@ -1459,6 +1460,7 @@ async fn start(
         start: Box::new(new),
         from,
         parcel: sending.as_ref().map(|its| its.parcel.clone()),
+        from_default_branch: false,
     };
     let picked = match outpost.ask_until_answered(ask).await {
         Ok(picked) => picked,
@@ -1497,6 +1499,7 @@ async fn start(
         thread,
         title: title.clone(),
         files: shown,
+        prompt: None,
     };
     log_error(
         "couldn't note that a subthread started",

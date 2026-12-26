@@ -685,6 +685,8 @@ pub struct State {
     pub install: Option<Uuid>,
     #[serde(default, skip_serializing_if = "HabitatKind::is_the_usual")]
     pub habitat: HabitatKind,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub coordinator_threads: bool,
 }
 
 pub fn shares(project: &Option<String>, its: &Option<String>) -> bool {

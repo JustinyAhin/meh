@@ -18,6 +18,7 @@ fn idle() -> Summary {
         },
         parent: None,
         is_sandboxed: false,
+        is_coordinator: false,
     };
     let (seq, at_ms) = (1, 0);
     Summary::start(&Event { seq, at_ms, kind }).unwrap()

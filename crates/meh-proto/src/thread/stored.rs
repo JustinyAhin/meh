@@ -65,6 +65,7 @@ mod tests {
             },
             parent: None,
             is_sandboxed: false,
+            is_coordinator: false,
         };
         let (seq, at_ms) = (1, 10);
         Summary::start(&Event { seq, at_ms, kind }).unwrap()

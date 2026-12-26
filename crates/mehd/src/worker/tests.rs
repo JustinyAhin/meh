@@ -1290,6 +1290,7 @@ async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
         choice: new.choice.clone(),
         parent: None,
         is_sandboxed: false,
+        is_coordinator: false,
     };
     let local = Local {
         repo: new.repo.clone(),
@@ -3519,6 +3520,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             thread: kid,
             title: title(),
             files: vec![],
+            prompt: None,
         },
         EventKind::ThreadTold {
             thread: kid,

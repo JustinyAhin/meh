@@ -510,6 +510,7 @@ export class Turns {
       case "goal_set":
       case "goal_resumed":
       case "goal_stuck":
+      case "answering":
       case "unknown":
         break;
       default:

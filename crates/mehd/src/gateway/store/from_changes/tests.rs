@@ -106,6 +106,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         words,
         install,
         habitat,
+        coordinator_threads,
         keys,
     } = &state;
     assert_eq!((devices.len(), projects.len(), profiles.len()), (5, 2, 6));
@@ -116,6 +117,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
             && *no_updates
             && !*no_push_relay
             && !*no_basic_telemetry
+            && !*coordinator_threads
             && install.is_some()
             && channel.is_none()
     );

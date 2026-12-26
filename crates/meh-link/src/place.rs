@@ -1456,6 +1456,7 @@ mod tests {
             message: None,
             may_wait: false,
             habitat: None,
+            is_coordinator: false,
         };
         let [on_mac, on_linux] = [mac, linux].map(|id| start(Where::Computer { id }));
         let anywhere = start(Where::Anywhere);

@@ -95,7 +95,7 @@ use meh_proto::{
     quota::Reading,
     readable::{WithLater, in_an_app, known, those_known},
     skills::Skill,
-    thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
+    thread::{OnItsDevice, Status, Summary, ThreadDisplay, Trail, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -228,6 +228,8 @@ pub struct Index {
         skip_serializing_if = "Option::is_none"
     )]
     pub slow_move: Option<moving::SlowMove>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_coordinator_setting: bool,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -405,6 +407,8 @@ pub struct Listed {
     pub status: Status,
     #[serde(default)]
     pub whats_new: Option<WhatsNew>,
+    #[serde(default, skip_serializing_if = "ThreadDisplay::is_default")]
+    pub display: ThreadDisplay,
 }
 
 impl Listed {
@@ -416,6 +420,7 @@ impl Listed {
             there: There::default(),
             status: Status::default(),
             whats_new: Some(WhatsNew::default()),
+            display: ThreadDisplay::default(),
         }
         .with(There::default(), false)
     }
@@ -906,6 +911,8 @@ pub struct StartThread {
     pub may_wait: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<HabitatKind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_coordinator: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

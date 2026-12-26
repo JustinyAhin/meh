@@ -71,6 +71,7 @@ impl Remote {
             message: None,
             may_wait: false,
             habitat: None,
+            is_coordinator: false,
         }
     }
 }

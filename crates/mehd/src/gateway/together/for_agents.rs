@@ -239,6 +239,7 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
         start,
         from,
         parcel,
+        from_default_branch: _,
     } = its;
     let is_in_another = gateway.with(|core| is_below_another_project(core.view().index(), &start));
     let from = from.filter(|_| !is_in_another);

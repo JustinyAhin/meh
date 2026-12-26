@@ -1266,6 +1266,7 @@ impl Worker {
             choice,
             parent,
             is_sandboxed: matches!(lives_in, LivesIn::Sandbox(_)),
+            is_coordinator: false,
         };
         let setup = Some(new.setup).filter(|setup| gets_files || *setup != Setup::default());
         let local = Local {

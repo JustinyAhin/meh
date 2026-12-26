@@ -633,6 +633,7 @@ impl Shell {
             message: None,
             may_wait: false,
             habitat: None,
+            is_coordinator: false,
         };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {

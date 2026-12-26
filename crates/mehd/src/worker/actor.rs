@@ -1474,6 +1474,7 @@ impl Actor {
                     usage: usage.clone(),
                     nothing_for_you,
                     goes_on,
+                    answer_pending: false,
                 });
                 if self.summary.sign_in.is_some() {
                     change.and(self.what_it_leaves(None));

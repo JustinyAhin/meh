@@ -237,6 +237,7 @@ async fn a_subthread_waits_until_its_device_knows_if_it_can_run_sandboxes() {
         start: Box::new(below),
         from: None,
         parcel: None,
+        from_default_branch: false,
     });
     home.near
         .reports(&home.gateway, Report::Ask { ask: 7, what });

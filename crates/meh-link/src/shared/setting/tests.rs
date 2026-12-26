@@ -332,6 +332,18 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "turned automatic updates off",
         ),
         (
+            Change::CoordinatorThreads { on: true },
+            "turned experimental coordinator threads on",
+        ),
+        (
+            Change::CoordinatorThreads { on: false },
+            "turned experimental coordinator threads off",
+        ),
+        (
+            Change::CoordinatorThreads { on: true },
+            "turned experimental coordinator threads on",
+        ),
+        (
             Change::Advanced {
                 limit: Limit::ArchivedDays(None),
                 from: None,
@@ -386,7 +398,7 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
     }
     let its = &all.state.devices[&device];
     assert_eq!((its.name.as_str(), &its.group), ("big one", &None));
-    assert!(all.state.no_updates && all.state.diagnostics.is_on());
+    assert!(all.state.no_updates && all.state.diagnostics.is_on() && all.state.coordinator_threads);
 }
 
 #[test]

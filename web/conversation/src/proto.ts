@@ -121,7 +121,7 @@ export type Ended = "done" | "taken" | "refused";
 export type Event = { seq: number, at_ms: number } & EventKind;
 
 export type EventKind =
-  | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id, is_sandboxed?: boolean }
+  | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id, is_sandboxed?: boolean, is_coordinator?: boolean }
   | { "kind": "renamed", title: string }
   | { "kind": "user_message", id: Id, content: Array<Block>, device: Id | null, queued?: boolean, from?: Sender }
   | { "kind": "delivered", messages: Array<Id>, answers?: Array<Id> }
@@ -155,7 +155,7 @@ export type EventKind =
   | { "kind": "suggested" } & Suggestion
   | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
   | { "kind": "thread_split_off", thread: Id, title: string, project?: OtherProject }
-  | { "kind": "subthread_started", thread: Id, title: string, files?: Array<Block> }
+  | { "kind": "subthread_started", thread: Id, title: string, files?: Array<Block>, prompt?: string }
   | { "kind": "subthread_adopted", thread: Id, title: string }
   | { "kind": "parent_changed", parent?: Sender }
   | { "kind": "subthread_finished", thread: Id, title: string, summary: string, end: SubthreadEnd, waits_for_you?: boolean, shown?: Delivered }
@@ -166,7 +166,8 @@ export type EventKind =
   | { "kind": "paused", window: string, until_ms: number, auto_resume: boolean, tries_again: boolean, cut_off?: CutOff }
   | { "kind": "resumed" }
   | { "kind": "sign_in_needed", text: string, told: boolean }
-  | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean, goes_on?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
+  | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean, goes_on?: boolean, answer_pending?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
+  | { "kind": "answering", messages: Array<ReplyTarget> }
   | { "kind": "goal_set", id: Id, text: string }
   | { "kind": "goal_edited", id: Id, text: string }
   | { "kind": "goal_resumed", id: Id }
@@ -359,6 +360,8 @@ export type PullRequestsDrawn = {
   each: Array<PullRequestDrawn>;
   is_many: boolean;
 };
+
+export type ReplyTarget = { message_id: Id, message_seq: number, excerpt?: string };
 
 export type Response = {
   began_ms: number;

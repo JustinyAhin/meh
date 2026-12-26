@@ -128,6 +128,7 @@ impl Home {
             message: Some(MessageId::made_at(1)),
             may_wait: false,
             habitat: None,
+            is_coordinator: false,
         };
         let home = Self {
             bench,

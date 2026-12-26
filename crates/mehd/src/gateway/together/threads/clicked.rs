@@ -89,6 +89,7 @@ fn starts_like(view: &View, thread: ThreadId, title: String, notes: Notes) -> Re
         message: Some(MessageId::made_at(now_ms())),
         may_wait: true,
         habitat: Some(habitat),
+        is_coordinator: false,
     })
 }
 

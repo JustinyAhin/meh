@@ -115,6 +115,8 @@ requests! {
             parcel: Option<Parcel>,
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             in_another_project: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            from_default_branch: bool,
         } => ThreadId;
         StartInSandbox { start: Start } => ThreadId;
         Thread {

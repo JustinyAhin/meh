@@ -296,6 +296,7 @@ impl Place {
             message: None,
             may_wait: false,
             habitat: None,
+            is_coordinator: false,
         };
         let client = self.person();
         client.ask(start).await.unwrap().thread

@@ -207,6 +207,9 @@ pub enum Change {
     PushRelay {
         on: bool,
     },
+    CoordinatorThreads {
+        on: bool,
+    },
     Advanced {
         limit: Limit,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -457,6 +460,7 @@ impl Setting for Change {
             }
             Self::AutomaticUpdates { on } => state.no_updates = !on,
             Self::PushRelay { on } => state.no_push_relay = !on,
+            Self::CoordinatorThreads { on } => state.coordinator_threads = *on,
             Self::Advanced { limit, from } => {
                 let mut wanted = state.advanced;
                 wanted.set(*limit).map_err(CantSet::Refused)?;
@@ -598,6 +602,10 @@ impl Setting for Change {
             Self::PushRelay { on } => {
                 let did = if *on { "on" } else { "off" };
                 format!("turned push relay {did}")
+            }
+            Self::CoordinatorThreads { on } => {
+                let did = if *on { "on" } else { "off" };
+                format!("turned experimental coordinator threads {did}")
             }
             Self::Advanced { limit, .. } => limit.describe(),
             Self::Habitat { habitat } => match habitat {

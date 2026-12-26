@@ -237,6 +237,7 @@ pub fn every_kind() -> Vec<EventKind> {
             choice: choice.clone(),
             parent: Some(thread),
             is_sandboxed: false,
+            is_coordinator: true,
         },
         EventKind::Renamed { title: text() },
         EventKind::UserMessage {
@@ -434,6 +435,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 mime: None,
                 bytes: Some(1),
             }],
+            prompt: Some(text()),
         },
         EventKind::SubthreadAdopted {
             thread,
@@ -490,7 +492,20 @@ pub fn every_kind() -> Vec<EventKind> {
             told: true,
         },
         EventKind::turn_finished(failed, usage),
-        EventKind::turn_finished(TurnEnd::Finished, usage),
+        EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: usage.into(),
+            nothing_for_you: true,
+            goes_on: true,
+            answer_pending: true,
+        },
+        EventKind::Answering {
+            messages: vec![ReplyTarget {
+                message_id: message,
+                message_seq: 1,
+                excerpt: text(),
+            }],
+        },
         EventKind::PrChanged { pr, note: text() },
         EventKind::Pinned { pinned: true },
         EventKind::Unread {
@@ -610,8 +625,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::GoalOver { .. } => 58,
             EventKind::SubthreadAdopted { .. } => 59,
             EventKind::ParentChanged { .. } => 60,
+            EventKind::Answering { .. } => 61,
         });
     }
-    assert_eq!(seen.len(), 61, "a kind is missing from the list");
+    assert_eq!(seen.len(), 62, "a kind is missing from the list");
     kinds
 }

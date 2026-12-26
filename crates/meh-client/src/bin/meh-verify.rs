@@ -134,6 +134,7 @@ async fn start(link: &Link, device: &str, repository: &str, words: &str) -> Resu
         message: None,
         may_wait: false,
         habitat: None,
+        is_coordinator: false,
     };
     link.tell(start).await?;
     Ok(id)
