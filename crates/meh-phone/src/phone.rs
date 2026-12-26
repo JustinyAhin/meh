@@ -2425,6 +2425,7 @@ impl Actor {
             Wants::Answers { typed, .. } => {
                 self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
             }
+            Wants::OpenTranscript { .. } => {}
             Wants::Thread(thread) => self.go(thread),
             Wants::ThreadThing {
                 thread,

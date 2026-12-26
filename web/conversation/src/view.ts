@@ -1,4 +1,5 @@
 import { el, inUse } from "./dom.ts";
+import type { Turn } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
 import { type Anchor, SMALLEST_WINDOW } from "./scroll.ts";
@@ -18,6 +19,7 @@ export class Conversation {
   readonly el = el("div", { class: "log" });
   #context: ViewContext;
   #turns: Turns | null = null;
+  #visible: Turn[] = [];
   #heights: number[] = [];
   #shown: Shown[] = [];
   #width = 0;
@@ -31,12 +33,13 @@ export class Conversation {
 
   show(turns: Turns) {
     this.#turns = turns;
+    this.#visible = turns.visible;
     this.#shown = [];
     this.#width = this.el.clientWidth;
-    this.#heights = turns.all.map((turn) => guess(turn, this.#width));
+    this.#heights = turns.visible.map((turn) => guess(turn, this.#width));
     turns.changes();
     this.el.replaceChildren();
-    if (turns.last) this.#build(turns.all.length - 1);
+    if (turns.visible.length) this.#build(turns.visible.length - 1);
     this.#place();
   }
 
@@ -49,21 +52,28 @@ export class Conversation {
   }
 
   retake(turns: Turns) {
-    const heights = new Map(this.#turns?.all.map((turn, at) => [turn.key, this.#heights[at]!]));
-    const places = new Map(turns.all.map((turn, at) => [turn.key, at]));
+    const heights = new Map(this.#visible.map((turn, at) => [turn.key, this.#heights[at]!]));
+    const places = new Map(turns.visible.map((turn, at) => [turn.key, at]));
     this.#turns = turns;
+    this.#visible = turns.visible;
     turns.changes();
-    this.#heights = turns.all.map((turn) => heights.get(turn.key) ?? guess(turn, this.#width));
+    this.#heights = turns.visible.map((turn) => heights.get(turn.key) ?? guess(turn, this.#width));
     this.#release(this.#shown.filter(({ view }) => !places.has(view.turn.key)));
     for (const shown of this.#shown) {
       shown.at = places.get(shown.view.turn.key)!;
-      shown.view.take(turns.all[shown.at]!);
+      shown.view.take(turns.visible[shown.at]!);
     }
-    if (turns.last) this.#bring(turns.all.length - 1);
+    if (turns.visible.length) this.#bring(turns.visible.length - 1);
   }
 
   update(isKnown = false) {
-    const all = this.#turns?.all ?? [];
+    if (this.#turns && this.#visible !== this.#turns.visible) {
+      this.retake(this.#turns);
+      this.#place();
+      this.#measure();
+      return;
+    }
+    const all = this.#visible;
     for (const turn of this.#turns?.changes() ?? []) {
       const at = all.lastIndexOf(turn);
       const isNew = at >= this.#heights.length;
@@ -91,14 +101,16 @@ export class Conversation {
   }
 
   find(key: string): HTMLElement | null {
-    const at = this.#turns?.all.findLastIndex((turn) => turn.key === key || turn.items.some((item) => item.key === key)) ?? -1;
+    const at = this.#visible.findLastIndex((turn) => turn.key === key || turn.items.some((item) => item.key === key));
     if (at < 0) return null;
     const view = this.#bring(at);
     return view.view(key) ?? view.el;
   }
 
-  reveal(spot: Spot): HTMLElement {
-    return this.#bring(this.#turns!.all.lastIndexOf(spot.turn)).reveal(spot);
+  reveal(spot: Spot): HTMLElement | null {
+    const at = this.#visible.findLastIndex((turn) => turn.key === spot.turn.key);
+    if (at < 0 || (spot.item && !this.#visible[at]!.items.includes(spot.item))) return null;
+    return this.#bring(at).reveal(spot);
   }
 
   first(): Anchor | null {
@@ -182,7 +194,7 @@ export class Conversation {
     const width = this.el.clientWidth;
     if (width === this.#width) return false;
     this.#width = width;
-    this.#heights = this.#heights.map((_, at) => guess(this.#turns!.all[at]!, width));
+    this.#heights = this.#heights.map((_, at) => guess(this.#visible[at]!, width));
     this.fit();
     this.#place();
     return true;
@@ -200,7 +212,7 @@ export class Conversation {
   }
 
   #build(at: number, news = false): TurnView {
-    const view = new TurnView(this.#turns!.all[at]!, this.#context);
+    const view = new TurnView(this.#visible[at]!, this.#context);
     view.sync(news);
     const after = this.#shown.findIndex((shown) => shown.at > at);
     this.el.insertBefore(view.el, after < 0 ? null : this.#shown[after]!.view.el);

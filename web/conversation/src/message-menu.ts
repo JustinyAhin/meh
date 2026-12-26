@@ -46,22 +46,36 @@ export class MessageMenu {
     if (this.el.contains(at)) return event.preventDefault();
     if (this.#hadSelection || at.closest(HAS_ITS_OWN_MENU)) return;
     const message = messageAt(at);
-    if (message?.said || this.#hasMouse()) event.preventDefault();
+    const seq = !this.#hasMouse() && at.closest<HTMLElement>("[data-answer-seq]")?.dataset.answerSeq;
+    if (message?.said || seq || this.#hasMouse()) event.preventDefault();
+    if (seq) return this.#show(message, event.clientX, event.clientY, Number(seq));
     if (!message?.said) return this.close();
     getSelection()?.removeAllRanges();
     this.#show(message, event.clientX, event.clientY);
   }
 
-  #show(message: MessageView, x: number, y: number) {
-    const copy = el("button", { onclick: () => this.#copy(message, copy) }, icon("copy"), "Copy message");
-    copy.setAttribute("role", "menuitem");
-    this.el.replaceChildren(copy, el("div", { class: "when" }, message.when));
+  #show(message: MessageView | null, x: number, y: number, seq?: number) {
+    this.el.replaceChildren();
+    if (message?.said) {
+      const copy = el("button", { onclick: () => this.#copy(message, copy) }, icon("copy"), "Copy message");
+      copy.setAttribute("role", "menuitem");
+      this.el.append(copy);
+    }
+    if (seq) {
+      const work = el("button", { onclick: () => {
+        this.close();
+        this.#send({ call: "openTranscript", atSeq: seq });
+      } }, icon("steps"), "Show work");
+      work.setAttribute("role", "menuitem");
+      this.el.append(work);
+    }
+    if (message) this.el.append(el("div", { class: "when" }, message.when));
     this.el.hidden = false;
     const { offsetWidth, offsetHeight } = this.el;
     this.el.style.left = `${Math.max(FROM_THE_EDGE, Math.min(x, innerWidth - offsetWidth - FROM_THE_EDGE))}px`;
     this.el.style.top = `${Math.max(FROM_THE_EDGE, Math.min(y, innerHeight - offsetHeight - FROM_THE_EDGE))}px`;
     open(this.el);
-    copy.focus({ preventScroll: true });
+    this.el.querySelector("button")?.focus({ preventScroll: true });
     this.#changed();
   }
 

@@ -1180,6 +1180,7 @@ impl Shell {
                 self.follow_draft(window, cx);
             }
             Wants::Queues { .. } => cx.notify(),
+            Wants::OpenTranscript { .. } => {}
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::ThreadThing {
                 thread,

@@ -42,9 +42,11 @@ export type Blocked = { category?: string, model?: string, went_on_with?: string
 export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean, is_cut?: boolean };
 
 export type Call =
-  | { "call": "answer", question: Id, text: string, typed?: string }
+  | { "call": "answer", question: Id, text: string, typed?: string | null }
   | { "call": "dismissQuestion", question: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
+  | { "call": "openTranscript", atSeq?: number | null }
+  | { "call": "needOlder", before: number, automatic: boolean }
   | { "call": "openPanel", name: Opens, detail: string }
   | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind }
   | { "call": "openGallery", items: Array<GalleryItem>, at: number }
@@ -101,12 +103,18 @@ export type CheckedOut = { at: number, commit: string, branch?: string, reposito
 
 export type Checks = "none" | "pending" | "passing" | "failing";
 
+export type ChildBlocker = { thread_id: Id, title: string, reason: ChildBlockerReason, detail?: string };
+
+export type ChildBlockerReason = "sign_in" | "secret" | "approval" | "unknown";
+
 export type Comes =
   | { "is": "coming", part: number, words: string }
   | { "is": "stalled", part: number, words: string }
   | { "is": "here" }
   | { "is": "cleared" }
   | { "is": "failed" };
+
+export type ConversationFilter = "all" | "answers_only";
 
 export type CutOff = "meh" | "agent" | "unknown";
 
@@ -439,6 +447,10 @@ export type Suggestion = { id: Id, title: string, why: string, prompt: string, p
 export type SuggestionAct = "start" | "here" | "dismiss";
 
 export type Summary = {
+  filter: ConversationFilter;
+  read_only: boolean;
+  working_count: number;
+  child_blockers: Array<ChildBlocker>;
   seq: number;
   title: string;
   profile: Id;

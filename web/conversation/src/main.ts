@@ -1,3 +1,4 @@
+import { AnswerStatus } from "./answer-status.ts";
 import { Aloud } from "./aloud.ts";
 import { bringsWith, leaveAll, mediaComes } from "./arrival.ts";
 import { Asking } from "./asking.ts";
@@ -81,6 +82,9 @@ const waiting = new Map<number, (reply: AppReply) => void>();
 const addresses = new Map<number, (address: string | null) => void>();
 
 const frames = new Frames({
+  get readOnly() {
+    return !!summary?.read_only;
+  },
   get look() {
     return look;
   },
@@ -157,6 +161,14 @@ const context: ViewContext = {
   frames,
   wholeSteps,
   wholeTurns,
+  get readOnly() {
+    return !!summary?.read_only;
+  },
+  jumpToMessage(seq) {
+    returning = null;
+    wanted = { seq, words: [], smooth: true };
+    goToWanted();
+  },
   asking,
   opened,
   mood,
@@ -192,7 +204,9 @@ const silence = new Silence(draw);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
-const column = el("main", {}, earlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
+const loadEarlier = el("button", { class: "entry line load-earlier", hidden: true, onclick: () => requestOlder(false) }, "Load earlier messages");
+const answerStatus = new AnswerStatus(send);
+const column = el("main", {}, earlier, loadEarlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp, answerStatus.el);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -287,10 +301,11 @@ function drawNow() {
   const before = asking.card?.id;
   if (log.missingAfter === null) turns.showDismissed(summary.asks_nothing);
   scroll.resize(() => {
-    asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
+    asking.update(context.readOnly ? null : (turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
     drawSending();
     drawHeld();
+    answerStatus.update(summary!, turns.last, mood);
   });
   const now = asking.card?.id;
   if (before && before !== now && before === answered) scroll.toBottom();
@@ -305,6 +320,7 @@ function drawNow() {
   showWays();
   keepTime();
   goToWanted();
+  updateHistory();
 }
 
 let sentNow = new Map<Id, number>();
@@ -329,11 +345,11 @@ let drawnSending: { sending: Sending[]; sentNow: string } | null = null;
 function drawSending() {
   keepWhatIsStillSentNow();
   silence.hear(sending);
-  const goes = sending.filter((message) => !waitsInTray(message));
-  const now = `${[...sentNow.keys()]} ${goes.map(({ id }) => id)}`;
+  const goes = sending.filter((message) => (turns.filter === "all" || !message.from) && (context.readOnly || !waitsInTray(message)));
+  const now = `${turns.asideRev} ${[...sentNow.keys()]} ${goes.map(({ id }) => id)}`;
   if (sending === drawnSending?.sending && now === drawnSending.sentNow) return;
   drawnSending = { sending, sentNow: now };
-  const goesNow = turns.queue.filter(isSentNow).map((message) => ({ ...message, at_ms: sentNow.get(message.id)! }));
+  const goesNow = turns.queue.filter((message) => context.readOnly || isSentNow(message)).map((message) => ({ ...message, at_ms: sentNow.get(message.id) ?? log.at(message.seq)?.at_ms ?? 0 }));
   onItsWay.update(goes, goesNow, summary!.seq === 0);
 }
 
@@ -347,8 +363,8 @@ function itDoes(): Does {
 let saidHeld = "";
 function drawHeld() {
   const hasBegun = turns.isReading || turns.last?.state === "running";
-  saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.platform === "desktop");
-  startingLine.hidden = !turns.isReading && (hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start);
+  saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.platform === "desktop" && !context.readOnly);
+  startingLine.hidden = turns.filter === "answers_only" || (!turns.isReading && (hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start));
 }
 
 function dropWhatLanded() {
@@ -368,17 +384,26 @@ function drawAside() {
   const isInATurn = turns.isReading || does === "running";
   const late = sending.filter((message) => waitsInTray(message) && !message.from).map(inTray);
   drawReason();
-  tray.aims(summary!.goal);
+  tray.aims(context.readOnly ? null : summary!.goal);
   const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
-  tray.update([...queue, ...late], agent, does);
-  waits.update(isInATurn ? [] : awaited(waitsFor, turns.going), isInATurn ? [] : wakeUps);
+  tray.update(context.readOnly ? [] : [...queue, ...late], agent, does);
+  if (turns.filter === "answers_only") {
+    waits.update([], [], false);
+    going.update([], []);
+    return;
+  }
+  waits.update(isInATurn ? [] : awaited(waitsFor, turns.going), isInATurn ? [] : wakeUps, context.readOnly);
   going.update(turns.going, background);
 }
 
 let saidWhy = false;
 function drawReason() {
+  if (context.readOnly) {
+    saidWhy = false;
+    return tray.explains(null);
+  }
   const yours = sending.filter((message) => waitsInTray(message) && !message.from && message.not_sent === null && !message.held);
   const silent = yours.map((message) => silence.keepsBack(message)).find((name) => name !== null) ?? null;
   const its = absent?.of === thread && !summary!.has_expired ? absent.now : null;
@@ -467,7 +492,7 @@ function apply(event: Event) {
 
 function replay() {
   const before = turns;
-  turns = new Turns();
+  turns = new Turns(summary!.filter);
   turns.showMade(made?.of === thread ? made.all : []);
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
@@ -476,7 +501,7 @@ function replay() {
   turns.goOnFrom(before);
   pointedOut = null;
   seen += turns.news - before.news;
-  earlier.hidden = log.first <= 1;
+  earlier.hidden = log.first <= 1 || turns.filter === "answers_only";
 }
 
 function put(events: Event[], fold: HTMLElement | null = null): boolean {
@@ -502,7 +527,10 @@ function setThought(thought = "") {
 }
 
 function moodChanged() {
-  scroll.resize(() => conversation.tick(clock()));
+  scroll.resize(() => {
+    conversation.tick(clock());
+    if (summary) answerStatus.update(summary, turns.last, mood);
+  });
 }
 
 function setAway() {
@@ -533,6 +561,25 @@ function whenStill(change: () => void) {
   else change();
 }
 
+let loadingBefore: number | null = null;
+let stoppedBefore: number | null = null;
+
+function requestOlder(automatic: boolean) {
+  if (log.first <= 1 || loadingBefore !== null || turns.filter !== "answers_only") return;
+  loadingBefore = log.first;
+  earlier.hidden = false;
+  loadEarlier.hidden = true;
+  send({ call: "needOlder", before: log.first, automatic });
+}
+
+function updateHistory() {
+  if (turns.filter !== "answers_only") return;
+  const empty = !turns.visible.length && !turns.queue.some(({ from }) => from === "you") && !sending.some(({ from }) => !from);
+  if (empty && stoppedBefore !== log.first) requestOlder(true);
+  earlier.hidden = loadingBefore === null;
+  loadEarlier.hidden = log.first <= 1 || loadingBefore !== null;
+}
+
 let returning: Place | null = null;
 
 function showAll(place: Place | null | undefined) {
@@ -560,18 +607,21 @@ function openAt(place: Place | null | undefined) {
   const node = place && !asking.card && conversation.find(place.key);
   if (node) scroll.goTo(node, place.offset);
   returning = place && !node && log.first > 1 ? place : null;
+  if (returning && !asking.card && stoppedBefore !== log.first) requestOlder(false);
   fill();
   showWays();
 }
 
-let wanted: { seq: number; words: string[]; isAway?: boolean } | null = null;
+let wanted: { seq: number; words: string[]; isAway?: boolean; smooth?: boolean } | null = null;
 
 let pointedOut: { spot: Spot; words: string[] } | null = null;
 
 function pointAgain(): HTMLElement | null {
   if (!pointedOut) return null;
   const { spot, words } = pointedOut;
-  const line = lineWith(conversation.reveal(spot), words);
+  const node = conversation.reveal(spot);
+  if (!node) return null;
+  const line = lineWith(node, words);
   openAround(line);
   pointOut(line, words);
   return line;
@@ -584,8 +634,12 @@ function pointAtNothing() {
 
 function goToWanted() {
   const event = wanted && log.at(wanted.seq);
-  if (!wanted || !event) return;
-  const { words } = wanted;
+  if (!wanted) return;
+  if (!event) {
+    if (wanted.seq < log.first && stoppedBefore !== log.first) requestOlder(false);
+    return;
+  }
+  const { words, smooth, seq } = wanted;
   if (event.kind === "skipped" && !wanted.isAway) {
     const asked = wanted;
     return wholeTurns.bring(event.seq, (came) => {
@@ -598,7 +652,18 @@ function goToWanted() {
   const spot = turns.spot(event);
   if (!spot) return;
   pointedOut = { spot, words };
-  scroll.goTo(pointAgain()!, box.clientHeight / 4);
+  const target = pointAgain();
+  if (!target) {
+    pointAtNothing();
+    if (turns.filter === "answers_only") send({ call: "openTranscript", atSeq: seq });
+    return;
+  }
+  if (!words.length) {
+    target.classList.remove("jump-target");
+    void target.offsetWidth;
+    target.classList.add("jump-target");
+  }
+  scroll.goTo(target, box.clientHeight / 4, smooth);
   fill();
   showWays();
 }
@@ -622,10 +687,21 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     frames.clear();
     leaveAll();
     wholeStage = null;
-    if (id !== thread) tray.clear();
+    const changedView = id !== thread || next.read_only !== summary?.read_only || next.filter !== summary?.filter;
+    if (changedView) {
+      tray.clear();
+      onItsWay.update([], [], false);
+      waits.update([], [], false);
+      going.update([], []);
+      clearTimeout(telling);
+      told = null;
+    }
+    loadingBefore = stoppedBefore = null;
+    loadEarlier.hidden = true;
+    drawnSending = null;
     menu.close();
     if (viewer.open) viewer.close();
-    if (id !== thread) {
+    if (changedView) {
       opened.clear();
       wholeSteps.clear();
     }
@@ -699,7 +775,13 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   older({ events }) {
     whenStill(() => {
-      if (put(events) && returning && scroll.following) openAt(returning);
+      loadingBefore = null;
+      if (put(events)) {
+        if (returning && scroll.following) openAt(returning);
+      } else if (turns.filter === "answers_only") {
+        stoppedBefore = log.first;
+        updateHistory();
+      }
     });
   },
   append({ event, summary: next }) {

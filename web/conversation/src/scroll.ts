@@ -159,10 +159,15 @@ export class Scroll {
     return { key: node.dataset.key!, offset: Math.round(top - this.#box.getBoundingClientRect().top) };
   }
 
-  goTo(node: Element, offset: number) {
+  goTo(node: Element, offset: number, smooth = false) {
     this.#land();
     this.#follow(false);
     const top = this.#box.getBoundingClientRect().top + offset;
+    if (smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.#anchor = null;
+      this.#box.scrollBy({ top: node.getBoundingClientRect().top - top, behavior: "smooth" });
+      return;
+    }
     this.#box.scrollTop += node.getBoundingClientRect().top - top;
     this.#anchor = { node, top };
     this.#lastTop = this.#box.scrollTop;

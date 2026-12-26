@@ -38,7 +38,7 @@ export class TaskRow {
     this.#title = el("button", { class: "title", title: task.subject, onclick: () => this.#toggle() }, task.subject);
     this.#title.setAttribute("aria-expanded", "false");
     this.#tail.tabIndex = 0;
-    const bar = el("div", { class: "bar" }, this.#when, this.#stopButton());
+    const bar = el("div", { class: "bar" }, this.#when, !context.readOnly && this.#stopButton());
     this.#output = el("div", { class: "output", hidden: true }, bar, this.#detail);
     this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, this.#time, icon("opens"), this.#output);
   }

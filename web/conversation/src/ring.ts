@@ -1,4 +1,4 @@
-import { el } from "./dom.ts";
+import { el, icon } from "./dom.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
 const RADIUS = 10;
@@ -30,4 +30,8 @@ export class Ring {
     this.el.setAttribute("aria-valuenow", String(Math.round(part * 100)));
     this.el.setAttribute("aria-valuetext", words);
   }
+}
+
+export function runningRing() {
+  return el("span", { class: "mark" }, icon("running"));
 }

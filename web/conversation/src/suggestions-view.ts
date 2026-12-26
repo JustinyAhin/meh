@@ -9,13 +9,15 @@ const ACT_MS = 10_000;
 export class SuggestionsView implements ItemView {
   readonly el: HTMLElement;
   #send: Send;
+  #readOnly: boolean;
   #list = el("ul");
   #rows = new Map<Id, Row>();
   #all = el("button", { class: "button", onclick: () => this.#startAll() }, "Start all");
 
-  constructor(item: ItemOf<"suggestions">, { send }: ViewContext) {
+  constructor(item: ItemOf<"suggestions">, { send, readOnly }: ViewContext) {
+    this.#readOnly = readOnly;
     this.#send = send;
-    const card = el("div", { class: "suggestions", label: "Suggested threads" }, el("div", { class: "head" }, el("span", {}, "Suggested"), this.#all), this.#list);
+    const card = el("div", { class: "suggestions", label: "Suggested threads" }, el("div", { class: "head" }, el("span", {}, "Suggested"), !readOnly && this.#all), this.#list);
     card.setAttribute("role", "group");
     this.el = row(item, card);
     this.update(item);
@@ -31,7 +33,7 @@ export class SuggestionsView implements ItemView {
     for (const one of all) {
       let row = this.#rows.get(one.id);
       if (!row) {
-        row = new Row(one, this.#send);
+        row = new Row(one, this.#send, this.#readOnly);
         this.#rows.set(one.id, row);
         this.#list.append(row.el);
       }
@@ -58,7 +60,7 @@ class Row {
   #here = el("button", { class: "button", onclick: () => this.#act("here") }, "Do it here");
   #dismiss = iconButton("close", "Dismiss", () => this.#act("dismiss"));
 
-  constructor(one: Suggested, send: Send) {
+  constructor(one: Suggested, send: Send, readOnly: boolean) {
     this.#one = one;
     this.#send = send;
     this.#start.textContent = this.#starts;
@@ -67,7 +69,7 @@ class Row {
       "li",
       {},
       el("div", { class: "noticed" }, el("span", { class: "title" }, one.title), el("p", {}, ...drawSaid(one.why, send))),
-      el("div", { class: "acts" }, this.#start, ...(one.project ? [] : [this.#here]), this.#dismiss),
+      !readOnly && el("div", { class: "acts" }, this.#start, ...(one.project ? [] : [this.#here]), this.#dismiss),
     );
   }
 

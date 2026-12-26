@@ -1,3 +1,4 @@
+import type { Quote } from "./answers.ts";
 import { el, icon, inUse, patch, setIcon } from "./dom.ts";
 import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
@@ -5,7 +6,7 @@ import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./glimpses.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
 import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, isUnseen, lead, picturesIn, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
-import { drawSaid } from "./markdown-view.ts";
+import { MarkdownView, drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { drawMade } from "./made-view.ts";
@@ -135,12 +136,23 @@ export class TurnView {
     const { opened } = this.#context;
     const all = stretches(turn);
     const woken = wakes(turn, all);
-    const nodes = lead(turn).flatMap((item) => (item === woken ? [] : [this.#item(item, false)]));
+    const nodes = lead(turn).flatMap((item) => {
+      if (item === woken) return [];
+      const node = this.#item(item, news && !!turn.answerQuotes);
+      const quotes = turn.answerQuotes?.get(item.key);
+      if (!quotes) return [node];
+      const seq = "content" in item ? item.content[0]?.ref.seq : Number(item.key);
+      if (seq) node.dataset.answerSeq = String(seq);
+      return [this.#stamp(item, this.#context.hasPanel ? seq : undefined, quotes), node];
+    });
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
     const isLine = (node?: HTMLElement) => !!node?.classList.contains("line");
     const isMessage = (node?: HTMLElement) => !!node?.matches(".you, .theirs");
-    const begins = new Set(nodes.filter((node, i) => !isLine(node) || isMessage(nodes[i - 1])));
+    const begins = new Set(nodes.filter((node, i) => {
+      if (nodes[i - 1]?.matches(".stamped")) return false;
+      return !isLine(node) || isMessage(nodes[i - 1]);
+    }));
     const trail = (node: HTMLElement) => {
       if (isMessage(nodes.at(-1))) begins.add(node);
       nodes.push(node);
@@ -244,10 +256,10 @@ export class TurnView {
     return fold.el;
   }
 
-  #stamp(answer: NonNullable<Stretch["answer"]>): HTMLElement {
+  #stamp(answer: Item, seq?: number, quotes?: Quote[]): HTMLElement {
     let stamp = this.#stamps.get(answer.key);
     if (!stamp) this.#stamps.set(answer.key, (stamp = new AnswerStamp(this.#context.send)));
-    stamp.show(answer);
+    stamp.show(answer, seq, quotes, this.#context.jumpToMessage);
     return stamp.el;
   }
 
@@ -271,7 +283,7 @@ export class TurnView {
 
   #item(item: Item, news: boolean): HTMLElement {
     const drawn = this.#items.get(item.key);
-    if (drawn && (!isAsk(item) || drawn.view instanceof AskView === (item.state === "open"))) {
+    if (drawn && (!isAsk(item) || (drawn.view instanceof AskView || drawn.view instanceof RequestView) === (item.state === "open"))) {
       if (drawn.rev !== item.rev) drawn.view.update(item, this.turn);
       drawn.rev = item.rev;
       return drawn.view.el;
@@ -309,14 +321,28 @@ export class TurnView {
       case "suggestions":
         return new SuggestionsView(item, context);
       case "question":
+        if (context.readOnly && item.state === "open") return new RequestView(item, context);
         if (item.state === "dismissed") return new DismissedView(item, context);
         return item.state === "open" ? new AskView(item, context) : new LineView(item, context);
       case "secret":
+        if (context.readOnly && item.state === "open") return new RequestView(item, context);
         return item.state === "open" ? new AskView(item, context) : new SecretView(item, context);
       default:
         return new LineView(item, context);
     }
   }
+}
+
+class RequestView implements ItemView {
+  readonly el: HTMLElement;
+
+  constructor(item: Ask, { send }: ViewContext) {
+    const body = new MarkdownView(send);
+    body.update(item.is === "question" ? words.wholeQuestion(item) : item.why);
+    this.el = el("div", { class: "entry", key: item.key }, item.is === "secret" && el("code", {}, item.name), body.el);
+  }
+
+  update() {}
 }
 
 class AskView implements ItemView {
@@ -340,14 +366,23 @@ const isAnswered = (item: Item) => item.is === "question" && item.state === "ans
 class AnswerStamp {
   readonly el: HTMLElement;
   #stamp: Stamp;
+  #quotes = "";
 
   constructor(send: ViewContext["send"]) {
     this.#stamp = new Stamp(send);
     this.el = el("div", { class: "entry stamped" }, this.#stamp.el);
   }
 
-  show({ at, content }: NonNullable<Stretch["answer"]>) {
-    this.#stamp.show(at, textsOf(content).join("\n\n"));
+  show(item: Item, seq: number | undefined, quotes: Quote[] = [], jump: ViewContext["jumpToMessage"]) {
+    const text = "content" in item ? textsOf(item.content).join("\n\n") : item.is === "failed" ? item.error : item.is === "note" ? item.text : "";
+    this.#stamp.show(item.at, text, seq);
+    const next = JSON.stringify(quotes);
+    if (this.#quotes === next) return;
+    this.#quotes = next;
+    const targets = quotes.map(({ text, seq }) => el("button", {
+      class: "reply-quote", title: text, onclick: () => jump(seq),
+    }, text));
+    this.el.replaceChildren(this.#stamp.el, ...targets);
   }
 }
 

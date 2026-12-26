@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Turns } from "../src/turns.ts";
+import type { EventKind } from "../src/proto.ts";
+import { delivered, failed, finished, hadNothing, log, queued, replied, said, started, step, you } from "./log-of.ts";
+
+const target = { message_id: "first", message_seq: 1, excerpt: "Original question" };
+const answering: EventKind = { kind: "answering", messages: [target] };
+const pending = { ...finished, answer_pending: true };
+const silent = said("silent", "Nothing for you.");
+const work = step("run", "run", "npm test");
+const answers = (...kinds: EventKind[]) => {
+  const turns = new Turns("answers_only");
+  log(...kinds).forEach((event) => turns.apply(event));
+  return turns;
+};
+const keys = (turns: Turns) => turns.visible.map(({ items }) => items.map(({ key }) => key));
+const quotes = (turns: Turns) => turns.visible.flatMap(({ answerQuotes }) => [...answerQuotes!.values()].flat());
+
+test("a pending answer suppresses only the work, even across queue delivery", () => {
+  const turns = answers(you("first"), started, work, queued("queued"), silent, pending,
+    started, delivered("queued"), said("later"), hadNothing,
+    you("internal", "report", { device: null }), started, work, silent, pending);
+  assert.equal(turns.all.length, 3);
+  assert.deepEqual(keys(turns), [["first"], ["queued"]]);
+  assert.equal(turns.news, 2);
+  const waiting = answers(started, queued("waiting"), pending);
+  assert.equal(waiting.queue[0]?.from, "you");
+  assert.deepEqual(waiting.visible, []);
+});
+
+test("hidden activity and live text do not become answers or news", () => {
+  const turns = answers(started, { kind: "plan", items: [] }, work,
+    { kind: "subthread_started", thread: "test", title: "Tests" },
+    { kind: "thread_read", thread: "test", title: "Tests" },
+    { kind: "subthread_finished", thread: "test", title: "Tests", end: "finished", summary: "OK" },
+    { kind: "wait_over", id: "w", end: "cancelled", note: "Done" });
+  turns.hear({ live: "text", message: "silent", append: "Nothing for you." }, 100);
+  assert.equal(turns.news, 0);
+  assert.deepEqual(turns.visible, []);
+  assert.ok(turns.last!.items.length > 3);
+});
+
+test("questions, answers, secret requests and failures survive filtering", () => {
+  const turns = answers(started,
+    { kind: "asked", id: "q", question: "Deploy?", choices: [], pick: null },
+    { kind: "answered", id: "q", answer: "Yes", device: "phone" },
+    { kind: "secret_asked", id: "s", name: "TOKEN", minutes: 5, why: "Deploy" },
+    { kind: "secret_declined", id: "s", name: "TOKEN", device: "phone" }, failed,
+    { kind: "sign_in_needed", text: "Sign in", told: false });
+  assert.deepEqual(turns.visible.flatMap(({ items }) => items.map(({ is }) => is)), ["message", "secret", "failed", "pause"]);
+  const question = answers(started, { kind: "asked", id: "q", question: "Which?", choices: [], pick: null }, pending);
+  assert.deepEqual(keys(question), [["q"]]);
+  const fallback = answers(started, answering, silent, { kind: "note", text: "No answer." }, finished);
+  assert.deepEqual(keys(fallback), [["4"]]);
+  assert.deepEqual(quotes(fallback), [{ seq: 1, text: target.excerpt }]);
+});
+
+test("only a single adjacent target is implicit, even across hidden turns", () => {
+  for (const response of [said("a"), replied("a"), failed]) {
+    const end = response === failed ? [] : [finished];
+    const before = [you("first", "Live question"), started, pending, started, work, hadNothing];
+    assert.deepEqual(quotes(answers(...before, started, answering, response, ...end)), []);
+    const late = answers(...before, you("second"), started, answering, response, ...end);
+    assert.deepEqual(quotes(late), [{ seq: 1, text: "Live question" }]);
+    assert.deepEqual(quotes(answers(started, answering, response, ...end)), [{ seq: 1, text: target.excerpt }]);
+  }
+  const several = answers(you("first"), started, { kind: "answering", messages: [target, { message_id: "unknown", message_seq: 2, excerpt: "Another" }] }, said("a"), finished);
+  assert.deepEqual(quotes(several), [{ seq: 1, text: "Do it" }, { seq: 2, text: "Another" }]);
+});
+
+test("quotes reflect edits and never repeat a removed message", () => {
+  const turns = answers(queued("first"), { kind: "message_edited", id: "first", content: [{ type: "text", text: "Edited" }] },
+    delivered("first"), you("next"), started, answering, replied("a"), finished);
+  assert.deepEqual(quotes(turns), [{ seq: 1, text: "Edited" }]);
+  turns.apply({ kind: "message_removed", seq: 9, at_ms: 100, id: "first" });
+  assert.deepEqual(quotes(turns), [{ seq: 1, text: "Message removed" }]);
+});

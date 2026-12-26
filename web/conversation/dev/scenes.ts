@@ -135,6 +135,7 @@ const file = (name: string, bytes: number): Block => ({ type: "resource_link", u
 const text = (words: string): Block[] => [{ type: "text", text: words }];
 
 export const idle: Summary = {
+  filter: "all", read_only: false, working_count: 0, child_blockers: [],
   seq: 0, title: "", profile: PROFILE, pr: null,
   away_since_ms: null, cut_off: null,
   is_about_to_start: false,
@@ -318,7 +319,38 @@ export function scenes(now: number): Record<string, Scene> {
     [3.7, { kind: "turn_finished", outcome: "finished", usage }],
   ];
 
+  const refresh = { thread: "refresh", title: "Fix token refresh" };
+  const deploy = { thread: "deploy", title: "Deploy to staging" };
+  const coordinator: Line[] = [
+    [16, { kind: "user_message", id: "race", device: DESK, content: text("Can you fix the race when two tabs refresh at once?") }],
+    [16, { kind: "turn_started" }],
+    [16, { kind: "subthread_started", ...refresh }],
+    [16, { kind: "thread_told", ...refresh, message: "Reproduce it with two tabs and add a regression test." }],
+    [16, { kind: "agent_message", id: "pending", content: text("Nothing for you.") }],
+    [16, { kind: "turn_finished", outcome: "finished", answer_pending: true, usage }],
+    [10, { kind: "user_message", id: "lifetime", device: PHONE, content: text("How long does a token last?") }],
+    [10, { kind: "turn_started" }],
+    [10, { kind: "step", id: "config", action: "read", subject: "auth/config.rs", status: "done" }],
+    [10, { kind: "agent_message", id: "duration", content: text("15 minutes. The refresh token lasts 30 days.") }],
+    [10, { kind: "turn_finished", outcome: "finished", usage }],
+    [7, { kind: "subthread_finished", ...refresh, end: "finished", summary: "Both tabs share one refresh request. The regression test passes." }],
+    [7, { kind: "turn_started" }],
+    [7, { kind: "answering", messages: [{ message_id: "race", message_seq: 2, excerpt: "Can you fix the race?" }] }],
+    [7, { kind: "step", id: "check", action: "run", subject: "cargo test refresh", status: "done" }],
+    [6, { kind: "replied", id: "fixed", content: text("Fixed. Both tabs now share one refresh request. The new test passes with 32 tabs open.") }],
+    [6, { kind: "turn_finished", outcome: "finished", usage }],
+    [4, { kind: "user_message", id: "release", device: PHONE, content: text("Run the full suite and deploy to staging.") }],
+    [4, { kind: "turn_started" }],
+    [4, { kind: "subthread_started", thread: "suite", title: "Run the full suite" }],
+    [4, { kind: "subthread_started", ...deploy }],
+    [4, { kind: "turn_finished", outcome: "finished", answer_pending: true, usage }],
+  ];
   return {
+    coordinator: scene("Token refresh", coordinator, now, {
+      filter: "answers_only", working_count: 2,
+      child_blockers: [{ thread_id: deploy.thread, title: deploy.title, reason: "approval", detail: "Run the database migration" }],
+    }),
+    transcript: scene("Token refresh", coordinator, now, { read_only: true }),
     suggested: scene("Fix token refresh", fixed, now),
     offered: scene("Fix token refresh offer", [...fixed.slice(0, 2), ...fixed.slice(5), ...elsewhere], now),
     settled: scene("Fix token refresh settled", [

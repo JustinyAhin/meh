@@ -2,7 +2,7 @@ use meh_proto::{
     event::{BackgroundTask, PullRequest, Wait, WakeUp},
     goal::Goal,
     id::{MessageId, ProfileId},
-    thread::{Summary, WaitsForYou},
+    thread::{ChildBlocker, Summary, ThreadLayout, WaitsForYou},
 };
 use serde::Serialize;
 
@@ -44,9 +44,46 @@ impl GoalOnPage {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationFilter {
+    #[default]
+    All,
+    AnswersOnly,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConversationView {
+    pub filter: ConversationFilter,
+    pub read_only: bool,
+}
+
+impl ConversationView {
+    pub fn for_layout(layout: ThreadLayout) -> Self {
+        let filter = match layout {
+            ThreadLayout::Coordinator => ConversationFilter::AnswersOnly,
+            ThreadLayout::Full | ThreadLayout::Unknown => ConversationFilter::All,
+        };
+        Self {
+            filter,
+            read_only: false,
+        }
+    }
+
+    pub const TRANSCRIPT: Self = Self {
+        filter: ConversationFilter::All,
+        read_only: true,
+    };
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Summary"))]
 pub struct OnPage {
+    pub filter: ConversationFilter,
+    pub read_only: bool,
+    pub working_count: u32,
+    pub child_blockers: Vec<ChildBlocker>,
     pub seq: u64,
     pub title: String,
     pub profile: ProfileId,
@@ -70,6 +107,10 @@ impl OnPage {
         is_about_to_start: bool,
     ) -> Self {
         Self {
+            filter: ConversationFilter::All,
+            read_only: false,
+            working_count: 0,
+            child_blockers: vec![],
             seq: summary.seq,
             title: summary.title.clone(),
             profile: summary.profile,

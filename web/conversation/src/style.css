@@ -765,3 +765,17 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .is-workflow .of-step, .workflow .agent .activity { display: none; }
   .workflow .agent .name { grid-column: 3 / 5; }
 }
+
+.stamped:has(.reply-quote) { height: auto; }
+.stamped:has(.reply-quote) > .stamp { bottom: calc(100% + 2px); }
+.reply-quote { display: block; max-width: 100%; padding: 5px 10px; margin-bottom: 6px; border-radius: var(--corner-card); background: var(--raise); color: var(--quiet); font-size: var(--control); line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-quote:hover { color: var(--text); background: var(--raise-2); }
+.answer-status button { width: 100%; align-items: baseline; padding: 4px 0; overflow-wrap: anywhere; }
+.answer-status .mark { align-self: start; justify-content: center; }
+.child-blocker .mark { height: 20px; align-items: center; padding-top: 0; }
+.child-blocker .title, .answer-status button:hover, .load-earlier:hover, .show-work:hover { color: var(--text); }
+.load-earlier { margin-top: 12px; }
+[data-platform="mobile"] :is(.reply-quote, .answer-status button, .load-earlier, .menu > button) { min-height: 44px; }
+@keyframes highlight-message { from { background-color: var(--raise-2); } to { background-color: transparent; } }
+.jump-target { animation: highlight-message var(--slow) var(--curve); }
+@media (prefers-reduced-motion: reduce) { .jump-target { animation: none; background-color: var(--raise); } }

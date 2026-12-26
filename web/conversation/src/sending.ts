@@ -11,7 +11,7 @@ const SLOW_MS = 1000;
 export class SendingView {
   readonly el = el("section", { class: "turn sending", label: "Sending", hidden: true });
   #context: ViewContext;
-  #views = new Map<Id, MessageView>();
+  #views = new Map<Id, { seq: number; view: MessageView }>();
   #said = el("div");
   #line: HTMLElement;
   #slow: ReturnType<typeof setTimeout> | undefined;
@@ -27,19 +27,29 @@ export class SendingView {
   update(messages: readonly Sending[], sentNow: readonly SentNow[], isStarting: boolean) {
     const all = [...sentNow, ...messages.map(itsWords)];
     const ids = new Set(all.map(({ id }) => id));
-    for (const [id, view] of this.#views) {
+    for (const [id, { view }] of this.#views) {
       if (ids.has(id)) continue;
       view.el.remove();
       this.#views.delete(id);
     }
     this.el.hidden = !all.length;
-    for (const message of all) {
-      if (this.#views.has(message.id)) continue;
+    for (const [index, message] of all.entries()) {
+      const cached = this.#views.get(message.id);
+      if (cached && (!this.#context.readOnly || cached.seq === message.seq)) {
+        if (this.#context.readOnly && this.el.children[index] !== cached.view.el) this.el.insertBefore(cached.view.el, this.el.children[index]!);
+        continue;
+      }
+      cached?.view.el.remove();
       const view = new MessageView(itemOf(message), this.#context);
-      this.#views.set(message.id, view);
+      this.#views.set(message.id, { seq: message.seq, view });
       arrive(view.el);
-      this.#line.before(view.el);
+      this.el.insertBefore(view.el, this.#context.readOnly ? this.el.children[index]! : this.#line);
       view.placed();
+    }
+    if (this.#context.readOnly) {
+      clearTimeout(this.#slow);
+      this.#line.hidden = true;
+      return;
     }
     this.#said.textContent = isStarting ? "Setting up its worktree." : "Sending.";
     this.#tellWhenSlow(all, isStarting);

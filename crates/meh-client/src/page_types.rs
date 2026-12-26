@@ -9,7 +9,7 @@ use crate::{
     html_page::{FrameCommand, FrameEvent},
     look::{Look, Theme},
     names::{Names, ProfileName},
-    on_page::{OnPage, OutOfReach},
+    on_page::{ConversationFilter, OnPage, OutOfReach},
     outbox::{Item, Row},
     printed::{Printed, Says, tests::every as every_printed},
     pull_request::Together,
@@ -91,7 +91,12 @@ impl Types {
             let body = self.inlined.iter().fold(body.clone(), |body, (name, its)| {
                 body.replace(&format!("({its})"), name)
             });
-            let body = left_out_instead_of_null(&body.replace(", }", " }"));
+            let body = body.replace(", }", " }");
+            let body = if *name == Said::ident(&self.config) {
+                body
+            } else {
+                left_out_instead_of_null(&body)
+            };
             format!("export type {name} ={};\n", laid_out(&body))
         });
         types.collect::<Vec<_>>().join("\n")
@@ -256,7 +261,11 @@ fn on_page() -> Vec<OnPage> {
         since_ms: 1,
     };
     vec![
-        OnPage::new(&has_pr, None, None, false),
+        OnPage {
+            filter: ConversationFilter::AnswersOnly,
+            working_count: 2,
+            ..OnPage::new(&has_pr, None, None, false)
+        },
         OnPage::new(&summary("Compare phones"), Some(1), Some(&cut_off), true),
     ]
 }

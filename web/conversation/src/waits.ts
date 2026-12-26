@@ -18,7 +18,7 @@ export class Waits {
     this.el.append(this.#wakeUps);
   }
 
-  update(waits: readonly Wait[], wakeUps: readonly WakeUp[]) {
+  update(waits: readonly Wait[], wakeUps: readonly WakeUp[], readOnly: boolean) {
     const ids = new Set(waits.map((wait) => wait.id));
     for (const [id, line] of this.#drawn) {
       if (ids.has(id)) continue;
@@ -32,7 +32,7 @@ export class Waits {
         cancel.disabled = true;
         setTimeout(() => (cancel.disabled = false), 10_000);
       } }, "Cancel");
-      const line = lineOf(waiting(wait, Date.now()), " ", cancel);
+      const line = lineOf(waiting(wait, Date.now()), ...(readOnly ? [] : [" ", cancel]));
       this.#drawn.set(wait.id, line);
       this.#wakeUps.before(line);
     }

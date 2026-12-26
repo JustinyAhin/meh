@@ -1415,3 +1415,126 @@ async fn linked_files_and_galleries_open_through_the_shared_viewer() {
     assert!(bench.page.copies_block(at).is_some());
     assert!(bench.page.saves_block(at).is_some());
 }
+
+fn coordinator() -> (Bench, ThreadId) {
+    let mut threads = Threads::new();
+    let thread = threads.thread("Review releases", |summary| summary.seq = 12);
+    let display = &mut threads.index.threads.get_mut(&thread).unwrap().display;
+    display.layout = meh_proto::thread::ThreadLayout::Coordinator;
+    display.working_count = 2;
+    display
+        .child_blockers
+        .push(meh_proto::thread::ChildBlocker {
+            thread_id: ThreadId::made_at(55),
+            title: "Publish".into(),
+            reason: meh_proto::thread::ChildBlockerReason::Approval,
+            detail: "Deploy to staging".into(),
+        });
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 12)]);
+    (bench, thread)
+}
+
+#[tokio::test]
+async fn transcript_navigation_preserves_each_views_scroll_position() {
+    let (mut bench, thread) = coordinator();
+    let summary = bench.page.on_page().unwrap();
+    assert_eq!(summary.filter, ConversationFilter::AnswersOnly);
+    assert!(!summary.read_only);
+    assert_eq!(summary.working_count, 2);
+    assert_eq!(summary.child_blockers[0].title, "Publish");
+    let place = |key| json!({"call":"place","place":{"key":key,"offset":17}});
+    assert!(matches!(
+        bench.says(place("question")),
+        Some(Wants::Place(_))
+    ));
+    assert_eq!(
+        bench.says(json!({"call":"openTranscript","atSeq":9})),
+        Some(Wants::OpenTranscript {
+            thread,
+            at_seq: Some(9)
+        })
+    );
+    bench.page.open_transcript(&bench.board, thread, Some(9));
+    let told = bench.told_all();
+    let load = told.iter().find(|it| it["tell"] == "load").unwrap();
+    assert_eq!(load["summary"]["filter"], "all");
+    assert_eq!(load["summary"]["read_only"], true);
+    assert!(load["place"].is_null());
+    assert!(told.iter().any(|it| it["tell"] == "find" && it["seq"] == 9));
+    assert_eq!(bench.says(place("step")), None);
+    bench.page.open_transcript(&bench.board, thread, Some(4));
+    assert_eq!(bench.told("find")[0]["seq"], 4);
+    bench.page.open(&bench.board, thread, None);
+    assert_eq!(bench.told("load")[0]["place"]["key"], "question");
+    assert_eq!(bench.page.mode.filter, ConversationFilter::AnswersOnly);
+    assert!(!bench.page.mode.read_only);
+    bench.page.open_transcript(&bench.board, thread, None);
+    assert_eq!(bench.told("load")[0]["place"]["key"], "step");
+}
+
+#[tokio::test]
+async fn transcript_rejects_writes_before_changing_the_board_or_edits() {
+    let (mut bench, thread) = coordinator();
+    bench.page.open_transcript(&bench.board, thread, None);
+    let message = MessageId::made_at(2);
+    bench.told_all();
+    for call in [
+        json!({"call":"beginEdit","message":message}),
+        json!({"call":"removeMessage","message":message}),
+        json!({"call":"interrupt","messages":[message],"keepsWhatRuns":false}),
+        json!({"call":"answer","question":QuestionId::made_at(1),"text":"Yes"}),
+        json!({"call":"giveSecret","request":SecretRequestId::made_at(1),"value":null}),
+        json!({"call":"resume"}),
+        json!({"call":"app","id":1,"block":{"seq":2,"index":0},"method":"tools/call","params":{}}),
+    ] {
+        let said: Said = serde_json::from_value(call.clone()).unwrap();
+        assert!(!said.allowed_in_transcript());
+        assert_eq!(bench.says(call), None);
+    }
+    assert!(bench.page.edits.is_empty());
+    assert!(bench.board.unsent(thread).is_empty());
+    assert!(bench.told_all().is_empty());
+    assert_eq!(
+        bench.says(json!({"call":"copy","text":"ok"})),
+        Some(Wants::Copy("ok".into()))
+    );
+    assert_eq!(
+        bench.says(json!({"call":"openTranscript"})),
+        Some(Wants::OpenTranscript {
+            thread,
+            at_seq: None
+        })
+    );
+}
+
+#[tokio::test]
+async fn automatic_answer_backfill_is_contiguous_and_bounded_per_open() {
+    let (mut bench, thread) = coordinator();
+    let newest = bench.page_of(thread, vec![skips(10, 12)], Some(10));
+    bench.comes(What::News(ThreadNews::Turns {
+        page: newest.into(),
+    }));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    assert!(bench.page.asked_before.is_none());
+    let request =
+        |before, automatic| json!({"call":"needOlder","before":before,"automatic":automatic});
+    for before in (6..=10).rev() {
+        bench.says(request(before, true));
+        bench.says(request(before, true));
+        assert_eq!(bench.page.asked_before, Some(before));
+        let seq = before - 1;
+        let older = bench.page_of(thread, vec![skips(seq, seq)], Some(seq));
+        bench.comes(What::Older(Box::new(older)));
+    }
+    bench.told_all();
+    bench.says(request(5, true));
+    assert!(bench.page.asked_before.is_none());
+    assert_eq!(bench.told("older")[0]["events"], json!([]));
+    bench.says(request(5, false));
+    assert_eq!(bench.page.asked_before, Some(5));
+    bench.page.open_transcript(&bench.board, thread, None);
+    bench.page.open(&bench.board, thread, None);
+    assert_eq!(bench.page.backfill_pages, 0);
+}

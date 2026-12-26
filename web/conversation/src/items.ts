@@ -1,5 +1,6 @@
+import type { Quote } from "./answers.ts";
 import { kindOf } from "./cards/kinds.ts";
-import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
+import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PlanItem, PullRequest, ReplyTarget, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
@@ -53,6 +54,10 @@ export interface Turn {
   suggestions: ItemOf<"suggestions"> | null;
   end: ItemOf<"stopped"> | ItemOf<"failed"> | null;
   quiet: boolean;
+  answerPending?: boolean;
+  targets?: ReplyTarget[];
+  failureNote?: ItemOf<"note">;
+  answerQuotes?: Map<string, Quote[]>;
   sinceLastMs: number | null;
   readonly files: Map<string, { added: number; removed: number }>;
   pr: PullRequest | null;
