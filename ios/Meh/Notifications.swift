@@ -177,7 +177,10 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             answer = choices[at]
         }
         if let answer, !answer.isEmpty {
-            if gateway.lock.mayBeOn { wanted = .thread(thread) }
+            if gateway.lock.mayBeOn {
+                gateway.chose(thread)
+                wanted = .thread(thread)
+            }
             guard await gateway.lock.opens() else { return }
             guard !gateway.isShutOut else { return }
             let inBack = UIApplication.shared.applicationState == .background

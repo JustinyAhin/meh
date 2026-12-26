@@ -277,7 +277,10 @@ struct Shell: View {
                 coversThread: !seen(in: layout).contains(.place), isWide: $panelWide,
                 showMessage: { showMessage(in: layout) },
                 openThread: { thread in
-                    if thread == trail.place.thread { return showMessage(in: layout) }
+                    if thread == trail.place.thread {
+                        gateway.chose(thread)
+                        return showMessage(in: layout)
+                    }
                     trail.opensFromPanel(thread, isExpanded: panelWide)
                 }
             ) { trail.back() }

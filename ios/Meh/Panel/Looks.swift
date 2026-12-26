@@ -166,7 +166,10 @@ final class Looks {
     var hasAnswered: Bool {
         switch onScreen {
         case .list(let thread, let words, _):
-            if words == nil { return overview(of: thread).map { !$0.things.isEmpty || $0.says != nil } ?? false }
+            if words == nil {
+                guard let shown = overview(of: thread) else { return false }
+                return shown.hasTranscript || !shown.subthreads.isEmpty || !shown.things.isEmpty || shown.says != nil
+            }
             return things(of: thread).map { !$0.rows.isEmpty || $0.says != nil } ?? false
         case .look(let asked):
             let now = asked.looking.now

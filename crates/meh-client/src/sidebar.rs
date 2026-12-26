@@ -330,7 +330,9 @@ fn family_rows(
 }
 
 fn has_child_blockers(listed: &Listed) -> bool {
-    listed.display.layout == ThreadLayout::Coordinator && !listed.display.child_blockers.is_empty()
+    listed.summary.archived.is_none()
+        && listed.display.layout == ThreadLayout::Coordinator
+        && !listed.display.child_blockers.is_empty()
 }
 
 fn row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
@@ -1751,6 +1753,15 @@ pub(crate) mod tests {
             });
         assert_eq!(mark(&bench.index), (State::NeedsYou, false, "needs you"));
         assert_eq!(waiting(&bench.index), [thread]);
+        bench
+            .index
+            .threads
+            .get_mut(&thread)
+            .unwrap()
+            .summary
+            .archived = Some(Archived::ByHand);
+        assert!(waiting(&bench.index).is_empty());
+        assert_eq!(need_you(&bench.index, None), None);
     }
 
     #[test]
