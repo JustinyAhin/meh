@@ -38,7 +38,7 @@ pub async fn finish_pairing(gateway: Gateway, asked: FinishPairing) -> Result<Pa
         let during = While::ItsTheGateway;
         let finished = core.save_by(Some(id), during, Keep::ForSure, |step| {
             let finished = pairing::finish(step, tried, asked)?;
-            notifications::was_paired(step, kind)?;
+            notifications::settle_on_device_paired(step, kind)?;
             Ok(finished)
         });
         if let Err(GatewayError::Pairing(PairError::Mismatch)) = &finished {

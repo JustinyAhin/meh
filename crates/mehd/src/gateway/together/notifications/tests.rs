@@ -275,15 +275,16 @@ fn an_app_that_shows_nothing_is_never_told_to_ring() {
 fn a_phone_that_may_not_sign_in_never_rings_for_it() {
     let home = Home::new();
     let phone = home.opens_another(DeviceKind::Phone);
-    let who = |what| notifications::who_rings(&home.bench.gateway.core().view(), now_ms(), what);
-    assert_eq!(who(Ringing::ToSignIn), Some(phone));
+    let who =
+        |what| notifications::pick_alert_target(&home.bench.gateway.core().view(), now_ms(), what);
+    assert_eq!(who(AlertKind::ToSignIn), Some(phone));
     let off = home.bench.edits(|state| {
         let phone = state.devices.get_mut(&phone).unwrap();
         phone.turn(Scope::Manage, false);
     });
     off.unwrap();
-    assert_eq!(who(Ringing::ToSignIn), Some(home.laptop.id));
-    assert_eq!(who(Ringing::NeedsYou), Some(phone), "it still answers");
+    assert_eq!(who(AlertKind::ToSignIn), Some(home.laptop.id));
+    assert_eq!(who(AlertKind::NeedsYou), Some(phone), "it still answers");
 }
 
 #[test]
@@ -421,11 +422,11 @@ fn an_offline_phone_with_a_push_pass_is_picked_unless_the_relay_is_off() {
     gateway.core().view().devices_mut().closes(phone);
 
     assert_eq!(
-        notifications::who_rings(&gateway.core().view(), now_ms(), Ringing::NeedsYou),
+        notifications::pick_alert_target(&gateway.core().view(), now_ms(), AlertKind::NeedsYou),
         Some(phone)
     );
     home.asks();
-    let due = notifications::due(&gateway.core().view(), now_ms());
+    let due = notifications::due_alerts(&gateway.core().view(), now_ms());
     assert_eq!(due.alerts.len(), 0);
     assert_eq!(due.pushes.len(), 1);
     assert_eq!(due.pushes[0].0, phone);
@@ -436,19 +437,19 @@ fn an_offline_phone_with_a_push_pass_is_picked_unless_the_relay_is_off() {
 
     gateway.set(Change::PushRelay { on: false }).unwrap();
     assert_eq!(
-        notifications::who_rings(&gateway.core().view(), now_ms(), Ringing::NeedsYou),
+        notifications::pick_alert_target(&gateway.core().view(), now_ms(), AlertKind::NeedsYou),
         None
     );
 
     gateway.set(Change::PushRelay { on: true }).unwrap();
     assert_eq!(
-        notifications::who_rings(&gateway.core().view(), now_ms(), Ringing::NeedsYou),
+        notifications::pick_alert_target(&gateway.core().view(), now_ms(), AlertKind::NeedsYou),
         Some(phone)
     );
 
     let again = home.bench.opened_again();
     assert_eq!(
-        notifications::who_rings(&again.core().view(), now_ms(), Ringing::NeedsYou),
+        notifications::pick_alert_target(&again.core().view(), now_ms(), AlertKind::NeedsYou),
         Some(phone),
         "push registration survives restarts"
     );

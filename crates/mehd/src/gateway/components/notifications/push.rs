@@ -1,4 +1,4 @@
-use super::{State, clear_push, settle};
+use super::{State, clear_push, settle_alerts};
 use crate::{
     gateway::{
         Gateway, Keep, View, While,
@@ -413,7 +413,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
                 let saved = gateway.with(|core| {
                     core.save(While::ItsTheGateway, Keep::Soon, |step| {
                         if !is_silent && !threads.is_empty() {
-                            settle(step, &threads)?;
+                            settle_alerts(step, &threads)?;
                         }
                         step.change(move |state: &mut State| {
                             state.pending_pushes.remove(&key_to_drop);
@@ -463,7 +463,7 @@ mod tests {
     use crate::gateway::{
         base::work::{End, Work},
         bench::{Bench, joins, with_a_thread},
-        components::notifications::{due, register_push, who_rings},
+        components::notifications::{due_alerts, pick_alert_target, register_push},
     };
     use axum::{Json, Router, http::StatusCode, routing::post};
     use meh_link::{
@@ -679,7 +679,9 @@ mod tests {
         assert!(send_to(bench.gateway.clone(), &url).await.is_err());
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert_eq!(
-            due(&bench.gateway.core().view(), now_ms()).pushes.len(),
+            due_alerts(&bench.gateway.core().view(), now_ms())
+                .pushes
+                .len(),
             1,
             "500 must not mark the row as rung"
         );
@@ -688,7 +690,7 @@ mod tests {
         assert!(send_to(bench.gateway.clone(), &url).await.is_ok());
         assert_eq!(seen.lock().unwrap().len(), 2);
         assert!(
-            due(&bench.gateway.core().view(), now_ms())
+            due_alerts(&bench.gateway.core().view(), now_ms())
                 .pushes
                 .is_empty(),
             "200 marks the row as rung"
@@ -735,10 +737,10 @@ mod tests {
         assert!(send_to(bench.gateway.clone(), &url).await.is_ok());
         assert_eq!(seen.lock().unwrap()[2]["silent"], true);
         assert_eq!(
-            who_rings(
+            pick_alert_target(
                 &bench.gateway.core().view(),
                 now_ms(),
-                crate::gateway::components::notifications::Ringing::NeedsYou,
+                crate::gateway::components::notifications::AlertKind::NeedsYou,
             ),
             None,
             "410 removes dead push token"

@@ -1,12 +1,15 @@
+mod alerts;
 mod flagged;
 mod here;
 mod news;
 pub mod push;
 mod requests;
-mod ringing;
 mod store;
 mod updated;
 
+pub use alerts::{
+    AlertKind, DueAlerts, due_alerts, pick_alert_target, settle_alerts, settle_on_device_paired,
+};
 pub use flagged::{found_on, has_flags};
 #[cfg(test)]
 pub use news::whats_news;
@@ -14,7 +17,6 @@ pub use push::{enqueue as enqueue_push, enqueue_clear as enqueue_push_clear};
 pub use requests::routes;
 #[cfg(test)]
 pub use requests::{register_push, say_what_rings};
-pub use ringing::{Due, Ringing, due, settle, was_paired, who_rings};
 pub use updated::have_updated;
 
 use crate::gateway::{
@@ -25,6 +27,7 @@ use crate::gateway::{
     },
     shared::threads::Turned,
 };
+use alerts::{is_away, last_used_ms};
 use meh_link::{
     api::{
         Listed, News, Threads, ancestors,
@@ -40,7 +43,6 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
 };
 use news::{Around, Next, next};
-use ringing::{is_away, last_used_ms};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -3,7 +3,7 @@ use crate::gateway::{
     Core, Gateway, Keep, Result, Step, View, While,
     components::{
         members,
-        notifications::{self, Due, Ringing},
+        notifications::{self, AlertKind, DueAlerts},
         todos, updates,
     },
     shared::{access::Caller, api::Routes, flags},
@@ -150,8 +150,8 @@ fn log_what_happened(core: &mut Core) {
 fn ring_at_the_door(core: &mut Core, now_ms: u64) {
     let mut view = core.view();
     for device in members::unnotified_join_requests(&view) {
-        let about = Ringing::About(device);
-        if let Some(app) = notifications::who_rings(&view, now_ms, about) {
+        let about = AlertKind::AboutDevice(device);
+        if let Some(app) = notifications::pick_alert_target(&view, now_ms, about) {
             members::mark_join_request_notified(&mut view, device);
             tracing::info!(%app, "told an app to ring for a device at the door");
             view.tell(app, News::DoorAlert { device });
@@ -160,15 +160,15 @@ fn ring_at_the_door(core: &mut Core, now_ms: u64) {
 }
 
 fn alert_about(view: &View, now_ms: u64, what: What) -> Option<(DeviceId, News)> {
-    let (ringing, news) = match what {
-        What::SignIn(to) => (Ringing::ToSignIn, News::SignInAlert { to }),
+    let (kind, news) = match what {
+        What::SignIn(to) => (AlertKind::ToSignIn, News::SignInAlert { to }),
         What::Device { device, about } => {
             let news = News::DeviceAlert { device, about };
-            (Ringing::About(device), news)
+            (AlertKind::AboutDevice(device), news)
         }
         _ => return None,
     };
-    Some((notifications::who_rings(view, now_ms, ringing)?, news))
+    Some((notifications::pick_alert_target(view, now_ms, kind)?, news))
 }
 
 fn ring_for_todos(core: &mut Core, now_ms: u64) {
@@ -206,14 +206,14 @@ pub fn ring(core: &mut Core, now_ms: u64) {
     if !view.is_the_gateway() {
         return;
     }
-    let Due {
+    let DueAlerts {
         settled,
         alerts,
         pushes,
-    } = notifications::due(&view, now_ms);
+    } = notifications::due_alerts(&view, now_ms);
     if !settled.is_empty() {
         let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            notifications::settle(step, &settled)
+            notifications::settle_alerts(step, &settled)
         });
         let is_new = notifications::starts_to_fail(&mut core.view(), saved.is_err());
         if let Err(error) = saved {
