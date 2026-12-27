@@ -705,7 +705,7 @@ export class Turns {
     this.#cutOffSteps(turn);
     for (const item of turn.items.filter((item) => item.is === "said" && item.live)) {
       this.#leaveOut({ turn, item });
-      if (turn.answer === item) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
+      if (turn.answer === item) turn.answer = turn.items.findLast((item) => item.is === "said" || item.is === "reply") ?? null;
     }
     this.#touch(turn);
   }
@@ -885,7 +885,7 @@ export class Turns {
     const said = this.#push(turn, fresh, at);
     if (fresh.is === "said") {
       this.#startClock(turn, at);
-      if (turn.answer?.is !== "reply") turn.answer = said.item as unknown as ItemOf<"said">;
+      turn.answer = said.item as unknown as ItemOf<"said">;
     }
     return said;
   }

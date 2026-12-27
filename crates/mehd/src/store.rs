@@ -1262,10 +1262,7 @@ fn last_message(db: &Connection, thread: ThreadId) -> Result<Option<String>> {
     let mut query = db.prepare_cached(
         "SELECT body FROM events
          WHERE thread = ?1 AND body ->> '$.kind' IN ('agent_message', 'replied')
-         ORDER BY body ->> '$.kind' = 'replied' AND seq > coalesce((
-             SELECT max(seq) FROM events
-             WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
-         ), 0) DESC, seq DESC LIMIT 1",
+         ORDER BY seq DESC LIMIT 1",
     )?;
     said(&mut query, thread)
 }
@@ -1623,7 +1620,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_reply_is_what_it_said_whatever_it_wrote_after() {
+    fn last_message_is_the_latest_of_what_it_said_or_replied() {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
         let mut at = 1;
@@ -1642,9 +1639,16 @@ pub mod tests {
         assert_eq!(log(say("Looking")).unwrap(), "Looking");
         let reply = EventKind::Replied { id, content };
         assert_eq!(log(reply).unwrap(), "It's fixed.");
-        assert_eq!(log(say("Done.")).unwrap(), "It's fixed.");
+        assert_eq!(log(say("Done.")).unwrap(), "Done.");
         log(EventKind::TurnStarted);
-        assert_eq!(log(say("Next")).unwrap(), "Next");
+        assert_eq!(
+            log(EventKind::Replied {
+                id,
+                content: vec![Block::text("Draft.")]
+            })
+            .unwrap(),
+            "Draft."
+        );
     }
 
     #[test]

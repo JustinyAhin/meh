@@ -106,7 +106,8 @@ test("only what it said last is its answer, and only once the turn is over", () 
   assert.deepEqual(answers(said("n")), []);
   assert.deepEqual(answers(said("n"), finished), ["n"]);
   assert.deepEqual(answers(finished), []);
-  assert.deepEqual(answers(replied("r"), said("n"), finished), ["r"]);
+  assert.deepEqual(answers(replied("r"), finished), ["r"]);
+  assert.deepEqual(answers(replied("r"), said("n"), finished), ["n"]);
 });
 
 test("what comes after the answer goes with the work before it", () => {
@@ -273,7 +274,7 @@ test("only a person's message during a turn makes the first answer to it as larg
   assert.deepEqual(large(started, said("progress"), you("thread", "Hi", { device: null })), ["last"]);
   assert.deepEqual(large(started, asked, answer), ["last"]);
   assert.deepEqual(large(started, step("s", "read", "a"), you("steer")), ["first", "last"]);
-  assert.deepEqual(answers(started, said("start"), you("steer"), said("first"), replied("reply"), said("last"), finished), ["reply"]);
+  assert.deepEqual(answers(started, said("start"), you("steer"), said("first"), replied("reply"), said("last"), finished), ["first", "last"]);
   const again = turnsOf(started, replied("before"), you("steer"), said("answer"), said("final"), finished);
   assert.equal(again.last!.answer?.key, "final");
   assert.equal(again.news, 3);
@@ -432,10 +433,16 @@ test("a failure always shows, and so does a pull request that needs fixing", () 
   assert.deepEqual([is(shown(turn)), is(work(turn))], [["message", "said"], ["pr"]]);
 });
 
-test("what it replied is the answer, and what it said after it is there too", () => {
-  const turn = turnsOf(you("a"), started, step("1", "read", "a"), replied("r"), said("m", "I replied."), finished).last!;
-  assert.equal(turn.answer?.key, "r");
+test("a mid-turn reply stays visible and a later final message becomes the answer", () => {
+  const turn = turnsOf(you("a"), started, step("1", "read", "a"), replied("r"), said("m", "Done."), finished).last!;
+  assert.equal(turn.answer?.key, "m");
   assert.deepEqual(shown(turn).map((item) => item.key), ["a", "r", "m"]);
+  const trailing = turnsOf(you("a"), started, step("1", "read", "a"), replied("r"), { kind: "pr_changed", pr: { ...pr, status: "ready" }, note: "Opened #1." }, finished).last!;
+  assert.deepEqual(clusters(trailing), [[["steps", "pr"], ["r"], true]]);
+  const cut = turnsOf(you("a"), started, replied("r"));
+  cut.hear({ live: "text", message: "m", append: "Draft" }, MINUTE);
+  cut.apply({ seq: 4, at_ms: MINUTE * 2, ...interrupted } as Event);
+  assert.equal(cut.last!.answer?.key, "r");
 });
 
 test("a stopped turn can be resumed until the thread goes on", () => {
@@ -1079,7 +1086,8 @@ test("news is what you can miss while you read back: not steps, not a question, 
   const going: EventKind[] = [you("a"), started, step("1", "read", "a"), said("m"), step("2", "read", "b"), said("n"), asked];
   assert.equal(turnsOf(...going).news, 1);
   assert.equal(turnsOf(...going, finished).news, 2);
-  assert.equal(turnsOf(you("a"), started, replied("r"), said("m"), finished).news, 2);
+  assert.equal(turnsOf(you("a"), started, replied("r"), finished).news, 2);
+  assert.equal(turnsOf(you("a"), started, replied("r"), said("m"), finished).news, 3);
 });
 
 test("what was found is somewhere in the conversation, also when it's folded or gone", () => {

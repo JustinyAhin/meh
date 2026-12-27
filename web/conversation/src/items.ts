@@ -168,9 +168,9 @@ export function isPending(item: Item): boolean {
   return pending;
 }
 
-export function lastWords(items: Item[]): ItemOf<"said"> | null {
-  const latest = items.findLast((item) => item.is === "said" || item.is === "steps" || item.is === "away");
-  return latest?.is === "said" ? latest : null;
+export function lastWords(items: Item[]): Answer | null {
+  const latest = items.findLast((item) => item.is === "said" || item.is === "reply" || item.is === "steps" || item.is === "away");
+  return latest?.is === "said" || latest?.is === "reply" ? latest : null;
 }
 
 export const isNews = (item: Item) => item.is === "pr" || item.is === "waited" || item.is === "subthreads";
@@ -239,7 +239,7 @@ function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean
     if (endsAStretch(turn, item)) end(item, item.workedMs);
   }
   const last = found.at(-1);
-  if (settled && items.length && found.length > first && last?.until?.is === "said") {
+  if (settled && items.length && found.length > first && (last?.until?.is === "said" || last?.until?.is === "reply")) {
     last.items.push(...items);
     for (const item of items) if (isWork(turn, item)) last.work.add(item);
     last.workedMs += turn.workedMs - before;
@@ -256,9 +256,8 @@ function endsAStretch(turn: Turn, item: Item): boolean {
 const isWork = (turn: Turn, item: Item) => !isTalk(item) && !isMade(item) && item !== turn.end && (turn.quiet || !isSaid(item));
 
 function answersIn({ quiet }: Turn, items: Item[], { settled, steered }: { settled: boolean; steered: boolean }): Set<Item> {
-  const reply = items.findLast((item) => item.is === "reply");
-  if (reply || quiet) return new Set(settled && reply ? [reply] : []);
-  const direct = steered && items.find((item) => item.is === "said" && !isPending(item));
+  if (quiet) return new Set();
+  const direct = steered && items.find((item) => (item.is === "said" && !isPending(item)) || item.is === "reply");
   const latest = settled && !isSteer(items) && lastWords(items);
   return new Set([direct, latest].filter((item) => !!item));
 }

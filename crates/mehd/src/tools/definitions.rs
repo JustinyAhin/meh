@@ -508,9 +508,10 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "user_reply",
-        about: "Tell the person something mid-turn. Without a reply, your last message is your \
-                answer. With one, it's hidden with your other text, so reply with the answer too.",
-        arguments: &[text("message", "What they need to know, in Markdown").required()],
+        about: "Send the person something mid-turn that they should see word for word, such as a \
+                draft or a snippet, while you carry on. Not for progress or your final answer: \
+                write those as usual. To ask something, use user_ask.",
+        arguments: &[text("message", "What they should see, in Markdown").required()],
         before: &[renamed("reply")],
     },
     Tool {

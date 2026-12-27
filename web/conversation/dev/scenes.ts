@@ -1024,7 +1024,6 @@ export function scenes(now: number): Record<string, Scene> {
       [20, { kind: "turn_started" }],
       ...SCREENS.map((_, i): Line => [19 - i, { kind: "shown", by: "preview", content: [shot(i)] }]),
       [10, { kind: "replied", id: "r1", content: text("These are all eight. **Billing** still has the old buttons, and I left it alone because another thread is on it.") }],
-      [9.9, { kind: "agent_message", id: "m6", content: text("I replied with the screenshots.") }],
       [9.8, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
