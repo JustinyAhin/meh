@@ -1250,6 +1250,28 @@ fn says(bench: &mut Bench, thread: ThreadId, said: Value) {
 }
 
 #[test]
+fn restoring_the_mobile_shell_keeps_the_open_transcript() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    bench.actor.board.index.beneath(|index| {
+        index.threads.get_mut(&thread).unwrap().display.layout =
+            meh_proto::thread::ThreadLayout::Coordinator;
+    });
+    bench.show(thread);
+    bench.ask(json!({"ask": "open_transcript", "thread": thread}));
+    assert!(bench.actor.page.is_transcript_for(thread));
+    bench.ask(json!({"ask": "choose_lock", "on": true}));
+    bench.ask(json!({"ask": "lock"}));
+    bench.ask(json!({"ask": "open", "thread": thread}));
+    bench.ask(json!({"ask": "unlock"}));
+    assert!(bench.actor.page.is_transcript_for(thread));
+    bench.ask(json!({"ask": "page_said", "said": {"call": "ready"}}));
+    assert_eq!(bench.last_told("load")["summary"]["read_only"], true);
+    bench.ask(json!({"ask": "open", "thread": thread}));
+    assert!(bench.actor.page.is_transcript_for(thread));
+}
+
+#[test]
 fn transcript_navigation_updates_only_the_open_thread() {
     let mut bench = bench();
     let parent = bench.thread(None);
@@ -1277,16 +1299,15 @@ fn transcript_navigation_updates_only_the_open_thread() {
             .rfind(|event| event["heard"] == "view")
             .unwrap();
         let thread = &view["threads"][parent.to_string()];
-        assert_eq!(thread["has_transcript"], true);
+        for field in ["has_transcript", "working_count", "child_blockers"] {
+            assert!(thread.get(field).is_none());
+        }
         assert_eq!(thread["is_transcript"], active);
         assert_eq!(thread["stoppable"], !active);
         if active {
             assert_eq!(thread["can_set_goal"], false);
         }
-        assert_eq!(thread["working_count"], 2);
-        assert_eq!(thread["child_blockers"][0]["thread_id"], json!(child));
         let other = &view["threads"][child.to_string()];
-        assert_eq!(other["has_transcript"], false);
         assert_eq!(other["is_transcript"], false);
         assert_eq!(bench.actor.page.is_transcript(), active);
     };

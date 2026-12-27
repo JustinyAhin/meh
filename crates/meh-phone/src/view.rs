@@ -21,7 +21,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
-    thread::{State, ThreadLayout},
+    thread::State,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -288,10 +288,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                 id.to_string(),
                 json!({
                     "title": summary.title,
-                    "has_transcript": listed.display.layout == ThreadLayout::Coordinator,
                     "is_transcript": is_transcript,
-                    "working_count": listed.display.working_count,
-                    "child_blockers": listed.display.child_blockers,
                     "project": listed.project,
                     "project_name": project_name(index, listed.project),
                     "project_icon": meh_client::icon_within(index, *id),

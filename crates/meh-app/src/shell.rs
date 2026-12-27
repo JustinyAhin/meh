@@ -942,8 +942,8 @@ impl Shell {
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
         self.page.update(cx, |page, cx| {
-            page.close();
-            page.open(thread, place, cx);
+            page.reopen(&self.hub.read(cx).board, thread, place);
+            cx.notify();
         });
         self.side_lost();
     }
@@ -955,7 +955,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.at != At::Thread(thread) {
+        if self.at != At::Thread(thread)
+            || !self
+                .page
+                .read(cx)
+                .can_open_transcript(&self.hub.read(cx).board, thread)
+        {
             return;
         }
         self.stop_talking(cx);

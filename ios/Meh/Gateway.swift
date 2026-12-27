@@ -74,7 +74,6 @@ extension Gateway {
 }
 
 struct ThreadInfo: Codable, Equatable, Sendable {
-    let hasTranscript: Bool
     let isTranscript: Bool
     let title: String
     let project: String

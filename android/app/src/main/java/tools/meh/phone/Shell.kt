@@ -90,7 +90,7 @@ fun Shell(gateway: Gateway) {
     LaunchedEffect(trail.place) {
         val id = trail.thread
         when {
-            id != null -> gateway.ask("open", "thread" to id)
+            id != null -> if (!gateway.isTranscript(id)) gateway.ask("open", "thread" to id)
             trail.place != Place.Empty -> gateway.ask("close")
         }
         choosing.close()

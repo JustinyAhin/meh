@@ -1437,6 +1437,49 @@ fn coordinator(first: u64) -> (Bench, ThreadId) {
 }
 
 #[tokio::test]
+async fn opening_a_thread_without_a_place_returns_to_the_latest_message() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("Normal", |summary| summary.seq = 12);
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 12)]);
+    assert!(!bench.page.can_open_transcript(&bench.board, thread));
+    bench.says(json!({"call":"place","place":{"key":"old","offset":17}}));
+    bench.page.close();
+    bench.page.open(&bench.board, thread, None);
+    assert!(bench.told("load")[0]["place"].is_null());
+    let place = Place {
+        key: "chosen".into(),
+        offset: 11.,
+    };
+    bench.page.reopen(&bench.board, thread, Some(place));
+    assert_eq!(bench.told("load")[0]["place"]["key"], "chosen");
+}
+
+#[tokio::test]
+async fn reconnecting_preserves_the_transcript_and_the_place_in_each_view() {
+    let (mut bench, thread) = coordinator(1);
+    assert!(bench.page.can_open_transcript(&bench.board, thread));
+    bench.says(json!({"call":"place","place":{"key":"answer","offset":17}}));
+    bench.page.open_transcript(&bench.board, thread, None);
+    bench.told_all();
+    bench.says(json!({"call":"place","place":{"key":"work","offset":21}}));
+    let place = Place {
+        key: "answer".into(),
+        offset: 17.,
+    };
+    bench.page.reopen(&bench.board, thread, Some(place));
+    let load = &bench.told("load")[0];
+    assert_eq!(load["summary"]["read_only"], true);
+    assert_eq!(load["place"]["key"], "work");
+    bench.page.open(&bench.board, thread, None);
+    assert_eq!(bench.told("load")[0]["place"]["key"], "answer");
+    bench.page.close();
+    bench.page.open(&bench.board, thread, None);
+    assert!(bench.told("load")[0]["place"].is_null());
+}
+
+#[tokio::test]
 async fn transcript_navigation_preserves_each_views_scroll_position() {
     let (mut bench, thread) = coordinator(1);
     let summary = bench.page.on_page().unwrap();

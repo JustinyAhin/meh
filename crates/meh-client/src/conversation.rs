@@ -49,7 +49,7 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     made::Made,
     outline::Turn,
-    thread::Does,
+    thread::{Does, ThreadLayout},
 };
 use rand::RngExt as _;
 use serde_json::Value;
@@ -1068,6 +1068,25 @@ impl<V: View> Conversation<V> {
         );
     }
 
+    pub fn can_open_transcript(&self, board: &Board, thread: ThreadId) -> bool {
+        self.thread() == Some(thread)
+            && board
+                .index
+                .threads
+                .get(&thread)
+                .is_some_and(|listed| listed.display.layout == ThreadLayout::Coordinator)
+    }
+
+    pub fn reopen(&mut self, board: &Board, thread: ThreadId, place: Option<Place>) {
+        let transcript = self.is_transcript_for(thread);
+        self.close();
+        if transcript {
+            self.open_transcript(board, thread, None);
+        } else {
+            self.open(board, thread, place);
+        }
+    }
+
     pub fn open_transcript(&mut self, board: &Board, thread: ThreadId, at_seq: Option<u64>) {
         self.open_view(board, thread, ConversationView::TRANSCRIPT, None);
         if let Some(seq) = at_seq {
@@ -1089,6 +1108,8 @@ impl<V: View> Conversation<V> {
         else {
             return;
         };
+        let returning =
+            mode.filter == ConversationFilter::AnswersOnly && self.is_transcript_for(thread);
         let asking = self.asking.take().filter(|it| it.is_in(thread));
         self.close();
         self.reset_crashes();
@@ -1113,6 +1134,8 @@ impl<V: View> Conversation<V> {
         self.waiting = Waiting::Loading;
         if let Some(place) = place {
             self.places.insert((thread, mode.read_only), place);
+        } else if !mode.read_only && !returning {
+            self.places.remove(&(thread, mode.read_only));
         }
         self.opens(|| Opening::of_thread(thread));
         if let Some(opening) = &mut self.opening {

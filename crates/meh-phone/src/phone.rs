@@ -1799,7 +1799,9 @@ impl Actor {
             Ask::Forget => return self.forgets(id),
             Ask::Open { thread } => {
                 self.you.opens(thread, self.page.thread(), now_ms());
-                self.page.open(&self.board, thread, None);
+                if !self.page.is_transcript_for(thread) {
+                    self.page.open(&self.board, thread, None);
+                }
                 self.waiting = None;
                 self.dirty = true;
             }
@@ -2341,11 +2343,7 @@ impl Actor {
     }
 
     fn open_transcript(&mut self, thread: ThreadId, at_seq: Option<u64>) {
-        let listed = self.board.index.threads.get(&thread);
-        if self.page.thread() != Some(thread)
-            || !listed
-                .is_some_and(|it| it.display.layout == meh_proto::thread::ThreadLayout::Coordinator)
-        {
+        if !self.page.can_open_transcript(&self.board, thread) {
             return;
         }
         self.page.open_transcript(&self.board, thread, at_seq);

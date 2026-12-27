@@ -204,7 +204,9 @@ struct Shell: View {
             card.close()
             gateway.open = now.thread
             if let thread = now.thread {
-                gateway.tell(["ask": "open", "thread": thread])
+                if gateway.threads[thread]?.isTranscript != true {
+                    gateway.tell(["ask": "open", "thread": thread])
+                }
             } else {
                 gateway.tell(["ask": "close"])
             }
