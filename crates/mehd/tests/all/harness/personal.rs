@@ -6,7 +6,7 @@ use super::{
 };
 use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::{
-    harness::Described, outpost::skills::skills_for, search_path::found_in, worker::NewThread,
+    harness::Described, local_device::skills::skills_for, search_path::found_in, worker::NewThread,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

@@ -1,5 +1,5 @@
 use super::{Page, Server, ServerTarget, app_resource_uri};
-use crate::outpost::Outpost;
+use crate::local_device::LocalDevice;
 use meh_cards::said::{self, CARD, Said};
 use meh_link::seen;
 use meh_proto::{
@@ -26,7 +26,7 @@ pub enum DisplayError {
 }
 
 pub struct ResultDisplayLoader<'a> {
-    pub outpost: &'a Outpost,
+    pub local_device: &'a LocalDevice,
     pub thread: ThreadId,
     pub target: &'a ServerTarget,
     pub server: &'a Server,
@@ -87,7 +87,7 @@ impl ResultDisplayLoader<'_> {
             Some(uri) => {
                 let page = self
                     .server
-                    .load_page(self.outpost, self.thread, self.target, &uri);
+                    .load_page(self.local_device, self.thread, self.target, &uri);
                 let page = timeout_at(deadline, page).await;
                 let page = page.unwrap_or_else(|_| Err("reading it took too long".into()));
                 let page = page.map_err(|why| match has_card {
@@ -221,7 +221,7 @@ impl ResultDisplayLoader<'_> {
     ) -> Result<File, String> {
         let request = self
             .server
-            .read_resource(self.outpost, self.thread, self.target, uri);
+            .read_resource(self.local_device, self.thread, self.target, uri);
         let answer = match timeout_at(deadline, request).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(why)) => {

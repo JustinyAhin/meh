@@ -165,8 +165,13 @@ async fn how_long_a_threads_tabs_take_while_it_works() {
     has_an_origin(&repo, &remote.net.dir.join("origin.git"));
     change(&remote.app, [Asks::Extension(meh_bundle::package("graph"))]).await;
     let thread = remote.start("One").await;
-    settled(remote.outpost.worker()).await;
-    let tree = remote.outpost.worker().habitat(thread).unwrap().runs_in();
+    settled(remote.local_device.worker()).await;
+    let tree = remote
+        .local_device
+        .worker()
+        .habitat(thread)
+        .unwrap()
+        .runs_in();
     let mut work = Work::begins(tree);
     let asked = || GetPanels { thread, only: None };
 

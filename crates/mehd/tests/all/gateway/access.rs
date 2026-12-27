@@ -154,7 +154,7 @@ async fn a_phone_reads_starts_and_answers_threads() {
         seen: None,
     };
     phone.ask(send).await.unwrap();
-    settled(remote.outpost.worker()).await;
+    settled(remote.local_device.worker()).await;
     let log = ListEvents {
         thread,
         after: 0,

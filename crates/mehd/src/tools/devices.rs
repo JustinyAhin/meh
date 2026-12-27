@@ -1,5 +1,5 @@
 use super::{Answer, known_computers};
-use crate::outpost::Outpost;
+use crate::local_device::LocalDevice;
 use meh_link::{
     api::ask::KnownComputer,
     hardware::Hardware,
@@ -121,8 +121,8 @@ impl<'a> Device<'a> {
     }
 }
 
-pub async fn list(outpost: &Outpost, project: ProjectId, tag: Option<&str>) -> Answer {
-    let mut all = known_computers(outpost, project).await?;
+pub async fn list(local_device: &LocalDevice, project: ProjectId, tag: Option<&str>) -> Answer {
+    let mut all = known_computers(local_device, project).await?;
     let tag = tag.map(str::to_lowercase);
     let extension = tag.as_deref().and_then(tags_which);
     let has = |computer: &KnownComputer, tag: &String| computer.its.tags.contains(tag);
@@ -134,7 +134,7 @@ pub async fn list(outpost: &Outpost, project: ProjectId, tag: Option<&str>) -> A
         all.retain(|computer| has(computer, tag) || !has_any && lacks(computer));
     }
     let devices = all.iter().map(|computer| Device {
-        this_device: computer.its.id == outpost.own(),
+        this_device: computer.its.id == local_device.own(),
         ..Device::of(computer)
     });
     let devices = Devices {

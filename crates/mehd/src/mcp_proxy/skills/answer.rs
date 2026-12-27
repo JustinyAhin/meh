@@ -1,4 +1,4 @@
-use crate::{mcp::skills::SHEET, outpost::skills::storage::SkillFile};
+use crate::{local_device::skills::storage::SkillFile, mcp::skills::SHEET};
 use std::{collections::BTreeMap, path::Path};
 
 const LONGEST_SHEET: usize = 100_000;

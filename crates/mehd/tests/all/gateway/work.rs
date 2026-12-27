@@ -45,9 +45,9 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     for thread in [one, two] {
         remote.idle_after(thread, 0).await;
     }
-    let (outpost, project) = (&remote.outpost, remote.project);
+    let (local_device, project) = (&remote.local_device, remote.project);
     let threads = async || {
-        outpost
+        local_device
             .ask(ask::Threads {
                 project,
                 only: None,
@@ -62,7 +62,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             project,
             file: None,
         };
-        outpost.ask(ask::Search { search }).await
+        local_device.ask(ask::Search { search }).await
     };
     let send = async |thread, from: Option<ThreadId>| {
         let from = from.map(|thread| Sender {
@@ -76,7 +76,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             content: vec![Block::text("hello")],
             from,
         };
-        outpost
+        local_device
             .ask(ask::Thread {
                 thread,
                 command,
@@ -109,7 +109,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             commit: String::new(),
             bundle: Bytes(vec![]),
         };
-        outpost
+        local_device
             .ask(ask::Start {
                 start,
                 from: Some(from),
@@ -141,7 +141,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             command,
             parcel: None,
         };
-        let why = outpost.ask(told).await.unwrap_err().words;
+        let why = local_device.ask(told).await.unwrap_err().words;
         assert!(why.contains("can't do that to another thread"), "{why}");
     }
     let why = search(None).await.unwrap_err().words;
@@ -168,7 +168,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let gone = send(two, Some(one)).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
     let commits = order::Commits { thread: two };
-    let gone = outpost.ask(commits).await.unwrap_err();
+    let gone = local_device.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
     let attachment = GetEnclosed {
         thread: two,
@@ -177,7 +177,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         from: 0,
         mark: String::new(),
     };
-    let Err(gone) = outpost
+    let Err(gone) = local_device
         .gateway_client()
         .unwrap()
         .download_attachment(attachment)
@@ -195,6 +195,6 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let why = threads().await.unwrap_err().words;
     assert!(why.contains("isn't for that project"), "{why}");
     let commits = order::Commits { thread: two };
-    let gone = outpost.ask(commits).await.unwrap_err();
+    let gone = local_device.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
 }

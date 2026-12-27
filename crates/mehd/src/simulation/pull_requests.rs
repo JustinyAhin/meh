@@ -108,10 +108,10 @@ impl Watched {
     }
 
     async fn hears(&self, pr: &PrDetail) {
-        let outpost = &self.simulation.devices[LOCAL_DEVICE];
+        let local_device = &self.simulation.devices[LOCAL_DEVICE];
         self.simulation.github.change(pr);
         let now = self.simulation.github.look().unwrap();
-        outpost.take_pr(self.thread, &now).await.unwrap();
+        local_device.take_pr(self.thread, &now).await.unwrap();
     }
 
     async fn asks_to_wait_for(&self, what: &str) {
@@ -153,16 +153,16 @@ impl Watched {
     }
 
     async fn hears_the_rest(&self) {
-        let outpost = &self.simulation.devices[LOCAL_DEVICE];
+        let local_device = &self.simulation.devices[LOCAL_DEVICE];
         let is_known = || {
-            let known = outpost.known_prs(self.thread);
+            let known = local_device.known_prs(self.thread);
             let now = self.simulation.github.now();
             now.iter().all(|pr| known.contains(pr))
         };
         self.simulation
             .until("GitHub's news should come", is_known)
             .await;
-        let has_settled = || has_settled(outpost, self.thread);
+        let has_settled = || has_settled(local_device, self.thread);
         self.simulation.until("it should settle", has_settled).await;
         self.simulation.settles().await;
         self.simulation
@@ -300,17 +300,17 @@ async fn while_auto_fix_is_off_a_failure_goes_with_your_next_message_wherever_me
 #[tokio::test]
 async fn a_fix_that_waits_for_its_turn_never_begins_once_you_turn_auto_fix_off() {
     let its = Watched::new().await;
-    let outpost = &its.simulation.devices[LOCAL_DEVICE];
-    let worker = outpost.worker();
+    let local_device = &its.simulation.devices[LOCAL_DEVICE];
+    let worker = local_device.worker();
     let waits = || worker.look_up(|reads| reads.about_to_fix()).unwrap();
     assert!(worker.hold_turns());
     let turns = its.delivered().len();
     its.hears(&failed(sample_open_pr())).await;
     let is_queued = || waits() == [its.thread];
     its.simulation.until("a fix should wait", is_queued).await;
-    outpost.set_state(State {
+    local_device.set_state(State {
         options_on: BTreeMap::new(),
-        ..outpost.state()
+        ..local_device.state()
     });
     its.simulation
         .until("none should", || waits().is_empty())
@@ -331,10 +331,13 @@ async fn a_failure_from_before_a_thread_was_archived_starts_nothing_once_its_bac
     let mut its = Watched::new().await;
     its.simulation.running.abort_all();
     its.hears(&failed(sample_open_pr())).await;
-    let outpost = &its.simulation.devices[LOCAL_DEVICE];
-    assert!(!has_settled(outpost, its.thread));
-    outpost.archive(its.thread, Archived::ByHand).await.unwrap();
-    assert!(has_settled(outpost, its.thread));
+    let local_device = &its.simulation.devices[LOCAL_DEVICE];
+    assert!(!has_settled(local_device, its.thread));
+    local_device
+        .archive(its.thread, Archived::ByHand)
+        .await
+        .unwrap();
+    assert!(has_settled(local_device, its.thread));
 }
 
 #[tokio::test]
@@ -705,9 +708,9 @@ async fn the_gateways_message_arrives_after_the_repository_is_renamed() {
         .await;
     let renamed = named("https://github.com/acme/backend/pull/482");
     its.simulation.github.change(&failed(renamed));
-    let outpost = &its.simulation.devices[LOCAL_DEVICE];
+    let local_device = &its.simulation.devices[LOCAL_DEVICE];
     let news = its.simulation.github.told(482, BTreeMap::new()).unwrap();
-    outpost.take_prs(&[news]).await.unwrap();
+    local_device.take_prs(&[news]).await.unwrap();
     its.until_told(FAILED).await;
 }
 

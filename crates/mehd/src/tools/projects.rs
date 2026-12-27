@@ -1,5 +1,5 @@
 use super::{Answer, or_none};
-use crate::{formatting::error_string, outpost::Outpost, problem, problem::Problem};
+use crate::{formatting::error_string, local_device::LocalDevice, problem, problem::Problem};
 use meh_link::{
     api::ask::{self, ProjectBeside},
     place,
@@ -9,8 +9,11 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
 };
 
-fn own_that_reaches_others(outpost: &Outpost, thread: ThreadId) -> problem::Result<ProjectId> {
-    let worker = outpost.worker();
+fn own_that_reaches_others(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+) -> problem::Result<ProjectId> {
+    let worker = local_device.worker();
     if worker.is_sandboxed(thread).map_err(error_string)? {
         let why = "a thread in a sandbox can't reach other projects";
         return Err(Problem::refused(why).hint("the same without a project"));
@@ -19,11 +22,11 @@ fn own_that_reaches_others(outpost: &Outpost, thread: ThreadId) -> problem::Resu
 }
 
 async fn known(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
 ) -> problem::Result<(ProjectId, Vec<ProjectBeside>)> {
-    let own = own_that_reaches_others(outpost, thread)?;
-    Ok((own, outpost.ask(ask::Projects { project: own }).await?))
+    let own = own_that_reaches_others(local_device, thread)?;
+    Ok((own, local_device.ask(ask::Projects { project: own }).await?))
 }
 
 fn named(wanted: Option<&str>) -> Option<&str> {
@@ -31,19 +34,22 @@ fn named(wanted: Option<&str>) -> Option<&str> {
 }
 
 pub fn looks_in(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     wanted: Option<&str>,
 ) -> problem::Result<ProjectId> {
     let Some(wanted) = named(wanted) else {
-        return Ok(outpost.worker().project(thread).map_err(error_string)?);
+        return Ok(local_device
+            .worker()
+            .project(thread)
+            .map_err(error_string)?);
     };
-    let own = own_that_reaches_others(outpost, thread)?;
-    Ok(called(&place::all_beside(&outpost.state(), own), wanted)?.id)
+    let own = own_that_reaches_others(local_device, thread)?;
+    Ok(called(&place::all_beside(&local_device.state(), own), wanted)?.id)
 }
 
-pub fn name(outpost: &Outpost, project: ProjectId) -> String {
-    match outpost.state().projects.get(&project) {
+pub fn name(local_device: &LocalDevice, project: ProjectId) -> String {
+    match local_device.state().projects.get(&project) {
         Some(its) if its.is_for_chats => "the person's chats".to_owned(),
         Some(its) => format!("the project {}", its.name),
         None => "another project".to_owned(),
@@ -57,9 +63,9 @@ fn line(its: &ProjectBeside, own: ProjectId) -> String {
     format!("{}{repository}{is_own}", its.name)
 }
 
-pub async fn list(outpost: &Outpost, thread: ThreadId) -> Answer {
-    let (own, here) = known(outpost, thread).await?;
-    let mut all = place::all_beside(&outpost.state(), own);
+pub async fn list(local_device: &LocalDevice, thread: ThreadId) -> Answer {
+    let (own, here) = known(local_device, thread).await?;
+    let mut all = place::all_beside(&local_device.state(), own);
     all.retain(|its| here.iter().all(|here| here.id != its.id));
     let elsewhere = all.iter();
     let elsewhere = elsewhere.map(|its| {
@@ -73,14 +79,14 @@ pub async fn list(outpost: &Outpost, thread: ThreadId) -> Answer {
 }
 
 pub async fn other(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     wanted: Option<&str>,
 ) -> problem::Result<Option<OtherProject>> {
     let Some(wanted) = named(wanted) else {
         return Ok(None);
     };
-    let (own, all) = known(outpost, thread).await?;
+    let (own, all) = known(local_device, thread).await?;
     let its = called(&all, wanted)?;
     Ok((its.id != own).then(|| OtherProject {
         id: its.id,

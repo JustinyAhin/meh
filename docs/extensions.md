@@ -68,11 +68,11 @@ looking. It ends when `mcp.json` or a file the program brings changes.
 | **What one may do and runs,** read without the engine | `meh-proto/src/extension.rs` and its folder |
 | **What's offered, kept and updated,** and what the apps say and ask about each | `gateway/components/extensions/`, its words in `shown/` |
 | **Reading from an account's hosts** | `gateway/shared/account.rs` |
-| **Its commands on a device,** and the door they go through | `mehd/src/outpost/commands.rs`, `mehd/src/commands.rs` and its folder |
+| **Its commands on a device,** and the door they go through | `mehd/src/local_device/commands.rs`, `mehd/src/commands.rs` and its folder |
 | **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/door.rs` |
 | **What a device lacks, and an agent that gets it** | `program_lookup.rs` in `mehd` finds the programs, `gateway/together/setting_up.rs` hands over what's missing |
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
-| **Its server, and trying one** | `mehd/src/outpost/extensions.rs`, `outpost/extension_trials.rs` |
+| **Its server, and trying one** | `mehd/src/local_device/extensions.rs`, `local_device/extension_trials.rs` |
 | **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |
 | **Cards in the conversation** | `crates/meh-cards`: `said.rs` checks what a tool said. `mehd/src/mcp_proxy/result_card.rs` reads its files. `web/conversation/src/cards/` draws them |
 | **Running its views, and what a click does** | `gateway/together/views/` |

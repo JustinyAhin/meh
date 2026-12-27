@@ -2,7 +2,7 @@ use super::{
     McpProxy, names,
     skills::{NAMES_BEFORE, listed::LIST},
 };
-use crate::{log_error, mcp::Answer, outpost::Outpost, tools::in_text};
+use crate::{local_device::LocalDevice, log_error, mcp::Answer, tools::in_text};
 use meh_link::servers::CONNECTORS_BEFORE;
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
@@ -18,22 +18,22 @@ pub fn reserved_tool_names(server: &str) -> BTreeSet<String> {
 impl McpProxy {
     pub(super) async fn handle_legacy_skill_call(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         params: &Value,
     ) -> Option<Answer> {
         let (name, arguments) = (params["name"].as_str()?, &params["arguments"]);
         let result = match name {
             LIST => {
-                let kept = outpost.worker().connector_names(thread);
+                let kept = local_device.worker().connector_names(thread);
                 let kept = log_error("couldn't read a thread's connectors", kept)?;
                 if !names::are_ours_kept(&kept) {
                     return None;
                 }
-                Self::list_skills(outpost, thread, arguments)
+                Self::list_skills(local_device, thread, arguments)
             }
             _ if NAMES_BEFORE.contains(&name) => {
-                Box::pin(self.load_skill(outpost, thread, arguments)).await
+                Box::pin(self.load_skill(local_device, thread, arguments)).await
             }
             _ => return None,
         };

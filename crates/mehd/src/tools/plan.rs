@@ -1,8 +1,8 @@
 use super::{Answer, projects, saved_call};
 use crate::{
     formatting::error_string,
+    local_device::LocalDevice,
     now_ms,
-    outpost::Outpost,
     problem::Problem,
     worker::{
         offers::{MOST_SUGGESTIONS, MayOffer},
@@ -143,12 +143,12 @@ fn standing(steps: &[PlanItem]) -> String {
 }
 
 pub async fn update(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     mut update: Update,
     call_id: Option<&str>,
 ) -> Answer {
-    let worker = outpost.worker();
+    let worker = local_device.worker();
     let mut hint = "";
     let items = match update.items.take() {
         Some(items) => {
@@ -191,16 +191,16 @@ fn not_asked(why: &str, project: Option<&OtherProject>) -> String {
 }
 
 pub async fn offer(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     task: NewTask,
     call_id: Option<&str>,
 ) -> Answer {
-    let worker = outpost.worker();
+    let worker = local_device.worker();
     let offer = Offer {
         title: filled(&task.title, "title")?,
         prompt: filled(&task.prompt, "prompt")?,
-        project: projects::other(outpost, thread, task.project.as_deref()).await?,
+        project: projects::other(local_device, thread, task.project.as_deref()).await?,
     };
     if worker.is_chat(thread) && offer.project.is_none() {
         return Err(Problem::refused("a chat can be about anything. Do it here"));
@@ -224,16 +224,16 @@ pub async fn offer(
 }
 
 pub async fn suggest(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     noticed: Noticed,
     call_id: Option<&str>,
 ) -> Answer {
-    let worker = outpost.worker();
+    let worker = local_device.worker();
     let title = filled(&noticed.title, "title")?;
     let why = filled(&noticed.why, "why")?;
     let prompt = filled(&noticed.prompt, "prompt")?;
-    let project = projects::other(outpost, thread, noticed.project.as_deref()).await?;
+    let project = projects::other(local_device, thread, noticed.project.as_deref()).await?;
     let open = worker.suggestions(thread).map_err(error_string)?;
     let same = open
         .iter()
@@ -272,12 +272,12 @@ pub async fn suggest(
 }
 
 pub async fn unsuggest(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     stale: Stale,
     call_id: Option<&str>,
 ) -> Answer {
-    let worker = outpost.worker();
+    let worker = local_device.worker();
     let open = worker.suggestions(thread).map_err(error_string)?;
     let title = stale.title.trim();
     let its = open

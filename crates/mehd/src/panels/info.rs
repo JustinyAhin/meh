@@ -20,7 +20,7 @@ impl Panel for Info {
     }
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
-        let megabytes = context.outpost.memory_of(context.thread) / 1_000_000;
+        let megabytes = context.local_device.memory_of(context.thread) / 1_000_000;
         let uses = (megabytes > 0).then(|| Glance::new(format!("{megabytes} MB"), ""));
         Some(Tab {
             below: true,
@@ -32,15 +32,17 @@ impl Panel for Info {
     fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let Context {
-                outpost, thread, ..
+                local_device,
+                thread,
+                ..
             } = context;
-            let local = outpost.worker().local(thread).map_err(error_string)?;
+            let local = local_device.worker().local(thread).map_err(error_string)?;
             let mut code = vec!["Branch".to_owned()];
             let folder = if local.removed {
                 "Cleaned up. Send a message to bring it back.".to_owned()
             } else {
                 code.extend(["Folder", "Worktree"].map(str::to_owned));
-                let habitat = outpost.worker().habitat_of(thread, &local);
+                let habitat = local_device.worker().habitat_of(thread, &local);
                 habitat.runs_in().display().to_string()
             };
             let mut rows = vec![];

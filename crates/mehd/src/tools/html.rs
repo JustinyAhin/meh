@@ -3,7 +3,7 @@ mod page_shots;
 
 use super::{in_picture, in_text};
 use crate::{
-    outpost::Outpost,
+    local_device::LocalDevice,
     problem::{self, Problem},
 };
 use chrome::{Drawn, Page};
@@ -52,11 +52,11 @@ pub struct Check {
 }
 
 impl Written {
-    async fn read(self, outpost: &Outpost, thread: ThreadId) -> problem::Result<String> {
+    async fn read(self, local_device: &LocalDevice, thread: ThreadId) -> problem::Result<String> {
         let html = match (self.html, self.file) {
             (Some(html), None) => html,
             (None, Some(file)) => {
-                let read = outpost.read_file(thread, &file, MOST_BYTES).await?;
+                let read = local_device.read_file(thread, &file, MOST_BYTES).await?;
                 let read = String::from_utf8(read.bytes).ok();
                 read.ok_or_else(|| Problem::usage(format!("{file} isn't text")))?
             }
@@ -69,25 +69,29 @@ impl Written {
     }
 }
 
-pub async fn shown(outpost: &Outpost, thread: ThreadId, show: Show) -> problem::Result<Block> {
+pub async fn shown(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    show: Show,
+) -> problem::Result<Block> {
     let title = show.title.filter(|title| !title.is_empty());
     Ok(Block::Resource {
         uri: format!("meh://shown/{}", title.as_deref().unwrap_or("untitled")),
         mime: "text/html".to_owned(),
-        data: Data::Text(show.page.read(outpost, thread).await?),
+        data: Data::Text(show.page.read(local_device, thread).await?),
         looks: Looks::default(),
         card: None,
     })
 }
 
 pub async fn check(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     check: Check,
 ) -> problem::Result<Vec<Value>> {
     let width = check.width.unwrap_or(CONVERSATION);
     let page = Page {
-        html: check.page.read(outpost, thread).await?,
+        html: check.page.read(local_device, thread).await?,
         width: width.clamp(NARROWEST, WIDEST),
         is_dark: matches!(check.theme, Theme::Dark),
     };

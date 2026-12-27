@@ -161,7 +161,7 @@ impl Bench {
         let index = self.remote.net.gateway.index();
         let its = index.skill_source(from)?.skill(uri)?;
         let projects = index.state.projects.keys();
-        let mut offered = projects.flat_map(|id| self.remote.outpost.skills_offered(*id));
+        let mut offered = projects.flat_map(|id| self.remote.local_device.skills_offered(*id));
         let is_it = |one: &GivenSkill| one.from == *from && one.name == its.name;
         offered.find(|one| is_it(&one.is)).map(|one| one.is.sum)
     }
@@ -180,18 +180,23 @@ impl Bench {
         tool: &str,
         arguments: Value,
     ) -> (String, bool) {
-        let outpost = &self.remote.outpost;
+        let local_device = &self.remote.local_device;
         let asked = json!({"name": tool, "arguments": arguments});
-        let mcp_proxy = outpost.mcp_proxy();
-        let answer =
-            mcp_proxy.handle_agent_request(outpost, thread, CONNECTORS_BEFORE, "tools/call", asked);
+        let mcp_proxy = local_device.mcp_proxy();
+        let answer = mcp_proxy.handle_agent_request(
+            local_device,
+            thread,
+            CONNECTORS_BEFORE,
+            "tools/call",
+            asked,
+        );
         let answer = answer.await.unwrap();
         (text(&answer).to_owned(), answer["isError"] == true)
     }
 
     async fn loads(&self, thread: ThreadId, skill: &str) -> (String, bool) {
         let asked = json!({"skill": skill});
-        match mehs(&self.remote.outpost, thread, "skill_load", asked).await {
+        match mehs(&self.remote.local_device, thread, "skill_load", asked).await {
             Ok(said) => (said, false),
             Err(why) => (why, true),
         }
@@ -200,7 +205,7 @@ impl Bench {
     async fn finds(&self, thread: ThreadId, arguments: Value) -> String {
         let heard = || self.service.heard.lock().unwrap().len();
         let before = heard();
-        let said = mehs(&self.remote.outpost, thread, "skill_list", arguments).await;
+        let said = mehs(&self.remote.local_device, thread, "skill_list", arguments).await;
         assert_eq!(heard(), before, "no server is asked for it");
         said.unwrap()
     }
@@ -300,7 +305,7 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
     assert!(said.contains("- scripts/: lib.sh"), "{said}");
     let folder = folder_in(&said);
     assert!(all.iter().all(|path| folder.join(path).exists()));
-    let files = bench.remote.outpost.home().files().of(thread);
+    let files = bench.remote.local_device.home().files().of(thread);
     assert!(folder.starts_with(files), "where a sandbox can read it");
     assert_eq!(runs_in(&folder), "sorted\n");
 
@@ -423,10 +428,10 @@ async fn a_skill_that_changed_stays_as_it_was_until_someone_says_yes_to_the_new_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     let mut bench = Bench::new().await;
-    let outpost = ConnectorId::made_at(7);
+    let local_device = ConnectorId::made_at(7);
     let heard = bench.remote.net.dir.join("heard").display().to_string();
     let add = Asks::Connector {
-        id: outpost,
+        id: local_device,
         name: "Desk".into(),
         server: McpServer::Command {
             command: "sh".into(),
@@ -437,27 +442,27 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
         },
     };
     change(&bench.remote.app, [add]).await;
-    bench.looks_again(outpost).await;
-    let its = bench.listed(outpost, SkillIsNow::Off).await;
+    bench.looks_again(local_device).await;
+    let its = bench.listed(local_device, SkillIsNow::Off).await;
     bench.remote.link.abort();
     bench.remote.is_offline().await;
-    let yes = turns(outpost, &its.id, its.sum.clone());
+    let yes = turns(local_device, &its.id, its.sum.clone());
     bench.remote.app.ask(yes).await.unwrap();
     let waits = |its: &SourceSkill| its.is == SkillIsNow::Coming && its.held_up_by.is_some();
-    let why = bench.becomes(outpost, waits).await.held_up_by.unwrap();
+    let why = bench.becomes(local_device, waits).await.held_up_by.unwrap();
     assert_eq!(why, "no device that could use it is online");
     bench.remote.link = tokio::spawn(mehd::link::stay_linked(
         bench.remote.client.clone(),
-        bench.remote.outpost.clone(),
+        bench.remote.local_device.clone(),
         Default::default(),
         |_| {},
     ));
     let has_come = |its: &SourceSkill| its.is == SkillIsNow::On && its.held_up_by.is_none();
-    bench.becomes(outpost, has_come).await;
-    let seen = bench.turns_on(outpost, &its.id).await;
+    bench.becomes(local_device, has_come).await;
+    let seen = bench.turns_on(local_device, &its.id).await;
     assert!(seen.sheet.ends_with("Tidy them.\n"), "{}", seen.sheet);
     let asked = ReadSkillFile {
-        from: from(outpost),
+        from: from(local_device),
         id: its.id.clone(),
         sum: seen.sum.clone(),
         path: "SKILL.md".to_owned(),
@@ -471,13 +476,13 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     assert_eq!(fs::read_to_string(place).unwrap(), seen.sheet);
 
     fs::write(format!("{heard}.newer"), "").unwrap();
-    bench.looks_again(outpost).await;
-    bench.waits_for_a_newer_one(outpost).await;
-    let kept = bench.remote.outpost.home().0.join("skills/served");
+    bench.looks_again(local_device).await;
+    bench.waits_for_a_newer_one(local_device).await;
+    let kept = bench.remote.local_device.home().0.join("skills/served");
     fs::remove_dir_all(kept).unwrap();
     let (said, failed) = bench.loads(thread, "desk:tidy").await;
     assert!(!failed && said.ends_with("Tidy them.\n"), "{said}");
-    bench.turns_on(outpost, &its.id).await;
+    bench.turns_on(local_device, &its.id).await;
     let is_newer = async || bench.loads(thread, "desk:tidy").await.0;
     meh_testing::until(is_newer, |said| said.ends_with("Tidy them all.\n")).await;
 
@@ -496,15 +501,15 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
         bench.wants().len()
     };
     meh_testing::until(is_wanted, |wanted| *wanted == 1).await;
-    let seen = bench.turns_on(outpost, address).await;
+    let seen = bench.turns_on(local_device, address).await;
     assert!(seen.sheet.ends_with("Tidy more.\n"), "{}", seen.sheet);
     let has_it = async || bench.loads(thread, &asked).await;
     let (said, _) = meh_testing::until(has_it, |(_, failed)| !failed).await;
     assert!(said.ends_with("Tidy more.\n"), "{said}");
     fs::write(format!("{heard}.fewer"), "").unwrap();
-    bench.looks_again(outpost).await;
+    bench.looks_again(local_device).await;
     let is_gone = |index: &Index| {
-        let source = index.skill_source(&from(outpost));
+        let source = index.skill_source(&from(local_device));
         source.is_some_and(|source| source.skill(&its.id).is_some_and(|its| its.is_gone))
     };
     until(&mut bench.news, &mut bench.index, is_gone).await;
@@ -541,11 +546,11 @@ async fn a_running_agents_shortened_names_last_whichever_server_is_asked_first()
     sets_key(&bench.remote.app, connector, "KEY", KEY).await;
     let thread = bench.remote.start("One").await;
     bench.thread_has(thread, connector, true).await;
-    let outpost = &bench.remote.outpost;
+    let local_device = &bench.remote.local_device;
     let its = async |server: &str| {
-        let mcp_proxy = outpost.mcp_proxy();
+        let mcp_proxy = local_device.mcp_proxy();
         let listed =
-            mcp_proxy.handle_agent_request(outpost, thread, server, "tools/list", json!({}));
+            mcp_proxy.handle_agent_request(local_device, thread, server, "tools/list", json!({}));
         let listed = listed.await.unwrap();
         let mut names = listed["tools"].as_array().unwrap().iter();
         let name = names.find_map(|tool| {
@@ -570,9 +575,9 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     bench.looks_again(tracker).await;
     bench.listed(tracker, SkillIsNow::Off).await;
     let thread = bench.remote.start("One").await;
-    let outpost = bench.remote.outpost.clone();
-    let told = |text: &str| outpost.about_skills(thread, &[Block::text(text)]);
-    let folders = outpost.skills(thread).await;
+    let local_device = bench.remote.local_device.clone();
+    let told = |text: &str| local_device.about_skills(thread, &[Block::text(text)]);
+    let folders = local_device.skills(thread).await;
     let has_it = |folders: &[PathBuf]| {
         let stub = "skills/triage/SKILL.md";
         folders.iter().any(|folder| folder.join(stub).exists())
@@ -581,7 +586,7 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     assert_eq!(told("$triage now"), None, "it's off");
     let said = bench.finds(thread, json!({"search": "triage"})).await;
     assert!(!said.contains("tracker"), "it's off: {said}");
-    let started = outpost.worker().connector_names(thread).unwrap();
+    let started = local_device.worker().connector_names(thread).unwrap();
     assert!(started.is_empty(), "no connector starts for it");
 
     bench.turns_on(tracker, URI).await;
@@ -593,10 +598,10 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     assert!(said.starts_with(entry), "since it began: {said}");
     let (said, failed) = bench.loads(thread, "tracker:triage").await;
     assert!(!failed, "{said}");
-    let started = outpost.worker().connector_names(thread).unwrap();
+    let started = local_device.worker().connector_names(thread).unwrap();
     assert!(started.is_empty(), "loading one waits for no connector");
 
-    let folders = outpost.skills(thread).await;
+    let folders = local_device.skills(thread).await;
     assert!(has_it(&folders));
     assert_eq!(told("$triage now"), None, "it has it");
     assert_eq!(told("$tracker:triage now"), None, "it has it");

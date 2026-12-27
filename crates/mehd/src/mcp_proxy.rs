@@ -1,12 +1,12 @@
 use crate::{
+    local_device::LocalDevice,
+    local_device::extensions::{FOR, WORKTREE_NAME},
     log_error,
     mcp::{
         self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
         skills::{Found, GET, LookUps, are_served},
     },
     mcp_servers::{ServerCapabilities, ServerConfig, ServerLifetime, ServerSource},
-    outpost::Outpost,
-    outpost::extensions::{FOR, WORKTREE_NAME},
     processes, rpc,
     runner::{
         LocalServerSpec, Runtime, ServerInventory, StartedLocalServer,
@@ -110,7 +110,7 @@ pub struct ServerSetup {
 impl ServerSetup {
     async fn build_start(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         run: Run,
     ) -> Result<mcp::Start, String> {
@@ -130,7 +130,7 @@ impl ServerSetup {
             run,
         };
         if let ServerSource::Extension { id, mark } = &self.config.source {
-            let ready = outpost.get_ready(thread, id, mark).await?;
+            let ready = local_device.get_ready(thread, id, mark).await?;
             ready.fill(&mut start);
             let worktree = self.folder.file_name().unwrap_or_default();
             let extra = [
@@ -148,19 +148,19 @@ impl ServerSetup {
 
     async fn to_place(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         run: &Run,
     ) -> Result<Place, String> {
         Ok(match &self.config.server {
             McpServer::Command { .. } => {
-                Place::Program(self.build_start(outpost, thread, run.clone()).await?)
+                Place::Program(self.build_start(local_device, thread, run.clone()).await?)
             }
             McpServer::Http { url, .. } => {
                 let hears = self
                     .config
                     .connector_id()
-                    .map(|id| outpost.hears_of_a_sign_in(id));
+                    .map(|id| local_device.hears_of_a_sign_in(id));
                 let address = mcp::Address {
                     url: url.clone(),
                     secrets: self.secrets.clone(),
@@ -177,11 +177,13 @@ impl ServerSetup {
 
     async fn local_spec(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         slot: String,
     ) -> Result<LocalServerSpec, String> {
-        let start = self.build_start(outpost, thread, Run::default()).await?;
+        let start = self
+            .build_start(local_device, thread, Run::default())
+            .await?;
         let screen_by = match &self.config.source {
             ServerSource::Extension { id, .. } => Some(id.to_string()),
             _ => None,
@@ -197,7 +199,7 @@ impl ServerSetup {
             environment: start.environment,
             opens: start.opens,
             secret_values: self.secrets.values().cloned().collect(),
-            era: outpost
+            era: local_device
                 .connectors()
                 .era(&self.config)
                 .map(|era| format_era(era).to_owned()),
@@ -320,14 +322,14 @@ impl McpProxy {
 
     async fn connect_server(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
     ) -> Result<Arc<Server>, Refusal> {
-        let looked = outpost.look_at_what_is_tried(thread).await;
+        let looked = local_device.look_at_what_is_tried(thread).await;
         log_error("couldn't look at what's being tried", looked);
-        let started = match outpost.mcp_server(thread, target) {
-            Ok(setup) => self.start_server(outpost, thread, setup).await,
+        let started = match local_device.mcp_server(thread, target) {
+            Ok(setup) => self.start_server(local_device, thread, setup).await,
             Err(why) => Err(why),
         };
         match started {
@@ -336,30 +338,32 @@ impl McpProxy {
                 self.reported_errors.lock().unwrap().remove(&key);
                 Ok(server)
             }
-            Err(why) => Err(self.report_server_error(outpost, thread, target, why).await),
+            Err(why) => Err(self
+                .report_server_error(local_device, thread, target, why)
+                .await),
         }
     }
 
     async fn report_server_error(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         why: Refusal,
     ) -> Refusal {
         if why.cause != Cause::NotLetIn {
             return self
-                .report_start_failure(outpost, thread, &target.name, &why)
+                .report_start_failure(local_device, thread, &target.name, &why)
                 .await;
         }
-        self.report_auth_error(outpost, thread, target, Some(&why))
+        self.report_auth_error(local_device, thread, target, Some(&why))
             .await;
         why
     }
 
     async fn report_start_failure(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         name: &str,
         why: &Refusal,
@@ -375,14 +379,17 @@ impl McpProxy {
             .insert(key, error.clone());
         if previous.as_ref() != Some(&error) {
             let text = format!("{}.", seen::on_one_line(&error));
-            let _ = outpost.worker().record(thread, EventKind::note(text)).await;
+            let _ = local_device
+                .worker()
+                .record(thread, EventKind::note(text))
+                .await;
         }
         error.into()
     }
 
     async fn start_server(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         mut setup: ServerSetup,
     ) -> Result<Arc<Server>, Refusal> {
@@ -391,24 +398,24 @@ impl McpProxy {
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
         let is_extension = matches!(setup.config.source, ServerSource::Extension { .. });
-        if wire_slot.is_some() && !outpost.serves(thread, &setup.config) {
+        if wire_slot.is_some() && !local_device.serves(thread, &setup.config) {
             return Err("it was removed or replaced".into());
         }
         if setup.config.signs_in() {
             (setup.secrets, setup.token, setup.signed_in_ms) =
-                outpost.credentials_for_server(&setup.config)?;
+                local_device.credentials_for_server(&setup.config)?;
         }
         if let Some((previous, server)) = slot.as_ref()
             && previous.matches(&setup)
-            && !server.connection.is_closed(outpost.runtime())
+            && !server.connection.is_closed(local_device.runtime())
         {
             server.connection.use_token(setup.token);
             return Ok(server.clone());
         }
         if let Some((_, previous)) = slot.take() {
             let is_unused = Arc::strong_count(&previous) == 1;
-            if is_unused || is_extension || previous.connection.is_closed(outpost.runtime()) {
-                previous.connection.end(outpost.runtime()).await;
+            if is_unused || is_extension || previous.connection.is_closed(local_device.runtime()) {
+                previous.connection.end(local_device.runtime()).await;
             }
         }
         let run = setup.run_context();
@@ -418,10 +425,10 @@ impl McpProxy {
             if let Some(inv) = existing {
                 if inv.config_hash == config_hash
                     && !inv.is_closed
-                    && !outpost.runtime().local_server_is_closed(&wire_slot)
+                    && !local_device.runtime().local_server_is_closed(&wire_slot)
                 {
                     if let Some(era) = parse_era(&inv.era) {
-                        outpost.connectors().set_era(&setup.config, era);
+                        local_device.connectors().set_era(&setup.config, era);
                     }
                     let server = Arc::new(Server {
                         config: setup.config.clone(),
@@ -437,21 +444,22 @@ impl McpProxy {
                     *slot = Some((setup, server.clone()));
                     return Ok(server);
                 }
-                let _ = outpost.runtime().stop_local_server(&inv.slot).await;
+                let _ = local_device.runtime().stop_local_server(&inv.slot).await;
             }
-            let server =
-                Arc::new(Server::start_in_runner(outpost, thread, &setup, &run, wire_slot).await?);
+            let server = Arc::new(
+                Server::start_in_runner(local_device, thread, &setup, &run, wire_slot).await?,
+            );
             *slot = Some((setup, server.clone()));
             return Ok(server);
         }
-        let server = Arc::new(Server::start_direct(outpost, thread, &setup, &run).await?);
+        let server = Arc::new(Server::start_direct(local_device, thread, &setup, &run).await?);
         *slot = Some((setup, server.clone()));
         Ok(server)
     }
 
     fn running_server(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         setup: &ServerSetup,
         thread: ThreadId,
     ) -> Option<Arc<Server>> {
@@ -459,45 +467,51 @@ impl McpProxy {
         let slot = self.slots.lock().unwrap().get(&key)?.clone();
         let slot = slot.try_lock().ok()?;
         let (previous, server) = slot.as_ref()?;
-        (previous.matches(setup) && !server.connection.is_closed(outpost.runtime()))
+        (previous.matches(setup) && !server.connection.is_closed(local_device.runtime()))
             .then(|| server.clone())
     }
 
     fn cached_capabilities(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
     ) -> Option<(ServerCapabilities, bool)> {
-        let setup = outpost.mcp_server(thread, target).ok()?;
-        let cached = outpost.connectors().learned(&setup.config)?;
+        let setup = local_device.mcp_server(thread, target).ok()?;
+        let cached = local_device.connectors().learned(&setup.config)?;
         let changed = self
-            .running_server(outpost, &setup, thread)
-            .is_some_and(|server| server.connection.tools_changed(outpost.runtime()));
+            .running_server(local_device, &setup, thread)
+            .is_some_and(|server| server.connection.tools_changed(local_device.runtime()));
         let never_changes = matches!(setup.config.source, ServerSource::Extension { .. });
-        let is_stale = cached.is_stale() || outpost.connectors().has_to_describe(&setup.config);
+        let is_stale =
+            cached.is_stale() || local_device.connectors().has_to_describe(&setup.config);
         let is_current = !changed && (never_changes || !is_stale);
         Some((cached, is_current))
     }
 
     async fn discover_capabilities(
-        outpost: Outpost,
+        local_device: LocalDevice,
         thread: ThreadId,
         target: ServerTarget,
     ) -> Result<ServerCapabilities, Refusal> {
-        let server = outpost
+        let server = local_device
             .mcp_proxy()
-            .connect_server(&outpost, thread, &target)
+            .connect_server(&local_device, thread, &target)
             .await?;
-        let capabilities = server.discover(&outpost, thread).await;
-        outpost
+        let capabilities = server.discover(&local_device, thread).await;
+        local_device
             .mcp_proxy()
-            .end_if_unused(&outpost, thread, server)
+            .end_if_unused(&local_device, thread, server)
             .await;
         capabilities
     }
 
-    async fn end_if_unused(&self, outpost: &Outpost, thread: ThreadId, server: Arc<Server>) {
+    async fn end_if_unused(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        server: Arc<Server>,
+    ) {
         let key = SlotKey::for_config(&server.config, thread);
         let SlotKey::Extension(..) = key else { return };
         let slot = self.slots.lock().unwrap().get(&key).cloned();
@@ -508,21 +522,21 @@ impl McpProxy {
         let was_used = server.was_used.load(Ordering::Relaxed);
         if slot.as_ref().is_some_and(is_same) && only_slot_and_caller && !was_used {
             *slot = None;
-            server.connection.end(outpost.runtime()).await;
+            server.connection.end(local_device.runtime()).await;
         }
     }
 
     async fn get_capabilities(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
     ) -> Result<ServerCapabilities, Refusal> {
-        let cached = self.cached_capabilities(outpost, thread, target);
+        let cached = self.cached_capabilities(local_device, thread, target);
         if let Some((capabilities, true)) = cached {
             return Ok(capabilities);
         }
-        let lookup = Self::discover_capabilities(outpost.clone(), thread, target.clone());
+        let lookup = Self::discover_capabilities(local_device.clone(), thread, target.clone());
         let task = self.spawn_tracked(thread, lookup);
         let Some((capabilities, _)) = cached else {
             let result = task.await;
@@ -535,7 +549,7 @@ impl McpProxy {
 
     async fn get_advertised(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
     ) -> Result<Arc<AdvertisedServer>, Refusal> {
@@ -544,7 +558,7 @@ impl McpProxy {
             return Ok(advertised.clone());
         }
         let ServerCapabilities { hello, tools, .. } =
-            self.get_capabilities(outpost, thread, target).await?;
+            self.get_capabilities(local_device, thread, target).await?;
         let tools = tools
             .iter()
             .map(structured_output::normalize_tool)
@@ -569,19 +583,19 @@ impl McpProxy {
 
     pub async fn refresh_connector_status(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         setup: &ServerSetup,
     ) -> Result<ConnectorUse, String> {
-        self.checks.check(outpost, setup).await
+        self.checks.check(local_device, setup).await
     }
 
     pub async fn fetch_skill_archive(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         setup: &ServerSetup,
         asked: &order::CopyOfSkill,
     ) -> Result<String, Failure> {
-        checks::copy_of_a_skill(outpost, setup, asked).await
+        checks::copy_of_a_skill(local_device, setup, asked).await
     }
 
     fn spawn_tracked<T: Send + 'static>(
@@ -612,7 +626,7 @@ impl McpProxy {
             });
     }
 
-    pub fn forget_thread(&self, outpost: &Outpost, thread: ThreadId) {
+    pub fn forget_thread(&self, local_device: &LocalDevice, thread: ThreadId) {
         self.abort_tracked(|entry_thread, _| entry_thread == thread);
         self.on_agent_start(thread);
         self.slots
@@ -631,25 +645,25 @@ impl McpProxy {
             .lock()
             .unwrap()
             .retain(|(entry_thread, _)| *entry_thread != thread);
-        let outpost = outpost.clone();
+        let local_device = local_device.clone();
         tokio::spawn(async move {
-            let _ = outpost.runtime().stop_thread_servers(thread).await;
+            let _ = local_device.runtime().stop_thread_servers(thread).await;
         });
     }
 
-    pub fn end_replaced_servers(&self, outpost: &Outpost) {
+    pub fn end_replaced_servers(&self, local_device: &LocalDevice) {
         let slots = self.slots.lock().unwrap();
         let thread_slots = slots
             .iter()
             .filter_map(|(key, slot)| Some((key.thread()?, slot.clone())));
         for (thread, slot) in thread_slots {
-            let outpost = outpost.clone();
+            let local_device = local_device.clone();
             tokio::spawn(async move {
                 let mut slot = slot.lock().await;
                 let still_serves =
-                    |(setup, _): &mut (ServerSetup, _)| outpost.serves(thread, &setup.config);
+                    |(setup, _): &mut (ServerSetup, _)| local_device.serves(thread, &setup.config);
                 if let Some((_, server)) = slot.take_if(|held| !still_serves(held)) {
-                    server.connection.end(outpost.runtime()).await;
+                    server.connection.end(local_device.runtime()).await;
                 }
             });
         }
@@ -664,7 +678,7 @@ impl McpProxy {
                         let wire_id = SlotKey::for_config(config, thread).wire_id(config.runs);
                         wire_id.as_ref() == Some(slot)
                     };
-                    let still_on = outpost.servers(thread).iter().any(matches_slot);
+                    let still_on = local_device.servers(thread).iter().any(matches_slot);
                     (!still_on).then(|| slot.clone())
                 })
                 .collect();
@@ -674,9 +688,9 @@ impl McpProxy {
             gone
         };
         for slot in orphaned {
-            let outpost = outpost.clone();
+            let local_device = local_device.clone();
             tokio::spawn(async move {
-                let _ = outpost.runtime().stop_local_server(&slot).await;
+                let _ = local_device.runtime().stop_local_server(&slot).await;
             });
         }
     }
@@ -727,21 +741,21 @@ impl McpProxy {
 
     async fn request(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         method: &str,
         params: Value,
     ) -> Answer {
-        let server = self.connect_server(outpost, thread, target).await?;
-        self.send_to_server(server, outpost, thread, target, method, params)
+        let server = self.connect_server(local_device, thread, target).await?;
+        self.send_to_server(server, local_device, thread, target, method, params)
             .await
     }
 
     async fn send_to_server(
         &self,
         server: Arc<Server>,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         method: &str,
@@ -749,39 +763,40 @@ impl McpProxy {
     ) -> Answer {
         let params = agents_side::without_its_protocol(params);
         server.was_used.store(true, Ordering::Relaxed);
-        let request = server
-            .connection
-            .request(outpost, thread, target, method, params.clone());
+        let request =
+            server
+                .connection
+                .request(local_device, thread, target, method, params.clone());
         let first = request.await;
         if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
-            return server.record_response(outpost, first);
+            return server.record_response(local_device, first);
         }
         let previous_source = &server.config.source;
-        let server = match self.connect_server(outpost, thread, target).await? {
+        let server = match self.connect_server(local_device, thread, target).await? {
             same if same.config.source == *previous_source => same,
             _ => return Err("that server was just replaced. Try again".into()),
         };
         let second = server
             .connection
-            .request(outpost, thread, target, method, params)
+            .request(local_device, thread, target, method, params)
             .await;
-        server.record_response(outpost, second)
+        server.record_response(local_device, second)
     }
 
     pub async fn handle_agent_request(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         name: &str,
         method: &str,
         params: Value,
     ) -> Answer {
-        Box::pin(self.handle_agent_call(outpost, thread, None, name, method, params)).await
+        Box::pin(self.handle_agent_call(local_device, thread, None, name, method, params)).await
     }
 
     pub async fn handle_agent_call(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         call_id: Option<&str>,
         name: &str,
@@ -792,22 +807,22 @@ impl McpProxy {
         if [CONNECTORS, CONNECTORS_BEFORE].contains(&name) {
             let called = (call_id, name);
             return self
-                .handle_merged_request(outpost, thread, called, method, params)
+                .handle_merged_request(local_device, thread, called, method, params)
                 .await;
         }
         let target = &ServerTarget::by_name(name);
-        let config = outpost.serves_as(thread, target);
+        let config = local_device.serves_as(thread, target);
         if config.is_some_and(|config| ServerTarget::for_config(&config).route_key.is_some()) {
             return Err(format!("{name} is one of the {CONNECTORS}").into());
         }
         match method {
             "initialize" => {
-                let advertised = self.get_advertised(outpost, thread, target).await?;
+                let advertised = self.get_advertised(local_device, thread, target).await?;
                 Ok(agents_side::greeting(&params, &advertised.hello, name))
             }
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let advertised = self.get_advertised(outpost, thread, target).await?;
+                let advertised = self.get_advertised(local_device, thread, target).await?;
                 let tools = advertised
                     .tools
                     .iter()
@@ -817,7 +832,7 @@ impl McpProxy {
             }
             "tools/call" => {
                 self.call_tool(
-                    outpost,
+                    local_device,
                     thread,
                     ToolCall {
                         id: call_id,
@@ -830,7 +845,8 @@ impl McpProxy {
                 .await
             }
             method if mcp::is_passed_on(method) => {
-                self.request(outpost, thread, target, method, params).await
+                self.request(local_device, thread, target, method, params)
+                    .await
             }
             _ => Err(unsupported_method(method)),
         }
@@ -838,7 +854,7 @@ impl McpProxy {
 
     async fn report_auth_error(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         refused: Option<&Refusal>,
@@ -846,7 +862,7 @@ impl McpProxy {
         let name = &target.name;
         let key = (thread, name.clone());
         let is_sign_in_prompt = |why: &Refusal| {
-            let config = outpost.serves_as(thread, target);
+            let config = local_device.serves_as(thread, target);
             config.is_some_and(|config| config.is_sign_in_error(why))
         };
         let refused = refused.filter(|why| why.cause == Cause::NotLetIn && !is_sign_in_prompt(why));
@@ -856,21 +872,26 @@ impl McpProxy {
         };
         if self.reported_auth_errors.lock().unwrap().insert(key) {
             let text = format!("{name}: {}.", seen::on_one_line(&refused.message));
-            let _ = outpost.worker().record(thread, EventKind::note(text)).await;
+            let _ = local_device
+                .worker()
+                .record(thread, EventKind::note(text))
+                .await;
         }
     }
 
     async fn call_tool(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         call: ToolCall<'_>,
         params: Value,
     ) -> Answer {
         let target = call.target.clone();
-        let answer = self.execute_tool_call(outpost, thread, call, params).await;
+        let answer = self
+            .execute_tool_call(local_device, thread, call, params)
+            .await;
         let refused = answer.as_ref().err();
-        self.report_auth_error(outpost, thread, &target, refused)
+        self.report_auth_error(local_device, thread, &target, refused)
             .await;
         answer
     }
@@ -878,7 +899,7 @@ impl McpProxy {
     async fn dispatch_tool_call(
         &self,
         server: &Arc<Server>,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         tool: &Value,
@@ -886,11 +907,11 @@ impl McpProxy {
     ) -> Answer {
         let tool_ref = (&server.config, tool);
         let prepared =
-            tool_arguments::prepare_tool_arguments(outpost, thread, tool_ref, params).await?;
+            tool_arguments::prepare_tool_arguments(local_device, thread, tool_ref, params).await?;
         let params = prepared.params.clone();
         self.send_to_server(
             server.clone(),
-            outpost,
+            local_device,
             thread,
             target,
             "tools/call",
@@ -901,18 +922,31 @@ impl McpProxy {
 
     async fn execute_tool_call(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         call: ToolCall<'_>,
         params: Value,
     ) -> Answer {
-        let server = self.connect_server(outpost, thread, call.target).await?;
+        let server = self
+            .connect_server(local_device, thread, call.target)
+            .await?;
         let tool = match call.tool {
             Some(tool) => tool.clone(),
-            None => server.find_tool(outpost, thread, &params, "model").await?,
+            None => {
+                server
+                    .find_tool(local_device, thread, &params, "model")
+                    .await?
+            }
         };
         let result = self
-            .dispatch_tool_call(&server, outpost, thread, call.target, &tool, params.clone())
+            .dispatch_tool_call(
+                &server,
+                local_device,
+                thread,
+                call.target,
+                &tool,
+                params.clone(),
+            )
             .await;
         let mut result = structured_output::normalize_result(result?, &tool);
         let succeeded = result["isError"] != true;
@@ -923,13 +957,13 @@ impl McpProxy {
             rewrite_result(&mut result);
         }
         if succeeded {
-            save_tool_result(outpost, thread, call.id, &result).await;
+            save_tool_result(local_device, thread, call.id, &result).await;
         }
         let (Some(display), Some(full_result)) = (display, full_result) else {
             return Ok(result);
         };
         let loader = result_card::ResultDisplayLoader {
-            outpost,
+            local_device,
             thread,
             target: call.target,
             server: &server,
@@ -943,16 +977,20 @@ impl McpProxy {
                     id: id.to_owned(),
                     answer: result.clone(),
                 });
-                if let Err(error) = outpost.worker().record_tool(thread, shown, saved).await {
-                    report_app_error(outpost, thread, call.target, &error.to_string()).await;
+                if let Err(error) = local_device
+                    .worker()
+                    .record_tool(thread, shown, saved)
+                    .await
+                {
+                    report_app_error(local_device, thread, call.target, &error.to_string()).await;
                 }
             }
             Err(DisplayError::Page(error)) => {
-                report_app_error(outpost, thread, call.target, &error).await
+                report_app_error(local_device, thread, call.target, &error).await
             }
             Err(DisplayError::Card(why)) => {
                 result_card::append_note(&mut result, &format!("Its card wasn't shown: {why}."));
-                save_tool_result(outpost, thread, call.id, &result).await;
+                save_tool_result(local_device, thread, call.id, &result).await;
             }
         }
         Ok(result)
@@ -960,18 +998,18 @@ impl McpProxy {
 
     pub async fn handle_app_request(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         block_ref: (u64, usize),
         method: &str,
         params: Value,
         device: Option<DeviceId>,
     ) -> Result<Value, String> {
-        let (outpost, method) = (outpost.clone(), method.to_owned());
+        let (local_device, method) = (local_device.clone(), method.to_owned());
         let task = async move {
-            let mcp_proxy = outpost.mcp_proxy();
+            let mcp_proxy = local_device.mcp_proxy();
             mcp_proxy
-                .dispatch_app_request(&outpost, thread, block_ref, &method, params, device)
+                .dispatch_app_request(&local_device, thread, block_ref, &method, params, device)
                 .await
         };
         let result = self.spawn_tracked(thread, task).await;
@@ -980,7 +1018,7 @@ impl McpProxy {
 
     async fn dispatch_app_request(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         (seq, index): (u64, usize),
         method: &str,
@@ -988,7 +1026,7 @@ impl McpProxy {
         device: Option<DeviceId>,
     ) -> Result<Value, String> {
         mcp::check(&params)?;
-        let worker = outpost.worker();
+        let worker = local_device.worker();
         let to_string = |error: crate::worker::WorkerError| error.to_string();
         let event = worker
             .after(thread, seq.saturating_sub(1), 1)
@@ -1009,7 +1047,7 @@ impl McpProxy {
             return Err("there's no app there".to_owned());
         };
         let target = ServerTarget { name, route_key };
-        let target = &match outpost.serves_as(thread, &target) {
+        let target = &match local_device.serves_as(thread, &target) {
             Some(config) => ServerTarget::for_config(&config),
             None => target,
         };
@@ -1023,16 +1061,18 @@ impl McpProxy {
         }
         match method {
             "tools/call" => {
-                let server = self.connect_server(outpost, thread, target).await?;
-                let tool = server.find_tool(outpost, thread, &params, "app").await?;
+                let server = self.connect_server(local_device, thread, target).await?;
+                let tool = server
+                    .find_tool(local_device, thread, &params, "app")
+                    .await?;
                 let result = self
-                    .dispatch_tool_call(&server, outpost, thread, target, &tool, params)
+                    .dispatch_tool_call(&server, local_device, thread, target, &tool, params)
                     .await;
                 let result = result.map_err(Refusal::for_whoever_called)?;
                 Ok(structured_output::normalize_result(result, &tool))
             }
             "resources/read" => Ok(self
-                .request(outpost, thread, target, method, params)
+                .request(local_device, thread, target, method, params)
                 .await?),
             "ui/message" => {
                 let text = extract_text_blocks(&params["content"]);
@@ -1073,7 +1113,12 @@ struct ToolCall<'a> {
     rewrite_result: Option<&'a (dyn Fn(&mut Value) + Sync)>,
 }
 
-async fn save_tool_result(outpost: &Outpost, thread: ThreadId, id: Option<&str>, answer: &Value) {
+async fn save_tool_result(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    id: Option<&str>,
+    answer: &Value,
+) {
     let Some(id) = id else {
         return;
     };
@@ -1081,16 +1126,24 @@ async fn save_tool_result(outpost: &Outpost, thread: ThreadId, id: Option<&str>,
         id: id.to_owned(),
         answer: answer.clone(),
     };
-    let _ = outpost.worker().save_tool_call(thread, call).await;
+    let _ = local_device.worker().save_tool_call(thread, call).await;
 }
 
-async fn report_app_error(outpost: &Outpost, thread: ThreadId, target: &ServerTarget, why: &str) {
+async fn report_app_error(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    target: &ServerTarget,
+    why: &str,
+) {
     let text = format!(
         "Couldn't show {}'s app: {}",
         target.name,
         seen::on_one_line(why)
     );
-    let _ = outpost.worker().record(thread, EventKind::note(text)).await;
+    let _ = local_device
+        .worker()
+        .record(thread, EventKind::note(text))
+        .await;
 }
 
 fn unsupported_method(method: &str) -> Refusal {
@@ -1158,7 +1211,7 @@ fn parse_app_page(reply: &Value) -> Result<Page, String> {
 
 impl Server {
     async fn start_direct(
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         setup: &ServerSetup,
         run: &Run,
@@ -1166,17 +1219,19 @@ impl Server {
         if setup.config.runs_through_gateway() {
             return Ok(Self::new(setup, ServerConnection::Gateway, run));
         }
-        let known = outpost.connectors().era(&setup.config);
+        let known = local_device.connectors().era(&setup.config);
         let started = async {
             let hidden = run.words.hidden();
-            let place = setup.to_place(outpost, thread, run).await;
+            let place = setup.to_place(local_device, thread, run).await;
             let place = place.map_err(|why| hidden.out_of(&why))?;
             Client::connect(&place, hidden.clone(), known).await
         };
         let client = started
             .await
-            .map_err(|why| record_server_failure(outpost, &setup.config, why))?;
-        outpost.connectors().set_era(&setup.config, client.era());
+            .map_err(|why| record_server_failure(local_device, &setup.config, why))?;
+        local_device
+            .connectors()
+            .set_era(&setup.config, client.era());
         Ok(Self::new(
             setup,
             ServerConnection::Direct(Box::new(client)),
@@ -1195,7 +1250,7 @@ impl Server {
     }
 
     async fn start_in_runner(
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         setup: &ServerSetup,
         run: &Run,
@@ -1203,18 +1258,18 @@ impl Server {
     ) -> Result<Self, Refusal> {
         let hidden = run.words.hidden();
         let spec = setup
-            .local_spec(outpost, thread, slot.clone())
+            .local_spec(local_device, thread, slot.clone())
             .await
             .map_err(|why| {
-                record_server_failure(outpost, &setup.config, hidden.out_of(&why).into())
+                record_server_failure(local_device, &setup.config, hidden.out_of(&why).into())
             })?;
-        let StartedLocalServer { era, hello } = outpost
+        let StartedLocalServer { era, hello } = local_device
             .runtime()
             .start_local_server(spec)
             .await
-            .map_err(|why| record_server_failure(outpost, &setup.config, why))?;
+            .map_err(|why| record_server_failure(local_device, &setup.config, why))?;
         if let Some(era) = parse_era(&era) {
-            outpost.connectors().set_era(&setup.config, era);
+            local_device.connectors().set_era(&setup.config, era);
         }
         Ok(Self::new(
             setup,
@@ -1227,7 +1282,7 @@ impl Server {
         ))
     }
 
-    fn record_response(&self, outpost: &Outpost, answer: Answer) -> Answer {
+    fn record_response(&self, local_device: &LocalDevice, answer: Answer) -> Answer {
         if self.config.runs_through_gateway() {
             return answer;
         }
@@ -1236,48 +1291,51 @@ impl Server {
             Err(why) => why.cause.says_it_works(),
         };
         match works {
-            Some(true) if outpost.connectors().worked(&self.config) => outpost.tell_connectors(),
-            Some(false) => return answer.map_err(|why| self.record_failure(outpost, why)),
+            Some(true) if local_device.connectors().worked(&self.config) => {
+                local_device.tell_connectors()
+            }
+            Some(false) => return answer.map_err(|why| self.record_failure(local_device, why)),
             _ => {}
         }
         answer
     }
 
-    fn record_failure(&self, outpost: &Outpost, why: Refusal) -> Refusal {
-        record_server_failure(outpost, &self.config, why)
+    fn record_failure(&self, local_device: &LocalDevice, why: Refusal) -> Refusal {
+        record_server_failure(local_device, &self.config, why)
     }
 
     async fn discover(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
     ) -> Result<ServerCapabilities, Refusal> {
-        self.discover_with_skill_uri(outpost, thread, None).await
+        self.discover_with_skill_uri(local_device, thread, None)
+            .await
     }
 
     fn skill_addresses(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         extra_skill_uri: Option<&str>,
     ) -> BTreeSet<String> {
         let Some(whose) = self.config.whose() else {
             return BTreeSet::new();
         };
-        let mut all = outpost.state().addresses_of(whose);
-        all.extend(outpost.given_by(whose));
+        let mut all = local_device.state().addresses_of(whose);
+        all.extend(local_device.given_by(whose));
         all.extend(extra_skill_uri.map(str::to_owned));
         all
     }
 
     async fn discover_with_skill_uri(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         extra_skill_uri: Option<&str>,
     ) -> Result<ServerCapabilities, Refusal> {
         if matches!(self.connection, ServerConnection::Gateway) {
             let (hello, listed) = server_connection::discover_gateway_server(
-                outpost,
+                local_device,
                 thread,
                 &ServerTarget::for_config(&self.config),
             )
@@ -1286,18 +1344,18 @@ impl Server {
         }
         let listed = timeout(
             checks::LONGEST,
-            self.connection.list_tools(outpost.runtime()),
+            self.connection.list_tools(local_device.runtime()),
         )
         .await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
         let listed = listed.unwrap_or_else(too_long);
-        let mut listed = listed.map_err(|why| self.record_failure(outpost, why))?;
+        let mut listed = listed.map_err(|why| self.record_failure(local_device, why))?;
         let hello = self.connection.hello().expect("local server has hello");
-        let addresses = self.skill_addresses(outpost, extra_skill_uri);
+        let addresses = self.skill_addresses(local_device, extra_skill_uri);
         if !are_served(hello) {
             listed.skills = Some(Found::none_of(addresses));
         } else if !addresses.is_empty() {
-            let previous = outpost.connectors().learned(&self.config);
+            let previous = local_device.connectors().learned(&self.config);
             let previous = previous.map(|its| its.found_skills()).unwrap_or_default();
             let mut lookups = LookUps::of(&addresses, listed.skills, previous);
             let target = ServerTarget::for_config(&self.config);
@@ -1305,22 +1363,22 @@ impl Server {
                 let params = json!({"uri": uri});
                 let answer = self
                     .connection
-                    .request(outpost, thread, &target, GET, params);
+                    .request(local_device, thread, &target, GET, params);
                 lookups.hears(&uri, answer).await;
             }
             listed.skills = Some(lookups.found());
         }
         let capabilities =
-            outpost
+            local_device
                 .connectors()
                 .learn(&self.config, hello, listed, self.words.hidden());
-        outpost.tell_connectors();
+        local_device.tell_connectors();
         Ok(capabilities)
     }
 
     async fn find_tool(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         params: &Value,
         audience: &str,
@@ -1331,11 +1389,11 @@ impl Server {
         };
         let known = self
             .connection
-            .known_tools(outpost.runtime())
+            .known_tools(local_device.runtime())
             .and_then(by_name);
         let found = match known {
             Some(tool) => Some(tool),
-            None => by_name(self.discover(outpost, thread).await?.tools),
+            None => by_name(self.discover(local_device, thread).await?.tools),
         };
         found
             .filter(|tool| is_visible_to(tool, audience))
@@ -1347,7 +1405,7 @@ impl Server {
 
     async fn load_page(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         uri: &str,
@@ -1356,7 +1414,11 @@ impl Server {
         if let Some(page) = cached {
             return Ok(page);
         }
-        let page = parse_app_page(&self.read_resource(outpost, thread, target, uri).await?)?;
+        let page = parse_app_page(
+            &self
+                .read_resource(local_device, thread, target, uri)
+                .await?,
+        )?;
         let mut pages = self.pages.lock().await;
         pages.insert(uri.to_owned(), page.clone());
         Ok(page)
@@ -1364,26 +1426,30 @@ impl Server {
 
     async fn read_resource(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         uri: &str,
     ) -> Answer {
         let params = json!({"uri": uri});
-        let request = self
-            .connection
-            .request(outpost, thread, target, "resources/read", params);
+        let request =
+            self.connection
+                .request(local_device, thread, target, "resources/read", params);
         let answer = request.await;
-        self.record_response(outpost, answer)
+        self.record_response(local_device, answer)
     }
 }
 
-fn record_server_failure(outpost: &Outpost, config: &ServerConfig, why: Refusal) -> Refusal {
+fn record_server_failure(
+    local_device: &LocalDevice,
+    config: &ServerConfig,
+    why: Refusal,
+) -> Refusal {
     if why.cause == Cause::Ended {
         return why;
     }
-    if !config.is_sign_in_error(&why) && outpost.connectors().failed(config, &why) {
-        outpost.tell_connectors();
+    if !config.is_sign_in_error(&why) && local_device.connectors().failed(config, &why) {
+        local_device.tell_connectors();
     }
     if why.printed.is_empty() {
         return why;
@@ -1425,7 +1491,7 @@ mod tests {
     #[tokio::test]
     async fn a_connector_thats_removed_as_it_starts_doesnt_start() {
         let folder = meh_testing::Folder::new();
-        let outpost = test_worker::outpost(&folder);
+        let local_device = test_worker::local_device(&folder);
         let config = ServerConfig {
             name: "notes".into(),
             source: ServerSource::Connector(ConnectorId::made_at(1)),
@@ -1445,9 +1511,9 @@ mod tests {
             port: None,
         };
         let thread = ThreadId::made_at(1);
-        let started = outpost
+        let started = local_device
             .mcp_proxy()
-            .start_server(&outpost, thread, setup)
+            .start_server(&local_device, thread, setup)
             .await;
         let why = started.err().map(|why| why.message);
         assert_eq!(why.as_deref(), Some("it was removed or replaced"));

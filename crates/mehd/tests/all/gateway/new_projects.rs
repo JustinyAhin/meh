@@ -60,7 +60,7 @@ impl Remote {
 
     fn checkout(&self, project: ProjectId) -> PathBuf {
         let its = self
-            .outpost
+            .local_device
             .worker()
             .setting::<BTreeMap<ProjectId, PathBuf>>("checkouts");
         its.unwrap()[&project].clone()
@@ -97,8 +97,8 @@ async fn a_name_and_a_device_are_enough_to_start_a_first_thread() {
 
     r.project = id;
     let thread = r.start("one").await;
-    let tree = r.outpost.worker().habitat(thread).unwrap().runs_in();
-    let base = r.outpost.worker().local(thread).unwrap().worktree.base;
+    let tree = r.local_device.worker().habitat(thread).unwrap().runs_in();
+    let base = r.local_device.worker().local(thread).unwrap().worktree.base;
     assert!(tree.join(".git").exists());
     assert_eq!(base, git(&repo, "rev-parse HEAD"));
 
@@ -332,7 +332,7 @@ async fn a_phone_starts_one_as_the_desktop_app_does() {
 
     r.project = named;
     let thread = r.start("one").await;
-    assert!(r.outpost.worker().local(thread).is_ok());
+    assert!(r.local_device.worker().local(thread).is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -412,15 +412,15 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
 
     r.project = id;
     let thread = r.start("work across repos").await;
-    let local = r.outpost.worker().local(thread).unwrap();
+    let local = r.local_device.worker().local(thread).unwrap();
     assert_eq!(local.lives_in, LivesIn::Folder);
     assert!(local.worktree.branch.is_empty());
-    let habitat = r.outpost.worker().habitat(thread).unwrap();
+    let habitat = r.local_device.worker().habitat(thread).unwrap();
     assert_eq!(habitat.runs_in(), code);
     assert!(!code.join(".git").exists());
 
     let read = r
-        .outpost
+        .local_device
         .look_in_folder(
             thread,
             Look::Read {
@@ -431,19 +431,19 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
         .unwrap();
     assert_eq!(read.found, Found::Answer(json!({"text": "api"})));
     let changes = r
-        .outpost
+        .local_device
         .look_in_folder(thread, Look::Changes)
         .await
         .unwrap();
     assert_eq!(changes.found, Found::Answer(json!([])));
 
-    r.outpost
+    r.local_device
         .worker()
         .archive(thread, meh_proto::event::Archived::ByHand)
         .await
         .unwrap();
     let cleaned = r
-        .outpost
+        .local_device
         .worker()
         .clean(
             thread,
@@ -453,18 +453,18 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
         .await
         .unwrap();
     assert_eq!(cleaned, mehd::worker::Cleanup::Kept);
-    assert!(!r.outpost.worker().local(thread).unwrap().removed);
+    assert!(!r.local_device.worker().local(thread).unwrap().removed);
     assert!(code.join("api/file.txt").exists());
 
-    let mut backoff = mehd::outpost::RetryBackoff::default();
-    r.outpost
+    let mut backoff = mehd::local_device::RetryBackoff::default();
+    r.local_device
         .clean_worktrees(&mut backoff, u64::MAX)
         .await
         .unwrap();
-    assert!(!r.outpost.worker().local(thread).unwrap().removed);
+    assert!(!r.local_device.worker().local(thread).unwrap().removed);
     assert!(code.join("api/file.txt").exists());
 
-    r.outpost.worker().delete(thread).await.unwrap();
+    r.local_device.worker().delete(thread).await.unwrap();
     assert!(code.join("api/file.txt").exists());
     assert!(code.join(".github/file.txt").exists());
     assert!(code.join("README.md").exists());

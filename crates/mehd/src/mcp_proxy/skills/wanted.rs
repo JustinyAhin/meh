@@ -1,11 +1,11 @@
 use super::{LOOKS_WITHIN, TOOL};
 use crate::{
+    local_device::LocalDevice,
     mcp::{
         Refusal,
         skills::{GET, Served, are_served, isnt_there},
     },
     mcp_proxy::{McpProxy, ServerTarget},
-    outpost::Outpost,
 };
 use meh_link::api::{ask::WantSkill, skills::SkillIs};
 use meh_proto::id::ThreadId;
@@ -66,7 +66,7 @@ fn said(asked: &str, is: SkillIs) -> String {
 impl McpProxy {
     pub(super) async fn asks_for(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         skill: &str,
     ) -> String {
@@ -75,7 +75,7 @@ impl McpProxy {
             skill: skill.to_owned(),
             was_found: false,
         };
-        let mut is = outpost.ask(want.clone()).await;
+        let mut is = local_device.ask(want.clone()).await;
         if let Ok(SkillIs::LookThere {
             connector,
             leads,
@@ -86,10 +86,10 @@ impl McpProxy {
                 name: connector.clone(),
                 route_key: Some(leads.clone()),
             };
-            is = match self.looks_up(outpost, thread, &target, uri).await {
+            is = match self.looks_up(local_device, thread, &target, uri).await {
                 Ok(true) => {
                     want.was_found = true;
-                    outpost.ask(want).await
+                    local_device.ask(want).await
                 }
                 Ok(false) => Ok(SkillIs::NotThere),
                 Err(why) => Ok(SkillIs::OutOfReach { why: why.message }),
@@ -106,30 +106,30 @@ impl McpProxy {
 
     async fn looks_up(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         uri: &str,
     ) -> Result<bool, Refusal> {
-        let server = self.connect_server(outpost, thread, target).await?;
+        let server = self.connect_server(local_device, thread, target).await?;
         if !server.connection.hello().is_some_and(are_served) {
             return Ok(false);
         }
         let asked = json!({"uri": uri});
         let asked = server
             .connection
-            .request(outpost, thread, target, GET, asked);
+            .request(local_device, thread, target, GET, asked);
         let answer = timeout(LOOKS_WITHIN, asked).await;
         let answer = answer.map_err(|_| Refusal::took_too_long(String::new()))?;
         match server
-            .record_response(outpost, answer)
+            .record_response(local_device, answer)
             .and_then(|answer| Served::at(uri, answer))
         {
             Err(why) if isnt_there(&why) => return Ok(false),
             its => its?,
         };
         let learned = server
-            .discover_with_skill_uri(outpost, thread, Some(uri))
+            .discover_with_skill_uri(local_device, thread, Some(uri))
             .await?;
         Ok(learned.skills.iter().any(|its| its.uri == uri))
     }

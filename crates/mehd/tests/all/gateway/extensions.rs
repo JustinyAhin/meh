@@ -15,7 +15,7 @@ use meh_proto::{
 };
 use mehd::{
     habitat::sandbox::Landlord as _,
-    outpost::sandbox_host::SandboxHost,
+    local_device::sandbox_host::SandboxHost,
     runner::{CallContext, HostCall as _},
     worker::{Cleanup, OnUnsaved},
 };
@@ -57,8 +57,8 @@ fn turned(on: bool) -> Asks {
 
 impl Remote {
     async fn tidies(&self) {
-        let mut never_tried = mehd::outpost::RetryBackoff::default();
-        self.outpost
+        let mut never_tried = mehd::local_device::RetryBackoff::default();
+        self.local_device
             .tidy_extensions(&mut never_tried)
             .await
             .unwrap();
@@ -71,9 +71,9 @@ impl Remote {
         about: Value,
     ) -> Result<String, String> {
         let asked = json!({"name": tool, "arguments": about});
-        let mcp_proxy = self.outpost.mcp_proxy();
+        let mcp_proxy = self.local_device.mcp_proxy();
         let answer = mcp_proxy
-            .handle_agent_request(&self.outpost, thread, "toy", "tools/call", asked)
+            .handle_agent_request(&self.local_device, thread, "toy", "tools/call", asked)
             .await;
         let answer = answer.map_err(|why| why.message)?;
         Ok(answer["content"][0]["text"].as_str().unwrap().to_owned())
@@ -120,7 +120,7 @@ impl Remote {
 
     pub(super) async fn serves(&self, thread: ThreadId, is_on: bool) {
         meh_testing::until(
-            async || self.outpost.mcp_servers(thread),
+            async || self.local_device.mcp_servers(thread),
             |all| (*all == ["toy"]) == is_on,
         )
         .await;
@@ -343,9 +343,14 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
     let [asks, uses] = [remote.start("One").await, remote.start("Two").await];
     remote.serves(asks, true).await;
     let tools = async |thread| {
-        let mcp_proxy = remote.outpost.mcp_proxy();
-        let listed =
-            mcp_proxy.handle_agent_request(&remote.outpost, thread, "toy", "tools/list", json!({}));
+        let mcp_proxy = remote.local_device.mcp_proxy();
+        let listed = mcp_proxy.handle_agent_request(
+            &remote.local_device,
+            thread,
+            "toy",
+            "tools/list",
+            json!({}),
+        );
         listed.await.unwrap()["tools"].as_array().unwrap().len()
     };
     assert_eq!(tools(asks).await, TOOLS);
@@ -377,7 +382,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     remote.serves(thread, true).await;
     let given = async |about: Value| remote.calls(thread, "given", about).await;
     let read = |said: String| serde_json::from_str::<Value>(&said).unwrap();
-    let habitat = remote.outpost.worker().habitat(thread).unwrap();
+    let habitat = remote.local_device.worker().habitat(thread).unwrap();
     let worktree = habitat.runs_in().canonicalize().unwrap();
     let name = worktree.file_name().unwrap().to_str().unwrap();
 
@@ -385,7 +390,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let there = json!({"about": {"app": "build/Toy.app"}, "in": worktree, "worktree": name});
     assert_eq!(said, there, "one with its thread finds its own way");
 
-    let mut state = remote.outpost.state();
+    let mut state = remote.local_device.state();
     let kept = state.extensions.get_mut(TOY).unwrap();
     let its = Package {
         manifest:
@@ -397,7 +402,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let (installation, on_since_ms) = (kept.installation.take(), kept.on_since_ms);
     *kept = Kept::without_files(&its).with_files_of(&its);
     (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
-    let (session, _reports) = remote.outpost.open(None).await;
+    let (session, _reports) = remote.local_device.open(None).await;
     let order = json!({"id": 1, "device": null, "what": "state", "state": state});
     session
         .handle_request(serde_json::from_value(order).unwrap())
@@ -419,22 +424,27 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let why = given(json!({"app": "none"})).await.unwrap_err();
     assert_eq!(why, "there's no file none");
     let key = Hidden("sk-1234".to_owned());
-    let files = remote.outpost.home().files();
+    let files = remote.local_device.home().files();
     let key = files.save_secret(thread, "KEY", &key, crate::place::now_ms() + 60_000);
     let why = given(json!({"app": key.unwrap()})).await.unwrap_err();
     assert_eq!(why, "a key the person gave you stays in its file");
     let why = given(json!({"app": 1})).await.unwrap_err();
     assert_eq!(why, "app has to be text");
-    let mcp_proxy = remote.outpost.mcp_proxy();
-    let listed =
-        mcp_proxy.handle_agent_request(&remote.outpost, thread, "toy", "tools/list", json!({}));
+    let mcp_proxy = remote.local_device.mcp_proxy();
+    let listed = mcp_proxy.handle_agent_request(
+        &remote.local_device,
+        thread,
+        "toy",
+        "tools/list",
+        json!({}),
+    );
     let listed = listed.await.unwrap().to_string();
     assert!(listed.contains("given") && !listed.contains("takes"));
 }
 
 async fn panel_read(remote: &Remote, thread: ThreadId, panel: &str) -> Value {
     let tools = Arc::new(Tools::new());
-    tools.connect(remote.outpost.clone());
+    tools.connect(remote.local_device.clone());
     let (context, asked) = (CallContext::default(), json!({"panel": panel}));
     let read = tools.call(thread, context, "panel_read".to_owned(), asked);
     read.await["content"].take()
@@ -445,7 +455,7 @@ async fn an_agent_reads_that_a_folder_is_gone_as_the_person_sees_it() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("One").await;
-    let worker = remote.outpost.worker();
+    let worker = remote.local_device.worker();
     settled(worker).await;
     worker.archive(thread, Archived::ByHand).await.unwrap();
     let removed = worker.clean(thread, None, OnUnsaved::Save).await;
@@ -610,7 +620,7 @@ async fn a_phone_sees_and_uses_what_an_agent_has_open() {
 async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
     let remote = remote().await;
     remote.ready().await;
-    tokio::spawn(remote.outpost.clone().track_screen_usage());
+    tokio::spawn(remote.local_device.clone().track_screen_usage());
     change(
         &remote.app,
         [Asks::Extension(package(include_str!("toy.mjs")))],
@@ -619,7 +629,7 @@ async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let kept = async || {
-        let events = remote.outpost.worker().after(thread, 0, 1000).unwrap();
+        let events = remote.local_device.worker().after(thread, 0, 1000).unwrap();
         let kept = events.into_iter().filter_map(|event| match event.kind {
             EventKind::ScreenUsed {
                 by,
@@ -683,7 +693,7 @@ impl Remote {
     fn stays_linked(&mut self) {
         self.link = tokio::spawn(link::stay_linked(
             self.client.clone(),
-            self.outpost.clone(),
+            self.local_device.clone(),
             Default::default(),
             |_| {},
         ));
@@ -705,7 +715,7 @@ impl Remote {
             extension_facts: None,
             ..self.net.gateway.index().state
         };
-        let is_heard = async || without_files(self.outpost.state()) == told();
+        let is_heard = async || without_files(self.local_device.state()) == told();
         meh_testing::until(is_heard, |is_heard| *is_heard).await;
     }
 
@@ -715,7 +725,7 @@ impl Remote {
     }
 
     fn noted(&self, thread: ThreadId) -> Option<Value> {
-        let summary = self.outpost.worker().summary(thread).unwrap();
+        let summary = self.local_device.worker().summary(thread).unwrap();
         summary.notes.get(TOY).cloned()
     }
 
@@ -765,7 +775,7 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     remote.has_forgotten(&[one, two]).await;
     assert_eq!(remote.chosen(), None);
     change(&remote.app, [turned(true), is_removed()]).await;
-    let summary = remote.outpost.worker().summary(two).unwrap();
+    let summary = remote.local_device.worker().summary(two).unwrap();
     assert!(summary.archived.is_some());
 
     change(&remote.app, [Asks::Extension(package("2"))]).await;
@@ -812,7 +822,7 @@ fn with_a_large_folder(version: &str) -> Package {
 async fn a_large_folder_is_fetched_and_the_old_one_runs_until_the_new_one_is_there() {
     let remote = remote().await;
     remote.ready().await;
-    tokio::spawn(remote.outpost.clone().follow_extensions());
+    tokio::spawn(remote.local_device.clone().follow_extensions());
     let mut small = with_a_large_folder("1");
     let lib = "export const version = '1';\n";
     small.files.insert("lib/version.mjs".to_owned(), lib.into());
@@ -822,7 +832,7 @@ async fn a_large_folder_is_fetched_and_the_old_one_runs_until_the_new_one_is_the
     let who = || remote.calls(thread, "who", Value::Null);
     assert_eq!(who().await.unwrap(), "1");
 
-    let code = remote.outpost.home().code_of_extensions().join("toy");
+    let code = remote.local_device.home().code_of_extensions().join("toy");
     for (before, version) in [("1", "2"), ("2", "3")] {
         let newer = with_a_large_folder(version);
         let in_the_way = code.join(newer.mark());
@@ -830,7 +840,9 @@ async fn a_large_folder_is_fetched_and_the_old_one_runs_until_the_new_one_is_the
         change(&remote.app, [Asks::Extension(newer.clone())]).await;
         let failed = |there: &ExtensionThere| matches!(there.check, Check::Failed { .. });
         meh_testing::until(async || remote.there(), failed).await;
-        let given = remote.outpost.state().extensions[TOY].package().unwrap();
+        let given = remote.local_device.state().extensions[TOY]
+            .package()
+            .unwrap();
         assert_eq!(given.files.keys().collect::<Vec<_>>(), [SERVERS]);
         assert_eq!(given.mark(), newer.mark());
         assert_eq!(who().await.unwrap(), before, "the new one isn't there yet");
@@ -899,7 +911,7 @@ impl Remote {
     }
 
     fn answers(&self, words: &str) {
-        let all = self.outpost.home().extensions();
+        let all = self.local_device.home().extensions();
         std::fs::write(all.join("answer"), words).unwrap();
     }
 }
@@ -913,14 +925,14 @@ fn lacks(what: &str) -> Works {
 async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     let remote = remote().await;
     remote.ready().await;
-    tokio::spawn(remote.outpost.clone().follow_extensions());
+    tokio::spawn(remote.local_device.clone().follow_extensions());
     let code = include_str!("toy.mjs");
     change(&remote.app, [Asks::Extension(checking(code))]).await;
     remote.is_tagged(true).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let tools = Tools::new();
-    tools.connect(remote.outpost.clone());
+    tools.connect(remote.local_device.clone());
     let about = json!({"tag": "toy:ready"});
     let list = async || soon(tools.run(thread, "device_list", about.clone())).await;
     assert!(list().await.unwrap().contains("toy:ready"));
@@ -940,7 +952,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     assert!(listed.contains(r#""toy":"a wheel""#), "{listed}");
 
     let sandbox_host = SandboxHost::new();
-    sandbox_host.connect(remote.outpost.clone());
+    sandbox_host.connect(remote.local_device.clone());
     assert!(sandbox_host.read_by_extensions().is_empty());
     remote.answers(r#"{"ready": true, "reads": ["/opt/toy"]}"#);
     remote.checks_again(Works::READY, true).await;
@@ -992,7 +1004,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
 async fn a_device_that_isnt_chosen_loses_its_tools_and_its_tag_until_it_is_again() {
     let remote = remote().await;
     remote.ready().await;
-    tokio::spawn(remote.outpost.clone().follow_extensions());
+    tokio::spawn(remote.local_device.clone().follow_extensions());
     let toy = checking(include_str!("toy.mjs"));
     change(&remote.app, [Asks::Extension(toy)]).await;
     remote.is_tagged(true).await;
@@ -1061,7 +1073,7 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
 
     let asks = fourth.join("clean-up");
     std::fs::write(&asks, "").unwrap();
-    let worker = remote.outpost.worker();
+    let worker = remote.local_device.worker();
     let makes_room = async || worker.clean(finished, None, OnUnsaved::Save).await.unwrap();
     meh_testing::until(makes_room, |it| *it == Cleanup::Removed).await;
     remote.tidies().await;
@@ -1096,9 +1108,13 @@ async fn what_an_extension_couldnt_clean_up_is_tried_again() {
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
     change(&remote.app, [is_removed()]).await;
     remote.has_heard_all().await;
-    let mut backoff = mehd::outpost::RetryBackoff::default();
+    let mut backoff = mehd::local_device::RetryBackoff::default();
     for _ in 0..2 {
-        remote.outpost.tidy_extensions(&mut backoff).await.unwrap();
+        remote
+            .local_device
+            .tidy_extensions(&mut backoff)
+            .await
+            .unwrap();
         assert_eq!(times(), 1, "not again right away");
         assert!(data.join("clean-up").exists(), "so it still counts");
     }
@@ -1119,9 +1135,14 @@ impl Trial {
     async fn new() -> Self {
         let remote = remote().await;
         remote.ready().await;
-        tokio::spawn(remote.outpost.clone().follow_trials());
+        tokio::spawn(remote.local_device.clone().follow_trials());
         let thread = remote.start("One").await;
-        let folder = remote.outpost.worker().habitat(thread).unwrap().runs_in();
+        let folder = remote
+            .local_device
+            .worker()
+            .habitat(thread)
+            .unwrap()
+            .runs_in();
         let trial = Self {
             folder: folder.join("panels/toy"),
             remote,
@@ -1151,7 +1172,10 @@ impl Trial {
     }
 
     async fn says_it_works(&self) -> String {
-        let tried = self.remote.outpost.try_extension(self.thread, "panels/toy");
+        let tried = self
+            .remote
+            .local_device
+            .try_extension(self.thread, "panels/toy");
         tried.await.unwrap().text
     }
 
@@ -1167,7 +1191,12 @@ impl Trial {
     }
 
     fn has_agreed(&self) -> bool {
-        let summary = self.remote.outpost.worker().summary(self.thread).unwrap();
+        let summary = self
+            .remote
+            .local_device
+            .worker()
+            .summary(self.thread)
+            .unwrap();
         summary.trying.is_some_and(|it| it.agreed.is_some())
     }
 
@@ -1176,9 +1205,9 @@ impl Trial {
     }
 
     async fn lists_its_tools(&self) {
-        let outpost = &self.remote.outpost;
-        let listing = outpost.mcp_proxy().handle_agent_request(
-            outpost,
+        let local_device = &self.remote.local_device;
+        let listing = local_device.mcp_proxy().handle_agent_request(
+            local_device,
             self.thread,
             "toy",
             "tools/list",
@@ -1222,7 +1251,7 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
     let code = format!("require('fs').writeFileSync({ran:?}, '');");
     std::fs::write(trial.folder.join("toy.mjs"), code).unwrap();
     assert!(trial.who().await.is_err());
-    assert_eq!(remote.outpost.mcp_servers(thread), [""; 0]);
+    assert_eq!(remote.local_device.mcp_servers(thread), [""; 0]);
     trial.writes(&package(include_str!("toy.mjs")));
 
     let mark = trial.in_the_app().await.package().unwrap().mark();
@@ -1231,7 +1260,7 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
     for other in [&script, &phone, &remote.client] {
         assert!(trial.agrees_as(other, mark.clone()).await.is_err());
     }
-    let by_nobody = remote.outpost.let_run(thread, &mark, None).await;
+    let by_nobody = remote.local_device.let_run(thread, &mark, None).await;
     assert!(by_nobody.unwrap_err().contains("only you"));
     let why = trial.agrees_as(&remote.app, "0f".into()).await;
     assert!(why.unwrap_err().contains("it changed while you looked"));
@@ -1239,12 +1268,12 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
     assert!(!ran.exists());
 
     trial.agrees().await;
-    assert_eq!(remote.outpost.mcp_servers(thread), ["toy"]);
+    assert_eq!(remote.local_device.mcp_servers(thread), ["toy"]);
     trial.who().await.unwrap();
     let said = trial.says_it_works().await;
     assert!(said.contains("They agreed to its tools"), "{said}");
     let other = remote.start("Two").await;
-    assert_eq!(remote.outpost.mcp_servers(other), [""; 0]);
+    assert_eq!(remote.local_device.mcp_servers(other), [""; 0]);
     assert!(remote.calls(other, "who", Value::Null).await.is_err());
 }
 
@@ -1262,10 +1291,10 @@ async fn a_tried_one_has_no_server_at_an_address_until_its_kept() {
     let mark = trial.in_the_app().await.package().unwrap().mark();
     let why = trial.agrees_as(&remote.app, mark).await.unwrap_err();
     assert!(why.contains("no program to run"), "{why}");
-    assert!(remote.outpost.servers(thread).is_empty());
+    assert!(remote.local_device.servers(thread).is_empty());
 
     change(&remote.app, [Asks::Extension(package)]).await;
-    let served = async || remote.outpost.servers(thread).len();
+    let served = async || remote.local_device.servers(thread).len();
     meh_testing::until(served, |count| *count == 1).await;
 }
 
@@ -1304,7 +1333,7 @@ async fn a_tried_server_ends_with_the_trial_or_the_thread() {
     let first = trial.who().await.unwrap();
     remote.app.ask(StopTrial { thread }).await.unwrap();
     trial.stops(&first).await;
-    assert_eq!(remote.outpost.mcp_servers(thread), [""; 0]);
+    assert_eq!(remote.local_device.mcp_servers(thread), [""; 0]);
     let mark = package(include_str!("toy.mjs")).mark();
     let why = trial.agrees_as(&remote.app, mark).await.unwrap_err();
     assert!(why.contains("nobody is trying it"), "{why}");
@@ -1316,7 +1345,7 @@ async fn a_tried_server_ends_with_the_trial_or_the_thread() {
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
     trial.stops(&second).await;
     remote.app.ask(RestoreThread { thread }).await.unwrap();
-    assert_eq!(remote.outpost.mcp_servers(thread), [""; 0]);
+    assert_eq!(remote.local_device.mcp_servers(thread), [""; 0]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1352,9 +1381,9 @@ async fn a_kept_one_takes_over_from_the_tried_one_and_two_never_run() {
 async fn a_yes_outlives_a_restart_of_mehd() {
     let trial = Trial::new().await;
     trial.agrees().await;
-    let again = trial.remote.net.outpost(trial.remote.worker, "gpu-01");
+    let again = trial.remote.net.local_device(trial.remote.worker, "gpu-01");
     let serving = again.tried(trial.thread).unwrap();
-    assert_eq!(Some(serving), trial.remote.outpost.tried(trial.thread));
+    assert_eq!(Some(serving), trial.remote.local_device.tried(trial.thread));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1377,7 +1406,7 @@ async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
 
     trial
         .remote
-        .outpost
+        .local_device
         .mcp_proxy()
         .on_agent_start(trial.thread);
     trial.lists_its_tools().await;
@@ -1389,7 +1418,7 @@ async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
     trial.agrees().await;
     trial
         .remote
-        .outpost
+        .local_device
         .mcp_proxy()
         .on_agent_start(trial.thread);
     trial.lists_its_tools().await;
@@ -1397,10 +1426,10 @@ async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
     assert!(!is_running(&started()[2]));
 }
 
-async fn cleans_up_once(outpost: &Outpost) {
-    let unused = outpost.home().0.join("skills/ready/unused");
+async fn cleans_up_once(local_device: &LocalDevice) {
+    let unused = local_device.home().0.join("skills/ready/unused");
     std::fs::create_dir_all(&unused).unwrap();
-    let tidying = tokio::spawn(outpost.clone().tidy());
+    let tidying = tokio::spawn(local_device.clone().tidy());
     meh_testing::until(async || unused.exists(), |is_there| !is_there).await;
     tidying.abort();
 }
@@ -1418,15 +1447,15 @@ async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() 
     let signed_in = data.join("cookies");
     std::fs::write(&signed_in, "1").unwrap();
 
-    let again = remote.net.outpost(remote.worker, "gpu-01");
+    let again = remote.net.local_device(remote.worker, "gpu-01");
     cleans_up_once(&again).await;
     assert!(signed_in.exists(), "it hasn't heard from the gateway yet");
 
-    cleans_up_once(&remote.outpost).await;
+    cleans_up_once(&remote.local_device).await;
     assert!(signed_in.exists());
     change(&remote.app, [is_removed()]).await;
     remote.serves(thread, false).await;
-    cleans_up_once(&remote.outpost).await;
+    cleans_up_once(&remote.local_device).await;
     assert!(!signed_in.exists());
 }
 

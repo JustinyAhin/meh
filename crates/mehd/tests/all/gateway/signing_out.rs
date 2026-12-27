@@ -11,7 +11,7 @@ use meh_link::{
     shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, ThreadId};
-use mehd::outpost::ServerTarget;
+use mehd::local_device::ServerTarget;
 
 struct Bench {
     remote: Remote,
@@ -117,9 +117,9 @@ impl Bench {
     }
 
     async fn until_a_thread_has_it(&self, thread: ThreadId, has_it: bool) {
-        let outpost = &self.remote.outpost;
+        let local_device = &self.remote.local_device;
         let asks = async || {
-            outpost
+            local_device
                 .mcp_server(thread, &ServerTarget::by_name("Tracker"))
                 .is_ok()
         };

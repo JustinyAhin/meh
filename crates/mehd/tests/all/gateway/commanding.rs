@@ -8,7 +8,7 @@ use meh_proto::id::ThreadId;
 use mehd::{
     agent_socket::{AgentHandler, AgentSocket},
     commands::{AskToRun, Run},
-    outpost::commands_wanted,
+    local_device::commands_wanted,
 };
 use serde_json::{Value, json};
 use std::{
@@ -50,13 +50,13 @@ impl Commanding {
         let thread = remote.start("One").await;
         let folder = meh_testing::Folder::new();
         let agent_socket = AgentSocket::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-        let outpost = remote.outpost.clone();
+        let local_device = remote.local_device.clone();
         let agent: AgentHandler = Arc::new(move |thread, method, params| {
-            let outpost = outpost.clone();
+            let local_device = local_device.clone();
             Box::pin(async move {
                 assert_eq!(method, "command");
                 let asked: AskToRun = serde_json::from_value(params).unwrap();
-                Ok(json!(outpost.run_command(thread, asked).await?))
+                Ok(json!(local_device.run_command(thread, asked).await?))
             })
         });
         let owner = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as _);
@@ -81,14 +81,14 @@ impl Commanding {
 
     pub async fn is_fetched(&self) {
         let its = format!("{}-", self.name);
-        let outpost = &self.remote.outpost;
+        let local_device = &self.remote.local_device;
         let wanted = async || {
-            let mut all = commands_wanted(&outpost.state(), outpost.own()).into_iter();
+            let mut all = commands_wanted(&local_device.state(), local_device.own()).into_iter();
             all.find(|(_, root)| root.starts_with(&its))
         };
         let wanted = meh_testing::until(wanted, Option::is_some).await;
         let (extension, root) = wanted.unwrap();
-        let all = outpost.home().extensions().join("commands");
+        let all = local_device.home().extensions().join("commands");
         let root = all.join(extension).join(root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::copy(&self.program, root.join(self.name)).unwrap();
@@ -121,7 +121,11 @@ impl Commanding {
             name: self.name.to_owned(),
             ..AskToRun::default()
         };
-        let run = self.remote.outpost.run_command(self.thread, asked).await?;
+        let run = self
+            .remote
+            .local_device
+            .run_command(self.thread, asked)
+            .await?;
         run.ok_or_else(|| is_off_there(self.name))
     }
 
@@ -143,7 +147,7 @@ impl Commanding {
     }
 
     pub async fn leaves_no_files_of_a_run(&self) {
-        let left = self.remote.outpost.home().0.join("run/commands");
+        let left = self.remote.local_device.home().0.join("run/commands");
         let left = async || std::fs::read_dir(&left).unwrap().count();
         meh_testing::until(left, |count| *count == 0).await;
     }

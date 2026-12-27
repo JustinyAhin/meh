@@ -14,7 +14,7 @@ const NEWER: &str = "#!/bin/sh\necho mehd 99.0.0\n";
 #[tokio::test]
 async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     let simulation = Simulation::new(1);
-    let outpost = simulation.devices[LOCAL_DEVICE].clone();
+    let local_device = simulation.devices[LOCAL_DEVICE].clone();
     let home = Home(simulation.dir.join("home"));
     let own = simulation.dir.join("mehd");
     let in_its_way = home.0.join("updates/previous");
@@ -43,15 +43,19 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     assert!(proven.await.is_err());
 
     let ready = tokio::spawn({
-        let (updates, home, outpost, own) =
-            (updates.clone(), home.clone(), outpost.clone(), own.clone());
+        let (updates, home, local_device, own) = (
+            updates.clone(),
+            home.clone(),
+            local_device.clone(),
+            own.clone(),
+        );
         async move {
-            let report = |next| outpost.set_info(|info| info.update.next = next);
+            let report = |next| local_device.set_info(|info| info.update.next = next);
             updates.install_when_ready(&home, &own, report).await
         }
     });
     let told = until(
-        async || outpost.info().update.next,
+        async || local_device.info().update.next,
         |new| new.as_ref().is_some_and(NewVersion::went_wrong),
     );
     let told = told.await.unwrap();
@@ -72,9 +76,14 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
 #[tokio::test]
 async fn an_agents_update_waits_for_its_turns_but_not_for_one_that_is_only_open() {
     let simulation = Simulation::new(1);
-    let outpost = &simulation.devices[LOCAL_DEVICE];
+    let local_device = &simulation.devices[LOCAL_DEVICE];
     let agent = Harness::IN_MEH[0];
-    let now = || (outpost.has_a_turn(agent), outpost.is_agent_open(agent));
+    let now = || {
+        (
+            local_device.has_a_turn(agent),
+            local_device.is_agent_open(agent),
+        )
+    };
     assert_eq!(now(), (false, false));
 
     simulation.runtime.is_led(true);

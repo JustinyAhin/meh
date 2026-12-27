@@ -28,10 +28,12 @@ impl Panel for Terminal {
     fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let Context {
-                outpost, thread, ..
+                local_device,
+                thread,
+                ..
             } = context;
-            let local = outpost.worker().local(thread).map_err(error_string)?;
-            let has_expired = outpost
+            let local = local_device.worker().local(thread).map_err(error_string)?;
+            let has_expired = local_device
                 .worker()
                 .summary(thread)
                 .map_err(error_string)?
@@ -40,9 +42,9 @@ impl Panel for Terminal {
                 return Ok(show(View::no_folder()));
             }
             let id = thread_terminal_id(thread);
-            let environment = outpost.environment(thread, local.port);
-            let habitat = outpost.worker().habitat_of(thread, &local);
-            outpost
+            let environment = local_device.environment(thread, local.port);
+            let habitat = local_device.worker().habitat_of(thread, &local);
+            local_device
                 .runtime()
                 .start_terminal(TerminalSpec {
                     id: id.clone(),
@@ -57,12 +59,12 @@ impl Panel for Terminal {
 
     fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
         Box::pin(async move {
-            let local = context.outpost.worker().local(context.thread);
+            let local = context.local_device.worker().local(context.thread);
             if local.map_err(error_string)?.removed {
                 return Ok(View::no_folder().in_words());
             }
             let id = thread_terminal_id(context.thread);
-            let replay = context.outpost.runtime().replay_terminal(&id).await?;
+            let replay = context.local_device.runtime().replay_terminal(&id).await?;
             let Some(replay) = replay else {
                 return Ok("No shell is running here".to_owned());
             };

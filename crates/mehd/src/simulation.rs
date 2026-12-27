@@ -8,8 +8,8 @@ mod updates;
 use crate::{
     adapter::{Asks, Catalog, Command, Inspected, Known, Launch, NotStarted, Prepared, Reply},
     home::Home,
+    local_device::LocalDevice,
     now_ms,
-    outpost::Outpost,
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
         NumberedOutput, ProgramMatch, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
@@ -340,20 +340,23 @@ fn fixes_pull_requests(before: State) -> State {
     }
 }
 
-fn has_settled(outpost: &Outpost, thread: ThreadId) -> bool {
-    let its = outpost.worker().pull_requests(thread).unwrap_or_default();
+fn has_settled(local_device: &LocalDevice, thread: ThreadId) -> bool {
+    let its = local_device
+        .worker()
+        .pull_requests(thread)
+        .unwrap_or_default();
     its.iter().all(|its| !its.fixing.is_unsettled())
 }
 
-async fn be_its_gateway(outpost: Outpost, github: FakeGitHub) {
+async fn be_its_gateway(local_device: LocalDevice, github: FakeGitHub) {
     let all = github.now();
     if all.is_empty() {
         return;
     }
-    let (_session, mut reports) = outpost.open(None).await;
+    let (_session, mut reports) = local_device.open(None).await;
     let all = all.iter().map(|pr| github.told(pr.number, BTreeMap::new()));
     let all: Vec<_> = all.flatten().collect();
-    outpost.take_prs(&all).await.unwrap();
+    local_device.take_prs(&all).await.unwrap();
     let mut looks_for = BTreeMap::new();
     while let Some(report) = reports.recv().await {
         let reported: Vec<_> = match &report {
@@ -374,10 +377,10 @@ async fn be_its_gateway(outpost: Outpost, github: FakeGitHub) {
             };
             let then = looks(&then);
             let is_new = looks_for.insert(thread, then.clone()) != Some(then);
-            if !is_new && has_settled(&outpost, thread) {
+            if !is_new && has_settled(&local_device, thread) {
                 continue;
             }
-            let Ok(now) = outpost.worker().summary(thread) else {
+            let Ok(now) = local_device.worker().summary(thread) else {
                 continue;
             };
             let told = looks(&now).into_iter().filter_map(|(number, waits, _)| {
@@ -385,7 +388,7 @@ async fn be_its_gateway(outpost: Outpost, github: FakeGitHub) {
             });
             let told: Vec<_> = told.collect();
             if !told.is_empty() {
-                outpost.take_prs(&told).await.unwrap();
+                local_device.take_prs(&told).await.unwrap();
             }
         }
         let Report::Ask { ask, what } = report else {
@@ -395,7 +398,7 @@ async fn be_its_gateway(outpost: Outpost, github: FakeGitHub) {
             Ask::Pr(its) => written::<ask::Pr>(github.look_at(its.pr.number()).unwrap()),
             _ => Err(Failure::new(FailureKind::Unreachable, "not in this test")),
         };
-        outpost.resolve_query(ask, Some(answer));
+        local_device.resolve_query(ask, Some(answer));
     }
 }
 
@@ -414,7 +417,7 @@ struct Simulation {
     runtime: FakeAgentRuntime,
     github: FakeGitHub,
     fixes_itself: bool,
-    devices: Vec<Outpost>,
+    devices: Vec<LocalDevice>,
     checkpoints: Arc<Mutex<Vec<Checkpoint>>>,
     running: JoinSet<()>,
     _whole: Option<meh_testing::Folder>,
@@ -430,10 +433,10 @@ fn copy_databases(from: &[PathBuf], to: &Path) {
     }
 }
 
-async fn carry_letters(from: Outpost, to: Vec<Outpost>) {
+async fn carry_letters(from: LocalDevice, to: Vec<LocalDevice>) {
     loop {
         for (letter, _) in from.worker().letters().unwrap().next {
-            let has_it = |to: &&Outpost| to.worker().summary(letter.to).is_ok();
+            let has_it = |to: &&LocalDevice| to.worker().summary(letter.to).is_ok();
             if let Some(to) = to.iter().find(has_it) {
                 let sent = to.worker().put_news(letter.finished.clone(), None);
                 sent.unwrap();
@@ -519,7 +522,7 @@ impl Simulation {
             let runtime = Arc::new(self.runtime.clone());
             let worker = Worker::start(store, runtime.clone(), runtime.clone()).unwrap();
             let own = DeviceId::made_at(at as u64 + 1);
-            let outpost = Outpost::new(
+            let local_device = LocalDevice::new(
                 own,
                 Home(home),
                 self.dir.join("user"),
@@ -528,18 +531,19 @@ impl Simulation {
                 runtime,
             )
             .unwrap();
-            self.running.spawn(outpost.clone().bring_facts_to_threads());
-            self.devices.push(outpost);
+            self.running
+                .spawn(local_device.clone().bring_facts_to_threads());
+            self.devices.push(local_device);
         }
-        for outpost in &self.devices {
-            let from = outpost.clone();
+        for local_device in &self.devices {
+            let from = local_device.clone();
             self.running
                 .spawn(carry_letters(from, self.devices.clone()));
             if self.fixes_itself && !self.github.now().is_empty() {
-                outpost.set_state(fixes_pull_requests(outpost.state()));
+                local_device.set_state(fixes_pull_requests(local_device.state()));
             }
             self.running
-                .spawn(be_its_gateway(outpost.clone(), self.github.clone()));
+                .spawn(be_its_gateway(local_device.clone(), self.github.clone()));
         }
     }
 
@@ -663,10 +667,10 @@ impl Simulation {
         }
         self.tell(LOCAL_DEVICE, parent, "anything else?").await;
         self.settles().await;
-        for outpost in &self.devices {
-            for (thread, (_, summary)) in outpost.worker().all().unwrap() {
+        for local_device in &self.devices {
+            for (thread, (_, summary)) in local_device.worker().all().unwrap() {
                 if summary.parent == Some(parent) {
-                    self.was_told_once(parent, outpost, thread, &summary.title);
+                    self.was_told_once(parent, local_device, thread, &summary.title);
                 }
             }
         }
@@ -692,9 +696,15 @@ impl Simulation {
         }
     }
 
-    fn was_told_once(&self, parent: ThreadId, outpost: &Outpost, child: ThreadId, title: &str) {
+    fn was_told_once(
+        &self,
+        parent: ThreadId,
+        local_device: &LocalDevice,
+        child: ThreadId,
+        title: &str,
+    ) {
         let place = self.dir.display();
-        let log = outpost.worker().after(child, 0, 1000).unwrap();
+        let log = local_device.worker().after(child, 0, 1000).unwrap();
         let lines = |wanted: fn(&EventKind) -> bool| {
             let its = log.iter().filter(move |event| wanted(&event.kind));
             its.map(|event| event.seq).collect::<Vec<_>>()
@@ -771,12 +781,12 @@ struct Row {
     heard_as: Option<i64>,
 }
 
-fn database(outpost: &Outpost) -> Connection {
-    Connection::open(outpost.home().0.join(DATABASE)).unwrap()
+fn database(local_device: &LocalDevice) -> Connection {
+    Connection::open(local_device.home().0.join(DATABASE)).unwrap()
 }
 
-fn rows(outpost: &Outpost, thread: ThreadId) -> Vec<Row> {
-    let db = database(outpost);
+fn rows(local_device: &LocalDevice, thread: ThreadId) -> Vec<Row> {
+    let db = database(local_device);
     let mut query = db
         .prepare(
             "SELECT id, state, heard_as FROM inbox
@@ -793,8 +803,8 @@ fn rows(outpost: &Outpost, thread: ThreadId) -> Vec<Row> {
     rows.unwrap().collect::<Result<_, _>>().unwrap()
 }
 
-fn is_settled(outpost: &Outpost) -> bool {
-    let all = outpost.worker().all().unwrap();
+fn is_settled(local_device: &LocalDevice) -> bool {
+    let all = local_device.worker().all().unwrap();
     let goes_on = all
         .values()
         .any(|(_, summary)| summary.goes_on_by_itself() || summary.now().is_in_a_turn());
@@ -802,7 +812,7 @@ fn is_settled(outpost: &Outpost) -> bool {
              + (SELECT count(*) FROM threads WHERE owes_news)
              + (SELECT count(*) FROM inbox WHERE state = 'handed')
              + (SELECT count(*) FROM inbox WHERE state = 'waiting' AND event IS NULL)";
-    let open: i64 = database(outpost)
+    let open: i64 = database(local_device)
         .query_row(open, [], |row| row.get(0))
         .unwrap();
     !goes_on && open == 0

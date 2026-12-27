@@ -8,7 +8,7 @@ files: ['crates/mehd/src/store.rs', 'crates/mehd/src/store/**']
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   kind: identifier
-  regex: '^(worker|outpost|gateway|connector_cache|harness|install|steps)$'
+  regex: '^(worker|local_device|gateway|connector_cache|harness|install|steps)$'
   inside:
     any:
       - kind: scoped_identifier

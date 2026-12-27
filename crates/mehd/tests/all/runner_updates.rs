@@ -2175,7 +2175,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
         agent_socket::AgentSocket,
         gateway::Gateway,
         gateway_server, link,
-        outpost::Outpost,
+        local_device::LocalDevice,
         runner::{engine::Engine, server::runner_socket},
         tools::Tools,
     };
@@ -2349,7 +2349,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     let own = DeviceId::made_at(1);
     let key = DeviceKey::load_or_create(&gw_home.0.join("device.key")).unwrap();
     let gateway = Gateway::open(&gw_home.0, own, key, "box").unwrap();
-    let outpost = Outpost::new(
+    let local_device = LocalDevice::new(
         own,
         gw_home.clone(),
         folder.join("user"),
@@ -2358,10 +2358,10 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
         runners.runtime(),
     )
     .unwrap();
-    tools.connect(outpost.clone());
+    tools.connect(local_device.clone());
     let stay = tokio::spawn(link::stay_here(link::Here::joins(
         gateway.clone(),
-        outpost.clone(),
+        local_device.clone(),
     )));
 
     let calls_log = folder.join("connector-calls.log");
@@ -2422,8 +2422,8 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     change(&itself(&gateway, address), added).await;
     meh_testing::until(
         async || {
-            outpost.state().projects.contains_key(&project_id)
-                && outpost.state().connectors.contains_key(&connector_id)
+            local_device.state().projects.contains_key(&project_id)
+                && local_device.state().connectors.contains_key(&connector_id)
         },
         |ready| *ready,
     )
@@ -2591,7 +2591,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     stay.abort();
     working.abort();
     worker.stop().await;
-    outpost.mcp_proxy().stop(runners.runtime()).await;
+    local_device.mcp_proxy().stop(runners.runtime()).await;
     runners.shutdown_all().await;
     guard.0.clear();
 }

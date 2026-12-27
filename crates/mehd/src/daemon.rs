@@ -14,10 +14,11 @@ use crate::{
     host_environment,
     install::{self, Installer},
     internet::Internet,
-    link, log_error,
+    link,
+    local_device::{LocalDevice, models::Retries, sandbox_host::SandboxHost},
+    log_error,
     mdns_advertiser::MdnsAdvertiser,
     now_ms,
-    outpost::{Outpost, models::Retries, sandbox_host::SandboxHost},
     panics::{self, keep},
     ports,
     runner::{client::Runners, multi_runtime::MultiRuntime},
@@ -62,7 +63,7 @@ const TRY_AGAIN: Duration = Duration::from_secs(10);
 const ASK_THE_SHELL_AGAIN: Duration = Duration::from_secs(60);
 
 pub struct Daemon {
-    pub outpost: Outpost,
+    pub local_device: LocalDevice,
     pub gateway: Option<Gateway>,
     home: Home,
     updates: Updater,
@@ -145,7 +146,7 @@ impl Daemon {
         }
         let _ = runtime.stop_processes(&cut_off, None).await;
         let worker = Worker::start_attached(store, agents.clone(), runtime.clone(), attached)?;
-        let outpost = Outpost::new(
+        let local_device = LocalDevice::new(
             config.device,
             home.clone(),
             home_folder(),
@@ -153,13 +154,13 @@ impl Daemon {
             agents,
             runtime,
         )?;
-        outpost.set_info(|info| info.update.is_proving = rollback::is_on_trial(&home));
-        outpost.attach_servers(live_servers);
-        tools.connect(outpost.clone());
-        sandbox_host.connect(outpost.clone());
-        installer.asks(outpost.asks_for_agents());
-        outpost.installs_commands_with(installer.clone());
-        runners.begin_all(store_acked, outpost.tokens()).await;
+        local_device.set_info(|info| info.update.is_proving = rollback::is_on_trial(&home));
+        local_device.attach_servers(live_servers);
+        tools.connect(local_device.clone());
+        sandbox_host.connect(local_device.clone());
+        installer.asks(local_device.asks_for_agents());
+        local_device.installs_commands_with(installer.clone());
+        runners.begin_all(store_acked, local_device.tokens()).await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });
         let (own, name) = (config.device, config.name.clone());
@@ -169,7 +170,7 @@ impl Daemon {
         };
         let gateway = hosts.then(open).transpose()?;
         if let Some(gateway) = &gateway {
-            updates::has_updates(gateway, outpost.updates().clone());
+            updates::has_updates(gateway, local_device.updates().clone());
             if gateway.is_known_to_nobody() {
                 config.hold_a_port(&home)?;
             }
@@ -191,15 +192,15 @@ impl Daemon {
         let listening = Arc::<Mutex<BTreeSet<Entrance>>>::default();
         let owner = owner(
             config.clone(),
-            outpost.clone(),
+            local_device.clone(),
             gateway.clone(),
             listening.clone(),
         );
         agent_socket.open(None, owner).await?;
         std::fs::write(home.0.join("run/mehd.pid"), std::process::id().to_string())?;
 
-        let updates = outpost.updates().clone();
-        let (looking, telling) = (updates.clone(), outpost.clone());
+        let updates = local_device.updates().clone();
+        let (looking, telling) = (updates.clone(), local_device.clone());
         meh_telemetry::blocking(move || {
             let running = looking.look_at_itself();
             telling.set_info(|info| info.update.build = running);
@@ -243,12 +244,12 @@ impl Daemon {
                 },
                 Some(gateway),
             ) => {
-                let here = link::Here::joins(gateway.clone(), outpost.clone());
+                let here = link::Here::joins(gateway.clone(), local_device.clone());
                 listen_on(&here, &listen::entrances(listen, *port), &listening).await?;
                 let itself = with_itself(&home, own, config.name.clone(), &key, *port)?;
                 let itself = Client::new(itself, key.clone())?;
                 tokio::spawn(updates.clone().can_be_replaced(itself));
-                let telling = outpost.clone();
+                let telling = local_device.clone();
                 let say_who_can_reach_it = move |listen: &[IpAddr], own: &[Entrance]| {
                     let is_isolated = host_environment::is_wsl_network_isolated(listen, own);
                     telling.set_info(|info| {
@@ -333,7 +334,7 @@ impl Daemon {
                 let linking = Linking {
                     paired: Arc::new(Mutex::new((**paired).clone())),
                     key: key.clone(),
-                    outpost: outpost.clone(),
+                    local_device: local_device.clone(),
                     updates: updates.clone(),
                     home: home.clone(),
                     old,
@@ -349,19 +350,19 @@ impl Daemon {
                 );
             }
         }
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("bringing facts to threads", move || {
             its.clone().bring_facts_to_threads()
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("noticing pushes", move || its.clone().notice_pushes());
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("looking for programs", move || {
             look_for_programs(its.clone())
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("tidying up", move || its.clone().tidy());
-        let (worker, proven) = (outpost.worker().clone(), updates.clone());
+        let (worker, proven) = (local_device.worker().clone(), updates.clone());
         keep("keeping output apart", move || {
             let (worker, proven) = (worker.clone(), proven.clone());
             async move {
@@ -373,46 +374,46 @@ impl Daemon {
         keep("forgetting what was before updates", move || {
             rollback::delete_old_backups_daily(its_home.clone())
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("watching extensions being tried", move || {
             its.clone().follow_trials()
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("checking what extensions can do here", move || {
             its.clone().follow_extensions()
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("keeping which screens agents used", move || {
             its.clone().track_screen_usage()
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep(
             "keeping which commit a turn starts and ends at",
             move || its.clone().follow_checkouts(),
         );
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("measuring how busy this device is", move || {
             system_load::measure(its.clone())
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("looking for what threads left running", move || {
             its.clone().monitor_leftover_processes()
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("following threads", move || its.clone().follow());
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("reading what's left of limits", move || {
             its.clone().follow_limits()
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("telling other devices", move || {
             its.clone().deliver_subthread_notifications()
         });
-        let its = outpost.clone();
+        let its = local_device.clone();
         keep("showing which threads wait for room", move || {
             its.clone().follow_room()
         });
-        let (agents, telling) = (installer.watch(), outpost.clone());
+        let (agents, telling) = (installer.watch(), local_device.clone());
         keep("showing which agents there are", move || {
             let (mut agents, telling) = (agents.clone(), telling.clone());
             async move {
@@ -421,13 +422,13 @@ impl Daemon {
                 }
             }
         });
-        tokio::spawn(outpost.clone().keeps_seeing_if_it_can_run_sandboxes());
-        let its = outpost.clone();
+        tokio::spawn(local_device.clone().keeps_seeing_if_it_can_run_sandboxes());
+        let its = local_device.clone();
         keep("keeping agents up to date", move || {
             keep_agents(its.clone(), installer.clone())
         });
         Ok(Self {
-            outpost,
+            local_device,
             gateway,
             home,
             updates,
@@ -436,22 +437,23 @@ impl Daemon {
     }
 
     pub async fn updated(&self, own: &Path) -> Version {
-        let report = |next| self.outpost.set_info(|info| info.update.next = next);
+        let report = |next| self.local_device.set_info(|info| info.update.next = next);
         let version = self
             .updates
             .install_when_ready(&self.home, own, report)
             .await;
-        self.outpost
+        self.local_device
             .set_info(|info| info.update.is_restarting = true);
         version
     }
 
     pub async fn proven(&self, trial: Option<&Trial>) -> String {
-        self.outpost
+        self.local_device
             .set_info(|info| info.update.is_proving = trial.is_some());
         let passed = async {
             self.updates.proven().await;
-            self.outpost.set_info(|info| info.update.is_proving = false);
+            self.local_device
+                .set_info(|info| info.update.is_proving = false);
             std::future::pending().await
         };
         tokio::select! {
@@ -463,7 +465,7 @@ impl Daemon {
     pub async fn broken(&self) {
         panics::until(|| {
             let gateway = self.gateway.as_ref();
-            self.outpost.is_broken() || gateway.is_some_and(Gateway::is_broken)
+            self.local_device.is_broken() || gateway.is_some_and(Gateway::is_broken)
         })
         .await;
     }
@@ -498,21 +500,25 @@ impl Daemon {
 
     pub async fn detach(&self) {
         self.runners.prepare_detach().await;
-        self.outpost.worker().detach().await;
-        self.outpost.mcp_proxy().detach().await;
-        let _ = self.outpost.catalog().stop().await;
+        self.local_device.worker().detach().await;
+        self.local_device.mcp_proxy().detach().await;
+        let _ = self.local_device.catalog().stop().await;
         self.runners.close_connections();
     }
 
     pub async fn stop(&self) {
-        self.outpost.worker().stop().await;
-        self.outpost
+        self.local_device.worker().stop().await;
+        self.local_device
             .mcp_proxy()
-            .stop(self.outpost.runtime_arc())
+            .stop(self.local_device.runtime_arc())
             .await;
-        let _ = self.outpost.catalog().stop().await;
-        let threads = self.outpost.worker().threads();
-        let _ = self.outpost.runtime().stop_processes(&threads, None).await;
+        let _ = self.local_device.catalog().stop().await;
+        let threads = self.local_device.worker().threads();
+        let _ = self
+            .local_device
+            .runtime()
+            .stop_processes(&threads, None)
+            .await;
         self.runners.shutdown_all().await;
     }
 }
@@ -521,7 +527,7 @@ impl Daemon {
 struct Linking {
     paired: Arc<Mutex<Paired>>,
     key: DeviceKey,
-    outpost: Outpost,
+    local_device: LocalDevice,
     updates: Updater,
     home: Home,
     old: Option<Gateway>,
@@ -550,8 +556,8 @@ impl Linking {
                 });
                 log_error("couldn't save the gateway's new addresses", saved);
             };
-            let (outpost, updates) = (self.outpost.clone(), self.updates.clone());
-            let moved = link::stay_linked(client, outpost, updates, found).await;
+            let (local_device, updates) = (self.local_device.clone(), self.updates.clone());
+            let moved = link::stay_linked(client, local_device, updates, found).await;
             *self.paired.lock().unwrap() =
                 gateway_transfer::follow_new_gateway(&self.home, &paired, &moved);
             if let Some(old) = &self.old {
@@ -561,16 +567,16 @@ impl Linking {
     }
 }
 
-async fn look_for_programs(outpost: Outpost) {
+async fn look_for_programs(local_device: LocalDevice) {
     search_path::first().await;
-    outpost.lay_out_commands(None);
-    outpost.show_agents();
+    local_device.lay_out_commands(None);
+    local_device.show_agents();
     let mut shown = None;
     loop {
         tokio::select! {
             now = search_path::problem_other_than(shown.as_deref()) => {
                 shown = now;
-                outpost.set_trouble(doctor::problems().await);
+                local_device.set_trouble(doctor::problems().await);
             }
             () = tokio::time::sleep(ASK_THE_SHELL_AGAIN), if shown.is_some() => {
                 search_path::now().await;
@@ -579,15 +585,15 @@ async fn look_for_programs(outpost: Outpost) {
     }
 }
 
-async fn keep_agents(outpost: Outpost, installer: Arc<Installer>) {
+async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
     let mut wait = TRY_AGAIN;
     let mut looked = None;
     let mut retries = Retries::new(Instant::now());
     loop {
-        let used = outpost.used_agents();
-        let signs = outpost.signs_of_sign_ins();
+        let used = local_device.used_agents();
+        let signs = local_device.signs_of_sign_ins();
         installer.expect(&used);
-        outpost.show_agents();
+        local_device.show_agents();
         let mut installing = JoinSet::new();
         for of in used.iter().copied() {
             let installer = installer.clone();
@@ -596,36 +602,36 @@ async fn keep_agents(outpost: Outpost, installer: Arc<Installer>) {
         let mut ready = true;
         for (of, done) in installing.join_all().await {
             match log_error("couldn't install an agent", done) {
-                Some(_) => outpost.used_agent(of),
+                Some(_) => local_device.used_agent(of),
                 None => ready = false,
             }
         }
-        if outpost.knows_whats_used() {
-            let mut keep = outpost.used_agents();
+        if local_device.knows_whats_used() {
+            let mut keep = local_device.used_agents();
             keep.extend(
-                outpost
+                local_device
                     .state()
                     .agents()
-                    .filter(|of| outpost.is_agent_open(*of)),
+                    .filter(|of| local_device.is_agent_open(*of)),
             );
             installer
                 .keep_only(
                     &keep,
-                    outpost.needs_node(),
-                    &outpost.runtime().using_paths(),
+                    local_device.needs_node(),
+                    &local_device.runtime().using_paths(),
                 )
                 .await;
         }
         for of in Harness::IN_MEH
             .into_iter()
-            .filter(|of| !outpost.is_agent_open(*of))
+            .filter(|of| !local_device.is_agent_open(*of))
         {
             let cleaned = on_device(of).clean_settings();
             log_error("couldn't take meh out of an agent's settings", cleaned);
         }
         for of in used.iter().copied() {
-            let is_automatic = !outpost.state().no_updates;
-            let is_idle = || !outpost.has_a_turn(of);
+            let is_automatic = !local_device.state().no_updates;
+            let is_idle = || !local_device.has_a_turn(of);
             let updated = installer.update(of, is_automatic, is_idle).await;
             log_error("couldn't update an agent", updated);
         }
@@ -638,18 +644,18 @@ async fn keep_agents(outpost: Outpost, installer: Arc<Installer>) {
                 *them != here || *its != signs || at.elapsed() >= ACCOUNTS
             })
         {
-            outpost.look_for_accounts().await;
-            retries.tried(outpost.without_current_models(), Instant::now());
-            outpost.set_trouble(doctor::problems().await);
+            local_device.look_for_accounts().await;
+            retries.tried(local_device.without_current_models(), Instant::now());
+            local_device.set_trouble(doctor::problems().await);
             looked = Some((Instant::now(), here, signs.clone()));
         }
-        let lacking = retries.due(outpost.without_current_models(), Instant::now());
+        let lacking = retries.due(local_device.without_current_models(), Instant::now());
         if !lacking.is_empty() {
-            outpost.look_for_models_of(&lacking).await;
-            retries.tried(outpost.without_current_models(), Instant::now());
+            local_device.look_for_models_of(&lacking).await;
+            retries.tried(local_device.without_current_models(), Instant::now());
         }
         let rest = if ready { ACCOUNTS } else { wait };
-        let rest = rest.min(retries.rest(&outpost.without_current_models(), Instant::now()));
+        let rest = rest.min(retries.rest(&local_device.without_current_models(), Instant::now()));
         wait = if ready {
             TRY_AGAIN
         } else {
@@ -661,16 +667,16 @@ async fn keep_agents(outpost: Outpost, installer: Arc<Installer>) {
             tokio::select! {
                 () = &mut sleep => break,
                 () = installer.has_news() => break,
-                () = outpost.agents_changed() => {
-                    let lacking = retries.due(outpost.without_current_models(), Instant::now());
-                    if outpost.used_agents() != used || !lacking.is_empty() {
+                () = local_device.agents_changed() => {
+                    let lacking = retries.due(local_device.without_current_models(), Instant::now());
+                    if local_device.used_agents() != used || !lacking.is_empty() {
                         break;
                     }
                 }
                 () = tokio::time::sleep(GLANCE) => {
                     let has_come_idle =
-                        |of: &Harness| installer.waits_to_change_over(*of) && !outpost.has_a_turn(*of);
-                    if used.iter().any(has_come_idle) || outpost.signs_of_sign_ins() != signs || outpost.used_agents() != used {
+                        |of: &Harness| installer.waits_to_change_over(*of) && !local_device.has_a_turn(*of);
+                    if used.iter().any(has_come_idle) || local_device.signs_of_sign_ins() != signs || local_device.used_agents() != used {
                         break;
                     }
                 }
@@ -711,7 +717,7 @@ async fn listen_on(
     let known: Vec<_> = listening.lock().unwrap().iter().map(|it| it.at).collect();
     for entrance in entrances.iter().filter(|it| !known.contains(&it.at)) {
         let address = entrance.at;
-        let worker = here.outpost.worker().clone();
+        let worker = here.local_device.worker().clone();
         match gateway_server::serve(gateway.clone(), Some(worker), &[address]).await {
             Ok(_) => drop(listening.lock().unwrap().insert(*entrance)),
             Err(error) if entrances.len() > 1 && !address.ip().is_loopback() => {
@@ -728,12 +734,13 @@ async fn listen_on(
 
 fn owner(
     config: Config,
-    outpost: Outpost,
+    local_device: LocalDevice,
     gateway: Option<Gateway>,
     listening: Arc<Mutex<BTreeSet<Entrance>>>,
 ) -> OwnerHandler {
     Arc::new(move |method, params: Value| {
-        let (config, outpost, gateway) = (config.clone(), outpost.clone(), gateway.clone());
+        let (config, local_device, gateway) =
+            (config.clone(), local_device.clone(), gateway.clone());
         let listening = listening.clone();
         Box::pin(async move {
             let hosting = || {
@@ -758,16 +765,16 @@ fn owner(
                     "release": VERSION,
                     "gateway": gateway.as_ref().map(|_| listen::from_afar_first(listening.lock().unwrap().clone())),
                     "belongs_to": config.belongs_to(),
-                    "linked": outpost.is_linked(),
-                    "refused": outpost.refused(),
+                    "linked": local_device.is_linked(),
+                    "refused": local_device.refused(),
                     "path": search_path::answer(),
-                    "agents": outpost.info(),
-                    "running": outpost.worker().all().map_err(|error| error.to_string())?
+                    "agents": local_device.info(),
+                    "running": local_device.worker().all().map_err(|error| error.to_string())?
                         .values().filter(|(_, summary)| summary.now().is_running()).count(),
                 })),
                 "token" => {
                     let name = params["name"].as_str().unwrap_or_default();
-                    let token = outpost.token(name);
+                    let token = local_device.token(name);
                     let why = "your gateway hasn't lent this device that sign-in";
                     token.map(Value::String).ok_or_else(|| why.to_owned())
                 }

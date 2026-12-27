@@ -1,8 +1,8 @@
 use super::{Answer, everyone, give_it_again};
 use crate::{
     formatting::{error_string, relative_time},
+    local_device::LocalDevice,
     names, now_ms,
-    outpost::Outpost,
     problem::Problem,
 };
 use meh_link::{
@@ -12,7 +12,7 @@ use meh_link::{
 use meh_proto::id::{ProjectId, ThreadId};
 
 pub async fn search(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     own: ThreadId,
     project: ProjectId,
     words: String,
@@ -27,8 +27,8 @@ pub async fn search(
         project: Some(project),
         file,
     };
-    let found = outpost.ask(ask::Search { search }).await?;
-    let all = everyone(outpost, own, project).await?.all;
+    let found = local_device.ask(ask::Search { search }).await?;
+    let all = everyone(local_device, own, project).await?.all;
     let hits = found.hits.iter().filter(|hit| hit.thread != own);
     let mut lines: Vec<_> = hits
         .filter_map(|hit| {
@@ -46,9 +46,9 @@ pub async fn search(
     if lines.is_empty() {
         lines.push("Nothing found.".to_owned());
     } else {
-        lines.extend(give_it_again(outpost, own, project).map_err(error_string)?);
+        lines.extend(give_it_again(local_device, own, project).map_err(error_string)?);
     }
-    let devices = outpost.state().devices;
+    let devices = local_device.state().devices;
     let silent = found.no_answer.iter().filter_map(|id| devices.get(id));
     let silent: Vec<_> = silent.map(|device| device.name.as_str()).collect();
     if !silent.is_empty() {

@@ -1,6 +1,6 @@
 use crate::{
+    local_device::LocalDevice,
     log_error, now_ms,
-    outpost::Outpost,
     store::{inbox::Letter, news},
     tools::in_another,
 };
@@ -23,7 +23,7 @@ fn retry_delay(attempts: u32) -> Duration {
     wait.min(MAX_RETRY_DELAY)
 }
 
-impl Outpost {
+impl LocalDevice {
     pub async fn deliver_subthread_notifications(self) {
         let mut sending = JoinSet::new();
         let mut busy = BTreeSet::<ThreadId>::new();
@@ -52,10 +52,10 @@ impl Outpost {
                     continue;
                 }
                 busy.insert(letter.to);
-                let outpost = self.clone();
+                let local_device = self.clone();
                 sending.spawn(async move {
                     let to = letter.to;
-                    outpost.send_subthread_notification(letter).await;
+                    local_device.send_subthread_notification(letter).await;
                     to
                 });
             }

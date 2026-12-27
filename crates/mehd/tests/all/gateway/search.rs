@@ -3,7 +3,7 @@ use meh_link::{api::threads::SearchThreads, search::Searched};
 
 struct Two {
     remote: Remote,
-    own: Outpost,
+    own: LocalDevice,
     news: Stream<News>,
     index: Index,
 }
@@ -11,7 +11,7 @@ struct Two {
 async fn two() -> Two {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
-    let own = remote.net.own_outpost();
+    let own = remote.net.own_local_device();
     let id = own.own();
     let online = |index: &Index| index.workers.get(&id).is_some_and(|w| w.online);
     until(&mut news, &mut index, online).await;
@@ -59,7 +59,7 @@ impl Two {
         let id = start.id;
         let app = &self.remote.app;
         app.ask(start).await.unwrap();
-        let its = [&self.own, &self.remote.outpost].map(Outpost::worker);
+        let its = [&self.own, &self.remote.local_device].map(LocalDevice::worker);
         let its = its.into_iter().find(|its| its.summary(id).is_ok());
         settled(its.unwrap()).await;
         let is_listed = |index: &Index| index.threads.contains_key(&id);
@@ -209,7 +209,7 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
         use_tool("thread_send", asks.clone()).await.unwrap(),
         "Sent."
     );
-    let its_worker = two.remote.outpost.worker();
+    let its_worker = two.remote.local_device.worker();
     let answers = format!(
         "in the project api, not the person. To answer, use thread_send with \
          meh://thread/{here}.\n\nWhich port?"
@@ -244,7 +244,7 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
     let echoes = two.remote.net.echoes.clone();
     let user = home.clone();
     let started_again =
-        Outpost::new(near, Home(home), user, worker, echoes.clone(), echoes).unwrap();
+        LocalDevice::new(near, Home(home), user, worker, echoes.clone(), echoes).unwrap();
     let unsure = mehd::tools::find_here(&started_again, here, beside).unwrap_err();
     assert_eq!(unsure.kind, FailureKind::Unreachable, "it isn't gone");
 
@@ -297,9 +297,10 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         let has_it = |index: &Index| index.workers[&device].projects.has.contains(&web);
         until(&mut two.news, &mut two.index, has_it).await;
     }
-    let deliver_notifications =
-        |outpost: &Outpost| tokio::spawn(outpost.clone().deliver_subthread_notifications());
-    deliver_notifications(&two.remote.outpost);
+    let deliver_notifications = |local_device: &LocalDevice| {
+        tokio::spawn(local_device.clone().deliver_subthread_notifications())
+    };
+    deliver_notifications(&two.remote.local_device);
     let own_delivery = deliver_notifications(&two.own);
     let parent = two.start(near, "Parent").await;
     let tools = Tools::new();
@@ -323,9 +324,9 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
     let said = async || two.own.worker().last_message(parent).unwrap();
     tokio::spawn(two.own.clone().bring_facts_to_threads());
 
-    for (title, on, outpost) in [
+    for (title, on, local_device) in [
         ("Beside", "this", &two.own),
-        ("Far", "gpu-01", &two.remote.outpost),
+        ("Far", "gpu-01", &two.remote.local_device),
     ] {
         let mut asked = json!({
             "prompt": "Add the page", "title": title, "project": "web", "files": ["notes"],
@@ -336,13 +337,13 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         let started = use_tool("thread_start", asked).await.unwrap();
         let start = format!("Started \"{title}\" in the project web");
         assert!(started.starts_with(&start), "{started}");
-        let all = outpost.worker().all().unwrap();
+        let all = local_device.worker().all().unwrap();
         let its = all.iter().find(|(_, (_, its))| its.title == title);
         let (&child, (project, its)) = its.unwrap();
         assert_eq!((*project, its.parent), (web, Some(parent)));
-        let runs_in = outpost.worker().habitat(child).unwrap().runs_in();
+        let runs_in = local_device.worker().habitat(child).unwrap().runs_in();
         assert!(runs_in.join("only-in-web").exists(), "web's own branch");
-        let first = outpost.worker().after(child, 0, 1000).unwrap();
+        let first = local_device.worker().after(child, 0, 1000).unwrap();
         let first = format!("{first:?}");
         assert!(first.contains("notes"), "it gets the file: {first}");
 
@@ -354,7 +355,7 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         assert!(listed.contains(&line), "{listed}");
         let sent = json!({"thread": name, "message": "Again"});
         assert_eq!(use_tool("thread_send", sent).await.unwrap(), "Sent.");
-        settled(outpost.worker()).await;
+        settled(local_device.worker()).await;
         if on == "this" {
             two.remote.send(parent, "So far").await.unwrap();
             let has_heard =
@@ -388,20 +389,22 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         let stopped = use_tool("thread_stop", json!({"thread": name})).await;
         assert_eq!(stopped.unwrap_err().text, "nothing is running");
     }
-    let called = |outpost: &Outpost, title: &str| {
-        let all = outpost.worker().all().unwrap().into_iter();
+    let called = |local_device: &LocalDevice, title: &str| {
+        let all = local_device.worker().all().unwrap().into_iter();
         let mut its = all.filter(|(_, (_, its))| its.title == title);
         its.next().unwrap().0
     };
-    let run_on = async |outpost: &Outpost, thread: ThreadId, asked: Value| {
+    let run_on = async |local_device: &LocalDevice, thread: ThreadId, asked: Value| {
         let tools = Tools::new();
-        tools.connect(outpost.clone());
+        tools.connect(local_device.clone());
         soon(tools.run(thread, "thread_start", asked)).await
     };
     let own_name = two.index.state.devices[&near].name.clone();
     let asked = json!({"prompt": "Check it", "title": "Lowest", "on": own_name});
-    let far_child = called(&two.remote.outpost, "Far");
-    run_on(&two.remote.outpost, far_child, asked).await.unwrap();
+    let far_child = called(&two.remote.local_device, "Far");
+    run_on(&two.remote.local_device, far_child, asked)
+        .await
+        .unwrap();
     let listed = async || use_tool("thread_list", json!({})).await.unwrap();
     meh_testing::until(listed, |listed| listed.contains("\"Lowest\"")).await;
     let asked = json!({"prompt": "Check it", "project": "api"});

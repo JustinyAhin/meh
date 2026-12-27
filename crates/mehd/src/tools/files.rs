@@ -1,5 +1,5 @@
 use crate::{
-    outpost::{Outpost, file_transfers::FileContents},
+    local_device::{LocalDevice, file_transfers::FileContents},
     problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -22,7 +22,7 @@ pub struct Show {
 }
 
 pub async fn shown(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     show: &Show,
 ) -> problem::Result<(Vec<Block>, Option<String>)> {
@@ -35,17 +35,17 @@ pub async fn shown(
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_owned);
-    let base = outpost
+    let base = local_device
         .worker()
         .habitat(thread)
         .ok()
         .map(|habitat| habitat.runs_in());
-    let rels = relative_names(&show.files, base.as_deref(), Some(outpost.user()));
+    let rels = relative_names(&show.files, base.as_deref(), Some(local_device.user()));
     let mut left = MOST_DELIVERY;
     let mut all = Vec::with_capacity(show.files.len());
     for (file, rel) in show.files.iter().zip(rels) {
         let cap = left.min(LARGEST_FILE as u64);
-        let read = outpost.read_file(thread, file, cap).await?;
+        let read = local_device.read_file(thread, file, cap).await?;
         left = left.saturating_sub(read.bytes.len() as u64);
         all.push(block_of(FileContents {
             name: rel,

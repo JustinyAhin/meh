@@ -724,8 +724,8 @@ mod tests {
     #[tokio::test]
     async fn a_device_that_cant_keep_what_it_was_given_stays_a_worker() {
         let folder = meh_testing::Folder::new();
-        let outpost = crate::test_worker::outpost(&folder);
-        let home = outpost.home();
+        let local_device = crate::test_worker::local_device(&folder);
+        let home = local_device.home();
         let config = save(home, |device| Role::Worker {
             paired: Box::new(paired(device, "atlas")),
             hosted: None,
@@ -744,12 +744,20 @@ mod tests {
             to: Box::new(to.clone()),
             size: 1,
         };
-        let refused = take_over(home, outpost.worker(), outpost.gateway_client(), take)
-            .await
-            .unwrap_err();
+        let refused = take_over(
+            home,
+            local_device.worker(),
+            local_device.gateway_client(),
+            take,
+        )
+        .await
+        .unwrap_err();
         assert!(refused.starts_with("couldn't get"), "{refused}");
         assert_eq!(Config::load(home).unwrap(), config);
-        assert!(outpost.worker().hold_turns(), "it lets turns begin again");
+        assert!(
+            local_device.worker().hold_turns(),
+            "it lets turns begin again"
+        );
 
         std::fs::create_dir_all(home.0.join("gateway.db/full")).unwrap();
         let database = DatabaseCopy::empty(&home.0).unwrap();

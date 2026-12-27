@@ -5,8 +5,8 @@ mod wanted;
 use super::{McpProxy, ServerTarget};
 use crate::{
     formatting::error_string,
-    outpost::{
-        Outpost,
+    local_device::{
+        LocalDevice,
         skills::{offered::Offered, storage::SkillFile},
     },
     packs::copy::Copy,
@@ -22,15 +22,19 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const LOOKS_WITHIN: Duration = Duration::from_secs(10);
 const TOOK_TOO_LONG: &str = "it took too long to get it. Try again";
 
-async fn loads(outpost: &Outpost, thread: ThreadId, its: &Offered) -> Result<Copy, String> {
-    let copy = outpost.copy_of(&its.is).await?;
+async fn loads(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    its: &Offered,
+) -> Result<Copy, String> {
+    let copy = local_device.copy_of(&its.is).await?;
     if let Some(serving) = its
         .serving
         .as_ref()
         .filter(|its| !its.runs_through_gateway())
     {
-        let (its, target) = (outpost.clone(), ServerTarget::for_config(serving));
-        outpost.mcp_proxy().spawn_tracked(thread, async move {
+        let (its, target) = (local_device.clone(), ServerTarget::for_config(serving));
+        local_device.mcp_proxy().spawn_tracked(thread, async move {
             its.mcp_proxy()
                 .get_capabilities(&its, thread, &target)
                 .await
@@ -47,29 +51,29 @@ fn asked_for(arguments: &Value) -> &str {
 
 impl McpProxy {
     pub fn list_skills(
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         asked: &Value,
     ) -> Result<String, String> {
-        let project = outpost.worker().project(thread);
+        let project = local_device.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        Ok(listed::told(&outpost.skills_offered(project), asked))
+        Ok(listed::told(&local_device.skills_offered(project), asked))
     }
 
     pub async fn load_skill(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         asked: &Value,
     ) -> Result<String, String> {
         let asked = asked_for(asked);
-        let project = outpost.worker().project(thread);
+        let project = local_device.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        let offers = || outpost.skill_offered_as(project, asked);
+        let offers = || local_device.skill_offered_as(project, asked);
         let loads = async {
             let mut offered = offers();
             while let Some(its) = offered {
-                let loaded = loads(outpost, thread, &its).await;
+                let loaded = loads(local_device, thread, &its).await;
                 offered = offers();
                 if offered.as_ref() == Some(&its) {
                     return loaded.map(|loaded| Some((its, loaded)));
@@ -80,9 +84,9 @@ impl McpProxy {
         let loaded = timeout(ANSWERS_WITHIN, Box::pin(loads)).await;
         let loaded: Result<_, String> = loaded.map_err(|_| TOOK_TOO_LONG)?;
         let Some((offered, copy)) = loaded? else {
-            return Err(Box::pin(self.asks_for(outpost, thread, asked)).await);
+            return Err(Box::pin(self.asks_for(local_device, thread, asked)).await);
         };
-        let outpost = outpost.clone();
+        let local_device = local_device.clone();
         let tells = meh_telemetry::blocking(move || {
             let files = copy.files().iter();
             let files: Vec<_> = files
@@ -92,7 +96,7 @@ impl McpProxy {
                     executable: its.is_program || its.content.0.starts_with(b"#!"),
                 })
                 .collect();
-            let place = outpost.materialize_skill(thread, &offered, &files)?;
+            let place = local_device.materialize_skill(thread, &offered, &files)?;
             io::Result::Ok(answer::told(&offered.from(), &place, &files))
         });
         tells.await.map_err(error_string)?.map_err(error_string)

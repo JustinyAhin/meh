@@ -192,13 +192,13 @@ async fn a_thread_that_was_cut_off_is_due_when_it_resumes() {
 #[tokio::test]
 async fn apps_hear_that_a_thread_was_woken_though_nothing_was_said() {
     let simulation = Simulation::new(1);
-    let outpost = &simulation.devices[LOCAL_DEVICE];
-    let worker = outpost.worker();
+    let local_device = &simulation.devices[LOCAL_DEVICE];
+    let worker = local_device.worker();
     let woken = simulation.thread(LOCAL_DEVICE, "Woken", None).await;
     simulation.ends(LOCAL_DEVICE, woken, "Woken").await;
     worker.set_most_turns(Some(1)).unwrap();
     simulation.thread(LOCAL_DEVICE, "Busy", None).await;
-    let (_session, mut reports) = outpost.open(None).await;
+    let (_session, mut reports) = local_device.open(None).await;
     let mut next = async |wanted: bool| {
         let next = async {
             loop {

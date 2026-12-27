@@ -1,9 +1,8 @@
 use super::{Answer, or_none};
 use crate::{
     formatting::{error_string, relative_time},
-    now_ms,
-    outpost::Outpost,
-    problem,
+    local_device::LocalDevice,
+    now_ms, problem,
     problem::Problem,
 };
 use meh_link::{
@@ -22,23 +21,23 @@ use std::time::Duration;
 const LONGEST: Duration = Duration::from_secs(60);
 
 async fn usable(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     project: ProjectId,
     only: Option<ProfileId>,
 ) -> problem::Result<Vec<UsableProfile>> {
-    let asked = outpost.ask(ask::Profiles { project, only });
+    let asked = local_device.ask(ask::Profiles { project, only });
     let answer = tokio::time::timeout(LONGEST, asked).await;
     let answer = answer.map_err(|_| Problem::timed_out("the gateway took too long to answer"))?;
     Ok(answer?.into_known())
 }
 
-pub async fn list(outpost: &Outpost, thread: ThreadId, project: ProjectId) -> Answer {
-    let own = outpost
+pub async fn list(local_device: &LocalDevice, thread: ThreadId, project: ProjectId) -> Answer {
+    let own = local_device
         .worker()
         .summary(thread)
         .map_err(error_string)?
         .profile;
-    let all = usable(outpost, project, None).await?;
+    let all = usable(local_device, project, None).await?;
     let now = now_ms();
     Ok(or_none(
         all.iter().map(|its| described(its, own, now)).collect(),
@@ -46,12 +45,12 @@ pub async fn list(outpost: &Outpost, thread: ThreadId, project: ProjectId) -> An
 }
 
 pub async fn usual_choice(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     project: ProjectId,
     profile: ProfileId,
     effort: Option<String>,
 ) -> problem::Result<ModelChoice> {
-    let found = usable(outpost, project, Some(profile)).await?.pop();
+    let found = usable(local_device, project, Some(profile)).await?.pop();
     let found = found.ok_or_else(|| {
         Problem::from("that profile isn't signed in on any device that can run this project")
             .hint("profile_list, to see the ones that are")

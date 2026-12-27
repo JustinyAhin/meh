@@ -1,11 +1,11 @@
 use super::{Server, ServerSetup, ServerTarget, record_server_failure};
 use crate::{
     formatting::error_string,
+    local_device::LocalDevice,
     mcp::{
         Refusal, Run,
         skills::{NotWhole, fetch},
     },
-    outpost::Outpost,
     process::Programs,
     secrets::heard,
 };
@@ -39,8 +39,8 @@ struct Check {
 }
 
 impl Checks {
-    pub async fn check(&self, outpost: &Outpost, setup: &ServerSetup) -> Checked {
-        let mut answer = self.start_or_join(outpost, setup);
+    pub async fn check(&self, local_device: &LocalDevice, setup: &ServerSetup) -> Checked {
+        let mut answer = self.start_or_join(local_device, setup);
         loop {
             let checked = answer.wait_for(Option::is_some).await;
             if let Some(checked) = checked.ok().and_then(|checked| checked.clone()) {
@@ -56,7 +56,7 @@ impl Checks {
         (!newer.same_channel(replaced)).then(|| newer.clone())
     }
 
-    fn start_or_join(&self, outpost: &Outpost, setup: &ServerSetup) -> Answer {
+    fn start_or_join(&self, local_device: &LocalDevice, setup: &ServerSetup) -> Answer {
         let mut running = self.0.lock().unwrap();
         running.retain(|_, check| !check.is_over());
         let key = setup.config.key();
@@ -65,7 +65,7 @@ impl Checks {
             return same.answer.clone();
         }
         let turn = before.map(|check| check.turn.clone()).unwrap_or_default();
-        let new = Check::start(outpost.clone(), setup.clone(), turn);
+        let new = Check::start(local_device.clone(), setup.clone(), turn);
         let answer = new.answer.clone();
         if let Some(outdated) = running.insert(key, new) {
             outdated.task.abort();
@@ -86,7 +86,7 @@ impl Checks {
 }
 
 impl Check {
-    fn start(outpost: Outpost, setup: ServerSetup, turn: Turn) -> Self {
+    fn start(local_device: LocalDevice, setup: ServerSetup, turn: Turn) -> Self {
         let (tell, answer) = watch::channel(None);
         let (its, waits) = (setup.clone(), turn.clone());
         let outlasts_who_asked = async move {
@@ -96,7 +96,7 @@ impl Check {
                 programs: programs.clone(),
                 ..its.run_context()
             };
-            let _ = tell.send(Some(probe_connector(&outpost, &its, &run).await));
+            let _ = tell.send(Some(probe_connector(&local_device, &its, &run).await));
         };
         Self {
             setup,
@@ -117,33 +117,33 @@ impl Check {
     }
 }
 
-async fn probe_connector(outpost: &Outpost, setup: &ServerSetup, run: &Run) -> Checked {
+async fn probe_connector(local_device: &LocalDevice, setup: &ServerSetup, run: &Run) -> Checked {
     let discovery = async {
         let thread = crate::new_thread();
-        let server = Server::start_direct(outpost, thread, setup, run).await?;
-        server.discover(outpost, thread).await
+        let server = Server::start_direct(local_device, thread, setup, run).await?;
+        server.discover(local_device, thread).await
     };
     let result = timeout(LONGEST, discovery).await;
     let result = result.unwrap_or_else(|_| {
         let why = Refusal::took_too_long(run.words.so_far());
-        Err(record_server_failure(outpost, &setup.config, why))
+        Err(record_server_failure(local_device, &setup.config, why))
     });
     if let (Ok(_), Some(id), Some(token)) = (&result, setup.config.connector_id(), &setup.token) {
-        outpost.hears_of_a_sign_in(id)(heard(&token.value, true));
+        local_device.hears_of_a_sign_in(id)(heard(&token.value, true));
     }
     match result {
         Err(why) if !setup.config.is_sign_in_error(&why) => Err(why.into()),
-        _ => Ok(outpost.connectors().use_of(&setup.config)),
+        _ => Ok(local_device.connectors().use_of(&setup.config)),
     }
 }
 
 pub async fn copy_of_a_skill(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     setup: &ServerSetup,
     asked: &order::CopyOfSkill,
 ) -> Result<String, Failure> {
     let gone = |why: &str| Failure::new(FailureKind::Gone, why);
-    let known = outpost.connectors().learned(&setup.config);
+    let known = local_device.connectors().learned(&setup.config);
     let all = known.map(|known| known.skills).unwrap_or_default();
     let its = all.into_iter().find(|its| its.uri == asked.uri);
     let its = its.ok_or("its connector didn't say if it still has that skill")?;
@@ -153,17 +153,18 @@ pub async fn copy_of_a_skill(
     let run = setup.run_context();
     let fetching = async {
         let (thread, target) = (crate::new_thread(), ServerTarget::for_config(&setup.config));
-        let server = Server::start_direct(outpost, thread, setup, &run).await;
+        let server = Server::start_direct(local_device, thread, setup, &run).await;
         let server = server.map_err(|why| Failure::from(why.message))?;
         let reads = async |what| {
-            let asked = server
-                .connection
-                .request(outpost, thread, &target, "resources/read", what);
-            server.record_response(outpost, asked.await)
+            let asked =
+                server
+                    .connection
+                    .request(local_device, thread, &target, "resources/read", what);
+            server.record_response(local_device, asked.await)
         };
         let copy = fetch(&its, reads).await;
         if matches!(copy, Err(NotWhole::IsAnother(_))) {
-            let _ = server.discover(outpost, thread).await;
+            let _ = server.discover(local_device, thread).await;
         }
         server.connection.end_direct().await;
         copy.map_err(|why| match why {
@@ -193,7 +194,7 @@ mod tests {
 
     struct Bench {
         folder: meh_testing::Folder,
-        outpost: Outpost,
+        local_device: LocalDevice,
         checks: Arc<Checks>,
         setup: ServerSetup,
     }
@@ -205,7 +206,7 @@ mod tests {
 
         fn with_a_server_that(speaks: &str, wraps: impl FnOnce(&mut Vec<String>)) -> Self {
             let folder = meh_testing::Folder::new();
-            let outpost = test_worker::outpost(&folder);
+            let local_device = test_worker::local_device(&folder);
             let heard = folder.join("heard").display().to_string();
             let mut args = ["-c", PRETEND, "sh", speaks, &heard]
                 .map(str::to_owned)
@@ -231,7 +232,7 @@ mod tests {
             };
             Self {
                 folder,
-                outpost,
+                local_device,
                 checks: Arc::default(),
                 setup,
             }
@@ -242,8 +243,8 @@ mod tests {
         }
 
         fn check_with(&self, setup: ServerSetup) -> JoinHandle<Checked> {
-            let (checks, outpost) = (self.checks.clone(), self.outpost.clone());
-            tokio::spawn(async move { checks.check(&outpost, &setup).await })
+            let (checks, local_device) = (self.checks.clone(), self.local_device.clone());
+            tokio::spawn(async move { checks.check(&local_device, &setup).await })
         }
 
         fn started(&self) -> Vec<String> {
@@ -283,7 +284,7 @@ mod tests {
 
         fn known(&self) -> ConnectorUse {
             let all = self
-                .outpost
+                .local_device
                 .connectors()
                 .used(std::slice::from_ref(&self.setup.config));
             all.into_values().next().unwrap_or_default()
@@ -370,14 +371,14 @@ mod tests {
         let bench = Bench::with_a_server_that_never_lists_its_tools();
         let run = Run::default();
         let thread = crate::new_thread();
-        let server = Server::start_direct(&bench.outpost, thread, &bench.setup, &run);
+        let server = Server::start_direct(&bench.local_device, thread, &bench.setup, &run);
         let server = Arc::new(server.await.unwrap());
         let learning = tokio::spawn({
-            let (server, outpost) = (server.clone(), bench.outpost.clone());
-            async move { server.discover(&outpost, thread).await }
+            let (server, local_device) = (server.clone(), bench.local_device.clone());
+            async move { server.discover(&local_device, thread).await }
         });
         bench.until_asked_for_tools(1).await;
-        server.connection.end(bench.outpost.runtime()).await;
+        server.connection.end(bench.local_device.runtime()).await;
         let why = learning.await.unwrap().unwrap_err();
         assert_eq!(why.cause, Cause::Ended);
         assert_eq!(bench.known().problem, None);

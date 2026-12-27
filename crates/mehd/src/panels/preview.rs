@@ -30,8 +30,13 @@ impl Panel for Preview {
     }
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
-        let port = context.outpost.worker().local(context.thread).ok()?.port?;
-        let runtime = context.outpost.runtime();
+        let port = context
+            .local_device
+            .worker()
+            .local(context.thread)
+            .ok()?
+            .port?;
+        let runtime = context.local_device.runtime();
         runtime.preview_host(context.thread)?;
         runtime
             .is_port_listening(context.thread, port)
@@ -44,7 +49,7 @@ impl Panel for Preview {
 
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
-            let worker = context.outpost.worker();
+            let worker = context.local_device.worker();
             if action["do"] == "stop" {
                 stop(&context).await?;
             }
@@ -68,7 +73,7 @@ impl Panel for Preview {
             if url.is_none()
                 && let Some(port) = worker.local(context.thread).map_err(error_string)?.port
                 && context
-                    .outpost
+                    .local_device
                     .runtime()
                     .preview_host(context.thread)
                     .is_some()
@@ -82,21 +87,21 @@ impl Panel for Preview {
 }
 
 async fn serves(context: &Context<'_>, port: u16) -> Result<bool, String> {
-    let (runtime, thread) = (context.outpost.runtime_arc(), context.thread);
+    let (runtime, thread) = (context.local_device.runtime_arc(), context.thread);
     let looks = meh_telemetry::blocking(move || runtime.is_port_listening(thread, port));
     looks.await.map_err(error_string)?
 }
 
 async fn stop(context: &Context<'_>) -> Result<(), Failure> {
     let local = context
-        .outpost
+        .local_device
         .worker()
         .local(context.thread)
         .map_err(error_string)?;
     let Some(port) = local.port else {
         return Ok(());
     };
-    let runtime = context.outpost.runtime();
+    let runtime = context.local_device.runtime();
     runtime.stop_server(context.thread, port).await?;
     if serves(context, port).await? {
         return Err(format!("something still answers on port {port}").into());

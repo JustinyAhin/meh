@@ -31,7 +31,7 @@ fn holds(folder: &Path, value: &str) -> Vec<PathBuf> {
 impl Remote {
     async fn needs_a_key(&self, thread: ThreadId) -> SecretRequestId {
         let (name, why) = ("STRIPE_KEY".to_owned(), "To try a payment.".to_owned());
-        let worker = self.outpost.worker();
+        let worker = self.local_device.worker();
         worker
             .ask_secret(thread, name, why, 60, None)
             .await
@@ -85,7 +85,7 @@ async fn a_key_goes_straight_to_the_device_and_waits_for_none_thats_off() {
     comes_back(&mut remote);
     let online = |index: &Index| index.workers[&remote.worker].online;
     until(&mut news, &mut index, online).await;
-    let worker = remote.outpost.worker();
+    let worker = remote.local_device.worker();
     assert!(worker.summary(thread).unwrap().secret.is_some());
     assert_eq!(holds(&remote.net.dir, VALUE), [""; 0].map(PathBuf::from));
 
@@ -96,7 +96,11 @@ async fn a_key_goes_straight_to_the_device_and_waits_for_none_thats_off() {
         let why = refusal(remote.gives(thread, request, late).await);
         assert!(why.contains("already answered or withdrawn"), "{why}");
     }
-    let path = remote.outpost.home().files().secret(thread, "STRIPE_KEY");
+    let path = remote
+        .local_device
+        .home()
+        .files()
+        .secret(thread, "STRIPE_KEY");
     assert_eq!(fs::read_to_string(&path).unwrap(), VALUE);
     assert_eq!(holds(&remote.net.dir, VALUE), std::slice::from_ref(&path));
     let from = remote.app.paired().device;
@@ -117,9 +121,14 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
     let thread = remote.start("one").await;
     let request = remote.needs_a_key(thread).await;
     remote.gives(thread, request, Some(VALUE)).await.unwrap();
-    let files = remote.outpost.home().files();
+    let files = remote.local_device.home().files();
     let path = files.secret(thread, "STRIPE_KEY");
-    let folder = remote.outpost.worker().habitat(thread).unwrap().runs_in();
+    let folder = remote
+        .local_device
+        .worker()
+        .habitat(thread)
+        .unwrap()
+        .runs_in();
     let link = folder.join("link");
     std::os::unix::fs::symlink(&path, &link).unwrap();
     let around = path.with_file_name("../secrets/STRIPE_KEY");
@@ -131,7 +140,7 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
             id: MessageId::made_at(1),
             content: vec![Block::text(format!("It's in {way}"))],
         };
-        let says = remote.outpost.worker().record(thread, named);
+        let says = remote.local_device.worker().record(thread, named);
         says.await.unwrap();
         let asked = GetFile {
             thread,
@@ -144,14 +153,17 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
         };
         assert!(why.to_string().contains(because), "{way}: {why}");
         let given = std::slice::from_ref(&way);
-        let passed_on = remote.outpost.collect_transfer_files(thread, given).await;
+        let passed_on = remote
+            .local_device
+            .collect_transfer_files(thread, given)
+            .await;
         let why = passed_on.err().unwrap().text;
         assert!(why.contains("stays in its file"), "{way}: {why}");
     }
 
-    remote.outpost.clean_files().await.unwrap();
+    remote.local_device.clean_files().await.unwrap();
     assert!(path.exists(), "its thread still needs it");
-    let worker = remote.outpost.worker();
+    let worker = remote.local_device.worker();
     worker.archive(thread, Archived::ByHand).await.unwrap();
     assert!(!path.exists());
     let left = Hidden(VALUE.to_owned());
@@ -160,7 +172,7 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
     let gone = files
         .save_secret(nobodys, "STRIPE_KEY", &left, later)
         .unwrap();
-    remote.outpost.forget_old_secrets(later).await.unwrap();
+    remote.local_device.forget_old_secrets(later).await.unwrap();
     assert!(!gone.exists());
 }
 
@@ -169,13 +181,18 @@ async fn named_fallback_never_bypasses_within_or_reads_meh_home() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("one").await;
-    let folder = remote.outpost.worker().habitat(thread).unwrap().runs_in();
+    let folder = remote
+        .local_device
+        .worker()
+        .habitat(thread)
+        .unwrap()
+        .runs_in();
     let outside = remote.net.dir.join("outside-key.pem");
     std::fs::write(&outside, "PRIVATE KEY").unwrap();
     std::fs::create_dir_all(folder.join("docs")).unwrap();
     std::os::unix::fs::symlink(&outside, folder.join("docs/readme.md")).unwrap();
 
-    let device_key = remote.outpost.home().0.join("device.key");
+    let device_key = remote.local_device.home().0.join("device.key");
     if !device_key.exists() {
         std::fs::write(&device_key, "32-byte-key").unwrap();
     }
@@ -187,7 +204,12 @@ async fn named_fallback_never_bypasses_within_or_reads_meh_home() {
         id: MessageId::made_at(1),
         content: vec![Block::text(said)],
     };
-    remote.outpost.worker().record(thread, named).await.unwrap();
+    remote
+        .local_device
+        .worker()
+        .record(thread, named)
+        .await
+        .unwrap();
 
     for link in [
         "docs/readme.md".to_owned(),

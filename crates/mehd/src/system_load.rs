@@ -2,7 +2,7 @@ mod history;
 
 pub use history::LoadHistory;
 
-use crate::{host_environment::is_wsl, log_error, now_ms, outpost::Outpost};
+use crate::{host_environment::is_wsl, local_device::LocalDevice, log_error, now_ms};
 use meh_link::{
     load::{Load, Room, Short},
     pretend,
@@ -18,8 +18,8 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
 const SAMPLES_PER_MINUTE: usize = 4;
 const WINDOWS_DRIVE: &str = "/mnt/c";
 
-pub async fn measure(outpost: Outpost) {
-    let folder = outpost.home().0.clone();
+pub async fn measure(local_device: LocalDevice) {
+    let folder = local_device.home().0.clone();
     let Some(mut sampler) = log_error("couldn't measure how busy it is", Sampler::new(folder))
     else {
         return;
@@ -35,17 +35,17 @@ pub async fn measure(outpost: Outpost) {
         let (back, load) = measured.await.expect("measuring doesn't panic");
         sampler = back;
         let uses = match is_a_minute_on {
-            true => outpost.runtime().uses().await.ok(),
+            true => local_device.runtime().uses().await.ok(),
             false => None,
         };
         let load = Load {
-            most_turns: outpost.worker().most_turns(),
+            most_turns: local_device.worker().most_turns(),
             ..pretend::load().unwrap_or(load)
         };
-        outpost.set_load(load.clone());
+        local_device.set_load(load.clone());
         if let Some(mut uses) = uses {
-            uses.keep_only(|thread| outpost.worker().summary(thread).is_ok());
-            outpost.has_measured(now_ms(), &load, uses);
+            uses.keep_only(|thread| local_device.worker().summary(thread).is_ok());
+            local_device.has_measured(now_ms(), &load, uses);
         }
     }
 }

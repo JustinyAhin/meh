@@ -4,11 +4,11 @@ use super::{
     is_visible_to, legacy_skills, names, structured_output,
 };
 use crate::{
+    local_device::LocalDevice,
     log_error,
     mcp::{Answer, Refusal},
     mcp_servers::server_names::assign_name,
     mcp_servers::{ServerCapabilities, ServerSource},
-    outpost::Outpost,
     rpc,
     store::connector_names::Names,
 };
@@ -268,7 +268,7 @@ impl Backend {
 impl McpProxy {
     async fn merged_server(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         server: &str,
     ) -> Arc<MergedServer> {
@@ -278,13 +278,13 @@ impl McpProxy {
             merged.entry(key).or_default().clone()
         };
         let initialized = cell.get_or_init(|| async {
-            let collected = self.collect_servers(outpost, thread).await;
-            let saved = outpost.worker().connector_names(thread);
+            let collected = self.collect_servers(local_device, thread).await;
+            let saved = local_device.worker().connector_names(thread);
             let saved = log_error("couldn't read a thread's connectors", saved).unwrap_or_default();
             let mut assigned = saved.clone();
             let new = MergedServer::build(server, collected, &mut assigned);
             if assigned != saved {
-                let updated = outpost.worker().add_connector_names(thread, &assigned);
+                let updated = local_device.worker().add_connector_names(thread, &assigned);
                 log_error("couldn't save a thread's connectors", updated);
             }
             let cells: Vec<_> = self.merged.lock().unwrap().values().cloned().collect();
@@ -295,17 +295,22 @@ impl McpProxy {
         initialized.await.clone()
     }
 
-    async fn collect_servers(&self, outpost: &Outpost, thread: ThreadId) -> CollectedServers {
-        let servers = outpost.servers(thread).into_iter();
+    async fn collect_servers(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+    ) -> CollectedServers {
+        let servers = local_device.servers(thread).into_iter();
         let servers =
             servers.filter(|config| !matches!(config.source, ServerSource::Extension { .. }));
         let mut tasks = JoinSet::new();
         for (order, config) in servers.enumerate() {
-            let (outpost, target) = (outpost.clone(), ServerTarget::for_config(&config));
+            let (local_device, target) = (local_device.clone(), ServerTarget::for_config(&config));
             let discover = async move {
-                let caps = outpost
-                    .mcp_proxy()
-                    .get_capabilities(&outpost, thread, &target);
+                let caps =
+                    local_device
+                        .mcp_proxy()
+                        .get_capabilities(&local_device, thread, &target);
                 let timed_out =
                     |_| Err("it took too long. It's there once this agent starts again".into());
                 let caps = timeout(STARTUP_TIMEOUT, caps).await;
@@ -314,9 +319,9 @@ impl McpProxy {
                     Ok(caps) => Ok((target, caps)),
                     Err(why) => {
                         let is_locked_out = config.is_sign_in_error(&why);
-                        let mcp_proxy = outpost.mcp_proxy();
+                        let mcp_proxy = local_device.mcp_proxy();
                         mcp_proxy
-                            .report_server_error(&outpost, thread, &target, why)
+                            .report_server_error(&local_device, thread, &target, why)
                             .await;
                         Err(is_locked_out.then_some(target.name))
                     }
@@ -338,7 +343,7 @@ impl McpProxy {
 
     pub(super) async fn handle_merged_request(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         (call_id, server): (Option<&str>, &str),
         method: &str,
@@ -350,12 +355,12 @@ impl McpProxy {
         if server == CONNECTORS_BEFORE
             && method == "tools/call"
             && let Some(answer) = self
-                .handle_legacy_skill_call(outpost, thread, &params)
+                .handle_legacy_skill_call(local_device, thread, &params)
                 .await
         {
             return answer;
         }
-        let merged = self.merged_server(outpost, thread, server).await;
+        let merged = self.merged_server(local_device, thread, server).await;
         if let Some((method, key, uri_field)) = RESOURCE_LIST_METHODS
             .into_iter()
             .find(|(name, ..)| *name == method)
@@ -363,7 +368,7 @@ impl McpProxy {
             let prefix =
                 |backend: &Backend, item: &mut Value| backend.prefix_uri(&mut item[uri_field]);
             let items = self.collect_and_transform(
-                (outpost, thread),
+                (local_device, thread),
                 &merged,
                 "resources",
                 (method, key),
@@ -384,7 +389,7 @@ impl McpProxy {
                 let rewrite =
                     |result: &mut Value| backend.prefix_content_uris(result.get_mut("content"));
                 self.call_tool(
-                    outpost,
+                    local_device,
                     thread,
                     ToolCall {
                         id: call_id,
@@ -401,7 +406,7 @@ impl McpProxy {
                 let (backend, uri) = merged.resolve_resource_uri(&uri)?;
                 params["uri"] = json!(uri);
                 let mut answer = self
-                    .request(outpost, thread, &backend.target, method, params)
+                    .request(local_device, thread, &backend.target, method, params)
                     .await?;
                 let contents = answer["contents"].as_array_mut();
                 for item in contents.into_iter().flatten() {
@@ -411,7 +416,7 @@ impl McpProxy {
             }
             "prompts/list" => {
                 let prompts = self
-                    .list_merged_prompts(outpost, thread, &merged)
+                    .list_merged_prompts(local_device, thread, &merged)
                     .await
                     .into_iter();
                 let prompts = prompts.map(|(name, mut prompt)| {
@@ -422,11 +427,11 @@ impl McpProxy {
             }
             "prompts/get" => {
                 let (backend, name) = self
-                    .resolve_merged_prompt(outpost, thread, &merged, &params["name"])
+                    .resolve_merged_prompt(local_device, thread, &merged, &params["name"])
                     .await?;
                 params["name"] = name;
                 let mut answer = self
-                    .request(outpost, thread, &backend.target, method, params)
+                    .request(local_device, thread, &backend.target, method, params)
                     .await?;
                 for message in answer["messages"].as_array_mut().into_iter().flatten() {
                     let mut content = json!([message["content"].take()]);
@@ -440,7 +445,7 @@ impl McpProxy {
                     Some("ref/prompt") => {
                         let prompt_name = &params["ref"]["name"];
                         let (backend, name) = self
-                            .resolve_merged_prompt(outpost, thread, &merged, prompt_name)
+                            .resolve_merged_prompt(local_device, thread, &merged, prompt_name)
                             .await?;
                         params["ref"]["name"] = name;
                         backend
@@ -453,7 +458,7 @@ impl McpProxy {
                         backend
                     }
                 };
-                self.request(outpost, thread, &backend.target, method, params)
+                self.request(local_device, thread, &backend.target, method, params)
                     .await
             }
             _ => Err(super::unsupported_method(method)),
@@ -462,14 +467,14 @@ impl McpProxy {
 
     async fn collect_and_transform(
         &self,
-        (outpost, thread): (&Outpost, ThreadId),
+        (local_device, thread): (&LocalDevice, ThreadId),
         merged: &MergedServer,
         capability: &str,
         (method, key): (&'static str, &'static str),
         transform: impl Fn(&Backend, &mut Value),
     ) -> Vec<Value> {
         let grouped = self
-            .list_from_backends((outpost, thread), merged, capability, (method, key))
+            .list_from_backends((local_device, thread), merged, capability, (method, key))
             .await;
         let items = grouped.into_iter().flat_map(|(backend, items)| {
             let transform = &transform;
@@ -483,7 +488,7 @@ impl McpProxy {
 
     async fn list_from_backends<'a>(
         &self,
-        (outpost, thread): (&Outpost, ThreadId),
+        (local_device, thread): (&LocalDevice, ThreadId),
         merged: &'a MergedServer,
         capability: &str,
         (method, key): (&'static str, &'static str),
@@ -491,11 +496,15 @@ impl McpProxy {
         let mut tasks = JoinSet::new();
         let backends: Vec<_> = merged.backends_with_capability(capability).collect();
         for (order, backend) in backends.iter().enumerate() {
-            let (outpost, target) = (outpost.clone(), backend.target.clone());
+            let (local_device, target) = (local_device.clone(), backend.target.clone());
             let fetch = async move {
-                let pages = outpost
-                    .mcp_proxy()
-                    .fetch_paginated_items(&outpost, thread, &target, method, key);
+                let pages = local_device.mcp_proxy().fetch_paginated_items(
+                    &local_device,
+                    thread,
+                    &target,
+                    method,
+                    key,
+                );
                 let pages = timeout(LIST_TIMEOUT, pages).await;
                 match pages.unwrap_or_else(|_| Err("it took too long".into())) {
                     Ok(items) => Some((order, items)),
@@ -517,7 +526,7 @@ impl McpProxy {
 
     async fn fetch_paginated_items(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         method: &str,
@@ -526,7 +535,7 @@ impl McpProxy {
         let (mut items, mut params) = (vec![], json!({}));
         for _ in 0..MAX_PAGES {
             let mut page = self
-                .request(outpost, thread, target, method, params)
+                .request(local_device, thread, target, method, params)
                 .await?;
             if let Value::Array(page_items) = page[key].take() {
                 items.extend(page_items);
@@ -542,12 +551,12 @@ impl McpProxy {
 
     async fn list_merged_prompts(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         merged: &MergedServer,
     ) -> Vec<(String, Value)> {
         let grouped = self.list_from_backends(
-            (outpost, thread),
+            (local_device, thread),
             merged,
             "prompts",
             ("prompts/list", "prompts"),
@@ -564,7 +573,7 @@ impl McpProxy {
 
     async fn resolve_merged_prompt<'a>(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         merged: &'a MergedServer,
         prompt_name: &Value,
@@ -573,7 +582,7 @@ impl McpProxy {
         if let Some(known) = merged.resolve_prompt(prompt_name) {
             return Ok(known);
         }
-        self.list_merged_prompts(outpost, thread, merged).await;
+        self.list_merged_prompts(local_device, thread, merged).await;
         merged.resolve_prompt(prompt_name).ok_or_else(|| Refusal {
             code: rpc::INVALID_PARAMS,
             ..format!("there's no prompt called {prompt_name}").into()

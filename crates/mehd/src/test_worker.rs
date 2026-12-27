@@ -1,7 +1,7 @@
 use crate::{
     adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
     home::Home,
-    outpost::Outpost,
+    local_device::LocalDevice,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
         Uses,
@@ -82,30 +82,33 @@ pub fn worker() -> Worker {
     Worker::start(Store::in_memory().unwrap(), runtime.clone(), runtime).unwrap()
 }
 
-pub fn outpost(folder: &Path) -> Outpost {
-    outpost_with_catalog(folder, Arc::new(StubRuntime::default()))
+pub fn local_device(folder: &Path) -> LocalDevice {
+    local_device_with_catalog(folder, Arc::new(StubRuntime::default()))
 }
 
-pub fn outpost_with_catalog(folder: &Path, catalog: Arc<dyn Catalog>) -> Outpost {
-    outpost_with_runtime(folder, catalog, Arc::new(StubRuntime::default()))
+pub fn local_device_with_catalog(folder: &Path, catalog: Arc<dyn Catalog>) -> LocalDevice {
+    local_device_with_runtime(folder, catalog, Arc::new(StubRuntime::default()))
 }
 
-pub fn outpost_with_runtime(
+pub fn local_device_with_runtime(
     folder: &Path,
     catalog: Arc<dyn Catalog>,
     runtime: Arc<StubRuntime>,
-) -> Outpost {
+) -> LocalDevice {
     let (home, user) = (Home(folder.join("home")), folder.join("user"));
     std::fs::create_dir_all(&user).unwrap();
-    Outpost::new(DeviceId::made_at(1), home, user, worker(), catalog, runtime).unwrap()
+    LocalDevice::new(DeviceId::made_at(1), home, user, worker(), catalog, runtime).unwrap()
 }
 
-pub fn restart_outpost(before: &Outpost) -> Outpost {
-    restart_outpost_with_runtime(before, Arc::new(StubRuntime::default()))
+pub fn restart_local_device(before: &LocalDevice) -> LocalDevice {
+    restart_local_device_with_runtime(before, Arc::new(StubRuntime::default()))
 }
 
-pub fn restart_outpost_with_runtime(before: &Outpost, runtime: Arc<StubRuntime>) -> Outpost {
+pub fn restart_local_device_with_runtime(
+    before: &LocalDevice,
+    runtime: Arc<StubRuntime>,
+) -> LocalDevice {
     let (home, worker) = (before.home().clone(), before.worker().clone());
     let user = home.0.with_file_name("user");
-    Outpost::new(before.own(), home, user, worker, runtime.clone(), runtime).unwrap()
+    LocalDevice::new(before.own(), home, user, worker, runtime.clone(), runtime).unwrap()
 }

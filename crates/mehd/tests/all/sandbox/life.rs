@@ -8,7 +8,7 @@ use mehd::{
     },
     home::Home,
     internet::Internet,
-    outpost::skills::skills_for,
+    local_device::skills::skills_for,
     runner::{client::Runners, multi_runtime::MultiRuntime},
     worker::WorkerError,
 };

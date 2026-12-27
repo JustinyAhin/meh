@@ -1,7 +1,7 @@
 use super::ServerTarget;
 use crate::{
+    local_device::LocalDevice,
     mcp::{Answer, Client, Listed, Refusal, Token, skills},
-    outpost::Outpost,
     runner::Runtime,
 };
 use meh_link::api::mcp::AskConnector;
@@ -22,7 +22,7 @@ pub enum ServerConnection {
 impl ServerConnection {
     pub async fn request(
         &self,
-        outpost: &Outpost,
+        local_device: &LocalDevice,
         thread: ThreadId,
         target: &ServerTarget,
         method: &str,
@@ -31,12 +31,12 @@ impl ServerConnection {
         match self {
             Self::Direct(client) => client.request(method, params).await,
             Self::Runner { slot, .. } => {
-                outpost
+                local_device
                     .runtime()
                     .local_server_request(slot, method, params)
                     .await
             }
-            Self::Gateway => call_gateway(outpost, thread, target, method, params).await,
+            Self::Gateway => call_gateway(local_device, thread, target, method, params).await,
         }
     }
 
@@ -124,13 +124,13 @@ impl ServerConnection {
 }
 
 async fn call_gateway(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     target: &ServerTarget,
     method: &str,
     params: Value,
 ) -> Answer {
-    let gateway_client = outpost
+    let gateway_client = local_device
         .gateway_client()
         .ok_or("this device isn't connected to your gateway")?;
     let connector = target
@@ -142,20 +142,20 @@ async fn call_gateway(
 }
 
 pub async fn discover_gateway_server(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     target: &ServerTarget,
 ) -> Result<(Value, Listed), Refusal> {
     let (hello, mut listed) = tokio::try_join!(
-        call_gateway(outpost, thread, target, "initialize", json!({})),
-        call_gateway(outpost, thread, target, "tools/list", json!({})),
+        call_gateway(local_device, thread, target, "initialize", json!({})),
+        call_gateway(local_device, thread, target, "tools/list", json!({})),
     )?;
     let Value::Array(tools) = listed["tools"].take() else {
         return Err("the gateway didn't say which tools it has".into());
     };
     let mut listing = skills::Listing::of_gateway(&hello);
     while let Some(params) = listing.asks() {
-        listing.hears(call_gateway(outpost, thread, target, skills::LIST, params).await);
+        listing.hears(call_gateway(local_device, thread, target, skills::LIST, params).await);
     }
     let listed = Listed {
         tools,

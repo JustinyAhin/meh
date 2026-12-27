@@ -23,7 +23,7 @@ use mehd::{
     agent_socket::AgentSocket,
     home::Home,
     install::Installer,
-    outpost::{Outpost, Session},
+    local_device::{LocalDevice, Session},
     runner::client::Runners,
     store::Store,
     tools::Tools,
@@ -89,7 +89,7 @@ struct Device {
     folder: meh_testing::Folder,
     installer: Arc<Installer>,
     agents: Arc<Agents>,
-    outpost: Outpost,
+    local_device: LocalDevice,
     runners: Arc<Runners>,
     session: Session,
     reports: Mutex<mpsc::Receiver<Report>>,
@@ -128,16 +128,17 @@ impl Device {
         let store = Store::open(&folder.join("threads.db")).unwrap();
         let worker = Worker::start(store, agents.clone(), runtime.clone()).unwrap();
         let (own, user) = (DeviceId::made_at(1), folder.join("user"));
-        let outpost = Outpost::new(own, home, user, worker, agents.clone(), runtime).unwrap();
-        tools.connect(outpost.clone());
+        let local_device =
+            LocalDevice::new(own, home, user, worker, agents.clone(), runtime).unwrap();
+        tools.connect(local_device.clone());
         runners.attach_all(false).await.unwrap();
         runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
-        let (session, reports) = outpost.open(None).await;
+        let (session, reports) = local_device.open(None).await;
         Self {
             folder,
             installer,
             agents,
-            outpost,
+            local_device,
             runners,
             session,
             reports: Mutex::new(reports),
@@ -146,11 +147,14 @@ impl Device {
     }
 
     async fn restarts(&mut self) {
-        let (home, worker) = (self.outpost.home().clone(), self.outpost.worker().clone());
-        let (own, user) = (self.outpost.own(), self.folder.join("user"));
+        let (home, worker) = (
+            self.local_device.home().clone(),
+            self.local_device.worker().clone(),
+        );
+        let (own, user) = (self.local_device.own(), self.folder.join("user"));
         let (agents, runtime) = (self.agents.clone(), self.runners.runtime());
-        self.outpost = Outpost::new(own, home, user, worker, agents, runtime).unwrap();
-        let (session, reports) = self.outpost.open(None).await;
+        self.local_device = LocalDevice::new(own, home, user, worker, agents, runtime).unwrap();
+        let (session, reports) = self.local_device.open(None).await;
         (self.session, self.reports) = (session, Mutex::new(reports));
     }
 
@@ -277,11 +281,11 @@ impl Device {
             device: None,
             notes: Default::default(),
         };
-        self.outpost.worker().create(new).await.unwrap()
+        self.local_device.worker().create(new).await.unwrap()
     }
 
     async fn finishes(&self, number: u64) -> ThreadId {
-        let mut updates = self.outpost.worker().updates();
+        let mut updates = self.local_device.worker().updates();
         let thread = self.starts(number).await;
         loop {
             let update = meh_testing::soon(updates.recv()).await.unwrap();
@@ -295,14 +299,14 @@ impl Device {
     }
 
     fn was_said(&self, thread: ThreadId, words: &str) -> bool {
-        let events = self.outpost.worker().after(thread, 0, 100).unwrap();
+        let events = self.local_device.worker().after(thread, 0, 100).unwrap();
         let says = |kind: &EventKind| serde_json::to_string(kind).unwrap();
         events.iter().any(|event| says(&event.kind).contains(words))
     }
 
     async fn until(&self, thread: ThreadId, is: impl Fn(&Summary) -> bool) -> Summary {
         let summary = async || {
-            let mut all = self.outpost.worker().all().unwrap();
+            let mut all = self.local_device.worker().all().unwrap();
             all.remove(&thread).map(|(_, summary)| summary)
         };
         let is = |its: &Option<Summary>| its.as_ref().is_some_and(&is);
@@ -325,7 +329,7 @@ async fn an_added_agent_signs_in_and_only_that_account_pays() {
 
     device.knows(Some(found.account)).await;
     let profile = device.profile;
-    let limits = device.outpost.catalog().limits(profile).await.unwrap();
+    let limits = device.local_device.catalog().limits(profile).await.unwrap();
     assert_eq!(limits.unwrap()[0].left_percent(0), Some(70.5));
 
     let thread = device.finishes(1).await;
@@ -336,11 +340,11 @@ async fn an_added_agent_signs_in_and_only_that_account_pays() {
     let mut kept = folders.map(|its| its.unwrap().path().join("auth.json"));
     let kept = kept.find(|its| its.is_file()).unwrap();
     std::fs::write(kept, r#"{"email":"sam@client.co"}"#).unwrap();
-    let limits = device.outpost.catalog().limits(profile).await;
+    let limits = device.local_device.catalog().limits(profile).await;
     assert!(limits.is_err(), "these are Sam's: {limits:?}");
     let content = vec![Block::text("And there?")];
     let person = Some(DeviceId::made_at(1));
-    let worker = device.outpost.worker();
+    let worker = device.local_device.worker();
     worker.send(thread, content, person).await.unwrap();
     for refused in [thread, device.starts(2).await] {
         let waits = device.until(refused, |its| its.sign_in.is_some()).await;
@@ -365,12 +369,12 @@ async fn an_added_agent_runs_with_what_its_device_is_set_up_with() {
     };
     device.knows_of(&set_up_with("OTHER"), acme(), None).await;
     device.installer.expect(&[acme()].into());
-    let found = device.outpost.look_for_accounts().await;
+    let found = device.local_device.look_for_accounts().await;
     assert_eq!(found, [], "its extension doesn't know that one");
 
     let cloud = set_up_with("ACME_TOKEN");
     device.knows_of(&cloud, acme(), None).await;
-    let found = device.outpost.look_for_accounts().await;
+    let found = device.local_device.look_for_accounts().await;
     let [found] = &found[..] else {
         panic!("{found:?}");
     };
@@ -442,7 +446,7 @@ async fn a_sign_in_for_sandboxes_is_kept_only_if_its_the_profiles() {
         device.types(id, says).await
     };
     let is_ready = || {
-        let habitats = device.outpost.info().habitats;
+        let habitats = device.local_device.info().habitats;
         habitats.signed_in_for_sandboxes.contains(&device.profile)
     };
     let refused = signs_in(2, "sam").await.unwrap_err();
@@ -485,14 +489,14 @@ async fn a_sign_in_for_sandboxes_survives_a_restart_but_not_another_company() {
         let succeeded = async || runtime.has_terminal_succeeded(&terminal);
         meh_testing::until(succeeded, |it| *it).await;
         if was_checking {
-            let worker = device.outpost.worker();
+            let worker = device.local_device.worker();
             let mut saved: serde_json::Value = worker.setting("signing_in").unwrap();
             let last = saved.as_array_mut().unwrap().last_mut().unwrap();
             last["is"] = json!("checking");
             worker.set_setting("signing_in", &saved).unwrap();
         }
         device.restarts().await;
-        device.outpost.look_for_accounts().await;
+        device.local_device.look_for_accounts().await;
         assert!(!kept.exists());
         device.knows(Some(danas(None))).await;
         let found = device.who(id).await.unwrap().unwrap();

@@ -15,7 +15,7 @@ use meh_proto::{
     event::EventKind,
     id::{ConnectorId, DeviceId},
 };
-use mehd::outpost::ServerTarget;
+use mehd::local_device::ServerTarget;
 use serde_json::json;
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");
@@ -93,7 +93,7 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     let there = bench.remote.worker;
     sets_key(&bench.remote.app, bench.id, "NOTES_KEY", KEY).await;
 
-    let here = bench.remote.net.own_outpost().own();
+    let here = bench.remote.net.own_local_device().own();
     let is_online = |index: &Index| index.workers.get(&here).is_some_and(|its| its.online);
     until(&mut bench.news, &mut bench.index, is_online).await;
     let only_for = |group: Option<&str>| {
@@ -162,19 +162,19 @@ async fn a_threads_calls_say_whether_a_connector_works() {
     .await;
     sign_in_to(&bench.remote.app, bench.id).await;
     let worker = bench.remote.worker;
-    let outpost = bench.remote.outpost.clone();
+    let local_device = bench.remote.local_device.clone();
     let thread = bench.remote.start("One").await;
     let is_lent = async || {
-        outpost
+        local_device
             .mcp_server(thread, &ServerTarget::by_name("Notes"))
             .is_ok()
     };
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
     let call = async || {
         let find = json!({"name": "notes_find", "arguments": {}});
-        let mcp_proxy = outpost.mcp_proxy();
+        let mcp_proxy = local_device.mcp_proxy();
         mcp_proxy
-            .handle_agent_request(&outpost, thread, CONNECTORS, "tools/call", find)
+            .handle_agent_request(&local_device, thread, CONNECTORS, "tools/call", find)
             .await
     };
     call().await.unwrap();
@@ -203,11 +203,11 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
     })
     .await;
     sign_in_to(&bench.remote.app, bench.id).await;
-    let outpost = bench.remote.outpost.clone();
+    let local_device = bench.remote.local_device.clone();
     let thread = bench.remote.start("One").await;
     let token = async || {
         Some(
-            outpost
+            local_device
                 .mcp_server(thread, &ServerTarget::by_name("Notes"))
                 .ok()?
                 .token?
@@ -216,12 +216,17 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
     };
     meh_testing::until(token, |it| it.as_deref() == Some("access-1")).await;
     let call = || {
-        let outpost = outpost.clone();
+        let local_device = local_device.clone();
         let find = json!({"name": "notes_find", "arguments": {}});
         async move {
-            let mcp_proxy = outpost.mcp_proxy();
-            let asked =
-                mcp_proxy.handle_agent_request(&outpost, thread, CONNECTORS, "tools/call", find);
+            let mcp_proxy = local_device.mcp_proxy();
+            let asked = mcp_proxy.handle_agent_request(
+                &local_device,
+                thread,
+                CONNECTORS,
+                "tools/call",
+                find,
+            );
             asked.await
         }
     };
@@ -249,19 +254,19 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
     })
     .await;
     sets_key(&bench.remote.app, bench.id, "NOTES_KEY", KEY).await;
-    let outpost = bench.remote.outpost.clone();
+    let local_device = bench.remote.local_device.clone();
     let thread = bench.remote.start("One").await;
     let is_lent = async || {
-        outpost
+        local_device
             .mcp_server(thread, &ServerTarget::by_name("Notes"))
             .is_ok()
     };
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
     let call = async |name: &str| {
         let call = json!({"name": format!("notes_{name}"), "arguments": {}});
-        let mcp_proxy = outpost.mcp_proxy();
+        let mcp_proxy = local_device.mcp_proxy();
         let asked =
-            mcp_proxy.handle_agent_request(&outpost, thread, CONNECTORS, "tools/call", call);
+            mcp_proxy.handle_agent_request(&local_device, thread, CONNECTORS, "tools/call", call);
         asked.await
     };
     let refused = call("find").await.unwrap_err();
@@ -269,7 +274,7 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
     assert_eq!(refused.message, lines.join("\n"));
 
     call("chart").await.unwrap();
-    let events = outpost.worker().after(thread, 0, 100).unwrap();
+    let events = local_device.worker().after(thread, 0, 100).unwrap();
     let notes = events.into_iter().filter_map(|event| match event.kind {
         EventKind::Note { text, .. } => Some(text),
         _ => None,

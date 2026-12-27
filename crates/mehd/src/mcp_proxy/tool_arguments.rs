@@ -1,9 +1,9 @@
 use crate::{
     formatting::error_string,
     habitat::{ExportLimits, ExportedFile},
+    local_device::LocalDevice,
     mcp::Refusal,
     mcp_servers::{ServerConfig, ServerLifetime},
-    outpost::Outpost,
 };
 use meh_proto::id::ThreadId;
 use serde::Deserialize;
@@ -35,7 +35,7 @@ fn extract_string_arg<'a>(
 }
 
 pub async fn prepare_tool_arguments(
-    outpost: &Outpost,
+    local_device: &LocalDevice,
     thread: ThreadId,
     (config, tool): (&ServerConfig, &Value),
     mut params: Value,
@@ -49,14 +49,16 @@ pub async fn prepare_tool_arguments(
             let Some(path) = extract_string_arg(&mut params, &name)? else {
                 continue;
             };
-            let staged = outpost.export_file(thread, path, ExportLimits::APP).await?;
+            let staged = local_device
+                .export_file(thread, path, ExportLimits::APP)
+                .await?;
             let staged = staged.map_err(|why| why.describe(path))?;
             *path = staged.path().to_string_lossy().into_owned();
             staged_files.push(staged);
         }
         for name in addresses {
             if let Some(address) = extract_string_arg(&mut params, &name)? {
-                outpost.check_sandbox_url(thread, address).await?;
+                local_device.check_sandbox_url(thread, address).await?;
             }
         }
     }

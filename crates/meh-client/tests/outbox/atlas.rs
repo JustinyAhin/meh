@@ -29,7 +29,7 @@ use mehd::{
     gateway_server,
     home::Home,
     link,
-    outpost::Outpost,
+    local_device::LocalDevice,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
         Uses,
@@ -241,7 +241,7 @@ impl Atlas {
             let store = Store::open(&home.join("threads.db")).unwrap();
             let launcher = Arc::new(Echoes);
             let worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
-            let outpost = Outpost::new(
+            let local_device = LocalDevice::new(
                 own,
                 Home(home.clone()),
                 home,
@@ -252,9 +252,9 @@ impl Atlas {
             .unwrap();
             tokio::spawn(link::stay_here(link::Here::joins(
                 gateway.clone(),
-                outpost.clone(),
+                local_device.clone(),
             )));
-            tokio::spawn(outpost.follow());
+            tokio::spawn(local_device.follow());
 
             let key = DeviceKey::load_or_create(&dir.join("app.key")).unwrap();
             let introduction = Introduction {
