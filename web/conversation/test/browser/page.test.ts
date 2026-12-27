@@ -546,9 +546,13 @@ test("a heading in a page an agent made has the page's own colour", async () => 
     const [q1, q3] = [nestedQ, nestedQ.querySelector('blockquote blockquote')];
     const rtl = document.body.appendChild(document.createElement('div'));
     rtl.dir = 'rtl';
-    rtl.innerHTML = '<blockquote><p>مرحبا</p></blockquote><table><thead><tr><th>عمود</th></tr></thead><tbody><tr><td>قيمة</td></tr></tbody></table>';
+    rtl.innerHTML = '<blockquote><p>مرحبا</p></blockquote><table><thead><tr><th>عمود</th><th>ثاني</th></tr></thead><tbody><tr><td>قيمة</td><td>ب</td></tr></tbody><tfoot><tr><td>مجموع</td><td>1</td></tr></tfoot></table>';
+    const dl = document.body.appendChild(document.createElement('dl'));
+    dl.innerHTML = '<dt>Key</dt><dd>Press <kbd>R</kbd></dd>';
     const q = getComputedStyle(rtl.querySelector('blockquote'));
-    const th = getComputedStyle(rtl.querySelector('th'));
+    const ths = [...rtl.querySelectorAll('th')];
+    const tfootTd = getComputedStyle(rtl.querySelector('tfoot td'));
+    const kbd = getComputedStyle(dl.querySelector('kbd'));
     return {
       heading: getComputedStyle(heading).color,
       pre: getComputedStyle(pre).color,
@@ -561,7 +565,12 @@ test("a heading in a page an agent made has the page's own colour", async () => 
       q3Size: parseFloat(getComputedStyle(q3).fontSize),
       rtlQuoteRightPad: parseFloat(q.paddingRight),
       rtlQuoteLeftPad: parseFloat(q.paddingLeft),
-      rtlThAlign: th.textAlign,
+      rtlThAlign: getComputedStyle(ths[0]).textAlign,
+      thVerticalAlign: getComputedStyle(ths[0]).verticalAlign,
+      lastThInlineEnd: parseFloat(getComputedStyle(ths[1]).paddingInlineEnd),
+      tfootBorderTop: parseFloat(tfootTd.borderTopWidth),
+      ddPadStart: parseFloat(getComputedStyle(dl.querySelector('dd')).paddingInlineStart),
+      kbdBorder: parseFloat(kbd.borderTopWidth),
     };
   `;
   const result = await tab.inFrame<{
@@ -577,6 +586,11 @@ test("a heading in a page an agent made has the page's own colour", async () => 
     rtlQuoteRightPad: number;
     rtlQuoteLeftPad: number;
     rtlThAlign: string;
+    thVerticalAlign: string;
+    lastThInlineEnd: number;
+    tfootBorderTop: number;
+    ddPadStart: number;
+    kbdBorder: number;
   }>(checked);
   assert.equal(result.heading, "rgb(1, 2, 3)");
   assert.equal(result.pre, "rgb(1, 2, 3)");
@@ -589,6 +603,11 @@ test("a heading in a page an agent made has the page's own colour", async () => 
   assert.equal(result.rtlQuoteRightPad, 14);
   assert.equal(result.rtlQuoteLeftPad, 0);
   assert.equal(result.rtlThAlign, "start");
+  assert.equal(result.thVerticalAlign, "bottom");
+  assert.equal(result.lastThInlineEnd, 0);
+  assert.ok(result.tfootBorderTop > 0);
+  assert.equal(result.ddPadStart, 16);
+  assert.ok(result.kbdBorder > 0);
 });
 
 const lays = `const card = [...document.querySelectorAll(".card")].at(-1), stage = card.querySelector(".stage"), frame = card.querySelector("iframe"), more = card.querySelector(".link");

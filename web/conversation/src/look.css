@@ -29,5 +29,10 @@
   --prose-code-block-size: 13px;
   --prose-code-block-line: 20px;
   --prose-row-line: color-mix(in srgb, var(--line) 50%, transparent);
+  --syntax-kw: color-mix(in srgb, var(--merged) 84%, var(--code));
+  --syntax-str: color-mix(in srgb, var(--needs-you) 80%, var(--code));
+  --syntax-num: color-mix(in srgb, var(--news) 84%, var(--code));
+  --syntax-typ: color-mix(in srgb, var(--open) 82%, var(--code));
+  --syntax-cmt: var(--faint);
 }
 :root[data-theme="light"] { color-scheme: light; }

@@ -8,7 +8,7 @@
 :where(body) { margin: 0; color: var(--thread); font: 15px/1.6 var(--sans); font-kerning: normal; overflow-wrap: break-word; }
 :where(body > :first-child) { margin-top: 0; }
 :where(body > :last-child) { margin-bottom: 0; }
-:where(p, ul, ol, pre, blockquote, table) { margin: 0 0 var(--prose-gap); }
+:where(p, ul, ol, dl, pre, blockquote, table, figure) { margin: 0 0 var(--prose-gap); }
 :where(p) + :where(ul, ol) { margin-top: -6px; }
 :where(h1, h2, h3, h4, h5, h6) { margin: 0; font-weight: 600; text-wrap: balance; }
 :where(h1) { margin: 1.5em 0 0.45em; padding-bottom: 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); font-size: var(--prose-h1); line-height: 1.28; letter-spacing: -0.02em; }
@@ -19,6 +19,8 @@
 :where(h1, h2, h3, h4, h5, h6) + :where(h1, h2, h3, h4, h5, h6) { margin-top: 6px; }
 :where(hr) + :where(h1, h2, h3, h4, h5, h6) { margin-top: 0; }
 :where(strong) { font-weight: 600; }
+:where(a, thead th) :where(strong, code) { color: inherit; }
+:where(thead th) :where(code) { font-weight: 600; }
 :where(a) { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
 :where(a:hover) { text-decoration-color: currentColor; }
 :where(ul) { padding-inline-start: 20px; }
@@ -28,6 +30,11 @@
 :where(li :is(ul, ol)) { margin: 6px 0 0; }
 :where(li :is(ul, ol) li + li) { margin-top: var(--prose-list-nested-gap); }
 :where(li)::marker { color: color-mix(in srgb, currentColor 65%, transparent); font-variant-numeric: tabular-nums; }
+:where(dt) { font-weight: 600; margin-top: 8px; }
+:where(dt:first-child) { margin-top: 0; }
+:where(dd) { margin: 2px 0 0; padding-inline-start: 16px; }
+:where(figcaption) { font-size: 12.5px; line-height: 18px; color: color-mix(in srgb, currentColor 68%, transparent); margin-top: 6px; }
+:where(kbd) { display: inline-block; min-width: 20px; padding: 0 5px; text-align: center; font: 500 12px/18px var(--mono); background: color-mix(in srgb, currentColor 7%, transparent); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: var(--corner-control); box-shadow: inset 0 -1px 0 color-mix(in srgb, currentColor 22%, transparent); }
 :where(code, pre) { font-family: var(--mono); }
 :where(:not(pre) > code) { font-size: var(--prose-code-size); line-height: inherit; }
 :where(:is(strong, h1, h2, h3, h4, h5, h6) > code) { font-size: 0.93em; font-weight: 600; }
@@ -39,9 +46,11 @@
 :where(hr) { border: 0; height: 1px; background: color-mix(in srgb, currentColor 14%, transparent); margin: 14px 0; }
 :where(table) { border-collapse: collapse; font-size: 13.5px; line-height: 20px; font-variant-numeric: tabular-nums; }
 :where(th, td) { padding-block: 8px; padding-inline: 0 20px; text-align: start; vertical-align: top; }
-:where(thead th) { padding-top: 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-size: 12.5px; font-weight: 600; color: color-mix(in srgb, currentColor 68%, transparent); }
+:where(th, td):last-child { padding-inline-end: 0; }
+:where(thead th) { padding-top: 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-size: 12.5px; font-weight: 600; color: color-mix(in srgb, currentColor 68%, transparent); vertical-align: bottom; }
 :where(tbody td) { border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
 :where(tbody tr:last-child td) { border-bottom: 0; }
+:where(tfoot td) { padding-top: 8px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-weight: 600; }
 :where(button, input, select, textarea) { font: inherit; }
 :where(button) { padding: 4px 12px; border: 0; border-radius: var(--corner-control); background: var(--raise-3); color: var(--text); cursor: pointer; }
 :where(input) { accent-color: var(--series-1); }

@@ -10,7 +10,7 @@ export type Target = { url: string } | { path: string };
 export type Md = { raw: string; line: number } & (
   | { is: "p"; of: Inline[] }
   | { is: "heading"; level: number; of: Inline[] }
-  | { is: "code"; lang: string; text: string }
+  | { is: "code"; lang: string; title?: string; text: string }
   | { is: "quote"; of: Md[] }
   | { is: "fold"; head: Inline[]; open: boolean; of: Md[] }
   | { is: "list"; start: number | null; items: { done: boolean | null; of: Md[] }[] }
@@ -23,6 +23,7 @@ export type Align = "left" | "center" | "right" | null;
 export interface Options {
   plain?: boolean;
   linkFiles?: boolean;
+  linkCodePaths?: boolean;
 }
 
 const DEEPEST = 12;
@@ -64,7 +65,8 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       const margin = new RegExp(`^ {0,${indentOf(line)}}`);
       const text = lines.slice(i + 1, end).map((l) => l.replace(margin, ""));
       i = end + 1;
-      out.push({ raw: raw(from), line: from, is: "code", lang: fence[2]!.trim().split(/\s/)[0]!, text: text.join("\n") });
+      const { lang, title } = fenceInfo(fence[2]!);
+      out.push({ raw: raw(from), line: from, is: "code", lang, ...(title ? { title } : {}), text: text.join("\n") });
       continue;
     }
 
@@ -367,7 +369,9 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
         i += run.length;
       } else {
         const code = source.slice(i + run.length, end).replace(/\n/g, " ");
-        push({ is: "code", text: /^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code });
+        const clean = /^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code;
+        const path = !plain && options.linkCodePaths && options.linkFiles !== false ? bareFilePath(clean) : null;
+        push(path ? { is: "link", to: { path }, of: [{ is: "code", text: clean }] } : { is: "code", text: clean });
         i = end + run.length;
       }
       continue;
@@ -610,4 +614,32 @@ function unescaped(path: string): string {
   } catch {
     return path;
   }
+}
+
+function fenceInfo(info: string): { lang: string; title?: string } {
+  const trimmed = info.trim();
+  if (!trimmed) return { lang: "" };
+  const space = trimmed.search(/\s/);
+  if (space < 0) return { lang: trimmed };
+  const lang = trimmed.slice(0, space);
+  let rest = trimmed.slice(space + 1).trim();
+  const titled = /^(?:title|file|filename)=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(rest);
+  if (titled) rest = titled[1] ?? titled[2] ?? titled[3] ?? "";
+  else rest = rest.split(/\s/)[0] ?? "";
+  return rest ? { lang, title: rest } : { lang };
+}
+
+const CODE_PATH_EXT =
+  /\.(?:rs|ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|swift|kt|kts|java|go|c|h|cc|cpp|cxx|hpp|m|mm|rb|php|cs|zig|lua|sh|bash|zsh|fish|sql|css|scss|less|html|htm|xml|svg|json|jsonc|ya?ml|toml|md|mdx|txt|env|lock|gradle|plist|proto|graphql|gql|tf|dockerfile|mk)$/i;
+const CODE_PATH_LINE = /(?::\d+(?:[:-]\d+)*|#L\d+(?:-L?\d+)?)$/;
+
+function bareFilePath(text: string): string | null {
+  if (!text || text.length > 240 || /[\s<>()[\]{}"'`*?=@|;&!]/.test(text)) return null;
+  if (text.includes("::") || text.includes("://") || text.startsWith("-") || text.startsWith("//")) return null;
+  const bare = text.replace(CODE_PATH_LINE, "");
+  const hasLine = bare.length !== text.length;
+  if (!bare || bare.endsWith("/") || !CODE_PATH_EXT.test(bare)) return null;
+  if (!bare.includes("/") && !hasLine) return null;
+  const to = target(text);
+  return to && "path" in to ? to.path : null;
 }

@@ -2152,6 +2152,104 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
   assert.equal(info.rtlQuoteLeftPad, 0);
 });
 
+test("refined backticks, syntax highlighting, fence filenames, tall code folds, wide table copy, and bare file links work", async () => {
+  const tallLines = Array.from({ length: 42 }, (_, i) => `let line_${i + 1} = ${i + 1}; // item`).join("\n");
+  const md = [
+    "### Heading with `core`",
+    "See [**bold link**](https://example.com/docs) and `crates/meh-client/src/link.rs:697-714` plus `seen` and `Option<u64>`.",
+    "```rust crates/mehd/src/prices.rs\n" + tallLines + "\n```",
+    "| `cache_read` field | **Longer header<br>two lines** | Endpoint | Status | Notes |\n|---|---|---|---|---|\n| `input_cache_read` | $0.30 | `/api/v1/models/pricing/catalog` | Live | Active across all workspace providers and gateways |",
+  ].join("\n\n");
+  const { tab } = await host.open("finished", { width: 520, edit: says(md) });
+  await tab.run(atRest);
+  const info = await tab.run<{
+    bodyTick: string;
+    headingTick: string;
+    linkTick: string;
+    theadTick: string;
+    preTick: string;
+    boldLinkColor: string;
+    linkColor: string;
+    theadCodeColor: string;
+    theadStrongColor: string;
+    theadColor: string;
+    theadAlign: string;
+    lastThPadRight: number;
+    bareLinkHref: string | null;
+    nonPathIsLink: boolean;
+    fileLabel: string | null;
+    tokenCount: number;
+    foldedBefore: boolean;
+    foldLabelBefore: string | null;
+    foldedAfter: boolean;
+    foldLabelAfter: string | null;
+    tableOverflow: boolean;
+  }>(`
+    const last = [...document.querySelectorAll('.agent .md')].at(-1);
+    const p = last.querySelector('p');
+    const [boldLink, fileLink] = [...p.querySelectorAll('a.link')];
+    const [seenCode, nonPathCode] = [...p.querySelectorAll(':scope > code')];
+    const h4Code = last.querySelector('h4 code');
+    const theadThs = [...last.querySelectorAll('thead th')];
+    const theadCode = last.querySelector('thead th code');
+    const theadStrong = last.querySelector('thead th strong');
+    const preCode = last.querySelector('pre code');
+    const scroll = last.querySelector('.code-scroll');
+    const foldBtn = last.querySelector('.code-fold');
+    const foldedBefore = scroll.classList.contains('is-folded');
+    const foldLabelBefore = foldBtn.textContent;
+    foldBtn.click();
+    const foldedAfter = scroll.classList.contains('is-folded');
+    const foldLabelAfter = foldBtn.textContent;
+    const tableScroll = last.querySelector('.table-scroll');
+    last.querySelector('.tablebox > .copy').click();
+    return {
+      bodyTick: getComputedStyle(seenCode, '::before').content,
+      headingTick: getComputedStyle(h4Code, '::before').content,
+      linkTick: getComputedStyle(fileLink.querySelector('code'), '::before').content,
+      theadTick: getComputedStyle(theadCode, '::before').content,
+      preTick: getComputedStyle(preCode, '::before').content,
+      boldLinkColor: getComputedStyle(boldLink.querySelector('strong')).color,
+      linkColor: getComputedStyle(boldLink).color,
+      theadCodeColor: getComputedStyle(theadCode).color,
+      theadStrongColor: getComputedStyle(theadStrong).color,
+      theadColor: getComputedStyle(theadThs[0]).color,
+      theadAlign: getComputedStyle(theadThs[0]).verticalAlign,
+      lastThPadRight: parseFloat(getComputedStyle(theadThs.at(-1)).paddingRight),
+      bareLinkHref: fileLink.getAttribute('title'),
+      nonPathIsLink: !!nonPathCode.closest('a'),
+      fileLabel: last.querySelector('.code-file')?.textContent ?? null,
+      tokenCount: last.querySelectorAll('pre code .tok-kw, pre code .tok-num, pre code .tok-cmt').length,
+      foldedBefore,
+      foldLabelBefore,
+      foldedAfter,
+      foldLabelAfter,
+      tableOverflow: tableScroll.classList.contains('has-overflow'),
+    };
+  `);
+  assert.equal(info.bodyTick, '"`"');
+  assert.equal(info.headingTick, "none");
+  assert.equal(info.linkTick, "none");
+  assert.equal(info.theadTick, "none");
+  assert.equal(info.preTick, "none");
+  assert.equal(info.boldLinkColor, info.linkColor);
+  assert.equal(info.theadCodeColor, info.theadColor);
+  assert.equal(info.theadStrongColor, info.theadColor);
+  assert.equal(info.theadAlign, "bottom");
+  assert.equal(info.lastThPadRight, 0);
+  assert.equal(info.bareLinkHref, "crates/meh-client/src/link.rs:697-714");
+  assert.equal(info.nonPathIsLink, false);
+  assert.equal(info.fileLabel, "crates/mehd/src/prices.rs");
+  assert.ok(info.tokenCount >= 120, `expected syntax tokens on 42 rust lines, got ${info.tokenCount}`);
+  assert.equal(info.foldedBefore, true);
+  assert.equal(info.foldLabelBefore, "Show all 42 lines");
+  assert.equal(info.foldedAfter, false);
+  assert.equal(info.foldLabelAfter, "Show less");
+  assert.equal(info.tableOverflow, true);
+  const copied = (await calls(tab)).find((c) => c.call === "copy");
+  assert.ok(copied && "text" in copied && copied.text.includes("| `cache_read` field |"));
+});
+
 test("expanding long command output keeps the last line in view and focuses the pre", async () => {
   const { tab } = await host.open("finished", {
     edit: (scene) => {

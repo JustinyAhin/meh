@@ -4,6 +4,7 @@ import { type Way, wayOf } from "./direction.ts";
 import { disguised } from "./disguised.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { linesOf } from "./diff.ts";
+import { highlightCode } from "./syntax.ts";
 import { open as opens } from "./motion.ts";
 import { offsetOf, settledIn } from "./settled.ts";
 import { whose } from "./computer.ts";
@@ -15,6 +16,7 @@ export type ResolveFile = (path: string) => (() => void) | null;
 const COPIED_MS = 1500;
 const DIGITS_IN_INDENT = 1;
 const SHORT_CODE_CHARS = 22;
+const FOLD_CODE_LINES = 35;
 const AS_WIDE_AS_TWO = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
 export interface Folds {
@@ -40,7 +42,7 @@ export class MarkdownView {
     resolveFile?: ResolveFile,
   ) {
     this.#send = send;
-    this.#options = options;
+    this.#options = { ...options, linkCodePaths: options.linkCodePaths ?? (!options.plain && options.linkFiles !== false) };
     this.#folds = folds;
     this.#resolveFile = resolveFile;
   }
@@ -90,7 +92,7 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
     case "heading":
       return el(`h${Math.min(block.level + 1, 6)}` as "h2", {}, ...drawInline(block.of, send, resolveFile));
     case "code":
-      return codeBlock(block.text, block.lang, send);
+      return codeBlock(block.text, block.lang, send, block.title, folds);
     case "quote":
       return el("blockquote", {}, ...drawBlocks(block.of, send, folds, way, resolveFile));
     case "fold":
@@ -133,7 +135,19 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
       table.style.setProperty("--longest-words", String(columns.reduce((all, cells) => all + Math.max(...cells.map(longestWord)), 0)));
       table.querySelectorAll("th").forEach((th, i) => th.style.setProperty("--letters", String(Math.max(...columns[i]!.map((cell) => cell.replace(AS_WIDE_AS_TWO, "xx").length)))));
       table.append(el("tbody", {}, ...block.rows.map((cells) => row("td", cells))));
-      return el("div", { class: "wide" }, table);
+      const wide = el("div", { class: "wide" }, table);
+      wide.addEventListener("scroll", () => syncTableOverflow(wide), { passive: true });
+      tableOverflow?.observe(wide);
+      const scroll = el("div", { class: "table-scroll" }, wide);
+      const copy = copyButton(() => send({ call: "copy", text: tables.get(box)! }), "Copy table");
+      const box: HTMLElement = el("div", { class: "tablebox" }, scroll, copy);
+      tables.set(box, block.raw);
+      return grows(box, (next) => {
+        tables.set(box, tables.get(next)!);
+        const nextTable = next.querySelector("table")!;
+        wide.replaceChildren(nextTable);
+        syncTableOverflow(wide);
+      });
     }
   }
 }
@@ -223,10 +237,17 @@ function link(to: Target, label: Node[], send: Send): HTMLElement {
 }
 
 const codes = new WeakMap<Element, string>();
+const tables = new WeakMap<Element, string>();
 
 const codeOverflow = typeof ResizeObserver === "function"
   ? new ResizeObserver((entries) => {
       for (const { target } of entries) syncOverflow(target as HTMLElement);
+    })
+  : null;
+
+const tableOverflow = typeof ResizeObserver === "function"
+  ? new ResizeObserver((entries) => {
+      for (const { target } of entries) syncTableOverflow(target as HTMLElement);
     })
   : null;
 
@@ -237,10 +258,38 @@ function syncOverflow(pre: HTMLElement) {
   scroll.classList.toggle("has-overflow", hasMore);
 }
 
-export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
+function syncTableOverflow(wide: HTMLElement) {
+  const scroll = wide.parentElement;
+  if (!scroll) return;
+  const max = wide.scrollWidth - wide.clientWidth;
+  const hasMore = max > 2 && max - Math.abs(wide.scrollLeft) > 2;
+  scroll.classList.toggle("has-overflow", hasMore);
+}
+
+function drawCodeContent(text: string, lang: string): HTMLElement {
+  const highlighted = highlightCode(text, lang);
+  return highlighted ? el("code", {}, ...highlighted) : el("code", {}, text);
+}
+
+function drawCodeTitle(lang: string, title?: string): HTMLElement {
+  if (lang && title) {
+    return el("span", { class: "code-title" }, el("span", { class: "code-lang" }, lang), el("span", { class: "code-sep" }, "·"), el("span", { class: "code-file", title }, title));
+  }
+  if (title) return el("span", { class: "code-title" }, el("span", { class: "code-file", title }, title));
+  return el("span", { class: "code-lang" }, lang);
+}
+
+const lineCountOf = (text: string) => {
+  if (!text) return 0;
+  let count = 1;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) count++;
+  return count;
+};
+
+export function codeBlock(text: string, lang: string, send: Send, title?: string, folds?: Folds): HTMLElement {
   const isDiff = /^(?:diff|patch|udiff)$/.test(lang);
-  const hasHead = !!lang && text.includes("\n");
-  const pre = isDiff ? diff(text) : el("pre", { class: "code" }, el("code", {}, text));
+  const hasHead = (!!lang || !!title) && (text.includes("\n") || !!title);
+  const pre = isDiff ? diff(text) : el("pre", { class: "code" }, drawCodeContent(text, lang));
   pre.tabIndex = 0;
   pre.addEventListener("scroll", () => syncOverflow(pre), { passive: true });
   codeOverflow?.observe(pre);
@@ -257,15 +306,40 @@ export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
       },
     }, "Wrap");
     wrap.setAttribute("aria-pressed", "false");
-    head = el("div", { class: "code-head" }, el("span", { class: "code-lang" }, lang), el("span", { class: "code-acts" }, wrap, copy));
+    head = el("div", { class: "code-head" }, drawCodeTitle(lang, title), el("span", { class: "code-acts" }, wrap, copy));
   }
-  const box: HTMLElement = el("div", { class: hasHead ? "codebox has-head" : "codebox" }, head, scroll, !hasHead && copy);
+  const foldKey = folds ? `code ${folds.key}` : "";
+  const foldButton = el("button", { class: "code-fold", hidden: true });
+  const syncFold = (lines: number) => {
+    const canFold = !!folds && lines > FOLD_CODE_LINES;
+    const isFolded = canFold && !folds!.opened.has(foldKey);
+    scroll.classList.toggle("is-folded", isFolded);
+    foldButton.hidden = !canFold;
+    if (canFold) {
+      foldButton.textContent = isFolded ? `Show all ${lines} lines` : "Show less";
+      foldButton.setAttribute("aria-expanded", String(!isFolded));
+    }
+  };
+  foldButton.onclick = () => {
+    if (!folds) return;
+    folds.keep(foldButton, () => {
+      if (!folds.opened.delete(foldKey)) folds.opened.add(foldKey);
+      syncFold(lineCountOf(codes.get(box)!));
+    });
+  };
+  const box: HTMLElement = el("div", { class: hasHead ? "codebox has-head" : "codebox" }, head, scroll, foldButton, !hasHead && copy);
   codes.set(box, text);
+  syncFold(lineCountOf(text));
   return grows(box, (next) => {
-    codes.set(box, codes.get(next)!);
-    const label = box.querySelector(".code-lang");
-    const nextLabel = next.querySelector(".code-lang");
-    if (label && nextLabel && label.textContent !== nextLabel.textContent) label.textContent = nextLabel.textContent;
+    const nextText = codes.get(next)!;
+    codes.set(box, nextText);
+    const curHead = box.querySelector(".code-head");
+    const nextHead = next.querySelector(".code-head");
+    if (curHead && nextHead) {
+      const curTitle = curHead.firstElementChild;
+      const nextTitle = nextHead.firstElementChild;
+      if (curTitle && nextTitle && curTitle.outerHTML !== nextTitle.outerHTML) curTitle.replaceWith(nextTitle);
+    }
     const from = next.querySelector("pre")!;
     const wrapped = pre.classList.contains("is-wrapped");
     if (from.className === pre.className.replace(" is-wrapped", "")) patch(pre, [...from.childNodes]);
@@ -273,6 +347,7 @@ export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
       pre.className = wrapped ? `${from.className} is-wrapped` : from.className;
       pre.replaceChildren(...from.childNodes);
     }
+    syncFold(lineCountOf(nextText));
     syncOverflow(pre);
   });
 }

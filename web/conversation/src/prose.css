@@ -15,6 +15,10 @@
 :is(.md, .md blockquote) > :first-child { margin-top: 0; }
 
 .md :not(pre) > code { line-height: inherit; }
+.md :not(pre) > code::before,
+.md :not(pre) > code::after { content: "`"; color: color-mix(in srgb, currentColor 68%, transparent); font-weight: 400; }
+.md :is(pre, h2, h3, h4, h5, h6, a, .link, thead) code::before,
+.md :is(pre, h2, h3, h4, h5, h6, a, .link, thead) code::after { content: none; }
 .md :is(h2, h3, h4, h5, h6, strong) > code { font-size: 0.93em; font-weight: 600; color: inherit; }
 .md code.nowrap { white-space: nowrap; }
 @media (max-width: 420px) { .md code.nowrap { white-space: normal; } }

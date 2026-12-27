@@ -230,6 +230,51 @@ test("hostile markdown makes no target but safe ones, and tags stay text", () =>
   assert.ok(texts.join("").includes(`<script>pwned()</script><img src=x onerror="pwned()">`));
 });
 
+test("fence filenames are extracted while preserving list indentation and plain code blocks", () => {
+  const [named] = parse("```rust crates/mehd/src/prices.rs\nlet x = 1;\n```");
+  assert.equal(named?.is, "code");
+  if (named?.is === "code") {
+    assert.equal(named.lang, "rust");
+    assert.equal(named.title, "crates/mehd/src/prices.rs");
+    assert.equal(named.text, "let x = 1;");
+  }
+  const [titled] = parse('```ts title="src/app.ts"\nconst a = 1;\n```');
+  assert.equal(titled?.is === "code" && titled.title, "src/app.ts");
+  const [plain] = parse("```rust\nlet x = 1;\n```");
+  assert.equal(plain?.is === "code" && "title" in plain, false);
+  const [listed] = parse("- item\n\n    ```python src/run.py\n    if True:\n        print(1)\n    ```");
+  assert.equal(listed?.is, "list");
+  if (listed?.is === "list") {
+    const code = listed.items[0]!.of[1];
+    assert.equal(code?.is, "code");
+    if (code?.is === "code") {
+      assert.equal(code.lang, "python");
+      assert.equal(code.title, "src/run.py");
+      assert.equal(code.text, "if True:\n    print(1)");
+    }
+  }
+});
+
+test("bare file paths inside inline code auto-link only when enabled and safe", () => {
+  const linked = (source: string) => show(parse(source, { linkCodePaths: true }));
+  assert.equal(
+    linked("See `crates/meh-client/src/link.rs:697-714`, `hub.rs:236-239`, `Option<u64>`, `Told::Offline`, `http://localhost:7433`, and `module_0.rs`."),
+    "<p>See <a file crates/meh-client/src/link.rs:697-714><code>crates/meh-client/src/link.rs:697-714</code></a>, <a file hub.rs:236-239><code>hub.rs:236-239</code></a>, <code>Option<u64></code>, <code>Told::Offline</code>, <code>http://localhost:7433</code>, and <code>module_0.rs</code>.</p>",
+  );
+  assert.equal(
+    show(parse("See `crates/meh-client/src/link.rs:697-714`.", { linkCodePaths: true, linkFiles: false })),
+    "<p>See <code>crates/meh-client/src/link.rs:697-714</code>.</p>",
+  );
+  assert.equal(
+    show(parse("See `crates/meh-client/src/link.rs:697-714`.", { linkCodePaths: true, plain: true })),
+    "<p>See <code>crates/meh-client/src/link.rs:697-714</code>.</p>",
+  );
+  assert.equal(
+    linked("Explicit [`src/a.rs`](https://example.com/a)."),
+    "<p>Explicit <a https://example.com/a><code>src/a.rs</code></a>.</p>",
+  );
+});
+
 test("text made to be slow isn't", () => {
   const n = 20_000;
   const slow = [
