@@ -8,6 +8,7 @@ const ipc = (window as unknown as { ipc: { postMessage(message: string): void } 
 let token = "";
 let loaded: LoadedPage | null = null;
 
+const hasActivation = () => navigator.userActivation?.isActive === true;
 const send = (event: FrameEvent) => ipc.postMessage(JSON.stringify({ token, ...event }));
 
 function unload() {
@@ -39,9 +40,6 @@ function receive(command: FrameCommand) {
     case "load":
       load(command.document, command.url, command.title);
       break;
-    case "unload":
-      unload();
-      break;
     case "focus":
       loaded?.frame.focus();
       break;
@@ -54,12 +52,14 @@ addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => 
   if (!loaded || source !== loaded.frame.contentWindow || typeof data !== "object" || data === null) return;
   const { document: from } = loaded;
   if ("left" in data) return send({ type: "navigated_away", document: from });
+  if ("request" in data) {
+    const { request: message } = data;
+    if (!loaded.port || typeof message !== "string" || encoder.encode(message).length > MAX_MESSAGE_BYTES) return;
+    return send({ type: "message", document: from, message, user_activation: hasActivation() });
+  }
   const [port] = ports;
   if (!("view" in data) || !port || loaded.port) return;
   loaded.port = port;
-  port.onmessage = ({ data }) => {
-    if (typeof data === "string" && encoder.encode(data).length <= MAX_MESSAGE_BYTES) send({ type: "message", document: from, message: data });
-  };
   send({ type: "loaded", document: from });
 });
 

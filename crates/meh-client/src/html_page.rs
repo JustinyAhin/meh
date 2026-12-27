@@ -50,6 +50,7 @@ const INVALID_THREAD: &str = "There's no such thread";
 const INVALID_LINK: &str = "That isn't an address meh opens";
 const EMPTY_PROMPT: &str = "the prompt can't be empty";
 const TOO_MANY_PENDING: &str = "It already waits for too much";
+const NOT_SHOWN: &str = "The page isn't shown";
 const NOT_CONFIRMED: &str = "It wasn't confirmed";
 const ABANDONED: &str = "Nobody is there to do it any more";
 
@@ -163,7 +164,6 @@ pub enum FrameCommand<'a> {
         message: String,
     },
     Focus,
-    Unload,
 }
 
 #[derive(Deserialize)]
@@ -178,6 +178,8 @@ pub enum FrameEvent {
         #[cfg_attr(test, ts(type = "number"))]
         document: u64,
         message: String,
+        #[serde(default)]
+        user_activation: bool,
     },
     NavigatedAway {
         #[cfg_attr(test, ts(type = "number"))]
@@ -195,6 +197,30 @@ pub fn runs_an_action(message: &Value) -> bool {
                 ..
             }))
     )
+}
+
+fn is_input(request: &PageRequest) -> bool {
+    match request {
+        PageRequest::KeyDown { key, .. } => key != "Escape",
+        PageRequest::PointerDown => true,
+        _ => false,
+    }
+}
+
+fn needs_activation(request: &PageRequest) -> Option<u64> {
+    match request {
+        PageRequest::Open {
+            id,
+            target: OpenTarget::Thread { .. } | OpenTarget::Link { .. } | OpenTarget::Prompt { .. },
+        }
+        | PageRequest::RunAction {
+            id,
+            confirm: Some(_),
+            ..
+        }
+        | PageRequest::Copy { id, .. } => Some(*id),
+        _ => None,
+    }
 }
 
 static SAVED_STATES: Mutex<Vec<(PageKey, Value)>> = Mutex::new(vec![]);
@@ -562,11 +588,14 @@ impl<V: View> PageHost<V> {
         self.reload_pending = false;
         self.render_dirty = false;
         self.queued_posts.clear();
-        if self.loaded.take().is_some() {
-            let mut addresses = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
-            addresses.clear();
-            drop(addresses);
-            self.send(&FrameCommand::Unload);
+        let Some(loaded) = self.loaded.take() else {
+            return;
+        };
+        let mut addresses = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
+        addresses.clear();
+        drop(addresses);
+        if loaded.document != 0 && std::mem::take(&mut self.is_ready) {
+            self.view.reload();
         }
     }
 
@@ -626,14 +655,30 @@ impl<V: View> PageHost<V> {
                 }
                 None
             }
-            FrameEvent::Message { document, message } if document == loaded.document => {
-                self.handle_request(&message)
-            }
+            FrameEvent::Message {
+                document,
+                message,
+                user_activation,
+            } if document == loaded.document => match self.paused {
+                true => self.handle_request_while_paused(&message),
+                false => self.handle_request(&message, user_activation),
+            },
             _ => None,
         }
     }
 
-    fn handle_request(&mut self, message: &str) -> Option<PageAction> {
+    fn handle_request_while_paused(&self, message: &str) -> Option<PageAction> {
+        let loaded = self.loaded.as_ref()?;
+        if let Ok(PageRequest::SetState { value }) = PageRequest::parse(message) {
+            save_state(&loaded.page.key, value);
+        } else if let Some(id) = PageRequest::id_of(message) {
+            let reason = NOT_SHOWN.to_owned();
+            self.post_now(&PageEvent::Rejected { id, reason });
+        }
+        None
+    }
+
+    fn handle_request(&mut self, message: &str, has_activation: bool) -> Option<PageAction> {
         let request = match PageRequest::parse(message) {
             Ok(request) => request,
             Err(reason) => {
@@ -642,7 +687,7 @@ impl<V: View> PageHost<V> {
                 return None;
             }
         };
-        match self.action_for(request) {
+        match self.action_for(request, has_activation) {
             Ok(action) => action,
             Err((id, reason)) => {
                 let reason = reason.to_owned();
@@ -655,7 +700,14 @@ impl<V: View> PageHost<V> {
     fn action_for(
         &mut self,
         request: PageRequest,
+        has_activation: bool,
     ) -> Result<Option<PageAction>, (u64, &'static str)> {
+        if let Some(id) = needs_activation(&request).filter(|_| !has_activation) {
+            return Err((id, NO_USER_ACTIVATION));
+        }
+        if !has_activation && is_input(&request) {
+            return Ok(None);
+        }
         let Some(loaded) = &mut self.loaded else {
             return Ok(None);
         };
@@ -687,7 +739,7 @@ impl<V: View> PageHost<V> {
                     request: RequestRef { document, id },
                     action,
                     confirm: confirm.filter(|its| !its.trim().is_empty()),
-                    user_activation,
+                    user_activation: user_activation && has_activation,
                 }
             }
             PageRequest::ThreadDetails { id, thread } => {

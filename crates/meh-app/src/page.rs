@@ -47,7 +47,7 @@ impl View for InWindow {
     }
 
     fn reload(&self) {
-        self.web.go(&address(&self.key));
+        self.web.reload();
     }
 }
 

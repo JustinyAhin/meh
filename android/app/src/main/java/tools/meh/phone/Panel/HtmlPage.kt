@@ -31,7 +31,7 @@ class HtmlPageController(private val gateway: Gateway) {
     var openPrompt by mutableStateOf<OpenPrompt?>(null)
     var confirmation by mutableStateOf<JSONObject?>(null)
         private set
-    var hasCrashed by mutableStateOf(false)
+    var recreations by mutableIntStateOf(0)
         private set
     private var promptNumber = 0
     private var page: WebPage? = null
@@ -46,7 +46,7 @@ class HtmlPageController(private val gateway: Gateway) {
                 val project = if (event.isNull("project")) null else event.str("project").ifEmpty { null }
                 openPrompt = OpenPrompt(promptNumber, project, event.bool("needs_project"))
             }
-            "reload_page" -> if (event.str("of") == HTML) hasCrashed = false
+            "reload_page" -> page?.reload() ?: run { recreations += 1 }
             "confirm_html_action" -> confirmation = event.takeUnless { it.isNull("question") }
         }
     }
@@ -67,7 +67,6 @@ class HtmlPageController(private val gateway: Gateway) {
     private fun crashed() {
         val its = page ?: return
         page = null
-        hasCrashed = true
         closing?.cancel()
         if (its.parent == null) gateway.scope.launch { its.release() }
     }
@@ -97,8 +96,8 @@ fun HtmlPage(gateway: Gateway, isSeen: Boolean) {
     val look = LocalLook.current
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isInFront = state.isAtLeast(Lifecycle.State.STARTED)
-    key(gateway.pageReloads[HTML]) {
-        if (!gateway.html.hasCrashed) AndroidView(
+    key(gateway.html.recreations) {
+        AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { HtmlPageContainer(it, gateway.html) },
             update = {

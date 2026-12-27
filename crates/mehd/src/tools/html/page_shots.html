@@ -3,8 +3,8 @@ let port;
 const requests = [];
 const post = (event) => port.postMessage(event);
 addEventListener("message", ({ data, ports }) => {
+  if (port && data?.request) return requests.push(data.request);
   if (port || !data?.view) return;
   [port] = ports;
-  port.onmessage = ({ data }) => requests.push(data);
 });
 </script><iframe sandbox="allow-scripts" src="http://page.meh.localhost/"></iframe>

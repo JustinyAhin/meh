@@ -557,8 +557,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "drawings" -> Drawings.hear(event)
             "page" -> runPages[event.str("of")]?.invoke(event.str("js"))
             "reload_page" -> {
-                pageReloads[event.str("of")] = (pageReloads[event.str("of")] ?: 0) + 1
-                html.handle(event)
+                val of = event.str("of")
+                if (of == HTML) html.handle(event) else pageReloads[of] = (pageReloads[of] ?: 0) + 1
             }
             "waiting" -> {
                 pageWaiting[thread] = event.str("waiting")

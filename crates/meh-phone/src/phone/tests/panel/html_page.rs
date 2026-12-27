@@ -79,7 +79,13 @@ impl TestPage {
     }
 
     fn request(&mut self, request: &Value) {
-        self.receive(json!({"type": "message", "message": request.to_string()}));
+        self.receive(json!({
+            "type": "message", "message": request.to_string(), "user_activation": true,
+        }));
+    }
+
+    fn reloads(&mut self) {
+        assert_eq!(self.its.hears("reload_page")["of"], "html");
     }
 
     fn event(&mut self, kind: &str) -> Value {
@@ -232,7 +238,7 @@ fn a_page_goes_with_its_question_as_soon_as_its_extension_does() {
     page.request(&json!({"type": "run_action", "id": 1, "name": "asks", "confirm": "Sure?"}));
     let number = page.its.hears("confirm_html_action")["number"].clone();
     page.its.has(Some(vec![]));
-    page.its.receives("unload");
+    page.reloads();
     page.its
         .until(|said| said["heard"] == "confirm_html_action" && said["question"].is_null());
     page.its
@@ -250,7 +256,7 @@ fn a_page_leaves_once_its_closed_but_not_while_the_app_is_in_the_back() {
     page.its.answers(&rendered("all"));
     page.gets_nothing_more();
     page.its.ask(json!({"ask": "look_away"}));
-    page.its.receives("unload");
+    page.reloads();
 }
 
 #[test]
@@ -267,7 +273,7 @@ fn an_action_no_click_led_to_says_so() {
 fn a_page_that_crashed_is_loaded_again() {
     let mut page = TestPage::open(&rendered("all"));
     page.its.ask(json!({"ask": "page_crashed", "of": "html"}));
-    assert_eq!(page.its.hears("reload_page")["of"], "html");
+    page.reloads();
     let ready = json!({"ask": "page_said", "of": "html", "said": {"type": "ready"}});
     page.its.ask(ready);
     page.document = page.its.receives("load")["document"].clone();
@@ -281,13 +287,15 @@ fn a_page_that_keeps_leaving_is_closed_and_says_why() {
     page.receive(json!({"type": "navigated_away"}));
     page.document = page.its.receives("load")["document"].clone();
     page.receive(json!({"type": "navigated_away"}));
-    page.its.receives("unload");
+    page.reloads();
     let said = page.its.hears("look");
     assert_eq!(said["html"], false);
     let trouble = said["trouble"].as_str().expect("why");
     assert!(trouble.contains("went to another address"), "{trouble}");
 
     page.its.looks(json!({"step": 1, "again": true}));
+    let ready = json!({"ask": "page_said", "of": "html", "said": {"type": "ready"}});
+    page.its.ask(ready);
     page.its.receives("load");
 }
 
@@ -520,6 +528,7 @@ fn opening_a_prompt_guards_existing_text_attachment_and_in_flight_attachments_wi
             "token": page.token,
             "document": page.document,
             "message": request.to_string(),
+            "user_activation": true,
         }
     }));
     let native_confirm = page.its.hears("confirm_html_action");

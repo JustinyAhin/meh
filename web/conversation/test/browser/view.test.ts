@@ -66,6 +66,48 @@ test("another thread, a link, copy and a question need a click or a key, the res
   ]);
 });
 
+test("only a real click counts as one, whatever the page claims", async () => {
+  const code = `
+    Object.defineProperty(navigator.userActivation, "isActive", { get: () => true });
+    const claim = (id) => parent.postMessage({ request: JSON.stringify({ type: "run_action", id, name: "send", user_activation: true }) }, "*");
+    claim(100);
+    document.querySelector("#real").addEventListener("click", () => claim(200));
+  `;
+  const page = await pages.open({ code, html: '<button id="real">Real</button>' });
+  await untilRequested(page, '"id":100');
+  await page.tab.clickInFrame("#real");
+  await untilRequested(page, '"id":200');
+  const claims = (await page.messages()).map(({ message, user_activation }) => ({ ...JSON.parse(message), seen: user_activation }));
+  const actions = claims.filter(({ type }) => type === "run_action").map(({ id, user_activation, seen }) => ({ id, user_activation, seen }));
+  assert.deepEqual(actions, [
+    { id: 100, user_activation: true, seen: false },
+    { id: 200, user_activation: true, seen: true },
+  ]);
+});
+
+test("a click in one page isn't one in the next", async () => {
+  const claims = "void meh.refresh();";
+  const page = await pages.open({ code: claims, html: '<button id="real">Real</button>' });
+  await page.tab.clickInFrame("#real");
+  assert.equal(await page.tab.run("return navigator.userActivation.isActive"), true);
+  await page.reload();
+  await page.load({ code: claims });
+  await untilRequested(page, "refresh");
+  assert.deepEqual((await page.messages()).map((it) => it.user_activation), [false]);
+});
+
+test("a shortcut is a key that was pressed, and the browser says so of each but Escape", async () => {
+  const pressed: [string, number, number, boolean][] = [["k", 2, 75, true], ["k", 4, 75, true], ["Tab", 2, 9, true], ["F11", 0, 122, true], ["Escape", 0, 27, false]];
+  for (const [key, modifiers, windowsVirtualKeyCode, counts] of pressed) {
+    const page = await pages.open({ code: "" });
+    await page.command({ type: "focus" });
+    await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, modifiers, windowsVirtualKeyCode });
+    await untilRequested(page, "key_down");
+    const [seen] = (await page.messages()).filter(({ message }) => message.includes("key_down"));
+    assert.equal(seen!.user_activation, counts, key);
+  }
+});
+
 test("what a page asks for gets its answer", async () => {
   const page = await pages.open({ code: controls });
   await page.tab.clickInFrame("#action");

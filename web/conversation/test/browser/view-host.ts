@@ -79,9 +79,18 @@ export class Page {
     await this.send({ type: "render", data, ...(at === undefined ? {} : { at }), ...(threads === undefined ? {} : { threads }) });
   }
 
+  async reload() {
+    await this.tab.run("posted.length = 0; setTimeout(() => location.reload())");
+    await this.tab.until("return window.posted?.some((it) => it.type === 'ready' && it.key === 'the-key')");
+    await this.command({ type: "start", token: TOKEN });
+  }
+
+  messages(): Promise<{ message: string; user_activation: boolean }[]> {
+    return this.tab.run(`return posted.slice(${this.#read}).filter((it) => it.type === "message" && it.document === ${this.#document} && it.token === ${JSON.stringify(TOKEN)})`);
+  }
+
   async requests(): Promise<PageRequest[]> {
-    const posted: { message: string }[] = await this.tab.run(`return posted.slice(${this.#read}).filter((it) => it.type === "message" && it.document === ${this.#document} && it.token === ${JSON.stringify(TOKEN)})`);
-    return posted.map(({ message }) => JSON.parse(message));
+    return (await this.messages()).map(({ message }) => JSON.parse(message));
   }
 
   async pageRequests(): Promise<PageRequest[]> {

@@ -111,7 +111,13 @@ impl Frame {
     fn receive(&mut self, message: &WebMessage, cx: &mut Context<Self>) {
         match message {
             WebMessage::Posted(message) => {
-                if let Some(action) = self.host.handle_message(message) {
+                let before = (self.host.is_visible(), self.host.problem());
+                let action = self.host.handle_message(message);
+                let is_the_same = before == (self.host.is_visible(), self.host.problem());
+                if action.is_none() && is_the_same {
+                    return;
+                }
+                if let Some(action) = action {
                     cx.emit(HostEvent::Action(action));
                 }
             }

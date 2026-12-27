@@ -20,7 +20,7 @@ const byteLength = (text: string) => encoder.encode(text).length;
 const root = document.documentElement;
 const { port1: port, port2: remotePort } = new MessageChannel();
 parent.postMessage({ view: 1 }, "*", [remotePort]);
-const post = (request: PageRequest) => port.postMessage(JSON.stringify(request));
+const post = (request: PageRequest) => parent.postMessage({ request: JSON.stringify(request) }, "*");
 
 const pending = new Map<number, Pending>();
 let lastId = 0;

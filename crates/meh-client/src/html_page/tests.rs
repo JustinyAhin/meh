@@ -15,7 +15,9 @@ impl View for Recorded {
         self.0.borrow_mut().push(serde_json::from_str(its).unwrap());
     }
 
-    fn reload(&self) {}
+    fn reload(&self) {
+        self.0.borrow_mut().push(json!({"type": "reload"}));
+    }
 }
 
 fn thread(at: u64) -> ThreadId {
@@ -72,9 +74,16 @@ impl Harness {
 
     fn with(page: Page) -> Self {
         let mut harness = Self::new();
-        harness.host.show(page);
-        harness.finish_loading();
+        harness.show(page);
         harness
+    }
+
+    fn show(&mut self, page: Page) {
+        self.host.show(page);
+        if !self.host.is_ready {
+            self.host.handle_message(&json!({"type": "ready"}));
+        }
+        self.finish_loading();
     }
 
     fn commands(&self) -> Vec<Value> {
@@ -107,9 +116,16 @@ impl Harness {
     }
 
     fn post(&mut self, request: &Value) -> Option<PageAction> {
+        self.post_with(request, true)
+    }
+
+    fn post_with(&mut self, request: &Value, has_activation: bool) -> Option<PageAction> {
         let message = request.to_string();
         let document = self.document();
-        self.receive(json!({"type": "message", "document": document, "message": message}))
+        self.receive(json!({
+            "type": "message", "document": document, "message": message,
+            "user_activation": has_activation,
+        }))
     }
 
     fn request(&mut self, mut request: Value) -> Option<PageAction> {
@@ -185,8 +201,11 @@ fn another_place_account_or_file_is_another_page_with_nothing_kept() {
     for other in others {
         harness.commands();
         harness.host.show(other.clone());
+        assert_eq!(harness.commands(), [json!({"type": "reload"})]);
+        harness.receive(json!({"type": "ready"}));
         assert!(!has_state(&harness), "{:?}", other.key);
         harness.host.show(first.clone());
+        harness.receive(json!({"type": "ready"}));
         assert!(
             has_state(&harness),
             "it's there again when it's shown again"
@@ -195,8 +214,9 @@ fn another_place_account_or_file_is_another_page_with_nothing_kept() {
     harness.finish_loading();
     harness.post(&json!({"type": "set_state"}));
     harness.host.unload();
-    assert_eq!(harness.commands(), [json!({"type": "unload"})]);
+    assert_eq!(harness.commands(), [json!({"type": "reload"})]);
     harness.host.show(first);
+    harness.receive(json!({"type": "ready"}));
     assert!(!has_state(&harness));
 }
 
@@ -204,7 +224,10 @@ fn another_place_account_or_file_is_another_page_with_nothing_kept() {
 fn only_the_page_thats_there_is_heard_and_only_with_the_hosts_token() {
     let mut harness = Harness::with(in_a_panel("heard"));
     let pressed = json!({"type": "pointer_down"}).to_string();
-    let message = json!({"type": "message", "document": harness.document(), "message": pressed});
+    let message = json!({
+        "type": "message", "document": harness.document(), "message": pressed,
+        "user_activation": true,
+    });
     assert_eq!(
         harness.host.handle_message(&message),
         None,
@@ -214,7 +237,7 @@ fn only_the_page_thats_there_is_heard_and_only_with_the_hosts_token() {
         harness.receive(message.clone()),
         Some(PageAction::PointerDown)
     );
-    harness.host.show(in_a_panel("another"));
+    harness.show(in_a_panel("another"));
     assert_eq!(harness.receive(message), None, "it's from the page before");
     for odd in [
         json!({"type": "app", "id": 1}),
@@ -357,8 +380,7 @@ fn an_answer_for_a_page_thats_gone_is_nobodys() {
     harness.host.unload();
     let told = SharedDid::default();
     assert!(!harness.host.finish_action(request, &told, None));
-    harness.host.show(in_a_panel("gone"));
-    harness.finish_loading();
+    harness.show(in_a_panel("gone"));
     assert!(!harness.host.settle(request, Ok(json!(1))));
     assert_eq!(harness.events(), Vec::<Value>::new());
 }
@@ -376,8 +398,7 @@ fn only_a_panel_has_actions_and_only_a_thread_it_was_given_has_details() {
     let project = page("details", PageLocation::Project(ProjectId::made_at(1)));
     let account = page("details", PageLocation::Account);
     for (page, has_threads) in [(project, true), (account, false)] {
-        harness.host.show(page);
-        harness.finish_loading();
+        harness.show(page);
         assert_eq!(
             harness.request(json!({"type": "run_action", "name": "asks"})),
             None
@@ -406,7 +427,7 @@ fn a_page_that_leaves_comes_back_once_and_then_says_why_until_its_opened_again()
     };
     assert_eq!(leave(&mut harness)[0]["type"], "load");
     assert_eq!(harness.host.problem(), None);
-    assert_eq!(leave(&mut harness), [json!({"type": "unload"})]);
+    assert_eq!(leave(&mut harness), [json!({"type": "reload"})]);
     assert_eq!(harness.host.problem(), Some(KEEPS_LEAVING));
     harness.host.show(Page {
         data: json!({"only": "running"}),
@@ -415,8 +436,7 @@ fn a_page_that_leaves_comes_back_once_and_then_says_why_until_its_opened_again()
     assert_eq!(harness.commands(), Vec::<Value>::new());
     harness.host.unload();
     assert_eq!(harness.host.problem(), None);
-    harness.host.show(in_a_panel("leaves"));
-    assert_eq!(harness.commands()[0]["type"], "load");
+    harness.show(in_a_panel("leaves"));
     assert_eq!(leave(&mut harness)[0]["type"], "load", "it starts afresh");
 }
 
@@ -596,6 +616,40 @@ fn opening_a_prompt_requires_activation_sanitizes_and_follows_page_location() {
 }
 
 #[test]
+fn a_page_cannot_claim_a_click_that_its_host_did_not_see() {
+    let mut harness = Harness::with(in_a_panel("one"));
+    let targets = [
+        json!({"kind": "prompt", "text": "Hi", "user_activation": true}),
+        json!({"kind": "thread", "thread": thread(1).to_string()}),
+        json!({"kind": "link", "link": "https://example.com"}),
+    ];
+    let opens = targets.map(|target| json!({"type": "open", "id": 1, "target": target}));
+    let asks = json!({
+        "type": "run_action", "id": 1, "name": "asks", "confirm": "Sure?", "user_activation": true
+    });
+    let copies = json!({"type": "copy", "id": 1, "text": "Hi"});
+    for request in opens.iter().chain([&asks, &copies]) {
+        assert_eq!(harness.post_with(request, false), None, "{request}");
+        let rejected = json!({"type": "rejected", "id": 1, "reason": NO_USER_ACTIVATION});
+        assert_eq!(harness.events(), [rejected], "{request}");
+        assert!(harness.post_with(request, true).is_some(), "{request}");
+        harness.commands();
+    }
+
+    let runs = json!({"type": "run_action", "id": 1, "name": "saves", "user_activation": true});
+    for has_activation in [false, true] {
+        let action = harness.post_with(&runs, has_activation);
+        let Some(PageAction::RunAction {
+            user_activation, ..
+        }) = action
+        else {
+            panic!("an action runs without a click: {action:?}");
+        };
+        assert_eq!(user_activation, has_activation);
+    }
+}
+
+#[test]
 fn two_pages_in_one_extension_have_distinct_keys_and_saved_states() {
     let traces: meh_proto::extension::PageId = "traces".parse().unwrap();
     let mut default_page = page("sentry", PageLocation::Account);
@@ -608,6 +662,7 @@ fn two_pages_in_one_extension_have_distinct_keys_and_saved_states() {
     let mut harness = Harness::with(default_page.clone());
     harness.post(&json!({"type": "set_state", "value": {"tab": "issues"}}));
     harness.host.show(named_page.clone());
+    harness.receive(json!({"type": "ready"}));
     let commands = harness.commands();
     assert!(
         commands.iter().any(|cmd| cmd["type"] == "load"),
@@ -743,4 +798,62 @@ fn paused_host_recovers_after_crash_or_navigation_on_resume() {
         "recovers from navigated_away on resume"
     );
     assert_ne!(harness.document(), second_doc);
+}
+
+fn key_down(key: &str) -> Value {
+    json!({
+        "type": "key_down", "key": key,
+        "ctrl": key != "Escape", "meta": false, "alt": false, "shift": false,
+    })
+}
+
+#[test]
+fn a_key_or_press_counts_only_if_the_page_around_saw_it() {
+    let mut harness = Harness::with(in_a_panel("keys"));
+    let press = json!({"type": "pointer_down"});
+    for request in [key_down("k"), press] {
+        assert!(harness.post_with(&request, true).is_some(), "{request}");
+        assert!(harness.post_with(&request, false).is_none(), "{request}");
+    }
+    let escape = harness.post_with(&key_down("Escape"), false);
+    assert!(escape.is_some(), "no browser counts Escape");
+}
+
+#[test]
+fn a_click_in_one_page_is_forgotten_before_another_loads() {
+    let mut harness = Harness::with(in_a_panel("clicked"));
+    harness.host.show(in_a_panel("another"));
+    assert!(!harness.host.is_visible());
+    assert_eq!(harness.commands(), [json!({"type": "reload"})]);
+    harness.receive(json!({"type": "ready"}));
+    let kinds: Vec<_> = harness.commands();
+    assert_eq!(kinds.last().unwrap()["type"], "load");
+    assert!(harness.host.is_visible());
+}
+
+#[test]
+fn a_paused_page_can_only_keep_its_state() {
+    let mut harness = Harness::with(in_a_panel("paused"));
+    harness.host.pause();
+    for request in [
+        json!({"type": "run_action", "id": 1, "name": "asks", "user_activation": true}),
+        json!({"type": "open", "id": 1, "target": {"kind": "link", "link": "https://acme.dev"}}),
+        json!({"type": "open", "id": 1, "target": {"kind": "at", "at": 1}}),
+        json!({"type": "copy", "id": 1, "text": "a"}),
+        json!({"type": "refresh", "id": 1}),
+        json!({"type": "thread_details", "id": 1, "thread": thread(1).to_string()}),
+    ] {
+        assert_eq!(harness.post(&request), None, "{request}");
+        let refused = json!({"type": "rejected", "id": 1, "reason": NOT_SHOWN});
+        assert_eq!(harness.events(), [refused], "{request}");
+    }
+    let press = json!({"type": "pointer_down"});
+    for request in [key_down("k"), key_down("Escape"), press.clone()] {
+        assert_eq!(harness.post(&request), None, "{request}");
+    }
+    harness.post(&json!({"type": "set_state", "value": {"typed": "a"}}));
+    let key = in_a_panel("paused").key;
+    assert_eq!(saved_state(&key), Some(json!({"typed": "a"})));
+    harness.host.resume();
+    assert_eq!(harness.post(&press), Some(PageAction::PointerDown));
 }
