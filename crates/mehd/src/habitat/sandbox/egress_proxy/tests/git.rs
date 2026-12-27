@@ -3,19 +3,23 @@ use crate::git;
 use axum::{
     body::to_bytes,
     http::{HeaderName, StatusCode},
-    response::IntoResponse,
+    response::{IntoResponse, Redirect},
 };
 use meh_testing::{Folder, GitQuery, GitServer};
 use std::{
     path::{Path, PathBuf},
     process::Output,
-    sync::MutexGuard,
+    sync::{
+        MutexGuard,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
 };
 use tokio::process::Command;
 
 pub struct GitHub {
     folder: Folder,
     heard: Mutex<Vec<(String, HeaderMap)>>,
+    is_signed_out: AtomicBool,
 }
 
 type HeaderMap = axum::http::HeaderMap;
@@ -36,6 +40,7 @@ impl GitHub {
         Self {
             folder,
             heard: Mutex::default(),
+            is_signed_out: AtomicBool::new(false),
         }
     }
 
@@ -56,32 +61,34 @@ impl GitHub {
     pub async fn answers(&self, request: GitRequest) -> Response {
         let path = format!("{}.git/{}", request.repository, request.path);
         self.heard().push((path.clone(), request.headers.clone()));
-        let (parts, body) = (
-            (request.method, request.query, request.headers),
-            request.body,
-        );
-        let (method, query, headers) = parts;
-        let header = |name: &str| {
-            let value = headers.get(name);
-            value.map_or("", |value| value.to_str().unwrap()).to_owned()
-        };
-        let body = to_bytes(body, usize::MAX).await.unwrap().to_vec();
-        let reply = GitServer::of(&*self.folder).answer(GitQuery {
-            method: method.as_str(),
-            path: &format!("/{path}"),
-            query: &query.unwrap_or_default(),
-            header: &header,
-            body,
-        });
-        let status = StatusCode::from_u16(reply.status).unwrap();
-        let headers = reply.headers.iter();
-        let headers = headers.map(|(name, value)| {
-            let name: HeaderName = name.parse().unwrap();
-            (name, value.parse().unwrap())
-        });
-        let headers: HeaderMap = headers.collect();
-        (status, headers, reply.body).into_response()
+        if self.is_signed_out.load(SeqCst) {
+            return (StatusCode::FORBIDDEN, "nobody is signed in").into_response();
+        }
+        serves(&self.folder, request).await
     }
+}
+
+async fn serves(root: &Path, request: GitRequest) -> Response {
+    let header = |name: &str| {
+        let value = request.headers.get(name);
+        value.map_or("", |value| value.to_str().unwrap()).to_owned()
+    };
+    let body = to_bytes(request.body, usize::MAX).await.unwrap().to_vec();
+    let reply = GitServer::of(root).answer(GitQuery {
+        method: request.method.as_str(),
+        path: &format!("/{}.git/{}", request.repository, request.path),
+        query: &request.query.unwrap_or_default(),
+        header: &header,
+        body,
+    });
+    let status = StatusCode::from_u16(reply.status).unwrap();
+    let headers = reply.headers.iter();
+    let headers = headers.map(|(name, value)| {
+        let name: HeaderName = name.parse().unwrap();
+        (name, value.parse().unwrap())
+    });
+    let headers: HeaderMap = headers.collect();
+    (status, headers, reply.body).into_response()
 }
 
 struct Inside {
@@ -91,12 +98,16 @@ struct Inside {
 
 impl Inside {
     async fn begins() -> Self {
+        Self::begins_with(Internet::nowhere()).await
+    }
+
+    async fn begins_with(internet: Internet) -> Self {
         let host = FakeHost {
             github: Some(GitHub::has_a_repository()),
             ..FakeHost::default()
         };
         let cfg = with_a_key(Harness::Codex);
-        let opened = start_proxy(cfg, Internet::nowhere(), host).await;
+        let opened = start_proxy(cfg, internet, host).await;
         let its = Self {
             opened,
             home: Folder::new(),
@@ -344,4 +355,71 @@ async fn it_works_the_same_through_a_tunnel_to_the_unencrypted_port() {
         stream.write_all(head.as_bytes()).await.unwrap();
         assert_eq!(status_in(&head_of(&mut stream).await), 400, "{host} {path}");
     }
+}
+
+#[tokio::test]
+async fn its_own_repository_is_fetched_without_a_sign_in_only_if_its_public() {
+    let is_public = Arc::new(AtomicBool::new(true));
+    let public = GitHub::has_a_repository();
+    let newest = public.at("main");
+    let (public, lets_in) = (Arc::new(public), is_public.clone());
+    let moved_to = Arc::new(Mutex::new(None::<&str>));
+    let moved = moved_to.clone();
+    let heard = public.clone();
+    let router = Router::new().fallback(async move |request: Request<Body>| {
+        assert_eq!(request.headers().get(HOST).unwrap(), GITHUB);
+        let path = request.uri().path().to_owned();
+        if path == "/login" {
+            return "Sign in to GitHub".into_response();
+        }
+        let old = path.strip_prefix("/acme/api.git/");
+        if let (Some(to), Some(_)) = (*moved.lock().unwrap(), old) {
+            return Redirect::permanent(to).into_response();
+        }
+        let path = old.or_else(|| path.strip_prefix("/acme/new.git/"));
+        let path = path.unwrap().to_owned();
+        let (parts, body) = request.into_parts();
+        public.heard().push((path.clone(), parts.headers.clone()));
+        match lets_in.load(SeqCst) {
+            true => {
+                serves(
+                    &public.folder,
+                    GitRequest::new("acme/api".into(), &path, parts, body),
+                )
+                .await
+            }
+            false => StatusCode::UNAUTHORIZED.into_response(),
+        }
+    });
+    let at = Internet::serves_over_tls(router).await;
+    let inside = Inside::begins_with(Internet::pretend(at, trusting())).await;
+    let fetch = ["-c", "http.sslVerify=false", "fetch", "origin", "main"];
+    inside.succeeds(&fetch).await;
+    assert!(heard.heard().is_empty(), "meh's sign-in goes first");
+
+    inside.github().is_signed_out.store(true, SeqCst);
+    inside.succeeds(&fetch).await;
+    let fetched = runs(&inside.checkout(), &["rev-parse", "FETCH_HEAD"]);
+    assert_eq!(fetched, newest);
+    for (path, headers) in heard.heard().iter() {
+        assert!(!headers.contains_key("authorization"), "{path}");
+        assert!(!headers.contains_key("proxy-authorization"), "{path}");
+    }
+    let new = "https://github.com/acme/new.git/info/refs?service=git-upload-pack";
+    *moved_to.lock().unwrap() = Some(new);
+    inside.succeeds(&fetch).await;
+    for elsewhere in ["https://github.com/login", "https://example.com/"] {
+        *moved_to.lock().unwrap() = Some(elsewhere);
+        let said = inside.fails(&fetch).await;
+        assert!(said.contains("nobody is signed in"), "{said}");
+    }
+    *moved_to.lock().unwrap() = None;
+    heard.heard().clear();
+    let said = inside.fails(&["push", "origin", "meh/own"]).await;
+    assert!(said.contains("nobody is signed in"), "{said}");
+    assert!(heard.heard().is_empty(), "a push only goes through meh");
+
+    is_public.store(false, SeqCst);
+    let said = inside.fails(&fetch).await;
+    assert!(said.contains("nobody is signed in"), "{said}");
 }

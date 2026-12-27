@@ -73,6 +73,10 @@ impl GitRequest {
         Some(refs)
     }
 
+    pub fn is_fetch_discovery(&self) -> bool {
+        self.path == "info/refs" && self.query.as_deref() == Some("service=git-upload-pack")
+    }
+
     pub fn is_push(&self) -> bool {
         self.path == "git-receive-pack"
     }

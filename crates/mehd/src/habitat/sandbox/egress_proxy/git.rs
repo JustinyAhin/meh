@@ -1,8 +1,14 @@
 use super::{BlockReason, ProxyHost, ProxyState, policy::GITHUB};
-use crate::{git_request::GitRequest, proxied::ENCRYPTED};
+use crate::{
+    git_request::{GitRequest, request_headers},
+    proxied::ENCRYPTED,
+};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
-    http::{Method, Request, Uri, header::CONTENT_TYPE},
+    http::{
+        HeaderMap, Method, Request, Uri,
+        header::{CONTENT_TYPE, LOCATION},
+    },
     response::{IntoResponse, Redirect, Response},
 };
 use futures_core::Stream;
@@ -16,6 +22,8 @@ use std::{
 use tokio::time::timeout;
 
 const PUSH_PARSE_TIMEOUT: Duration = Duration::from_secs(60);
+const PUBLIC_WITHIN: Duration = Duration::from_secs(20);
+const REFS: &str = "application/x-git-upload-pack-advertisement";
 const LFS_PATH_PREFIX: &str = "info/lfs/";
 const RECEIVE_PACK_SERVICE: &str = "git-receive-pack";
 
@@ -63,7 +71,41 @@ fn is_allowed_git_request(request: &GitRequest) -> bool {
     request.is_allowed() && !request.path.starts_with(LFS_PATH_PREFIX) && valid_type
 }
 
+fn lists_refs(answer: &reqwest::Response) -> bool {
+    let kind = answer.headers().get(CONTENT_TYPE);
+    answer.status().is_success() && kind.is_some_and(|kind| *kind == *REFS)
+}
+
 impl ProxyState {
+    async fn discover_own_repository(&self, request: GitRequest, uri: &Uri) -> Response {
+        let headers = request_headers(&request.headers);
+        let response = self.host.proxy_git(request).await;
+        match response.status().is_success() || !self.is_public(uri, headers).await {
+            true => response,
+            false => redirect_to_https_github(uri),
+        }
+    }
+
+    async fn is_public(&self, uri: &Uri, headers: HeaderMap) -> bool {
+        let client = self.internet.client();
+        let client = client.filter(|_| self.internet.looks_names_up_itself());
+        let (Some(client), Some(path)) = (client, uri.path_and_query()) else {
+            return false;
+        };
+        let there = format!("https://{GITHUB}/");
+        let ask = async |url: &str| client.get(url).headers(headers.clone()).send().await.ok();
+        let looks = async {
+            let answer = ask(&format!("https://{GITHUB}{path}")).await?;
+            if !answer.status().is_redirection() {
+                return Some(lists_refs(&answer));
+            }
+            let moved = answer.headers().get(LOCATION)?.to_str().ok()?;
+            let moved = moved.starts_with(&there).then_some(moved)?;
+            Some(lists_refs(&ask(moved).await?))
+        };
+        timeout(PUBLIC_WITHIN, looks).await.ok().flatten() == Some(true)
+    }
+
     pub async fn handle_git_request(&self, request: Request<Body>) -> Response {
         let block = |why| self.record_blocked(GITHUB, ENCRYPTED, why).into_response();
         let (parts, body) = request.into_parts();
@@ -80,6 +122,7 @@ impl ProxyState {
                 false => block(BlockReason::AnotherRepository(repository)),
             };
         }
+        let uri_there = parts.uri.clone();
         let mut request = GitRequest::new(self.config.repository.clone(), &rest, parts, body);
         if !is_allowed_git_request(&request) {
             return block(BlockReason::NotGit);
@@ -92,6 +135,9 @@ impl ProxyState {
             if let Err(why) = self.check_push_refs(&ref_names) {
                 return block(why);
             }
+        }
+        if request.is_fetch_discovery() {
+            return self.discover_own_repository(request, &uri_there).await;
         }
         let is_push = request.is_push();
         let response = self.host.proxy_git(request).await;
