@@ -33,7 +33,7 @@ impl Actor {
                 self.tried_sign_in = sign_in;
                 self.start_unheard();
             }
-            Next::LineUp => self.line_up(),
+            Next::LineUp => self.acquire_or_queue_slot(),
             Next::Start {
                 items,
                 counts,
@@ -175,11 +175,11 @@ impl Actor {
 
     fn leave_an_agent_that_exited(&mut self) {
         let is_behind = self.is_quitting || self.unsaved.is_some() || self.out_of_room;
-        if is_behind || self.is_put_off() || !self.process.has_exited() {
+        if is_behind || self.is_paused_or_signed_out() || !self.process.has_exited() {
             return;
         }
         if self.process.fresh().is_some() {
-            return self.died_before_it_was_told(None);
+            return self.handle_startup_exit(None);
         }
         if !self.summary.as_stored().running && !self.process.has_said_more() {
             self.leave_agent(Change::default());

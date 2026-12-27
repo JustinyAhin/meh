@@ -26,84 +26,87 @@ use std::time::Duration;
 use tokio::time::timeout;
 use tracing::Instrument;
 
-pub(in crate::worker) const MOST_NOTED: usize = 200_000;
-const BRINGS_COMMITS_WITHIN: Duration = Duration::from_secs(60);
+pub(in crate::worker) const MAX_NOTES_CHARS: usize = 200_000;
+const SUBTHREAD_COMMITS_TIMEOUT: Duration = Duration::from_secs(60);
 const MESSAGE_MAY_BE_KNOWN: &str =
     "You may already have had this message. Look before you do it again.";
 
-pub(super) struct Going {
-    said: Vec<Item>,
-    along: Vec<Item>,
-    back: Vec<String>,
-    left_out: Vec<EventKind>,
-    are_messages: bool,
+pub(super) struct DeliveryBatch {
+    primary: Vec<Item>,
+    notes: Vec<Item>,
+    returned_ids: Vec<String>,
+    omitted_events: Vec<EventKind>,
+    as_messages: bool,
 }
 
-impl Going {
+impl DeliveryBatch {
     fn new(items: Vec<Item>, is_mid_turn: bool) -> Self {
-        let are_messages = is_mid_turn || items.iter().any(Item::is_message);
-        let (said, along) = items.into_iter().partition(|item| match are_messages {
+        let as_messages = is_mid_turn || items.iter().any(Item::is_message);
+        let (primary, notes) = items.into_iter().partition(|item| match as_messages {
             true => item.is_message(),
             false => item.starts,
         });
         Self {
-            said,
-            along,
-            back: vec![],
-            left_out: vec![],
-            are_messages,
+            primary,
+            notes,
+            returned_ids: vec![],
+            omitted_events: vec![],
+            as_messages,
         }
     }
 
     fn items(&self) -> impl Iterator<Item = &Item> {
-        self.said.iter().chain(&self.along)
+        self.primary.iter().chain(&self.notes)
     }
 
-    pub(super) fn said(&self) -> &[Item] {
-        &self.said
+    pub(super) fn primary(&self) -> &[Item] {
+        &self.primary
     }
 
     fn ids(&self) -> Vec<String> {
         self.items().map(|item| item.id.clone()).collect()
     }
 
-    fn put_back(&mut self, items: &[Item]) {
-        self.back.extend(items.iter().map(|item| item.id.clone()));
+    fn return_items(&mut self, items: &[Item]) {
+        self.returned_ids
+            .extend(items.iter().map(|item| item.id.clone()));
     }
 
-    fn make_smaller(&mut self, why: &str) -> bool {
-        if !self.along.is_empty() && !self.said.is_empty() {
-            let along = std::mem::take(&mut self.along);
-            self.put_back(&along);
+    fn shrink(&mut self, why: &str) -> bool {
+        if !self.notes.is_empty() && !self.primary.is_empty() {
+            let notes = std::mem::take(&mut self.notes);
+            self.return_items(&notes);
             return true;
         }
-        if self.said.len() > 1 {
-            let later = self.said.split_off(self.said.len().div_ceil(2));
-            self.put_back(&later);
+        if self.primary.len() > 1 {
+            let later = self.primary.split_off(self.primary.len().div_ceil(2));
+            self.return_items(&later);
             return true;
         }
-        let Some(Body::Message { content, .. }) = self.said.first_mut().map(|item| &mut item.body)
+        let Some(Body::Message { content, .. }) =
+            self.primary.first_mut().map(|item| &mut item.body)
         else {
             return false;
         };
-        let Some(longest) = take_longest(content) else {
+        let Some(longest) = remove_longest_text_block(content) else {
             return false;
         };
-        self.left_out.push(didnt_get(&name_of(&longest), why));
+        self.omitted_events
+            .push(didnt_get(&block_label(&longest), why));
         true
     }
 
-    fn back(&mut self) -> Option<ItemChange> {
-        let ids = std::mem::take(&mut self.back);
+    fn take_returned(&mut self) -> Option<ItemChange> {
+        let ids = std::mem::take(&mut self.returned_ids);
         (!ids.is_empty()).then_some(ItemChange::TheseComeBack(ids))
     }
 
-    pub(super) fn carries_on(&self) -> bool {
+    pub(super) fn has_continuation(&self) -> bool {
         self.items().any(Item::goes_on)
     }
 }
 
-pub(super) fn wasnt_taken(handover: &str) -> Change {
+pub(super) fn requeue_undelivered(handover: &str) -> Change {
     let comes_back = ItemChange::ComeBack {
         handover: handover.to_owned(),
         is_doubtful: false,
@@ -114,7 +117,7 @@ pub(super) fn wasnt_taken(handover: &str) -> Change {
     }
 }
 
-pub(super) fn delivered(items: &[Item]) -> Option<EventKind> {
+pub(super) fn delivered_event(items: &[Item]) -> Option<EventKind> {
     let (mut messages, mut answers) = (vec![], vec![]);
     for item in items {
         match &item.body {
@@ -150,7 +153,7 @@ pub(super) fn delivered(items: &[Item]) -> Option<EventKind> {
 }
 
 impl Actor {
-    pub(super) fn is_put_off(&self) -> bool {
+    pub(super) fn is_paused_or_signed_out(&self) -> bool {
         self.summary.pause().is_some() || self.summary.sign_in.is_some()
     }
 
@@ -176,14 +179,14 @@ impl Actor {
                 }
             }
         }
-        let going = Going::new(items, false);
+        let batch = DeliveryBatch::new(items, false);
         if self.process.is_gone() {
-            return self.start_agent(&going);
+            return self.start_agent(&batch);
         }
-        self.start_turn(going, counts).await;
+        self.start_turn(batch, counts).await;
     }
 
-    fn hand(&mut self, mut change: Change, ids: Vec<String>, handover: &str) -> bool {
+    fn record_handover(&mut self, mut change: Change, ids: Vec<String>, handover: &str) -> bool {
         change.items.push(ItemChange::Hand {
             ids,
             handover: handover.to_owned(),
@@ -197,13 +200,13 @@ impl Actor {
         false
     }
 
-    async fn brings_what_finished(&mut self, going: &Going) {
-        for item in going.items() {
+    async fn fetch_subthread_commits(&mut self, batch: &DeliveryBatch) {
+        for item in batch.items() {
             let Body::Over { finished, .. } = &item.body else {
                 continue;
             };
             let brings = self.shared.brings_commits(finished.thread, self.thread);
-            let why = match timeout(BRINGS_COMMITS_WITHIN, brings).await {
+            let why = match timeout(SUBTHREAD_COMMITS_TIMEOUT, brings).await {
                 Ok(Ok(())) => continue,
                 Ok(Err(error)) => error.to_string(),
                 Err(late) => late.to_string(),
@@ -217,19 +220,19 @@ impl Actor {
     }
 
     pub(super) async fn steer(&mut self, items: Vec<Item>) {
-        let going = Going::new(items, true);
+        let batch = DeliveryBatch::new(items, true);
         let handover = new_uuid();
         let mut local = self.next_local();
-        local.withdraws = self.would_withdraw(&going, &handover);
+        local.withdraws = self.would_withdraw(&batch, &handover);
         let change = Change {
             local: Some(local),
             ..Change::default()
         };
-        if !self.hand(change, going.ids(), &handover) {
+        if !self.record_handover(change, batch.ids(), &handover) {
             return;
         }
-        self.brings_what_finished(&going).await;
-        let content = self.content_of(&going, 0);
+        self.fetch_subthread_commits(&batch).await;
+        let content = self.build_turn_content(&batch, 0);
         let Some(session) = self.process.session() else {
             return;
         };
@@ -259,7 +262,7 @@ impl Actor {
         self.happened(change);
     }
 
-    pub(super) async fn gets_back(&mut self, message: MessageId) -> Result<()> {
+    pub(super) async fn reclaim_message(&mut self, message: MessageId) -> Result<()> {
         let store = &self.shared.store;
         let handover = store.with(|store| store.handover_of(self.thread, message))?;
         let began_its_turn = |handover: &String| self.local.began_with.as_ref() == Some(handover);
@@ -279,16 +282,16 @@ impl Actor {
         })
     }
 
-    async fn start_turn(&mut self, going: Going, is_counted: bool) {
-        let content = self.content_of(&going, 0).unwrap_or_default();
+    async fn start_turn(&mut self, batch: DeliveryBatch, is_counted: bool) {
+        let content = self.build_turn_content(&batch, 0).unwrap_or_default();
         self.begin_trace(&content);
         let span = self.traced.span();
-        self.launch_and_send(going, is_counted)
+        self.launch_and_send(batch, is_counted)
             .instrument(span)
             .await;
     }
 
-    async fn launch_and_send(&mut self, mut going: Going, is_counted: bool) {
+    async fn launch_and_send(&mut self, mut batch: DeliveryBatch, is_counted: bool) {
         let before = self.next_local();
         let mut local = before.clone();
         let fresh = self.process.fresh();
@@ -302,26 +305,26 @@ impl Actor {
             self.process.is_told_the_first(local.counted.clone());
         }
         let is_new = local.session.is_none();
-        let so_far = is_new.then(|| self.so_far(&going)).transpose();
+        let so_far = is_new.then(|| self.so_far(&batch)).transpose();
         let so_far = match so_far {
             Ok(so_far) => so_far.flatten(),
             Err(error) => {
                 self.leave_the_new_one();
-                return self.couldnt_start(&error.to_string());
+                return self.fail_turn_start(&error.to_string());
             }
         };
         let handover = new_uuid();
         local.wakes += u32::from(is_counted);
-        if !self.hand_the_first(&mut local, &going, so_far.is_some(), &handover) {
+        if !self.record_turn_handover(&mut local, &batch, so_far.is_some(), &handover) {
             if is_new {
                 self.leave_the_new_one();
             }
             return;
         }
-        self.brings_what_finished(&going).await;
+        self.fetch_subthread_commits(&batch).await;
         let choice = self.summary.choice.clone();
         let sent = loop {
-            let mut content = match self.content_of(&going, local.wakes) {
+            let mut content = match self.build_turn_content(&batch, local.wakes) {
                 Ok(content) => content,
                 Err(error) => break Err(NotSent::Refused(error.to_string())),
             };
@@ -330,9 +333,9 @@ impl Actor {
                 return;
             };
             match session.send(&handover, &content, &choice).await {
-                Err(NotSent::Never(why)) if going.make_smaller(&why) => {
+                Err(NotSent::Never(why)) if batch.shrink(&why) => {
                     self.happened(Change {
-                        items: going.back().into_iter().collect(),
+                        items: batch.take_returned().into_iter().collect(),
                         ..Change::default()
                     });
                 }
@@ -346,7 +349,7 @@ impl Actor {
                 let _ = self.shared.updates.send(Update::NeedsTitle { thread });
             }
             return self.happened(Change {
-                events: going.left_out,
+                events: batch.omitted_events,
                 ..Change::default()
             });
         };
@@ -360,7 +363,7 @@ impl Actor {
             return self.agent_was_cut_off(None);
         }
         if error == NotSent::NotSignedIn {
-            let mut change = wasnt_taken(&handover);
+            let mut change = requeue_undelivered(&handover);
             change.local = Some(before);
             self.happened(change);
             self.leave_agent(Change::default());
@@ -370,7 +373,7 @@ impl Actor {
             return self.look_soon(false);
         }
         if error == NotSent::Stopped && fresh.is_none() {
-            let mut change = wasnt_taken(&handover);
+            let mut change = requeue_undelivered(&handover);
             change.local = Some(before);
             self.happened(change);
             self.look_soon(false);
@@ -383,16 +386,16 @@ impl Actor {
             local: Some(before),
             ..Change::default()
         };
-        let refused = going.said.first();
+        let refused = batch.primary.first();
         let refused = refused.filter(|_| matches!(error, NotSent::Never(_)));
         if let Some(refused) = refused {
-            change.events.extend(delivered(&going.said));
+            change.events.extend(delivered_event(&batch.primary));
             change.items.push(ItemChange::Refuse(refused.id.clone()));
             self.look_soon(false);
         } else if let Some(local) = &mut change.local {
             local.hold.set(WaitsForYou::Failed);
         }
-        change.and(wasnt_taken(&handover));
+        change.and(requeue_undelivered(&handover));
         let local = change.local.as_ref();
         let stuck = local.and_then(|local| self.fails_its_goal(local));
         change.events.extend(stuck);
@@ -400,16 +403,16 @@ impl Actor {
         self.happened(change);
     }
 
-    fn hand_the_first(
+    fn record_turn_handover(
         &mut self,
         local: &mut Local,
-        going: &Going,
+        batch: &DeliveryBatch,
         has_a_past: bool,
         handover: &str,
     ) -> bool {
         let session = self.process.session_id();
         let mut change = Change::default();
-        let mut ids = going.ids();
+        let mut ids = batch.ids();
         if local.session.is_none() {
             (local.is_new_session, local.has_no_plans) = (true, true);
             change.items.push(ItemChange::WithdrawAll(PAST));
@@ -428,19 +431,19 @@ impl Actor {
         local.hold.next_turn_is_free = false;
         change.items.extend(self.drops_its_interrupt(local));
         local.began_with = Some(handover.to_owned());
-        local.goal_turns.starts(going.is_for_the_goal());
-        change.items.extend(going.puts_the_goal_in());
-        local.withdraws = self.would_withdraw(going, handover);
+        local.goal_turns.starts(batch.is_for_the_goal());
+        change.items.extend(batch.puts_the_goal_in());
+        local.withdraws = self.would_withdraw(batch, handover);
         change.local = Some(local.clone());
-        self.hand(change, ids, handover)
+        self.record_handover(change, ids, handover)
     }
 
     fn leave_the_new_one(&mut self) {
         self.process.leave();
     }
 
-    fn start_agent(&mut self, going: &Going) {
-        self.begin_trace(&self.content_of(going, 0).unwrap_or_default());
+    fn start_agent(&mut self, batch: &DeliveryBatch) {
+        self.begin_trace(&self.build_turn_content(batch, 0).unwrap_or_default());
         let mut anew = self.next_local();
         anew.leave_session();
         anew.titled = true;
@@ -456,15 +459,15 @@ impl Actor {
         self.process.launch(catalog, runtime, first, anew);
     }
 
-    pub(super) fn died_before_it_was_told(&mut self, error: Option<String>) {
+    pub(super) fn handle_startup_exit(&mut self, error: Option<String>) {
         self.process.leave();
         if !self.would_rest() {
             let error = error.unwrap_or_else(|| NotSent::Stopped.to_string());
-            self.couldnt_start(&error);
+            self.fail_turn_start(&error);
         }
     }
 
-    pub(super) fn couldnt_start(&mut self, error: &str) {
+    pub(super) fn fail_turn_start(&mut self, error: &str) {
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::Failed);
         self.happened(Change {
@@ -474,21 +477,21 @@ impl Actor {
         });
     }
 
-    fn content_of(&self, going: &Going, wakes: u32) -> Result<Vec<Block>> {
-        let mut along = self.words_of(&going.along, going);
-        if !going.are_messages {
-            let along = joined(along).as_deref().map(note);
-            let news = joined(self.words_of(&going.said, going)).unwrap_or_default();
-            let news = match going.is_for_the_goal() {
+    fn build_turn_content(&self, batch: &DeliveryBatch, wakes: u32) -> Result<Vec<Block>> {
+        let mut notes = self.format_items(&batch.notes, batch);
+        if !batch.as_messages {
+            let notes = join_notes(notes).as_deref().map(note);
+            let news = join_notes(self.format_items(&batch.primary, batch)).unwrap_or_default();
+            let news = match batch.is_for_the_goal() {
                 true => news,
-                false => self.with_a_quiet_end(news, wakes),
+                false => self.append_quiet_end_hint(news, wakes),
             };
             let news = Block::text(news);
-            return Ok(along.into_iter().chain([news]).collect());
+            return Ok(notes.into_iter().chain([news]).collect());
         }
         let mut content = vec![];
         let store = &self.shared.store;
-        for item in &going.said {
+        for item in &batch.primary {
             if let Body::Message {
                 message,
                 content: said,
@@ -505,17 +508,21 @@ impl Actor {
                 content.extend(as_paths(said));
             }
         }
-        if going.said.iter().any(|item| self.may_be_known(item, going)) {
-            along.push(MESSAGE_MAY_BE_KNOWN.to_owned());
+        if batch
+            .primary
+            .iter()
+            .any(|item| self.item_may_already_be_known(item, batch))
+        {
+            notes.push(MESSAGE_MAY_BE_KNOWN.to_owned());
         }
-        along.extend(self.says_its_a_goal(going));
-        along.extend(self.says_whats_withdrawn(going));
-        along.extend(self.shared.catalog.about_skills(self.thread, &content));
-        content.extend(joined(along).as_deref().map(note));
+        notes.extend(self.says_its_a_goal(batch));
+        notes.extend(self.says_whats_withdrawn(batch));
+        notes.extend(self.shared.catalog.about_skills(self.thread, &content));
+        content.extend(join_notes(notes).as_deref().map(note));
         Ok(content)
     }
 
-    fn may_be_known(&self, item: &Item, going: &Going) -> bool {
+    fn item_may_already_be_known(&self, item: &Item, batch: &DeliveryBatch) -> bool {
         let is_news = match item.body {
             Body::Over { .. } | Body::WaitOver { .. } => true,
             Body::WaitCancelled { .. }
@@ -532,22 +539,22 @@ impl Actor {
             | Body::Note { .. }
             | Body::Past { .. } => false,
         };
-        let says_nothing_else = !going.carries_on();
+        let says_nothing_else = !batch.has_continuation();
         item.is_doubtful && (is_news || says_nothing_else)
     }
 
-    fn words_of(&self, items: &[Item], going: &Going) -> Vec<String> {
+    fn format_items(&self, items: &[Item], batch: &DeliveryBatch) -> Vec<String> {
         let harness = self.shared.catalog.harness(self.summary.profile);
         let words = items.iter().map(|item| {
             let mut words = item.words(harness);
             if item.goes_on() {
-                if going.items().any(|item| item.is_doubtful) {
+                if batch.items().any(|item| item.is_doubtful) {
                     words.push_str(" You may already have had what comes with this.");
                 }
-                let open = self.what_is_open(going);
+                let open = self.what_is_open(batch);
                 words.extend(open.map(|open| format!(" {open}")));
             }
-            if self.may_be_known(item, going) {
+            if self.item_may_already_be_known(item, batch) {
                 words.push_str(&format!("\n{MAY_BE_KNOWN}"));
             }
             words
@@ -555,14 +562,14 @@ impl Actor {
         words.collect()
     }
 
-    fn with_a_quiet_end(&self, news: String, wakes: u32) -> String {
+    fn append_quiet_end_hint(&self, news: String, wakes: u32) -> String {
         if wakes == 0 || self.summary.parent.is_some() {
             return news;
         }
         format!("{news}\n\n{NOBODY_ASKED}")
     }
 
-    pub(super) fn line_up(&mut self) {
+    pub(super) fn acquire_or_queue_slot(&mut self) {
         let slots = &self.shared.slots;
         self.slot = slots.take();
         if self.slot.is_some() {
@@ -580,15 +587,15 @@ impl Actor {
     }
 }
 
-fn joined(mut words: Vec<String>) -> Option<String> {
-    let most = most_of_each(&words, MOST_NOTED);
+fn join_notes(mut words: Vec<String>) -> Option<String> {
+    let most = per_note_char_limit(&words, MAX_NOTES_CHARS);
     for words in &mut words {
-        *words = cut(words, most);
+        *words = truncate_note(words, most);
     }
     (!words.is_empty()).then(|| words.join("\n\n"))
 }
 
-fn most_of_each(notes: &[String], mut room: usize) -> usize {
+fn per_note_char_limit(notes: &[String], mut room: usize) -> usize {
     let mut lengths: Vec<_> = notes.iter().map(|note| note.chars().count()).collect();
     lengths.sort_unstable();
     for (at, length) in lengths.iter().enumerate() {
@@ -598,17 +605,17 @@ fn most_of_each(notes: &[String], mut room: usize) -> usize {
         }
         room -= length;
     }
-    MOST_NOTED
+    MAX_NOTES_CHARS
 }
 
-fn cut(text: &str, room: usize) -> String {
+fn truncate_note(text: &str, room: usize) -> String {
     match text.char_indices().nth(room) {
         Some((end, _)) => format!("{}… (The rest was too long.)", &text[..end]),
         None => text.to_owned(),
     }
 }
 
-fn take_longest(content: &mut Vec<Block>) -> Option<Block> {
+fn remove_longest_text_block(content: &mut Vec<Block>) -> Option<Block> {
     let length = |block: &Block| match block {
         Block::Text { text }
         | Block::Resource {
@@ -628,7 +635,7 @@ fn take_longest(content: &mut Vec<Block>) -> Option<Block> {
     (said > 1).then(|| content.remove(longest))
 }
 
-fn name_of(block: &Block) -> String {
+fn block_label(block: &Block) -> String {
     let name = match block {
         Block::Text { text } => gist::line(text),
         Block::Resource { uri, .. } => Some(uri.clone()),

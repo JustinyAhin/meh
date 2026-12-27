@@ -1,4 +1,4 @@
-use super::{Actor, handing::delivered};
+use super::{Actor, delivery::delivered_event};
 use crate::{
     adapter::{Asks, Known},
     store::{
@@ -157,7 +157,7 @@ impl Actor {
                     if self.handed.contains(&handover) {
                         let withdrawn = self.withdrawn(&mut local, &handover, &doubt.items);
                         change.events.extend(withdrawn);
-                        change.events.extend(delivered(&doubt.items));
+                        change.events.extend(delivered_event(&doubt.items));
                         change
                             .events
                             .extend(self.sets_or_resumes_goals(&doubt.items));
@@ -229,7 +229,7 @@ impl Actor {
         let mut change = Change::default();
         let withdrawn = self.withdrawn(&mut local, &handover, &told);
         change.events.extend(withdrawn);
-        change.events.extend(delivered(&told));
+        change.events.extend(delivered_event(&told));
         change.events.extend(self.sets_or_resumes_goals(&told));
         change.items.push(ItemChange::Heard(handover.clone()));
         let is_the_turns_own = local.began_with.as_ref() == Some(&handover);
@@ -259,7 +259,7 @@ impl Actor {
         if local.began_with.as_ref() == Some(&handover)
             && !local.hold.is_stopping()
             && local.interrupt.is_none()
-            && !self.is_put_off()
+            && !self.is_paused_or_signed_out()
         {
             local.hold.set(WaitsForYou::Failed);
         }

@@ -391,7 +391,7 @@ impl Actor {
             Err(error) => {
                 let error = error.to_string();
                 if !self.would_rest() {
-                    self.couldnt_start(&error);
+                    self.fail_turn_start(&error);
                 }
                 for done in restores {
                     let _ = done.send(Err(WorkerError::Agent(error.clone())));

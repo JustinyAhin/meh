@@ -1,4 +1,4 @@
-use super::{Actor, Result, handing::Going};
+use super::{Actor, Result, delivery::DeliveryBatch};
 use crate::{adapter::Launch, store::Local};
 use meh_proto::{
     content::Block,
@@ -185,7 +185,7 @@ impl Actor {
         ))
     }
 
-    pub(super) fn so_far(&self, going: &Going) -> Result<Option<String>> {
+    pub(super) fn so_far(&self, batch: &DeliveryBatch) -> Result<Option<String>> {
         let store = &self.shared.store;
         let mut record = Record {
             not_heard: store.with(|store| store.lines_not_heard(self.thread))?,
@@ -204,8 +204,10 @@ impl Actor {
                 }
             }
         }
-        let open = self.what_is_open(going).filter(|_| !going.carries_on());
-        let open = open.into_iter().chain(self.its_open_goal(going)).collect();
+        let open = self
+            .what_is_open(batch)
+            .filter(|_| !batch.has_continuation());
+        let open = open.into_iter().chain(self.its_open_goal(batch)).collect();
         Ok(record.has_begun().then(|| self.tell_so_far(record, open)))
     }
 

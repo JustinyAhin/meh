@@ -1,4 +1,4 @@
-use super::{Actor, handing::Going};
+use super::{Actor, delivery::DeliveryBatch};
 use crate::{
     adapter::new_uuid,
     store::{
@@ -112,13 +112,13 @@ impl Item {
     }
 }
 
-impl Going {
+impl DeliveryBatch {
     pub(super) fn is_for_the_goal(&self) -> bool {
-        self.said().iter().any(Item::is_for_the_goal)
+        self.primary().iter().any(Item::is_for_the_goal)
     }
 
     pub(super) fn puts_the_goal_in(&self) -> impl Iterator<Item = ItemChange> {
-        let its = self.said().iter().filter(|item| item.is_for_the_goal());
+        let its = self.primary().iter().filter(|item| item.is_for_the_goal());
         its.map(|item| ItemChange::Put {
             item: NewItem {
                 id: Id::Is(item.id.clone()),
@@ -177,14 +177,14 @@ impl Actor {
         set.into_iter().chain(resumed).collect()
     }
 
-    pub(super) fn says_its_a_goal(&self, going: &Going) -> Option<String> {
-        let mut goals = going.said().iter().filter_map(|item| self.goal_of(item));
+    pub(super) fn says_its_a_goal(&self, batch: &DeliveryBatch) -> Option<String> {
+        let mut goals = batch.primary().iter().filter_map(|item| self.goal_of(item));
         goals.next_back().as_ref().map(is_set)
     }
 
-    pub(super) fn its_open_goal(&self, going: &Going) -> Option<String> {
+    pub(super) fn its_open_goal(&self, batch: &DeliveryBatch) -> Option<String> {
         let goal = self.summary.goal.as_ref()?;
-        let says_so = going.is_for_the_goal() || self.says_its_a_goal(going).is_some();
+        let says_so = batch.is_for_the_goal() || self.says_its_a_goal(batch).is_some();
         match goal.stuck {
             _ if says_so => None,
             None => Some(goes_on(goal)),

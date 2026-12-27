@@ -4,8 +4,8 @@ use super::{
         WRITE_AGAIN,
         asking::SHOULD_HAVE_READ_IT_WITHIN,
         cut_off::MOST_CUT_OFFS,
+        delivery::MAX_NOTES_CHARS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
-        handing::MOST_NOTED,
         process::STARTS_WITHIN,
         starting_over::{MOST_DONE, MOST_SAID},
     },
@@ -2796,9 +2796,9 @@ async fn only_what_is_too_long_for_an_agent_is_left_out_and_you_hear_which() {
 async fn long_notes_are_cut_so_that_all_of_them_and_the_message_get_through() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    bench.fake.0.lock().unwrap().longest = Some(MOST_NOTED + 2000);
-    let long = "y".repeat(MOST_NOTED * 3);
-    let report = "z".repeat(MOST_NOTED * 2 / 7);
+    bench.fake.0.lock().unwrap().longest = Some(MAX_NOTES_CHARS + 2000);
+    let long = "y".repeat(MAX_NOTES_CHARS * 3);
+    let report = "z".repeat(MAX_NOTES_CHARS * 2 / 7);
     for note in [&*long, "The checks failed.", &*report, &*long] {
         bench.worker.note(thread, note.into()).await.unwrap();
     }
@@ -2842,7 +2842,7 @@ async fn notes_wait_when_a_message_only_fits_without_them() {
 async fn a_short_note_outlives_every_message_the_agent_refuses() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    for note in ["y".repeat(MOST_NOTED * 2), "The checks failed.".into()] {
+    for note in ["y".repeat(MAX_NOTES_CHARS * 2), "The checks failed.".into()] {
         bench.worker.note(thread, note).await.unwrap();
     }
     bench.wont_listen(Some(refused()));

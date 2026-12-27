@@ -53,7 +53,7 @@ impl Actor {
     fn was_working(&self) -> bool {
         let hold = &self.local.hold;
         let is_held = hold.why().is_some() || hold.is_stopping();
-        let is_on_its_way = !self.handed.is_empty() && !self.is_put_off() && !is_held;
+        let is_on_its_way = !self.handed.is_empty() && !self.is_paused_or_signed_out() && !is_held;
         let is_open = self.summary.archived.is_none() && !self.has_ended();
         is_open && (self.summary.as_stored().running || is_on_its_way)
     }

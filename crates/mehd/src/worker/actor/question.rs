@@ -1,6 +1,6 @@
 use super::{
     Actor, Result, WorkerError,
-    handing::Going,
+    delivery::DeliveryBatch,
     words::{dismissed, withdrawn},
 };
 use crate::store::{
@@ -147,19 +147,23 @@ impl Actor {
         shown.map(is(true)).chain(unseen.map(is(false))).collect()
     }
 
-    fn withdrawn_by(&self, going: &Going) -> Vec<Unanswered> {
-        if !has_a_persons_message(going.said()) {
+    fn withdrawn_by(&self, batch: &DeliveryBatch) -> Vec<Unanswered> {
+        if !has_a_persons_message(batch.primary()) {
             return vec![];
         }
         self.unanswered(&self.next_local())
     }
 
-    pub(super) fn would_withdraw(&self, going: &Going, handover: &str) -> Option<Withdraws> {
+    pub(super) fn would_withdraw(
+        &self,
+        batch: &DeliveryBatch,
+        handover: &str,
+    ) -> Option<Withdraws> {
         let mut withdraws = Withdraws {
             handover: handover.to_owned(),
             ..Withdraws::default()
         };
-        let all = self.withdrawn_by(going);
+        let all = self.withdrawn_by(batch);
         for its in &all {
             match &its.open {
                 Open::Question { id, .. } => withdraws.questions.push(*id),
@@ -169,8 +173,8 @@ impl Actor {
         (!all.is_empty()).then_some(withdraws)
     }
 
-    pub(super) fn says_whats_withdrawn(&self, going: &Going) -> Vec<String> {
-        self.withdrawn_by(going).iter().map(withdrawn).collect()
+    pub(super) fn says_whats_withdrawn(&self, batch: &DeliveryBatch) -> Vec<String> {
+        self.withdrawn_by(batch).iter().map(withdrawn).collect()
     }
 
     pub(super) fn withdrawn(
@@ -287,8 +291,8 @@ impl Actor {
         }
     }
 
-    pub(super) fn what_is_open(&self, going: &Going) -> Option<String> {
-        if !self.withdrawn_by(going).is_empty() {
+    pub(super) fn what_is_open(&self, batch: &DeliveryBatch) -> Option<String> {
+        if !self.withdrawn_by(batch).is_empty() {
             return None;
         }
         let local = self.next_local();

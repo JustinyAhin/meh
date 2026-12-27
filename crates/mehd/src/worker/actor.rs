@@ -1,10 +1,10 @@
 pub(super) mod asking;
 pub(super) mod cut_off;
 mod deciding;
+pub(super) mod delivery;
 mod expiring;
 pub(super) mod folder;
 mod goal;
-pub(super) mod handing;
 pub(super) mod inbox;
 pub(super) mod interrupting;
 pub(super) mod process;
@@ -34,8 +34,8 @@ use crate::{
     traced::Traced,
 };
 use asking::{Asking, its_answer};
+use delivery::requeue_undelivered;
 use folder::{Cleaning, SettingUp, Unpacking, finished};
-use handing::wasnt_taken;
 use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},
@@ -567,7 +567,7 @@ impl Actor {
         | Command::BeginEdit { message, .. }
         | Command::Move { message, .. } = &command
         {
-            self.gets_back(*message).await?;
+            self.reclaim_message(*message).await?;
         }
         match command {
             Command::Send {
@@ -1386,14 +1386,14 @@ impl Actor {
             return self.agent_was_cut_off(None);
         }
         if error == NotSent::Stopped {
-            let change = wasnt_taken(&handover);
+            let change = requeue_undelivered(&handover);
             self.happened(change);
             self.look_soon(false);
             return self.leave_agent(Change::default());
         }
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::Failed);
-        let mut change = wasnt_taken(&handover);
+        let mut change = requeue_undelivered(&handover);
         change.events.push(failed(&error.to_string()));
         change.local = Some(local);
         self.happened(change);
@@ -1401,7 +1401,7 @@ impl Actor {
 
     fn agent_died(&mut self, error: Option<String>) {
         if self.process.fresh().is_some() {
-            return self.died_before_it_was_told(error);
+            return self.handle_startup_exit(error);
         }
         self.agent_was_cut_off(error);
         self.look_soon(false);

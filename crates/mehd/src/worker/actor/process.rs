@@ -452,7 +452,7 @@ impl Actor {
                     "gen_ai.conversation.id" = %self.thread,
                     "couldn't start an agent"
                 );
-                self.couldnt_start(&error);
+                self.fail_turn_start(&error);
             }
         }
         self.look_soon(false);
