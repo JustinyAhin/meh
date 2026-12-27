@@ -378,132 +378,54 @@ fn clean_summary(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
 
-    fn summary_of(output: Option<Output>) -> Option<Option<String>> {
-        match output {
-            Some(Output::Live(Live::Thinking { summary })) => Some(summary),
-            None => None,
-            other => panic!("{other:?}"),
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        steps: Vec<Step>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Step {
+        Clear {
+            clear: bool,
+        },
+        Push {
+            push: String,
+            summary: Option<String>,
+        },
+    }
+
+    #[test]
+    fn shared_cases_match_expected_summaries() {
+        let cases: Vec<Case> = serde_json::from_str(include_str!("thought_cases.json")).unwrap();
+        for case in cases {
+            let mut thought = ThoughtLine::default();
+            let mut started = false;
+            for (at, step) in case.steps.into_iter().enumerate() {
+                match step {
+                    Step::Clear { clear } => {
+                        assert!(clear, "{}", case.name);
+                        thought.clear();
+                        started = false;
+                    }
+                    Step::Push { push, summary } => {
+                        let expected = if !started {
+                            started = true;
+                            Some(Output::Live(Live::Thinking { summary }))
+                        } else {
+                            summary.map(|summary| {
+                                Output::Live(Live::Thinking {
+                                    summary: Some(summary),
+                                })
+                            })
+                        };
+                        assert_eq!(thought.push(&push), expected, "{} step {at}", case.name);
+                    }
+                }
+            }
         }
-    }
-
-    #[test]
-    fn heading_emits_immediately_then_advances_to_body_and_next_heading() {
-        let mut thought = ThoughtLine::default();
-        assert_eq!(summary_of(thought.push("**Checking")), Some(None));
-        assert_eq!(
-            summary_of(thought.push(" delivery**")),
-            Some(Some("Checking delivery".into()))
-        );
-        assert_eq!(summary_of(thought.push("\nLooking at ")), None);
-        assert_eq!(
-            summary_of(thought.push("session.rs.\n\n")),
-            Some(Some("Looking at session.rs.".into()))
-        );
-        assert_eq!(summary_of(thought.push("**Updating")), None);
-        assert_eq!(
-            summary_of(thought.push(" read point**\n")),
-            Some(Some("Updating read point".into()))
-        );
-        assert_eq!(
-            summary_of(thought.push("More detail here.")),
-            Some(Some("More detail here.".into()))
-        );
-    }
-
-    #[test]
-    fn heading_inside_code_fence_is_ignored() {
-        let mut thought = ThoughtLine::default();
-        assert_eq!(
-            summary_of(thought.push("**Real heading**\n```\n**Not a heading**\n```\n")),
-            Some(Some("Real heading".into()))
-        );
-    }
-
-    #[test]
-    fn single_and_multi_sentence_prose_streams_cleanly_without_trailing_space() {
-        let mut thought = ThoughtLine::default();
-        assert_eq!(
-            summary_of(thought.push("Initial layout reveals ")),
-            Some(None)
-        );
-        assert_eq!(
-            summary_of(thought.push("generic clutter.")),
-            Some(Some("Initial layout reveals generic clutter.".into()))
-        );
-        assert_eq!(
-            summary_of(thought.push(" Rebuilding from real span aggregates.")),
-            Some(Some(
-                "Initial layout reveals generic clutter. Rebuilding from real span aggregates."
-                    .into()
-            ))
-        );
-        assert_eq!(summary_of(thought.push("\n\nNext ")), None);
-        assert_eq!(
-            summary_of(thought.push("paragraph finishes here.")),
-            Some(Some("Next paragraph finishes here.".into()))
-        );
-    }
-
-    #[test]
-    fn long_unpunctuated_thought_emits_stable_fallback_once() {
-        let mut thought = ThoughtLine::default();
-        let first = "inspecting the live status replay path across the worker and gateway without any sentence punctuation yet";
-        let emitted = summary_of(thought.push(first)).flatten().unwrap();
-        assert!(emitted.ends_with('…'), "{emitted}");
-        assert_eq!(
-            summary_of(thought.push(" and more words keep coming")),
-            None
-        );
-        assert!(
-            summary_of(thought.push(" until it ends."))
-                .flatten()
-                .is_some_and(|s| s.ends_with("until it ends."))
-        );
-    }
-
-    #[test]
-    fn keeps_literal_double_asterisks_in_globs_and_strips_links_and_backticks() {
-        let mut thought = ThoughtLine::default();
-        assert_eq!(
-            summary_of(
-                thought.push("Compare **/*.ts and [notes](file:///a) in `session.rs`. More")
-            ),
-            Some(Some("Compare **/*.ts and notes in session.rs.".into()))
-        );
-        assert_eq!(
-            summary_of(thought.push("\n**Updating [the tests](file:///a.rs) in `session.rs`**\n")),
-            Some(Some("Updating the tests in session.rs".into()))
-        );
-    }
-
-    #[test]
-    fn sentences_ending_in_digits_emit_while_leading_list_numbers_do_not() {
-        let mut thought = ThoughtLine::default();
-        assert_eq!(
-            summary_of(thought.push("Checked issue 123.")),
-            Some(Some("Checked issue 123.".into()))
-        );
-        assert_eq!(
-            summary_of(thought.push(" Returns 404.")),
-            Some(Some("Checked issue 123. Returns 404.".into()))
-        );
-        thought.clear();
-        assert_eq!(summary_of(thought.push("1. First")), Some(None));
-        assert_eq!(
-            summary_of(thought.push(" step.")),
-            Some(Some("1. First step.".into()))
-        );
-    }
-
-    #[test]
-    fn clear_resets_for_the_next_block() {
-        let mut thought = ThoughtLine::default();
-        thought.push("**First**\n");
-        thought.clear();
-        assert_eq!(
-            summary_of(thought.push("**First**\n")),
-            Some(Some("First".into()))
-        );
     }
 }

@@ -1,0 +1,126 @@
+[
+  {
+    "name": "heading_advances_to_body_and_next_heading",
+    "steps": [
+      { "push": "**Checking", "summary": null },
+      { "push": " delivery**", "summary": "Checking delivery" },
+      { "push": "\nLooking at ", "summary": null },
+      { "push": "session.rs.\n\n", "summary": "Looking at session.rs." },
+      { "push": "**Inspecting `session.mjs`**\nNext paragraph", "summary": "Inspecting session.mjs" },
+      { "push": "\n**Updating", "summary": null },
+      { "push": " read point**\n", "summary": "Updating read point" },
+      { "push": "More detail here.", "summary": "More detail here." }
+    ]
+  },
+  {
+    "name": "heading_inside_code_fence_is_ignored",
+    "steps": [
+      { "push": "**Real heading**\n```\n**Not a heading**\n```\n", "summary": "Real heading" },
+      { "clear": true },
+      { "push": "Checking the ", "summary": null },
+      { "push": "reducer.", "summary": "Checking the reducer." },
+      {
+        "push": " Still looking at more details.\n```md\n**Not a heading**\n```\n",
+        "summary": "Checking the reducer. Still looking at more details."
+      }
+    ]
+  },
+  {
+    "name": "single_and_multi_sentence_prose_and_next_paragraph",
+    "steps": [
+      { "push": "Initial layout reveals ", "summary": null },
+      { "push": "generic clutter.", "summary": "Initial layout reveals generic clutter." },
+      {
+        "push": " Rebuilding from real span aggregates.",
+        "summary": "Initial layout reveals generic clutter. Rebuilding from real span aggregates."
+      },
+      { "push": "\n\nNext ", "summary": null },
+      { "push": "paragraph finishes here.", "summary": "Next paragraph finishes here." }
+    ]
+  },
+  {
+    "name": "long_unpunctuated_fallback_stable",
+    "steps": [
+      {
+        "push": "inspecting the live status replay path across the worker and gateway without any sentence punctuation yet",
+        "summary": "inspecting the live status replay path across the worker and gateway without…"
+      },
+      { "push": " and more words keep coming", "summary": null },
+      {
+        "push": " until it ends.",
+        "summary": "inspecting the live status replay path across the worker and gateway without any sentence punctuation yet and more words keep coming until it ends."
+      }
+    ]
+  },
+  {
+    "name": "length_80_fallback_no_flicker",
+    "steps": [
+      {
+        "push": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "summary": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+      },
+      { "push": "c", "summary": null }
+    ]
+  },
+  {
+    "name": "surrogate_pair_at_fallback_boundary",
+    "steps": [
+      {
+        "push": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀b",
+        "summary": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀…"
+      }
+    ]
+  },
+  {
+    "name": "blank_bold_does_not_clear_heading",
+    "steps": [
+      { "push": "**Heading**\n", "summary": "Heading" },
+      {
+        "push": "**   **\nword word word word word word word word word word word word word word word word word word word word ",
+        "summary": null
+      }
+    ]
+  },
+  {
+    "name": "globs_links_backticks_and_emphasis_parity",
+    "steps": [
+      {
+        "push": "Compare **/*.ts and [notes](file:///a) in `session.rs`. More",
+        "summary": "Compare **/*.ts and notes in session.rs."
+      },
+      {
+        "push": "\n**Updating [the tests](file:///a.rs) in `session.rs`**\n",
+        "summary": "Updating the tests in session.rs"
+      },
+      { "clear": true },
+      { "push": "`**foo**` bar.", "summary": "**foo** bar." }
+    ]
+  },
+  {
+    "name": "digit_ending_sentences_and_leading_list_numbers",
+    "steps": [
+      { "push": "Checked issue 123.", "summary": "Checked issue 123." },
+      { "push": " Returns 404.", "summary": "Checked issue 123. Returns 404." },
+      { "clear": true },
+      { "push": "1. First", "summary": null },
+      { "push": " step.", "summary": "1. First step." }
+    ]
+  },
+  {
+    "name": "abbreviations_and_cjk_sentences",
+    "steps": [
+      { "push": "Check e.g. the ", "summary": null },
+      { "push": "gateway.", "summary": "Check e.g. the gateway." },
+      { "clear": true },
+      { "push": "テストを確認します。", "summary": "テストを確認します。" }
+    ]
+  },
+  {
+    "name": "clear_resets_between_blocks",
+    "steps": [
+      { "push": "**First**\n", "summary": "First" },
+      { "clear": true },
+      { "push": "**First**\n", "summary": "First" }
+    ]
+  }
+]
