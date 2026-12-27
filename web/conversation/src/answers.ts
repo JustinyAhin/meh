@@ -12,20 +12,20 @@ export function quotes(targets: ReplyTarget[], previous: Item | undefined, looku
 }
 
 function showsResults(turn: Turn): boolean {
-  return turn.state === "done" && !turn.answerPending && !turn.quiet;
+  return turn.state === "done" && !turn.end && !turn.failureNote && !turn.answerPending && !turn.quiet;
+}
+
+function isResult(item: Item): boolean {
+  return item.is === "card" || item.is === "gallery" || item.is === "screen" || item.is === "pr";
 }
 
 function visible(item: Item, turn: Turn): boolean {
+  if (isResult(item)) return showsResults(turn) && (item.is !== "card" || typeof item.by === "string");
   switch (item.is) {
     case "message":
       return item.from === "you";
     case "said":
-      return showsResults(turn) && item === turn.answer && !turn.failureNote && item === lastWords(turn.items);
-    case "card":
-    case "gallery":
-    case "screen":
-    case "pr":
-      return showsResults(turn);
+      return showsResults(turn) && item === turn.answer && item === lastWords(turn.items);
     case "reply":
       return !turn.answerPending && !turn.quiet;
     case "question":
@@ -58,11 +58,11 @@ export function projectAnswers(all: Turn[], lookup: (id: string) => string | nul
         const targets = item.is === "reply" || item.is === "said" ? item.targets : turn.targets;
         answerQuotes.set(item.key, quotes(targets ?? [], previous, lookup));
       }
-      previous = item;
+      if (!isResult(item)) previous = item;
     }
     news += items.length;
     const pr = showsResults(turn) ? turn.pr : null;
-    turns.push({ ...turn, items, answerQuotes, begun: false, leadCount: items.length, plan: null, card: pr && turn.card, pr });
+    turns.push({ ...turn, items, answerQuotes, begun: false, leadCount: items.length, files: new Map(), plan: null, card: pr && turn.card, pr });
   }
   return { turns, news };
 }

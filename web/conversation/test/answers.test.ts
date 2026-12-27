@@ -65,7 +65,11 @@ test("only a structured failure note replaces the final text", () => {
 
 test("a finished answer keeps shown files, pictures, screens and pull requests without the work", () => {
   const pr = { number: 1, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" } as const;
-  const events: EventKind[] = [started, work, { kind: "plan", items: [] },
+  const events: EventKind[] = [started, answering, work, { kind: "plan", items: [] },
+    step("internal", "run", "build", {
+      files: [{ path: "internal.rs", added: 3, removed: 1 }],
+      result: [{ type: "resource_link", uri: "file:///debug.log", name: "debug.log", bytes: 5 }],
+    }),
     { kind: "thread_told", thread: "test", title: "Tests", message: "Run" },
     { kind: "thread_stopped", thread: "test", title: "Tests" },
     { kind: "shown", by: "file_show", content: [
@@ -78,6 +82,13 @@ test("a finished answer keeps shown files, pictures, screens and pull requests w
   turns.showMade([{ names: [pr.url], title: "Report", icon: "git-merge", tone: "merged", says: "", more: null, facts: [], link: pr.url }]);
   assert.deepEqual(turns.visible[0]?.items.map(({ is }) => is), ["card", "gallery", "screen", "pr", "said"]);
   assert.equal(turns.visible[0]?.card?.link, pr.url);
+  assert.equal(turns.all[0]?.files.size, 1);
+  assert.equal(turns.visible[0]?.files.size, 0);
+  assert.deepEqual(quotes(answers(you("first"), ...events, finished)), []);
+  assert.deepEqual(quotes(answers(you("first"), you("later"), ...events, finished)), [{ seq: 1, text: "Do it" }]);
+  for (const end of [failed, interrupted]) {
+    assert.deepEqual(answers(...events, end).visible[0]?.items.map(({ is }) => is), [end === failed ? "failed" : "stopped"]);
+  }
   assert.deepEqual(answers(...events).visible, []);
   assert.deepEqual(answers(...events, pending).visible, []);
   assert.deepEqual(answers(...events, hadNothing).visible, []);
