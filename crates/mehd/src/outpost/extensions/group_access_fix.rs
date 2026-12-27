@@ -5,24 +5,29 @@ use std::path::Path;
 pub fn with_group_access_fix(works: Works) -> Works {
     match works {
         Works::Missing { what, fix } => {
-            let Lack { what, fix } = opened(Lack { what, fix }, "a restart");
+            let Lack { what, fix } = annotate_lack(Lack { what, fix }, "a restart");
             Works::Missing { what, fix }
         }
         Works::Ready { but } => Works::Ready {
-            but: but.map(|but| opened(but, "Better after a restart")),
+            but: but.map(|but| annotate_lack(but, "Better after a restart")),
         },
         Works::Unknown => Works::Unknown,
     }
 }
 
-fn opened(mut lack: Lack, once_joined: &str) -> Lack {
+fn annotate_lack(mut lack: Lack, once_joined: &str) -> Lack {
     match lack.fix.locked.take() {
-        Some(path) => says(lack, &check_path(&path), &path, once_joined),
+        Some(path) => format_group_access_lack(lack, &check_path(&path), &path, once_joined),
         None => lack,
     }
 }
 
-fn says(lack: Lack, access: &GroupAccess, path: &Path, once_joined: &str) -> Lack {
+fn format_group_access_lack(
+    lack: Lack,
+    access: &GroupAccess,
+    path: &Path,
+    once_joined: &str,
+) -> Lack {
     let Lack { what, fix } = lack;
     let path = path.display();
     match access {
@@ -54,13 +59,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_command_is_only_given_where_it_helps() {
+    fn group_access_fix_adds_command_only_when_group_needed() {
         let slow = || Lack {
             what: "Slow".to_owned(),
             fix: Fix::default(),
         };
         let path = Path::new("/dev/dri/renderD128");
-        let says = |way| says(slow(), &way, path, "Better after a restart");
+        let says = |way| format_group_access_lack(slow(), &way, path, "Better after a restart");
         let join = says(GroupAccess::NeedsGroup("render".to_owned()))
             .fix
             .for_an_agent();

@@ -1,4 +1,4 @@
-use super::{CACHE, DATA, ONE_AT_A_TIME, Ready, here, within};
+use super::{CACHE, DATA, ONE_AT_A_TIME, Ready, installed, within};
 use crate::{
     formatting::error_string,
     log_error, mcp_servers,
@@ -52,7 +52,7 @@ impl Outpost {
         let (state, home) = (self.state(), self.home().clone());
         let ids = state.extensions.keys();
         let ids: HashMap<_, _> = ids
-            .map(|id| (here::folder_of(&state, id), id.clone()))
+            .map(|id| (installed::folder_of(&state, id), id.clone()))
             .collect();
         move || left_in(&home.extensions().join(DATA), &home.0, &ids)
     }
@@ -83,16 +83,16 @@ impl Outpost {
             _ => None,
         });
         let kept = state.extensions.keys().map(String::as_str).chain(ids);
-        let folders = kept.map(|id| here::folder_of(state, id)).collect();
+        let folders = kept.map(|id| installed::folder_of(state, id)).collect();
         let newest = state.extensions.iter();
         let newest = newest.filter_map(|(id, kept)| {
             let mark = kept.package()?.mark();
-            Some((here::code_of(id), mark))
+            Some((installed::code_of(id), mark))
         });
         let code = self.extensions(state).into_iter().chain(tried);
         let code = code.filter_map(|serving| match serving.source {
             mcp_servers::ServerSource::Extension { id, mark } => {
-                Some((here::code_of(&id), mark.to_string()))
+                Some((installed::code_of(&id), mark.to_string()))
             }
             _ => None,
         });
@@ -131,7 +131,7 @@ impl Outpost {
 
     async fn clean_up(&self, left: &Leftover) -> Result<(), String> {
         let (home, folder) = (self.home(), &left.folder);
-        let (all, name) = (home.extensions(), here::name_in(folder));
+        let (all, name) = (home.extensions(), installed::name_in(folder));
         let code = within(&self.home().code_of_extensions().join(name)).map_err(error_string)?;
         let mut code = code.into_iter().map(|(_, root)| root);
         let root = code.find(|root| root.join(SERVERS).is_file());
@@ -180,7 +180,7 @@ fn remove_unused(
 ) -> io::Result<()> {
     let waits = |folder: &str| waiting.iter().any(|left| left.folder == folder);
     let code_waits = |name: &str| {
-        let mut folders = waiting.iter().map(|left| here::name_in(&left.folder));
+        let mut folders = waiting.iter().map(|left| installed::name_in(&left.folder));
         folders.any(|its| its == name)
     };
     keep_only(code, |name, mark| {
@@ -205,7 +205,7 @@ fn left_in(data: &Path, home: &Path, ids: &HashMap<String, String>) -> Owners {
     for (thread, folder) in all {
         for (name, data) in within(&folder).unwrap_or_default() {
             let id = ids.get(&name).cloned();
-            let id = id.unwrap_or_else(|| here::name_in(&name).to_owned());
+            let id = id.unwrap_or_else(|| installed::name_in(&name).to_owned());
             for path in made_by(&data, home) {
                 let its = (thread, Part::MadeBy(id.clone()));
                 owners.entry(path).or_insert(its);

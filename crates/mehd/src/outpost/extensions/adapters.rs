@@ -1,4 +1,4 @@
-use super::here;
+use super::installed;
 use crate::{
     harness::Described,
     native_agents::uses_adapter,
@@ -15,7 +15,7 @@ const NODE: &str = "node";
 
 impl Outpost {
     pub(in crate::outpost) fn described(&self, state: &State) -> Described {
-        let used = self.0.here.in_use(state);
+        let used = self.0.installed_extensions.in_use(state);
         let all = state
             .agents()
             .filter(|of| uses_adapter(*of))
@@ -30,7 +30,7 @@ impl Outpost {
         let state = self.state();
         let keeps_in = sign_in.folder(&*self.described(&state).accounts(of));
         let id = of.slug();
-        let package = self.0.here.in_use(&state).remove(id);
+        let package = self.0.installed_extensions.in_use(&state).remove(id);
         let package = package.filter(|_| state.has_on(id));
         let package = package.ok_or_else(|| format!("{} was removed", of.name()))?;
         let agent = ours_in(&package.manifest)?
@@ -39,7 +39,10 @@ impl Outpost {
         let none = || format!("{} has no adapter", of.name());
         let agent = agent.ok_or_else(none)?;
         let adapter = agent.adapter.as_ref().ok_or_else(none)?;
-        let code = self.home().code_of_extensions().join(here::code_of(id));
+        let code = self
+            .home()
+            .code_of_extensions()
+            .join(installed::code_of(id));
         let root = code.join(package.mark());
         self.unpack_extension(package, &root).await?;
         let within = root.to_string_lossy();

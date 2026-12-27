@@ -17,7 +17,7 @@ use crate::{
     names::{self, Named},
     new_thread, now_ms,
     outpost::{
-        Heard, On, Opened, Outpost,
+        On, Opened, Outpost, TrialResult,
         file_transfers::{ActiveTransfer, TransferFile, file_link_blocks},
     },
     panels::{extension::not_from_the_gateway, reading},
@@ -729,7 +729,7 @@ impl Tools {
             return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
         }
         let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
-        let Heard { text, pictures } = self.outpost()?.try_extension(thread, folder).await?;
+        let TrialResult { text, pictures } = self.outpost()?.try_extension(thread, folder).await?;
         let pictures = pictures.iter().map(|its| in_picture("image/png", its));
         Ok([in_text(&text)].into_iter().chain(pictures).collect())
     }

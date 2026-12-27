@@ -4,6 +4,7 @@ mod checkouts;
 mod clones;
 mod commands;
 mod device_info;
+mod extension_trials;
 pub mod extensions;
 pub mod file_transfers;
 mod folder;
@@ -40,7 +41,6 @@ mod signing_in;
 pub mod skills;
 mod starting;
 mod tags;
-mod trying;
 mod usage;
 mod waits;
 
@@ -66,7 +66,9 @@ use crate::{
 use accounts::Place;
 pub use commands::all_wanted as commands_wanted;
 use device_info::DeviceInfo;
-use extensions::Here;
+use extension_trials::ExtensionTrials;
+pub use extension_trials::TrialResult;
+use extensions::InstalledExtensions;
 use folders::Folders;
 use hardware::OwnHardware;
 pub use janitor::RetryBackoff;
@@ -90,8 +92,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{Notify, watch};
-pub use trying::Heard;
-use trying::Trials;
 pub use waits::On;
 
 pub const NO_GATEWAY: &str = "this device has no gateway";
@@ -131,8 +131,8 @@ struct Inner {
     gateway_client: Mutex<Option<GatewayClient>>,
     skills: skills::Skills,
     found: mismatches::Found,
-    trials: Trials,
-    here: Here,
+    trials: ExtensionTrials,
+    installed_extensions: InstalledExtensions,
     hardware: OwnHardware,
     commands: commands::Commands,
     offered_transfers: Mutex<file_transfers::OfferedTransfers>,
@@ -192,13 +192,18 @@ impl Outpost {
             }
         }
         let clones_to = clones::shown(&repos::clones_folder(&worker, &home)?, &user);
-        let here = Here::load(&worker)?;
+        let installed_extensions = InstalledExtensions::load(&worker)?;
         let (own_hardware, hardware) = OwnHardware::first_look();
         let checkouts = Checkouts::load(&worker)?;
         let held = Mutex::new(Held {
             folders: Folders::new(),
             settings: Settings::load(&worker)?,
-            device_info: DeviceInfo::initial(&home, hardware, clones_to, here.there()),
+            device_info: DeviceInfo::initial(
+                &home,
+                hardware,
+                clones_to,
+                installed_extensions.there(),
+            ),
             load: None,
             checkouts,
             places,
@@ -216,7 +221,7 @@ impl Outpost {
         let reporting = Reporting::new(&*runtime);
         let updates = Updater::new(&home);
         let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
-        let trials = Trials::new(worker.setting(trying::AGREED)?);
+        let trials = ExtensionTrials::new(worker.setting(extension_trials::AGREED)?);
         let inner = Inner {
             own,
             home,
@@ -249,7 +254,7 @@ impl Outpost {
             skills,
             found: mismatches::Found::default(),
             trials,
-            here,
+            installed_extensions,
             hardware: own_hardware,
             commands: commands::Commands::default(),
             offered_transfers: Mutex::default(),

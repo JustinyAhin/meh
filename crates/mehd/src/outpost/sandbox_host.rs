@@ -145,7 +145,10 @@ impl Landlord for SandboxHost {
     fn read_by_extensions(&self) -> Vec<PathBuf> {
         let outpost = self.outpost.get();
         outpost.map_or_else(Vec::new, |outpost| {
-            outpost.0.here.read_in_sandboxes(&outpost.state())
+            outpost
+                .0
+                .installed_extensions
+                .read_in_sandboxes(&outpost.state())
         })
     }
 }

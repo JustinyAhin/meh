@@ -1,9 +1,9 @@
 mod adapters;
-mod here;
-mod locked;
+mod group_access_fix;
+mod installed;
 mod tidying;
 
-pub use here::{Here, fits_here, folder_of};
+pub use installed::{InstalledExtensions, fits_here, folder_of};
 pub use tidying::Leftover;
 
 use super::Outpost;
@@ -221,17 +221,19 @@ fn folders_in(path: Option<&String>) -> String {
 impl Outpost {
     pub async fn get_ready(&self, thread: ThreadId, id: &str, mark: &str) -> Result<Ready, String> {
         let state = self.state();
-        let kept = self.0.here.in_use(&state).remove(id);
+        let kept = self.0.installed_extensions.in_use(&state).remove(id);
         let kept = kept.filter(|package| package.mark() == mark);
-        let opens = kept.as_ref().and_then(|_| self.0.here.opens(&state, id));
+        let opens = kept
+            .as_ref()
+            .and_then(|_| self.0.installed_extensions.opens(&state, id));
         let package = kept.or_else(|| self.0.trials.package(thread, mark));
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.catalog.node().await?;
-        let (all, folder) = (self.home().extensions(), here::folder_of(&state, id));
+        let (all, folder) = (self.home().extensions(), installed::folder_of(&state, id));
         let root = self
             .home()
             .code_of_extensions()
-            .join(here::code_of(id))
+            .join(installed::code_of(id))
             .join(mark);
         let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
         {
@@ -297,19 +299,21 @@ impl Outpost {
 
     async fn run_check(
         &self,
-        wanted: &here::Wanted,
+        wanted: &installed::Wanted,
         package: &Package,
         ours: Ours,
     ) -> Result<(Checked, Option<PathBuf>), NotChecked> {
         let (id, mark) = (&*wanted.id, &*wanted.mark);
         let (all, name) = (self.home().extensions(), name_of(id));
-        let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
-        let opens = self.0.here.opens(&self.state(), id);
+        let cache = all
+            .join(CACHE)
+            .join(installed::folder_of(&self.state(), id));
+        let opens = self.0.installed_extensions.opens(&self.state(), id);
         let mut ready = Ready {
             root: self
                 .home()
                 .code_of_extensions()
-                .join(here::code_of(id))
+                .join(installed::code_of(id))
                 .join(mark),
             data: cache.clone(),
             cache,

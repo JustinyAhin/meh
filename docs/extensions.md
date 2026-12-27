@@ -72,7 +72,7 @@ looking. It ends when `mcp.json` or a file the program brings changes.
 | **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/door.rs` |
 | **What a device lacks, and an agent that gets it** | `program_lookup.rs` in `mehd` finds the programs, `gateway/together/setting_up.rs` hands over what's missing |
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
-| **Its server, and trying one** | `mehd/src/outpost/extensions.rs`, `outpost/trying.rs` |
+| **Its server, and trying one** | `mehd/src/outpost/extensions.rs`, `outpost/extension_trials.rs` |
 | **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |
 | **Cards in the conversation** | `crates/meh-cards`: `said.rs` checks what a tool said. `mehd/src/mcp_proxy/result_card.rs` reads its files. `web/conversation/src/cards/` draws them |
 | **Running its views, and what a click does** | `gateway/together/views/` |

@@ -1,4 +1,4 @@
-use super::{super::Outpost, NotChecked, locked};
+use super::{super::Outpost, NotChecked, group_access_fix};
 use crate::{
     group_access, log_error,
     mcp_servers::{self, ServerConfig, ServerSource},
@@ -42,7 +42,7 @@ pub(super) struct Wanted {
     pub(super) mark: String,
 }
 
-pub struct Here {
+pub struct InstalledExtensions {
     records: Mutex<Records>,
     checks: Mutex<BTreeMap<String, (Option<String>, Check)>>,
     checked: Mutex<BTreeSet<Wanted>>,
@@ -88,7 +88,7 @@ pub fn name_in(folder: &str) -> &str {
     folder.split('.').next().unwrap_or(folder)
 }
 
-impl Here {
+impl InstalledExtensions {
     pub fn load(worker: &Worker) -> Result<Self, WorkerError> {
         Ok(Self {
             records: Mutex::new(worker.setting(HERE)?),
@@ -167,18 +167,20 @@ impl Here {
 fn after_a_run(before: &Works, says: Works) -> Works {
     match (before, says) {
         (Works::Ready { .. }, Works::Ready { but: None }) => before.clone(),
-        (_, says) => locked::with_group_access_fix(says),
+        (_, says) => group_access_fix::with_group_access_fix(says),
     }
 }
 
 impl Outpost {
     pub fn extensions(&self, state: &State) -> Vec<ServerConfig> {
-        mcp_servers::extension_servers(&self.0.here.in_use(state))
+        mcp_servers::extension_servers(&self.0.installed_extensions.in_use(state))
     }
 
     pub(in crate::outpost) fn lacks_something(&self, serving: &ServerConfig) -> bool {
         match &serving.source {
-            ServerSource::Extension { id, .. } => self.0.here.is_missing_something(id),
+            ServerSource::Extension { id, .. } => {
+                self.0.installed_extensions.is_missing_something(id)
+            }
             _ => false,
         }
     }
@@ -186,7 +188,7 @@ impl Outpost {
     pub async fn follow_extensions(self) {
         loop {
             tokio::select! {
-                () = self.0.here.changed.notified() => self.check_new_extensions().await,
+                () = self.0.installed_extensions.changed.notified() => self.check_new_extensions().await,
                 (id, works) = self.0.runtime.extension_works() => self.hear_if_it_works(&id, works).await,
             }
         }
@@ -214,7 +216,7 @@ impl Outpost {
             })
         });
         let wanted: BTreeSet<_> = wanted.collect();
-        let mut checked = self.0.here.checked.lock().unwrap();
+        let mut checked = self.0.installed_extensions.checked.lock().unwrap();
         checked.retain(|it| wanted.contains(it));
         wanted.difference(&checked).cloned().collect()
     }
@@ -226,7 +228,7 @@ impl Outpost {
         self.change_records(|records| {
             records.retain(|id, it| stays(id, &it.installation));
         })?;
-        let mut checks = self.0.here.checks.lock().unwrap();
+        let mut checks = self.0.installed_extensions.checks.lock().unwrap();
         checks.retain(|id, (installation, _)| state.has_on(id) && stays(id, installation));
         drop(checks);
         self.tell_extensions();
@@ -234,7 +236,7 @@ impl Outpost {
     }
 
     fn change_records(&self, change: impl FnOnce(&mut Records)) -> Result<(), WorkerError> {
-        let mut records = self.0.here.records.lock().unwrap();
+        let mut records = self.0.installed_extensions.records.lock().unwrap();
         let mut new = records.clone();
         change(&mut new);
         if new == *records {
@@ -268,24 +270,24 @@ impl Outpost {
     }
 
     fn tell_extensions(&self) {
-        let there = self.0.here.there();
+        let there = self.0.installed_extensions.there();
         self.set_info(|info| info.extensions.checked = Some(there));
     }
 
     fn is_checked(&self, id: &str, check: Check) {
         let check = (self.state().installation(id), check);
-        let mut checks = self.0.here.checks.lock().unwrap();
+        let mut checks = self.0.installed_extensions.checks.lock().unwrap();
         checks.insert(id.to_owned(), check);
         drop(checks);
         self.tell_extensions();
     }
 
     pub fn extension_there(&self, id: &str) -> Option<ExtensionThere> {
-        self.0.here.there().remove(id)
+        self.0.installed_extensions.there().remove(id)
     }
 
     pub async fn check_extension(&self, id: &str, again: bool) {
-        let _only_one = self.0.here.one_at_a_time.lock().await;
+        let _only_one = self.0.installed_extensions.one_at_a_time.lock().await;
         let state = self.state();
         let kept = kept(&state, id).filter(|(package, ours)| has_to_be_checked(package, ours));
         let Some((package, ours)) = kept else {
@@ -296,7 +298,13 @@ impl Outpost {
             installation: state.installation(id),
             mark: package.mark(),
         };
-        let is_new = self.0.here.checked.lock().unwrap().insert(wanted.clone());
+        let is_new = self
+            .0
+            .installed_extensions
+            .checked
+            .lock()
+            .unwrap()
+            .insert(wanted.clone());
         if !is_new && !again {
             return;
         }
@@ -330,14 +338,14 @@ impl Outpost {
         let outpost = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(FETCHES_AGAIN_AFTER).await;
-            let here = &outpost.0.here;
-            here.checked.lock().unwrap().remove(&wanted);
-            here.changed.notify_one();
+            let installed = &outpost.0.installed_extensions;
+            installed.checked.lock().unwrap().remove(&wanted);
+            installed.changed.notify_one();
         });
     }
 
     fn checks_once_sure(&self, wanted: Wanted) {
-        let mut unsure = self.0.here.unsure.lock().unwrap();
+        let mut unsure = self.0.installed_extensions.unsure.lock().unwrap();
         let is_waiting = !unsure.is_empty();
         unsure.insert(wanted);
         drop(unsure);
@@ -347,12 +355,12 @@ impl Outpost {
         let outpost = self.clone();
         tokio::spawn(async move {
             search_path::is_sure().await;
-            let here = &outpost.0.here;
-            let unsure = std::mem::take(&mut *here.unsure.lock().unwrap());
-            let mut checked = here.checked.lock().unwrap();
+            let installed = &outpost.0.installed_extensions;
+            let unsure = std::mem::take(&mut *installed.unsure.lock().unwrap());
+            let mut checked = installed.checked.lock().unwrap();
             checked.retain(|it| !unsure.contains(it));
             drop(checked);
-            here.changed.notify_one();
+            installed.changed.notify_one();
         });
     }
 
@@ -362,7 +370,7 @@ impl Outpost {
         package: Package,
         (Checked { works, reads }, opens): (Checked, Option<PathBuf>),
     ) -> Result<(), String> {
-        let works = locked::with_group_access_fix(works);
+        let works = group_access_fix::with_group_access_fix(works);
         let state = self.state();
         if !state.has_on(&wanted.id) || state.installation(&wanted.id) != wanted.installation {
             return Ok(());
@@ -381,7 +389,7 @@ impl Outpost {
 
     async fn hear_if_it_works(&self, id: &str, works: Works) {
         let state = self.state();
-        if !state.has_on(id) || self.0.here.record(&state, id).is_none() {
+        if !state.has_on(id) || self.0.installed_extensions.record(&state, id).is_none() {
             return;
         }
         let locked = works.locked().map(Path::to_owned);
@@ -411,7 +419,11 @@ impl Outpost {
         self.check_extension(id, true).await;
         let state = self.state();
         let name = name_of(id);
-        let record = self.0.here.record(&state, id).filter(|_| state.has_on(id));
+        let record = self
+            .0
+            .installed_extensions
+            .record(&state, id)
+            .filter(|_| state.has_on(id));
         match record.map(|it| it.works) {
             Some(works) if works.is_ready() => Ok(()),
             Some(Works::Missing { what, .. }) => Err(format!("{name} needs {what} there")),

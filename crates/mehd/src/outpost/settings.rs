@@ -116,7 +116,7 @@ impl Outpost {
         }
         self.0.worker.agents_are_off(off);
         self.follow_skills(&state);
-        self.0.here.forget_whats_off(&state);
+        self.0.installed_extensions.forget_whats_off(&state);
         let github_is_off = state.github_is_off();
         let fixes_itself = state.fixes_pull_requests();
         let set = self.0.worker.set_fixes_itself(fixes_itself);
@@ -161,7 +161,7 @@ impl Outpost {
         );
         self.forgets_removed_servers();
         self.0.mcp_proxy.end_replaced_servers(self);
-        self.0.here.changed.notify_one();
+        self.0.installed_extensions.changed.notify_one();
         self.tell_connectors();
         self.describe_what_was_saved();
         if missing.is_empty() {

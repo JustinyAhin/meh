@@ -101,13 +101,13 @@ impl Agreed {
     }
 }
 
-pub struct Trials {
+pub struct ExtensionTrials {
     agreed: Mutex<BTreeMap<ThreadId, Agreed>>,
     has_begun: Notify,
     changing: tokio::sync::Mutex<()>,
 }
 
-impl Trials {
+impl ExtensionTrials {
     pub fn new(agreed: BTreeMap<ThreadId, Package>) -> Self {
         let agreed = agreed.into_iter().filter_map(|(thread, package)| {
             let agreed = log_error("couldn't read what's being tried", Agreed::to(package));
@@ -157,7 +157,7 @@ fn in_words(report: &[Reported]) -> String {
     shortened(&all.join("\n\n"), LONGEST_REPORT)
 }
 
-pub struct Heard {
+pub struct TrialResult {
     pub text: String,
     pub pictures: Vec<String>,
 }
@@ -178,7 +178,11 @@ fn what_it_hears(tried: Tried) -> problem::Result<String> {
 }
 
 impl Outpost {
-    pub async fn try_extension(&self, thread: ThreadId, folder: &str) -> problem::Result<Heard> {
+    pub async fn try_extension(
+        &self,
+        thread: ThreadId,
+        folder: &str,
+    ) -> problem::Result<TrialResult> {
         let folder = folder.trim().trim_start_matches("./").trim_end_matches('/');
         let name = folder.rsplit('/').next().unwrap_or_default();
         if !is_name(name) {
@@ -231,7 +235,7 @@ impl Outpost {
                  If they keep this one, it takes the other's place.\n{shape}{HOW}\n\n{ran}"
             ),
         };
-        Ok(Heard { text, pictures })
+        Ok(TrialResult { text, pictures })
     }
 
     async fn how_it_went(
