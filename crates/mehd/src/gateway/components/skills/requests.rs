@@ -1,10 +1,11 @@
 use super::{
-    State, change_one, looking,
+    State, change_one,
+    device_skills::query_skills,
+    looking,
     model::{NOT_LISTED, Source},
     name,
     reading::{read_skill, read_skill_file},
     refused, settle,
-    there::there,
 };
 use crate::gateway::{
     Gateway, Keep, Result,
@@ -39,7 +40,7 @@ async fn get_thread_skills(
     asked: GetThreadSkills,
 ) -> Result<SkillsThere> {
     let GetThreadSkills { thread, wait } = asked;
-    there(gateway, caller, Whose::Thread { thread }, wait).await
+    query_skills(gateway, caller, Whose::Thread { thread }, wait).await
 }
 
 async fn get_project_skills(
@@ -58,7 +59,7 @@ async fn get_project_skills(
         profile,
         on,
     };
-    there(gateway, caller, of, wait).await
+    query_skills(gateway, caller, of, wait).await
 }
 
 pub fn look_now(

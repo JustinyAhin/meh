@@ -1,5 +1,6 @@
 mod brought;
 mod copies;
+mod device_skills;
 mod fetching;
 mod from_github;
 mod handing;
@@ -14,7 +15,6 @@ mod shown;
 mod store;
 #[cfg(test)]
 pub mod tests;
-mod there;
 
 use self::{
     copies::{Copies, Place},
@@ -52,7 +52,7 @@ pub struct State {
     lacked: BTreeMap<SkillsFrom, Vec<fetching::Lacks>>,
     held_up: fetching::HeldUp,
     told: BTreeMap<DeviceId, Vec<GivenSkill>>,
-    lists: there::Lists,
+    device_skills: device_skills::DeviceSkillCache,
     brought: brought::Brought,
 }
 
@@ -202,7 +202,7 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
     let gone = gone.to_vec();
     step.change(move |state: &mut State| {
         state.told.retain(|device, _| !gone.contains(device));
-        state.lists.forget(&gone);
+        state.device_skills.forget(&gone);
     });
     Ok(())
 }
