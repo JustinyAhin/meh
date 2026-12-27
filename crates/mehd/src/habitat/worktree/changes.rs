@@ -6,22 +6,42 @@ use crate::{
 use meh_proto::event::FileChange;
 use std::{
     collections::HashMap,
-    fs::File,
+    fs::{self, File},
     io::{self, BufRead as _, BufReader},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
+    time::SystemTime,
 };
 
-type Started = (String, Heads);
+type ReflogStamp = Option<(u64, Option<SystemTime>)>;
+type Started = (String, Heads, ReflogStamp);
 
 static SINCE: LazyLock<Mutex<HashMap<PathBuf, (Started, String)>>> = LazyLock::new(Mutex::default);
+
+fn head_reflog_stamp(dir: &Path) -> ReflogStamp {
+    let dot_git = dir.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let raw = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        let path = PathBuf::from(raw);
+        match path.is_absolute() {
+            true => path,
+            false => dir.join(path),
+        }
+    };
+    let meta = fs::metadata(git_dir.join("logs/HEAD")).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
 
 fn since(tree: &Worktree) -> String {
     let started = &tree.base;
     let Some(heads) = heads(&tree.path) else {
         return started.clone();
     };
-    let of = (started.clone(), heads);
+    let stamp = head_reflog_stamp(&tree.path);
+    let of = (started.clone(), heads, stamp);
     let known = || SINCE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((known_for, since)) = known().get(&tree.path)
         && *known_for == of
@@ -31,7 +51,7 @@ fn since(tree: &Worktree) -> String {
     let Some((since, is_sure)) = find_since(&tree.path, started, &of.1) else {
         return started.clone();
     };
-    if is_sure {
+    if is_sure && (stamp.is_some() || since != of.1.own) {
         known().insert(tree.path.clone(), (of, since.clone()));
     }
     since
@@ -57,7 +77,62 @@ fn find_since(dir: &Path, started: &str, heads: &Heads) -> Option<(String, bool)
         true => joined,
         false => started.to_owned(),
     };
+    let since = if since == *own {
+        base_from_reflog(dir, own, &mut is_older).unwrap_or(since)
+    } else {
+        since
+    };
     Some((since, is_sure))
+}
+
+fn base_from_reflog(
+    dir: &Path,
+    own: &str,
+    is_older: &mut impl FnMut(&str, &str) -> bool,
+) -> Option<String> {
+    let log = git(dir, ["log", "--walk-reflogs", "--format=%H %gs", "HEAD"]).ok()?;
+    let mut walked = false;
+    for line in log.lines() {
+        let Some((commit, msg)) = line.split_once(' ') else {
+            continue;
+        };
+        if is_own_commit_step(msg) {
+            walked = true;
+            continue;
+        }
+        if msg.starts_with("merge ")
+            && !msg.ends_with(": Fast-forward")
+            && let Ok(merged) = git(
+                dir,
+                ["rev-parse", "--verify", "--quiet", &format!("{commit}^2")],
+            )
+            && is_older(&merged, own)
+        {
+            return Some(merged);
+        }
+        return (walked && commit != own && is_older(commit, own)).then(|| commit.to_owned());
+    }
+    None
+}
+
+fn is_own_commit_step(msg: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "commit: ",
+        "commit (amend): ",
+        "commit (initial): ",
+        "commit (merge): ",
+        "cherry-pick: ",
+        "revert: ",
+        "rebase (finish): ",
+        "rebase (pick): ",
+        "rebase (squash): ",
+        "rebase (fixup): ",
+        "rebase (reword): ",
+        "rebase (edit): ",
+        "rebase (continue): ",
+        "rebase (skip): ",
+    ];
+    PREFIXES.iter().any(|prefix| msg.starts_with(prefix))
 }
 
 pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {
@@ -298,5 +373,61 @@ mod tests {
         assert_eq!(paths(), ["own.txt"], "what it merged isn't its own");
         git(&tree.path, ["checkout", "--quiet", "--detach", &main]).unwrap();
         assert_eq!(paths(), [""; 0]);
+    }
+
+    #[test]
+    fn pushed_fast_forward_and_rebased_commits_still_show_in_changes() {
+        let repo = Repo::new();
+        let main = repo.repo();
+        git(&main, ["remote", "set-head", "origin", "main"]).unwrap();
+        let paths = |tree: &Worktree| -> Vec<_> {
+            changes(tree).unwrap().into_iter().map(|c| c.path).collect()
+        };
+
+        let direct = repo.thread("Direct push");
+        commit(&direct.path, "own.txt");
+        git(&direct.path, ["push", "--quiet", "origin", "HEAD:main"]).unwrap();
+        git(&direct.path, ["fetch", "--quiet", "origin"]).unwrap();
+        assert_eq!(paths(&direct), ["own.txt"]);
+        assert!(diff(&direct, "own.txt").unwrap().contains("+own.txt"));
+
+        git(&main, ["pull", "--quiet", "--ff-only", "origin", "main"]).unwrap();
+        commit(&main, "theirs.txt");
+        git(&main, ["push", "--quiet", "origin", "main"]).unwrap();
+        git(&direct.path, ["fetch", "--quiet", "origin"]).unwrap();
+        assert_eq!(paths(&direct), ["own.txt"]);
+
+        let rebased = repo.thread("Rebase push");
+        commit(&rebased.path, "rebased.txt");
+        git(&main, ["pull", "--quiet", "--ff-only", "origin", "main"]).unwrap();
+        commit(&main, "newer.txt");
+        git(&main, ["push", "--quiet", "origin", "main"]).unwrap();
+        git(&rebased.path, ["fetch", "--quiet", "origin"]).unwrap();
+        git(&rebased.path, ["rebase", "--quiet", "origin/main"]).unwrap();
+        git(&rebased.path, ["push", "--quiet", "origin", "HEAD:main"]).unwrap();
+        git(&rebased.path, ["fetch", "--quiet", "origin"]).unwrap();
+        assert_eq!(paths(&rebased), ["rebased.txt"]);
+        assert_eq!(diff(&rebased, "newer.txt").unwrap(), "");
+
+        git(
+            &rebased.path,
+            ["checkout", "--quiet", "--detach", "origin/main"],
+        )
+        .unwrap();
+        assert_eq!(paths(&rebased), [""; 0]);
+
+        let clean = repo.thread("Clean ff");
+        let side = repo.thread("Other PR");
+        commit(&side.path, "from-pr.txt");
+        git(&main, ["pull", "--quiet", "--ff-only", "origin", "main"]).unwrap();
+        git(
+            &main,
+            ["merge", "--quiet", "--no-ff", "--no-edit", &side.branch],
+        )
+        .unwrap();
+        git(&main, ["push", "--quiet", "origin", "main"]).unwrap();
+        git(&clean.path, ["fetch", "--quiet", "origin"]).unwrap();
+        git(&clean.path, ["merge", "--quiet", "origin/main"]).unwrap();
+        assert_eq!(paths(&clean), [""; 0]);
     }
 }
