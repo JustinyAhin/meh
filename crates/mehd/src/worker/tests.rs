@@ -1284,6 +1284,7 @@ async fn a_thread_says_that_its_commits_may_be_old() {
     let EventKind::Note {
         text,
         waits_for_you: false,
+        permission: None,
     } = &noted.kind
     else {
         panic!("{noted:?}");
@@ -1553,6 +1554,7 @@ async fn a_chosen_limit_counts_right_away_and_after_a_restart() {
 fn held() -> EventKind {
     EventKind::Note {
         text: waits_for_you(),
+        permission: None,
         waits_for_you: true,
     }
 }

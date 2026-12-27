@@ -359,6 +359,7 @@ pub fn every_kind() -> Vec<EventKind> {
         EventKind::Note {
             text: text(),
             waits_for_you: true,
+            permission: Some(id(9)),
         },
         EventKind::Asked {
             id: question,

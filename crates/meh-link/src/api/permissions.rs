@@ -1,6 +1,135 @@
+use super::{Scope, endpoint::endpoint};
+use meh_proto::id::{PermissionId, ThreadId};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 pub const FORMAT: u32 = 1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionState {
+    Waiting,
+    Approved,
+    Done,
+    Declined,
+    Over,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRequest {
+    pub thread: ThreadId,
+    pub state: PermissionState,
+    pub scopes: BTreeSet<String>,
+    pub format: u32,
+    pub title: String,
+    #[serde(default)]
+    pub says: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
+    #[serde(default)]
+    pub where_to_answer: String,
+    #[serde(default)]
+    pub asked_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MayApprove {
+    Yes,
+    NeedsANewerApp,
+    Elsewhere,
+    NotNow,
+}
+
+impl PermissionRequest {
+    pub fn may_approve(&self, has: impl Fn(Scope) -> bool) -> MayApprove {
+        let named = |name: &String| Scope::ALL.iter().find(|its| its.name() == name);
+        let has_it = |name: &String| named(name).is_some_and(|its| has(*its));
+        if self.state != PermissionState::Waiting {
+            MayApprove::NotNow
+        } else if self.scopes.is_empty() || !self.scopes.iter().all(has_it) {
+            MayApprove::Elsewhere
+        } else if self.format > FORMAT {
+            MayApprove::NeedsANewerApp
+        } else {
+            MayApprove::Yes
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionEnd {
+    Done,
+    Declined,
+    Over,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PermissionOutcome {
+    pub end: PermissionEnd,
+    pub note: String,
+    pub for_the_agent: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub renews_agent: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PermissionAnswer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<PermissionId>,
+    pub note: String,
+    pub for_the_agent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<PermissionOutcome>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetPermission {
+    pub permission: PermissionId,
+}
+
+endpoint!(GetPermission: GET "/v2/permissions/{permission}" (permission), Read => PermissionQuestion);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionQuestion {
+    pub question: Question,
+    pub hash: String,
+    pub format: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovePermission {
+    pub permission: PermissionId,
+    pub hash: String,
+    #[serde(default)]
+    pub format: u32,
+}
+
+endpoint!(
+    ApprovePermission: POST "/v2/permissions/{permission}/approve" (permission), Operate
+        => Option<ChangedPermission>
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedPermission {
+    pub why: String,
+    pub now: PermissionQuestion,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclinePermission {
+    pub permission: PermissionId,
+}
+
+endpoint!(DeclinePermission: POST "/v2/permissions/{permission}/decline" (permission), Operate => ());
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -141,6 +270,7 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{Index, News};
     use serde_json::json;
 
     #[test]
@@ -161,6 +291,94 @@ mod tests {
         };
         let read: Question = serde_json::from_value(wire).unwrap();
         assert_eq!(read.asker, Some(asker));
+    }
+
+    fn request() -> serde_json::Value {
+        json!({"thread": ThreadId::made_at(1), "state": "waiting", "scopes": ["admin"],
+            "format": 1, "title": "Add Toy"})
+    }
+
+    #[test]
+    fn a_request_is_read_from_a_newer_gateway_and_one_it_cant_read_is_left_out() {
+        let [newer, broken] = [1, 2].map(PermissionId::made_at);
+        let mut its = request();
+        its["state"] = json!("finishing");
+        its["mood"] = json!("bored");
+        let mut index = serde_json::to_value(Index::default()).unwrap();
+        assert!(index.get("permissions").is_none(), "older apps get none");
+        index["permissions"] = json!({newer.to_string(): its, broken.to_string(): {"title": "a"}});
+        let index: Index =
+            meh_proto::readable::as_an_app(|| serde_json::from_value(index)).unwrap();
+        assert_eq!(index.permissions.keys().collect::<Vec<_>>(), [&newer]);
+        let its = &index.permissions[&newer];
+        assert_eq!(its.state, PermissionState::Unknown);
+        assert_eq!(its.may_approve(|_| true), MayApprove::NotNow);
+    }
+
+    #[test]
+    fn news_changes_one_request_and_takes_it_away() {
+        let permission = PermissionId::made_at(1);
+        let news = |request: Option<serde_json::Value>| {
+            let news = json!({"news": "permission", "permission": permission, "request": request});
+            serde_json::from_value::<News>(news).unwrap()
+        };
+        let mut index = Index::default();
+        index.apply(news(Some(request())));
+        assert_eq!(index.permissions[&permission].title, "Add Toy");
+        index.apply(news(None));
+        assert!(index.permissions.is_empty());
+    }
+
+    #[test]
+    fn only_an_app_that_has_every_scope_and_shows_everything_may_say_yes() {
+        let read = |change: serde_json::Value| -> PermissionRequest {
+            let mut its = request();
+            let change = change.as_object().unwrap().clone();
+            its.as_object_mut().unwrap().extend(change);
+            serde_json::from_value(its).unwrap()
+        };
+        let all = |_| true;
+        assert_eq!(read(json!({})).may_approve(all), MayApprove::Yes);
+        let has_no_admin = |scope| scope != Scope::Admin;
+        for (change, says) in [
+            (
+                json!({"scopes": ["manage", "admin"]}),
+                MayApprove::Elsewhere,
+            ),
+            (json!({"format": FORMAT + 1}), MayApprove::Elsewhere),
+        ] {
+            assert_eq!(read(change).may_approve(has_no_admin), says);
+        }
+        for (change, says) in [
+            (json!({"scopes": []}), MayApprove::Elsewhere),
+            (json!({"scopes": ["admin", "moon"]}), MayApprove::Elsewhere),
+            (json!({"format": FORMAT + 1}), MayApprove::NeedsANewerApp),
+            (json!({"state": "approved"}), MayApprove::NotNow),
+        ] {
+            assert_eq!(read(change).may_approve(all), says);
+        }
+    }
+
+    #[test]
+    fn a_yes_without_a_format_is_read_as_one_that_shows_nothing() {
+        let yes = json!({"permission": PermissionId::made_at(1), "hash": "0f"});
+        let yes: ApprovePermission = serde_json::from_value(yes).unwrap();
+        assert_eq!(yes.format, 0);
+        assert!(yes.format < Question::default().format());
+    }
+
+    #[test]
+    fn an_answer_and_an_outcome_are_read_from_a_newer_gateway() {
+        let outcome = json!({"end": "partly", "note": "Added Toy", "on": ["a"]});
+        let answer =
+            json!({"permission": PermissionId::made_at(1), "outcome": outcome, "later": 1});
+        let answer: PermissionAnswer = serde_json::from_value(answer).unwrap();
+        let outcome = answer.outcome.unwrap();
+        assert_eq!(
+            (outcome.end, &*outcome.note),
+            (PermissionEnd::Unknown, "Added Toy")
+        );
+        assert!(!outcome.renews_agent);
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::{
     now_ms,
 };
 use meh_link::{
+    answer::FailureKind,
     api::{
         Ask, Finished, ForThread, Order, Report, StartThread, SuggestionAct, ThreadCommand, What,
         WorkerInfo, ask, for_thread,
@@ -349,7 +350,14 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             panel: TOY.into(),
         }
         .into(),
-        Some(Ask::ReadPanel(_)) => order::Describe {
+        Some(Ask::ReadPanel(_)) => ask::Permission {
+            thread: parent(),
+            call: "1".into(),
+            change: "install_extension".into(),
+            with: json!({}),
+        }
+        .into(),
+        Some(Ask::Permission(_)) => order::Describe {
             thread: child(),
             limit: 1000,
             at: None,
@@ -525,11 +533,15 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     let mut before = desk.bench.settings_and_secrets();
     for what in every_request(project, by) {
         let is_a_wanted_skill = matches!(what, Ask::WantSkill(_));
+        let isnt_there_yet = matches!(what, Ask::Permission(_));
         let is_refused =
             matches!(&what, Ask::Thread(ask::Thread { command, .. }) if !is_for_agents(command));
         let said = format!("{what:?}");
         let answer = soon(answers(&asks, what)).await;
         match is_refused {
+            _ if isnt_there_yet => {
+                assert_eq!(answer.unwrap_err().kind, FailureKind::TooOld);
+            }
             true => {
                 let why = answer.unwrap_err().to_string();
                 assert!(why.contains("an agent can't do that"), "{said}: {why}");

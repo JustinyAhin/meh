@@ -3,8 +3,8 @@ use crate::{
     content::Block,
     goal::{GoalEnd, StuckBy},
     id::{
-        DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
-        THREAD_LINK, ThreadId, WaitId,
+        DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, SecretRequestId,
+        SuggestionId, THREAD_LINK, ThreadId, WaitId,
     },
     outline::Skipped,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
@@ -398,6 +398,7 @@ impl EventKind {
         Self::Note {
             text: text.into(),
             waits_for_you: false,
+            permission: None,
         }
     }
 }
@@ -925,6 +926,9 @@ pub enum EventKind {
         text: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits_for_you: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        permission: Option<PermissionId>,
     },
     Asked {
         id: QuestionId,

@@ -115,6 +115,8 @@ fn thread_commands() -> Vec<Value> {
             {"do": "text", "text": "a"},
             {"do": "copy", "cut": true},
         ]}),
+        json!({"do": "permission_over", "permission": T, "call": "c", "outcome": {
+            "end": "done", "note": "Added Toy", "for_the_agent": "It's on", "renews_agent": true}}),
         json!({"do": "say_tried", "tried": {"read": [{"look": {"look": "changes"}, "stamp": "0f"}], "problem": "a"}}),
     ]
 }
@@ -165,6 +167,8 @@ fn asks() -> Vec<Value> {
         json!({"ask": "open_pr", "new": {"repository": "a/b", "from": "a/b", "branch": "c", "title": "t", "body": "", "draft": true}}),
         json!({"ask": "pushed", "thread": T, "repository": "a/b", "branch": "meh/c"}),
         json!({"ask": "change_pr", "pr": "a/b#1", "change": {"do": "merge"}}),
+        json!({"ask": "permission", "thread": T, "call": "c", "change": "install_extension",
+            "with": {"repository": "acme/tools"}}),
         json!({"ask": "github_token"}),
         json!({"ask": "turns_used", "ledger": "a", "turns": [turn_used()]}),
         json!({"ask": "mismatches", "found": [

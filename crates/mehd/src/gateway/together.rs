@@ -11,6 +11,7 @@ mod lending;
 pub mod news;
 pub mod notifications;
 mod offers;
+mod permissions;
 pub mod removal;
 pub mod reports;
 pub mod requests;

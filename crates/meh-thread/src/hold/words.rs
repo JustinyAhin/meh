@@ -45,6 +45,7 @@ pub fn now_waits_for_you<'a>(
         EventKind::Note {
             text,
             waits_for_you,
+            permission: None,
         },
     ]
 }

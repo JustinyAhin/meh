@@ -1,4 +1,7 @@
-use super::{Drew, Fetched, Hidden, InTurn, Input, Open, PutAway, Said, SuggestionAct};
+use super::{
+    Drew, Fetched, Hidden, InTurn, Input, Open, PutAway, Said, SuggestionAct,
+    permissions::PermissionOutcome,
+};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
@@ -7,7 +10,7 @@ use meh_proto::{
     folder::{Look, Seen, Watched},
     gist,
     goal::GoalEnd,
-    id::{EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, WaitId},
+    id::{EditId, MessageId, PermissionId, QuestionId, SecretRequestId, SuggestionId, WaitId},
     thread::Summary,
     ui::{Shown, Tab},
 };
@@ -305,6 +308,12 @@ requests! {
         UseScreen { by: String, #[serde(default)] id: String, inputs: Vec<Input>, #[serde(default, skip_serializing_if = "Option::is_none")] in_turn: Option<InTurn> } => Option<Said>;
         DrewScreen { by: String, id: String, drew: Drew } => ();
         SayTried { tried: Tried } => ();
+        PermissionOver {
+            permission: PermissionId,
+            #[serde(default)]
+            call: String,
+            outcome: PermissionOutcome,
+        } => ();
         #[serde(untagged)]
         ThreadCommand;
     }
@@ -337,7 +346,8 @@ impl ForThread {
             | Self::SeeScreens(_)
             | Self::UseScreen(_)
             | Self::DrewScreen(_)
-            | Self::SayTried(_) => None,
+            | Self::SayTried(_)
+            | Self::PermissionOver(_) => None,
         }
     }
 

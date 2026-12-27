@@ -89,7 +89,9 @@ use meh_proto::{
         Usage,
     },
     extension::Notes,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{
+        ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, ThreadId,
+    },
     outline::Turn,
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
@@ -224,6 +226,12 @@ pub struct Index {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub held_answers: BTreeMap<ThreadId, Vec<HeldAnswer>>,
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub permissions: BTreeMap<PermissionId, permissions::PermissionRequest>,
     #[serde(
         default,
         deserialize_with = "known",
@@ -559,6 +567,7 @@ impl Index {
                 self.threads.remove(&thread);
                 self.held_messages.remove(&thread);
                 self.held_answers.remove(&thread);
+                self.permissions.retain(|_, its| its.thread != thread);
             }
             News::HeldMessages { thread, messages } => match messages.is_empty() {
                 true => drop(self.held_messages.remove(&thread)),
@@ -567,6 +576,13 @@ impl Index {
             News::HeldAnswers { thread, answers } => match answers.is_empty() {
                 true => drop(self.held_answers.remove(&thread)),
                 false => drop(self.held_answers.insert(thread, answers)),
+            },
+            News::Permission {
+                permission,
+                request,
+            } => match request {
+                Some(request) => drop(self.permissions.insert(permission, *request)),
+                None => drop(self.permissions.remove(&permission)),
             },
             News::Starting { thread, starting } => match starting {
                 Some(starting) => drop(self.starting.insert(thread, *starting)),
@@ -700,6 +716,10 @@ pub enum News {
     HeldAnswers {
         thread: ThreadId,
         answers: Vec<HeldAnswer>,
+    },
+    Permission {
+        permission: PermissionId,
+        request: Option<Box<permissions::PermissionRequest>>,
     },
     Starting {
         thread: ThreadId,

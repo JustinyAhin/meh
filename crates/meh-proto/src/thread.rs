@@ -906,6 +906,7 @@ mod tests {
         let waits = EventKind::Note {
             text: "It waits for you.".into(),
             waits_for_you: true,
+            permission: None,
         };
         for ends in [waits, finished(TurnEnd::Interrupted)] {
             let mut log = Log::new();

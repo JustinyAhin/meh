@@ -3,6 +3,7 @@ use super::{
     mismatches::NumberedMismatch,
     order::{Commits, Describe, Finished},
     parcels::Parcel,
+    permissions::PermissionAnswer,
     skills::SkillIs,
     usage::TurnUsed,
 };
@@ -122,6 +123,14 @@ requests! {
         } => ();
         TryExtension { thread: ThreadId, folder: String } => Tried;
         ReadPanel { thread: ThreadId, panel: String } => String;
+        Permission {
+            thread: ThreadId,
+            #[serde(default)]
+            call: String,
+            change: String,
+            #[serde(default)]
+            with: serde_json::Value,
+        } => PermissionAnswer;
         Describe;
         Commits;
         Finished;

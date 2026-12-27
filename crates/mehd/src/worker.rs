@@ -1991,6 +1991,7 @@ fn didnt_fetch(why: String) -> EventKind {
              has. It may be old. {why}"
         ),
         waits_for_you: false,
+        permission: None,
     }
 }
 

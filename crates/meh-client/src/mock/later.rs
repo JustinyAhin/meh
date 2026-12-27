@@ -238,6 +238,10 @@ fn index_with_everything() -> Index {
     all["state"]["extension_repositories"] = json!({"acme/tools": {}});
     all["panels_opened"] = json!(["terminal"]);
     all["pages_unread"] = json!({"account:coverage": {"tone": "warn"}});
+    all["permissions"] = json!({meh_proto::id::PermissionId::made_at(1).to_string(): {
+        "thread": ThreadId::made_at(1), "state": "waiting", "scopes": ["admin"], "format": 1,
+        "title": "X", "says": "X", "trouble": "X", "where_to_answer": "X", "asked_ms": 1,
+    }});
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
@@ -285,6 +289,7 @@ fn index_with_everything() -> Index {
             holds_messages,
             held_messages,
             held_answers,
+            permissions,
             starting,
             slow_move,
             knows_extensions

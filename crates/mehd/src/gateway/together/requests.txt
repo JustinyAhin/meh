@@ -108,6 +108,9 @@ POST   /v2/notifications/seen           operate  SeeNotifications
 POST   /v2/pairings                     anyone   StartPairing
 POST   /v2/pairings/{pairing}/finish    anyone   FinishPairing
 PUT    /v2/panels/{panel}/opened        operate  NoteOpened
+GET    /v2/permissions/{permission}     read     GetPermission
+POST   /v2/permissions/{permission}/approve operate  ApprovePermission
+POST   /v2/permissions/{permission}/decline operate  DeclinePermission
 POST   /v2/profiles                     manage   AddProfile
 DELETE /v2/profiles/{profile}           manage   RemoveProfile
 PUT    /v2/profiles/{profile}/group     manage   GroupProfile

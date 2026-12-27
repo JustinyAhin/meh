@@ -5,7 +5,7 @@ use crate::{
     worker::Said,
 };
 use meh_link::{
-    answer::{Answer, Failure, answer, fine},
+    answer::{Answer, Failure, FailureKind, answer, fine},
     api::{
         PutAway, Report, ThreadCommand,
         for_thread::{self, ForThread},
@@ -80,6 +80,10 @@ impl LocalDevice {
                 answer(look, |its| self.look_in_folder(thread, its.look)).await
             }
             ForThread::SayTried(said) => answer(said, async |_| fine(())).await,
+            ForThread::PermissionOver(over) => {
+                let why = "this device can't hear of a permission yet";
+                answer(over, async |_| Err(Failure::new(FailureKind::TooOld, why))).await
+            }
             ForThread::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
             }

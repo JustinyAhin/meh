@@ -139,6 +139,7 @@ impl Rights<'_> {
             Ask::TryExtension(its) => self.may_look_beside(its.thread),
             Ask::ReadPanel(its) => self.may_look_beside(its.thread),
             Ask::Pushed(its) => self.may_look_beside(its.thread),
+            Ask::Permission(its) => self.may_look_beside(its.thread),
             Ask::Describe(its) => self.may_reach(its.thread),
             Ask::Commits(its) => self.may_reach(its.thread),
             Ask::Finished(its) => {
