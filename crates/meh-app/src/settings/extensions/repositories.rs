@@ -1,4 +1,4 @@
-use super::{Columns, why_not};
+use super::why_not;
 use crate::{
     look::{button_ground, look},
     names::Named as _,
@@ -6,7 +6,6 @@ use crate::{
     rows::{Head, Row, group, needs_you},
     setup::RepositoryFor,
     shell::{At, Shell},
-    table::TableRow,
     ui::{self, Weight},
 };
 use gpui_kit::*;
@@ -50,7 +49,7 @@ impl Shell {
         group([row])
     }
 
-    pub fn render_repositories(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_repositories(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shown = self.extensions();
         let mut head = Head::new("Repositories").below(self.at, &cx.weak_entity(), cx);
         let Some(all) = shown.here() else {
@@ -67,7 +66,6 @@ impl Shell {
             );
             head = head.action(self.check_extensions(cx)).action(add);
         }
-        let columns = Columns::new(self.room_on_a_page(window));
         let mut content = vec![head.render()];
         if all.repositories.is_empty() {
             content.push(ui::quiet(all.repository_summary.words.clone(), cx).into_any_element());
@@ -75,7 +73,7 @@ impl Shell {
             let rows = all
                 .repositories
                 .iter()
-                .map(|it| self.repository_row(it, columns, cx));
+                .map(|it| self.repository_row(it, cx));
             content.push(group(rows));
         }
         content.extend(why_not(&shown, cx));
@@ -97,12 +95,7 @@ impl Shell {
         }
     }
 
-    fn repository_row(
-        &self,
-        it: &Repository,
-        columns: Columns,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn repository_row(&self, it: &Repository, cx: &mut Context<Self>) -> Stateful<Div> {
         let key = SharedString::from(format!("more-{}", it.repository));
         let (url, repository) = (it.url.clone(), it.repository.clone());
         let removing = self.is_doing(
@@ -136,21 +129,15 @@ impl Shell {
             Some(Tone::Working) => Some(ui::spinner(&look(cx))),
             _ => None,
         };
-        let details = columns
-            .details(false)
-            .child(self.detail_cell(&it.repository, &it.about, says, cx))
-            .children(mark)
-            .child(more);
-        let row = TableRow {
-            id: SharedString::from(format!("repository-{}", it.repository)),
-            name: it.name.clone(),
-            icon: ui::icon("folder-git-2").text_color(look(cx).quiet),
-            beside: vec![],
-            cells: vec![details.into_any_element()],
-            chevron: None,
-            is_nested: false,
-            is_faint: false,
-        };
-        columns.table.row(row, &self.holes, cx)
+        let is_loud = matches!(says.map(|it| it.tone), Some(Tone::NeedsYou | Tone::Failed));
+        Row::new(it.name.clone())
+            .icon("folder-git-2", cx)
+            .a_thing()
+            .on_one_line()
+            .detail(says.map_or(&it.about, |says| &says.words).clone())
+            .loud(is_loud)
+            .show_some(mark)
+            .control(more)
+            .render(cx)
     }
 }

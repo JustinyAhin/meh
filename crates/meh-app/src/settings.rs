@@ -257,7 +257,7 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
-            At::ExtensionRepositories => self.render_repositories(window, cx),
+            At::ExtensionRepositories => self.render_repositories(cx),
             At::ExtensionSettings(id) => self.render_extension_page(id, window, cx),
             At::FoundConnectors => self.render_found_connectors(window, cx),
             At::AddConnector(project) => self.render_add_connector_for(project, window, cx),
