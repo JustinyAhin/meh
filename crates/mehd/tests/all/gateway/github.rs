@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
+    os::unix::fs::PermissionsExt as _,
 };
 use tokio::{net::TcpListener, sync::watch};
 
@@ -779,6 +780,12 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         .unwrap();
     assert_eq!((opened.number, opened.state), (482, PrState::Draft));
     assert_eq!(how, Opened::Now);
+    let audited = |what: &str| {
+        let did = remote.net.gateway.audited(100).unwrap();
+        did.iter().filter(|it| it.what == what).count()
+    };
+    let pushed_it = format!("pushed refs/heads/{branch} to acme/api");
+    assert_eq!(audited(&pushed_it), 1);
     let to_main = std::fs::read_to_string(format!("{}-main", seen.display())).unwrap();
     assert!(to_main.contains("403"), "{to_main}");
     let seen = std::fs::read_to_string(&seen).unwrap();
@@ -822,6 +829,38 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         .await
         .unwrap();
     assert_eq!((again.0.number, again.1), (482, Opened::Before));
+
+    let ssh = remote.net.dir.join("ssh");
+    let script = format!(
+        "#!/bin/sh\nfor what; do :; done\ncd '{}' && eval \"$what\"\n",
+        github.repositories.display()
+    );
+    std::fs::write(&ssh, script).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &tree,
+        &format!("config core.sshCommand '{}'", ssh.display()),
+    );
+    git(&tree, "config core.hooksPath /dev/null");
+    git(
+        &tree,
+        "config remote.origin.pushurl git@github.com:acme/api.git",
+    );
+    git(
+        &tree,
+        "-c user.name=a -c user.email=a@b commit --quiet --allow-empty -m more",
+    );
+    let says = format!("says it {pushed_it} with its own git");
+    assert_eq!(audited(&says), 0);
+    local_device
+        .open_pr(thread, "Another", "", true)
+        .await
+        .unwrap();
+    let pushed = git(&there, &format!("rev-parse '{branch}'"));
+    assert_eq!(pushed, git(&tree, "rev-parse HEAD"));
+    meh_testing::blocks_until(|| audited(&says), |times| *times == 1);
+    assert_eq!(audited(&pushed_it), 1, "it didn't go through the gateway");
+    git(&tree, "config --unset remote.origin.pushurl");
     let look_again = || {
         let of = GetPullRequest::of(&number(482));
         app.ask(GetPullRequest { at_most: 0, ..of })

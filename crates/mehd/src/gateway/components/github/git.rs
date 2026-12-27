@@ -30,6 +30,8 @@ const NOT_LET_IN: &str =
     "GitHub doesn't accept your sign-in. Run it again, or sign in to it again in meh";
 const NOT_ITS_OWN: &str = "no project here has that repository";
 
+const LONGEST_BRANCH: usize = 250;
+
 type Allowed<T> = std::result::Result<T, String>;
 
 pub fn carries(gateway: &Gateway, worker: DeviceId, repository: &str) -> bool {
@@ -92,6 +94,24 @@ pub async fn carry(
     };
     let (parts, body) = answer.into_parts();
     Ok(Response::from_parts(parts, cancel_on(ends, passes(body))))
+}
+
+pub fn has_pushed(
+    gateway: &Gateway,
+    worker: DeviceId,
+    repository: &str,
+    branch: &str,
+) -> Result<()> {
+    may_act(gateway, worker)?;
+    let its = github_repository(&format!("https://github.com/{repository}"));
+    let is_plain = (1..=LONGEST_BRANCH).contains(&branch.len())
+        && !branch.contains(|c: char| c.is_control() || c.is_whitespace());
+    if its.as_deref() != Some(repository) || !is_plain {
+        return Err(Trouble::Refused("that's no branch on GitHub".into()).into());
+    }
+    let did = format!("says it pushed refs/heads/{branch} to {repository} with its own git");
+    note(gateway, worker, &[did]);
+    Ok(())
 }
 
 fn no(words: &str) -> Response {

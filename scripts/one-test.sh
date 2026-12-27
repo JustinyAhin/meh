@@ -5,6 +5,8 @@ most=$1
 ends_within=$2
 shift 2
 unset CLAUDE_CONFIG_DIR CODEX_HOME ZDOTDIR BASH_ENV
+export NO_PROXY=127.0.0.1,::1,localhost no_proxy=127.0.0.1,::1,localhost
+unset GIT_SSH GIT_SSH_COMMAND
 unset GIT_COMMON_DIR GIT_DIR GIT_INDEX_FILE GIT_PREFIX GIT_WORK_TREE
 [ -n "${MEH_TESTS_GROUP:-}" ] || exec "$@"
 

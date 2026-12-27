@@ -86,6 +86,11 @@ requests! {
         Search { search: super::threads::SearchThreads } => search::Searched;
         Pr { pr: PrId, at_most_ms: u64 } => Known<PrDetail>;
         OpenPr { new: Box<NewPr> } => Known<PrDetail>;
+        Pushed {
+            thread: ThreadId,
+            repository: String,
+            branch: String,
+        } => ();
         ChangePr { pr: PrId, change: PrChange } => Known<PrDetail>;
         WantSkill {
             thread: ThreadId,

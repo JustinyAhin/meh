@@ -142,6 +142,9 @@ impl LocalDevice {
             .push(self.gateway_client())
             .await
             .map_err(error_string)?;
+        for repository in pushed.without_the_gateway {
+            self.tells_of_a_push(thread, repository, pushed.branch.clone());
+        }
         if let Some(known) = self.open_pr_from(thread, &pushed.branch) {
             let id = known.id().ok_or("this thread has no pull request")?;
             let known = self.pr_at_most(thread, id, Duration::ZERO).await?;
@@ -170,6 +173,20 @@ impl LocalDevice {
         let opened = self.ask(ask::OpenPr { new }).await?;
         self.take_pr(thread, &opened).await.map_err(error_string)?;
         Ok((opened.is, Opened::Now))
+    }
+
+    fn tells_of_a_push(&self, thread: ThreadId, repository: String, branch: String) {
+        let its = self.clone();
+        let pushed = ask::Pushed {
+            thread,
+            repository,
+            branch,
+        };
+        tokio::spawn(async move {
+            if let Err(error) = its.ask(pushed).await {
+                tracing::warn!("exception.message" = %error, "the gateway didn't log a push");
+            }
+        });
     }
 
     pub async fn read_pr(&self, thread: ThreadId, pr: PrId) -> Result<Known<PrDetail>, Failure> {

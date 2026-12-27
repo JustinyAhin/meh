@@ -30,7 +30,7 @@ pub use crate::gateway::shared::github::{GitHub, Places};
 pub use account::{finish, sign_out, start};
 pub use asking::{peek, read};
 pub use clicks::note_click;
-pub use git::{carries, carry};
+pub use git::{carries, carry, has_pushed};
 pub use pulls::{
     catch_up, change, get, note_panel, open, plan, that_a_device_asks_for, threads_changed,
 };

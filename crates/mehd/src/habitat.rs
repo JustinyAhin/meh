@@ -113,6 +113,7 @@ pub struct Pushed {
     pub branch: String,
     pub origin: Option<String>,
     pub upstream: Option<String>,
+    pub without_the_gateway: Vec<String>,
 }
 
 pub enum Restored {

@@ -1167,3 +1167,25 @@ async fn everybody_who_asks_hears_the_real_reason() {
     let times = desk.github.times("pullRequest(number");
     assert!(times <= 2, "asked {times} times");
 }
+
+#[tokio::test]
+async fn a_push_the_gateway_didnt_see_is_logged_as_its_device_tells_it() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    let tells = |repository: &str, branch: &str| {
+        has_pushed(&desk.bench.gateway, desk.worker.id, repository, branch)
+    };
+    tells("acme/api", "meh/fix-it").unwrap();
+    let said = "says it pushed refs/heads/meh/fix-it to acme/api with its own git";
+    assert!(desk.bench.audited().contains(&said.to_owned()));
+    let before = desk.bench.audited();
+    for (repository, branch) in [
+        ("acme/api", "meh/x\npushed something else"),
+        ("acme/api and more", "meh/x"),
+        ("acme/api", ""),
+        ("acme/api", "meh/x to acme/web"),
+        ("acme/api", &*"x".repeat(1000)),
+    ] {
+        tells(repository, branch).unwrap_err();
+    }
+    assert_eq!(desk.bench.audited(), before);
+}

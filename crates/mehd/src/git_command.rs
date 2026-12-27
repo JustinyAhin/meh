@@ -208,8 +208,13 @@ fn run_and_judge<S: AsRef<OsStr>>(
         meh_telemetry::exited(&span, code);
     }
     if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr);
-        return Err(GitError::Git(without_secrets_in_urls(said.trim())));
+        let mut said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        for rejected in String::from_utf8_lossy(&out.stdout).lines() {
+            if verb == "push" && rejected.starts_with("!\t") {
+                said = format!("{rejected}\n{said}");
+            }
+        }
+        return Err(GitError::Git(without_secrets_in_urls(&said)));
     }
     Ok(out.stdout)
 }

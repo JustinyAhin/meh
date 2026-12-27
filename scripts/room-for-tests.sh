@@ -19,7 +19,8 @@ done
 
 rm -rf "${all:?}/$PPID"
 mkdir "$all/$PPID"
-printf '[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n' > "$all/$PPID/gitconfig"
+printf '%s\n' '[gc]' 'auto = 0' '[maintenance]' 'auto = false' \
+  '[http "https://github.com/"]' 'proxy = http://127.0.0.1:1' > "$all/$PPID/gitconfig"
 echo "TMPDIR=$all/$PPID" >> "$NEXTEST_ENV"
 echo "GIT_CONFIG_GLOBAL=$all/$PPID/gitconfig" >> "$NEXTEST_ENV"
 echo "SHELL=/bin/sh" >> "$NEXTEST_ENV"

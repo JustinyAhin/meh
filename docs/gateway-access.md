@@ -58,7 +58,7 @@ Its agents ask through it, so its key can ask the same without them. `together/f
 - **Only projects its group allows.** For the rest, there's no such thread. Without a group that's every project.
 - **It starts, stops, renames and archives threads below its own,** answers only what one directly below it asks, and writes to
   others only as one of its own.
-- **meh's own git fetches and pushes only its projects' repositories,** and only branches that start with `meh/` and belong to one of that worker's own threads.
+- **Through the gateway, meh's own git fetches and pushes only its projects' repositories,** and only branches that start with `meh/` and belong to one of that worker's own threads.
 - **It calls a connector only for a thread of its own,** if the project has it. `components/connectors/serving.rs` checks each
   request, and the gateway keeps the key.
 - **An extension's command reaches only the account's hosts,** for a thread of its own, while the extension is on, used in that

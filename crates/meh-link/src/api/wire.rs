@@ -162,6 +162,7 @@ fn asks() -> Vec<Value> {
         json!({"ask": "finished", "finished": finished()}),
         json!({"ask": "pr", "pr": "a/b#1", "at_most_ms": 5}),
         json!({"ask": "open_pr", "new": {"repository": "a/b", "from": "a/b", "branch": "c", "title": "t", "body": "", "draft": true}}),
+        json!({"ask": "pushed", "thread": T, "repository": "a/b", "branch": "meh/c"}),
         json!({"ask": "change_pr", "pr": "a/b#1", "change": {"do": "merge"}}),
         json!({"ask": "github_token"}),
         json!({"ask": "turns_used", "ledger": "a", "turns": [turn_used()]}),

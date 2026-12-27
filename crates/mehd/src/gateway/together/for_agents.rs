@@ -191,6 +191,9 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
             .await
         }
         Ask::OpenPr(open) => answer(open, |its| github::open(gateway, device, *its.new)).await,
+        Ask::Pushed(pushed) => answer_now(pushed, |its| {
+            github::has_pushed(gateway, device, &its.repository, &its.branch)
+        }),
         Ask::ChangePr(change) => {
             answer(change, async |its| {
                 github::change(gateway, device, &its.pr, its.change).await

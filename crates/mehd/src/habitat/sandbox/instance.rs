@@ -427,6 +427,7 @@ impl Habitat for Sandbox {
                 let on_github =
                     |remote| github_repository(&repository::remote_called(repo, remote)?);
                 Ok::<_, WorkerError>(Pushed {
+                    without_the_gateway: Vec::new(),
                     branch,
                     origin: on_github("origin"),
                     upstream: on_github("upstream"),

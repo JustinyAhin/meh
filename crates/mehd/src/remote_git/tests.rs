@@ -2,7 +2,10 @@ use super::*;
 use crate::{
     git::git,
     git_credentials::Credential,
-    repository::{clone, fetch, fixture::give_identity},
+    repository::{
+        clone, fetch,
+        fixture::{commit, give_identity},
+    },
 };
 use axum::{
     Router,
@@ -12,7 +15,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use meh_testing::{Folder, GitQuery, GitServer};
-use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+};
 use tokio::net::TcpListener;
 
 const GIVES: &str = "!f() { echo username=dana; echo password=its-secret; }; f";
@@ -27,6 +38,7 @@ struct Door {
     at: String,
     lets_in: Mutex<Option<String>>,
     asked: Mutex<Vec<String>>,
+    is_read_only: AtomicBool,
 }
 
 impl Door {
@@ -37,6 +49,7 @@ impl Door {
             at: format!("http://{}", listener.local_addr().unwrap()),
             lets_in: Mutex::new(Some(Credential::new(to.0, to.1).authorization())),
             asked: Mutex::default(),
+            is_read_only: AtomicBool::new(false),
         });
         let router = Router::new().fallback(answers).with_state(door.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -67,6 +80,10 @@ async fn answers(
     if sent != Some(&*lets_in) {
         let asks = [("www-authenticate", "Basic realm=\"GitHub\"")];
         return (StatusCode::UNAUTHORIZED, asks).into_response();
+    }
+    let is_push = uri.to_string().contains("receive-pack");
+    if is_push && door.is_read_only.load(SeqCst) {
+        return (StatusCode::FORBIDDEN, "you may only read this").into_response();
     }
     let header = |name: &str| {
         let value = headers.get(name).map(|value| value.to_str().unwrap());
@@ -132,6 +149,39 @@ impl Remote {
         git(&repo, ["config", "credential.helper", helper]).unwrap();
         give_identity(&repo);
         repo
+    }
+
+    fn work(&self, helper: &str) -> PathBuf {
+        let repo = self.checkout(helper);
+        git(&repo, ["switch", "-q", "-c", "meh/x"]).unwrap();
+        commit(&repo, "one");
+        let hook = repo.join(".git/hooks/pre-push");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\necho ran >> hooked\n[ ! -e refuses ]\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        repo
+    }
+
+    fn pushes(&self, repo: &Path) -> Result<PushedWith> {
+        push(repo, "meh/x:meh/x", Some(&self.proxy))
+    }
+
+    fn new_there(&self) -> PushedWith {
+        PushedWith::TheComputersGit {
+            new_at: vec![self.url()],
+        }
+    }
+
+    fn refs(&self) -> String {
+        git(&self.there(), ["for-each-ref", "--format=%(refname)"]).unwrap()
+    }
+
+    fn sent(&self) -> [usize; 2] {
+        [&self.github, &self.gateway].map(|door| {
+            let asked = door.asked();
+            let sent = asked.iter().filter(|it| it.starts_with("POST"));
+            sent.filter(|it| it.contains("receive-pack")).count()
+        })
     }
 
     fn asked(&self) -> (usize, usize) {
@@ -442,4 +492,118 @@ async fn whats_said_of_a_failed_read_is_gits_and_not_a_helpers() {
             .any(|(its, to)| its == name && to == Some("0".as_ref()))
     };
     assert!(set("GIT_TRACE") && set("GIT_TRACE2_EVENT") && set("GIT_TRACE_CURL"));
+}
+
+#[test]
+fn a_push_is_new_only_where_something_changed() {
+    let said = "a hook\nTo first\n=\ta:a\t[up to date]\nTo second\n*\ta:a\t[new branch]\n\
+                To third\n \ta:a\t1..2\nDone\n";
+    assert_eq!(new_at(said), ["second", "third"]);
+}
+
+fn hooked(repo: &Path) -> usize {
+    let ran = fs::read_to_string(repo.join("hooked"));
+    let count = ran.map_or(0, |ran| ran.lines().count());
+    let _ = fs::remove_file(repo.join("hooked"));
+    count
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_is_sent_once_with_the_computers_git_and_only_that_branch() {
+    let remote = Remote::new().await;
+    let repo = remote.work(GIVES);
+    git(&repo, ["config", "push.followTags", "true"]).unwrap();
+    git(&repo, ["tag", "-a", "v1", "-m", "v1"]).unwrap();
+    assert_eq!(remote.pushes(&repo).unwrap(), remote.new_there());
+    assert_eq!((remote.sent(), hooked(&repo)), ([1, 0], 1));
+    assert_eq!(remote.refs(), "refs/heads/main\nrefs/heads/meh/x");
+    git(&repo, ["update-ref", "-d", "refs/remotes/origin/meh/x"]).unwrap();
+    assert_eq!(
+        remote.pushes(&repo).unwrap(),
+        PushedWith::TheComputersGit { new_at: vec![] }
+    );
+    git(
+        &repo,
+        [
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    )
+    .unwrap();
+    commit(&repo, "two");
+    assert_eq!(remote.pushes(&repo).unwrap(), remote.new_there());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_goes_through_meh_only_if_the_computer_has_no_access() {
+    let remote = Remote::new().await;
+    let repo = remote.work(FAILS);
+    assert_eq!(remote.pushes(&repo).unwrap(), PushedWith::SignIn);
+    assert_eq!((remote.sent(), hooked(&repo)), ([0, 1], 1));
+
+    git(&repo, ["config", "credential.helper", GIVES]).unwrap();
+    remote.github.is_read_only.store(true, SeqCst);
+    commit(&repo, "two");
+    assert_eq!(remote.pushes(&repo).unwrap(), PushedWith::SignIn);
+    assert_eq!((remote.sent(), hooked(&repo)), ([0, 1], 1));
+
+    remote.github.is_read_only.store(false, SeqCst);
+    git(&repo, ["config", "credential.helper", FAILS]).unwrap();
+    let why = push(&repo, "meh/x:meh/x", None).unwrap_err().to_string();
+    assert!(why.contains(NO_SIGN_IN), "{why}");
+    git(&repo, ["config", "credential.helper", GIVES]).unwrap();
+    remote.github.is_read_only.store(true, SeqCst);
+
+    commit(&repo, "three");
+    remote.gateway.closes();
+    let why = remote.pushes(&repo).unwrap_err().to_string();
+    let (computer, sign_in) = why.split_once("meh's GitHub sign-in").unwrap();
+    assert!(computer.contains("you may only read this"), "{why}");
+    assert!(sign_in.contains("nobody gets in"), "{why}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_thats_refused_for_another_reason_is_never_tried_again() {
+    let remote = Remote::new().await;
+    let repo = remote.work(GIVES);
+    fs::write(repo.join("refuses"), "").unwrap();
+    let why = remote.pushes(&repo).unwrap_err().to_string();
+    assert!(!why.contains("meh's GitHub sign-in"), "{why}");
+    assert_eq!((remote.sent(), hooked(&repo)), ([0, 0], 1), "its hook");
+    fs::remove_file(repo.join("refuses")).unwrap();
+
+    let rule = remote.there().join("hooks/pre-receive");
+    fs::create_dir_all(rule.parent().unwrap()).unwrap();
+    fs::write(&rule, "#!/bin/sh\necho a rule says no\nexit 1\n").unwrap();
+    fs::set_permissions(&rule, fs::Permissions::from_mode(0o755)).unwrap();
+    let why = remote.pushes(&repo).unwrap_err().to_string();
+    assert!(why.contains("a rule says no"), "{why}");
+    assert_eq!((remote.sent(), hooked(&repo)), ([1, 0], 1), "a ruleset");
+    fs::remove_file(&rule).unwrap();
+
+    remote.pushes(&repo).unwrap();
+    git(
+        &repo,
+        ["commit", "-q", "--amend", "--allow-empty", "-m", "again"],
+    )
+    .unwrap();
+    remote.asked();
+    let why = remote.pushes(&repo).unwrap_err().to_string();
+    assert!(why.contains("(non-fast-forward)"), "{why}");
+    assert_eq!(remote.asked().1, 0, "older commits");
+    assert_eq!(remote.sent(), [0, 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_gives_up_a_helper_that_hangs() {
+    let remote = Remote::new().await;
+    let repo = remote.work(HANGS);
+    let pushed = push_probing_within(NOT_YET, &repo, "meh/x:meh/x", Some(&remote.proxy));
+    assert_eq!(pushed.unwrap(), PushedWith::SignIn);
+    hooked(&repo);
+    commit(&repo, "two");
+    let pushed = push_probing_within(NOT_YET, &repo, "meh/x:meh/x", None);
+    assert_eq!(pushed.unwrap_err().to_string(), NO_ANSWER);
+    assert_eq!(hooked(&repo), 0, "the real push never began");
 }

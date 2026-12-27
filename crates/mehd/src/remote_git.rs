@@ -33,6 +33,14 @@ type NeedsSignIn = HashMap<(PathBuf, String), Instant>;
 
 static NEEDS_SIGN_IN: LazyLock<Mutex<NeedsSignIn>> = LazyLock::new(Mutex::default);
 
+const REF_WAS_REFUSED: &str = "failed to push some refs";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PushedWith {
+    TheComputersGit { new_at: Vec<String> },
+    SignIn,
+}
+
 fn needs_sign_in<T>(work: impl FnOnce(&mut NeedsSignIn) -> T) -> T {
     work(&mut NEEDS_SIGN_IN.lock().unwrap_or_else(PoisonError::into_inner))
 }
@@ -280,5 +288,75 @@ impl Read<'_> {
             false => its.remove(&key),
         });
         read.map_err(|error| neither(&why, &error))
+    }
+}
+
+fn may_push(
+    limit: Duration,
+    dir: &Path,
+    ssh: Option<&str>,
+    refs: &str,
+) -> std::result::Result<(), String> {
+    let without_sending = ["push", "--dry-run", "--quiet", "--no-verify", "--no-signed"];
+    let only_that = [
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+        "origin",
+        refs,
+    ];
+    let may = computer_gets_in(
+        limit,
+        dir,
+        ssh,
+        &[&without_sending[..], &only_that].concat(),
+    );
+    may.or_else(|why| match why.contains(REF_WAS_REFUSED) {
+        true => Ok(()),
+        false => Err(why),
+    })
+}
+
+fn new_at(said: &str) -> Vec<String> {
+    let mut to = "";
+    let mut new_at = Vec::new();
+    for line in said.lines() {
+        if let Some(address) = line.strip_prefix("To ") {
+            to = address;
+        } else if ["*\t", " \t", "+\t"]
+            .iter()
+            .any(|new| line.starts_with(new))
+        {
+            new_at.push(to.to_owned());
+        }
+    }
+    new_at
+}
+
+pub fn push(dir: &Path, refs: &str, git_proxy: Option<&GitProxy>) -> Result<PushedWith> {
+    push_probing_within(PROBED_WITHIN, dir, refs, git_proxy)
+}
+
+fn push_probing_within(
+    probed_within: Duration,
+    dir: &Path,
+    refs: &str,
+    git_proxy: Option<&GitProxy>,
+) -> Result<PushedWith> {
+    let options = ["--porcelain", "--no-follow-tags", "--set-upstream"];
+    let args = [&["push"], &options[..], &["origin", refs]].concat();
+    let ssh = ssh_command_in(dir);
+    let Err(why) = may_push(probed_within, dir, ssh.as_deref(), refs) else {
+        let said = run(computers_git(ssh.as_deref()), dir, args)?;
+        let new_at = new_at(&String::from_utf8_lossy(&said));
+        return Ok(PushedWith::TheComputersGit { new_at });
+    };
+    let Some(git_proxy) = git_proxy else {
+        return Err(or_in_meh(GitError::Git(why), dir, &Toward::Pushing));
+    };
+    let pushed = run(git_proxy.leads(quiet_git()), dir, args);
+    match pushed.map_err(|error| without_its_address(error, git_proxy)) {
+        Ok(_) => Ok(PushedWith::SignIn),
+        Err(error) if error.to_string().contains(REF_WAS_REFUSED) => Err(error),
+        Err(error) => Err(neither(&why, &error)),
     }
 }

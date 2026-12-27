@@ -51,8 +51,9 @@ Which sign-in reaches GitHub depends on the thread's [habitat](/docs/habitats/) 
 The gateway checks the repository and branch on everything that goes through meh's own Git proxy, while direct commands inside a
 worktree can reach whatever that worker's own credentials allow.
 
-In a **worktree**, meh's own clones, fetches, and `pr_open` pushes go through the gateway using your GitHub sign-in, restricted to
-that worker's projects and its threads' `meh/` branches. Direct `git push` commands an agent runs, and any SSH or non-GitHub
+In a **worktree**, meh's own clones, fetches, and `pr_open` pushes use the worker's own Git sign-in first, as `git` in a terminal
+does. If that has no access, they go through the gateway using your GitHub sign-in, restricted to that worker's projects and its
+threads' `meh/` branches. Direct `git push` commands an agent runs, and any SSH or non-GitHub
 remote, use the worker's own Git sign-in. The `gh` CLI routes through the gateway with meh's GitHub sign-in, which can reach every
 repository your GitHub account can access. Because `gh` isn't limited to one repository, workers in a [group](/docs/groups/) don't
 get meh's `gh` until GitHub is turned on for that group or one of its projects. A `gh` sign-in already configured on the worker
@@ -73,9 +74,10 @@ limited to that thread's branch in its own repository.
     { from: "meh", to: "gateway" },
     { from: "gateway", to: "github", say: "Your sign-in" },
     { from: "agent", to: "gateway", say: "gh" },
+    { from: "meh", to: "github", say: "Device's own, first" },
     { from: "agent", to: "github", say: "Device's own" },
   ]}
-  caption="In a worktree, meh restricts its own pushes to the worker's projects and meh/ branches, while direct git push uses the device's sign-in. In a sandbox, there is no gh and git push routes through the gateway for the thread's branch only."
+  caption="In a worktree, meh pushes only the thread's meh/ branch, with the device's sign-in first and yours through the gateway second, while direct git push uses the device's sign-in. In a sandbox, there is no gh and git push routes through the gateway for the thread's branch only."
 />
 
 ## Security risks
