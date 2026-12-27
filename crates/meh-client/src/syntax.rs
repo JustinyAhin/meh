@@ -72,10 +72,80 @@ impl Language {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct State {
     in_block_comment: bool,
     markdown_fence: Option<Language>,
+}
+
+pub fn advance_state(language: Language, line: &str, state: &mut State) {
+    if line.is_empty() || line.len() > MAX_HIGHLIGHT_BYTES {
+        return;
+    }
+    match language {
+        Language::Plain
+        | Language::Json
+        | Language::Yaml
+        | Language::Toml
+        | Language::Html
+        | Language::Python
+        | Language::Shell
+        | Language::Sql => {}
+        Language::Markdown => {
+            let trimmed = line.trim_start();
+            if let Some(rest) = trimmed
+                .strip_prefix("```")
+                .or_else(|| trimmed.strip_prefix("~~~"))
+            {
+                if state.markdown_fence.is_some() {
+                    state.markdown_fence = None;
+                } else {
+                    let lang_name = rest.split_whitespace().next().unwrap_or("");
+                    state.markdown_fence = Some(Language::from_name(lang_name));
+                }
+            }
+        }
+        other => advance_code_state(line, other, state),
+    }
+}
+
+fn advance_code_state(line: &str, language: Language, state: &mut State) {
+    if !state.in_block_comment && !line.contains("/*") {
+        return;
+    }
+    let bytes = line.as_bytes();
+    let mut i = 0;
+
+    if state.in_block_comment {
+        if let Some(end) = line.find("*/") {
+            state.in_block_comment = false;
+            i = end + 2;
+        } else {
+            return;
+        }
+    }
+
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if bytes[i..].starts_with(b"//") {
+            break;
+        }
+        if bytes[i..].starts_with(b"/*") {
+            if let Some(end) = line[i + 2..].find("*/") {
+                i = i + 2 + end + 2;
+            } else {
+                state.in_block_comment = true;
+                break;
+            }
+            continue;
+        }
+        if byte == b'"' || byte == b'`' || (byte == b'\'' && !is_rust_lifetime(language, bytes, i))
+        {
+            i = scan_quoted(bytes, i, byte);
+            continue;
+        }
+        i += 1;
+    }
 }
 
 pub fn highlight_line(language: Language, line: &str, state: &mut State) -> Vec<Token> {
@@ -1009,6 +1079,56 @@ mod tests {
                     assert!(line.is_char_boundary(token.start) && line.is_char_boundary(token.end));
                     prev = token.end;
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn advance_state_matches_highlight_line_across_languages() {
+        let cases = [
+            (
+                Language::Rust,
+                vec![
+                    "let a = \"/* not a comment\";",
+                    "let ch = '\"'; /* real open",
+                    "still inside comment \"quote\" // slash",
+                    "end */ fn after<'a>(x: &'a str) { /* inline */ }",
+                    "// /* not opened",
+                    "let b = 42;",
+                ],
+            ),
+            (
+                Language::JavaScript,
+                vec![
+                    "const s = `/* template */`;",
+                    "/* multi",
+                    "line */ const x = 1; /* second",
+                    "end */",
+                ],
+            ),
+            (
+                Language::Markdown,
+                vec![
+                    "# Heading",
+                    "```rust",
+                    "fn main() {}",
+                    "```",
+                    "~~~json",
+                    "{\"k\": 1}",
+                    "~~~",
+                    "plain text",
+                ],
+            ),
+            (Language::Python, vec!["# /* comment", "def f(): return 1"]),
+        ];
+
+        for (lang, lines) in cases {
+            let mut full = State::default();
+            let mut fast = State::default();
+            for line in lines {
+                let _ = highlight_line(lang, line, &mut full);
+                advance_state(lang, line, &mut fast);
+                assert_eq!(fast, full, "state mismatch on {lang:?}: {line}");
             }
         }
     }

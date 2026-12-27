@@ -12,61 +12,366 @@ use gpui_kit::{
 };
 use meh_client::{
     diff::{self, LineKind, ParsedDiff, Span},
-    syntax::{self, Language, Token, TokenKind},
+    look::{Colour, Syntax},
+    syntax::{self, Language, State as SyntaxState, Token, TokenKind},
 };
 use std::{
     cell::RefCell,
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
     hash::{Hash as _, Hasher as _},
     ops::Range,
     rc::Rc,
     sync::Arc,
 };
 
-const CANT_SHOW: &str = "Can't show this one. It may be a binary file.";
-const NO_CHANGES: &str = "No changes to show.";
+pub(crate) const CANT_SHOW: &str = "Can't show this one. It may be a binary file.";
+pub(crate) const NO_CHANGES: &str = "No changes to show.";
 pub(crate) const INITIAL_LINES: usize = 400;
 pub(crate) const LINE_CHUNK: usize = 1000;
-const DIFF_LINE_HEIGHT: f32 = 21.;
-const DIFF_CACHE_LIMIT: usize = 64;
+pub(crate) const DIFF_LINE_HEIGHT: f32 = 21.;
+pub(crate) const DIFF_MONO_CHAR_WIDTH: f32 = 7.5;
+const CHUNK_LINES: usize = 256;
+const DIFF_CACHE_LIMIT: usize = 256;
+const DIFF_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct HighlightPalette {
+    syntax: Syntax,
+    text: Colour,
+    added_word: Colour,
+    removed_word: Colour,
+}
+
+impl HighlightPalette {
+    fn of(look: &Look) -> Self {
+        Self {
+            syntax: look.its.syntax,
+            text: look.its.colours.text,
+            added_word: look.its.colours.added_word,
+            removed_word: look.its.colours.removed_word,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct PreparedLine {
+    pub kind: LineKind,
+    pub display: SharedString,
+    pub old_label: SharedString,
+    pub new_label: SharedString,
+    pub highlights: Arc<[(Range<usize>, HighlightStyle)]>,
+}
+
+pub(crate) struct PreparedHunk {
+    pub range_label: SharedString,
+    pub context: SharedString,
+    pub line_count: usize,
+}
+
+struct HunkCache {
+    intraline_chunks: Vec<bool>,
+    chunk_states: Vec<Option<(SyntaxState, SyntaxState)>>,
+    state_frontier: usize,
+    highlight_palette: Option<HighlightPalette>,
+    chunks: Vec<Option<Vec<PreparedLine>>>,
+}
+
+impl HunkCache {
+    fn new(line_count: usize) -> Self {
+        let chunk_count = line_count.div_ceil(CHUNK_LINES);
+        let mut chunk_states = vec![None; chunk_count + 1];
+        if !chunk_states.is_empty() {
+            chunk_states[0] = Some((SyntaxState::default(), SyntaxState::default()));
+        }
+        Self {
+            intraline_chunks: vec![false; chunk_count],
+            chunk_states,
+            state_frontier: 0,
+            highlight_palette: None,
+            chunks: vec![None; chunk_count],
+        }
+    }
+}
+
+struct PreparedDiffInner {
+    parsed: ParsedDiff,
+    hunk_caches: Vec<HunkCache>,
+}
+
+pub(crate) struct PreparedDiff {
+    inner: RefCell<PreparedDiffInner>,
+    pub language: Language,
+    pub added: u32,
+    pub removed: u32,
+    pub is_binary: bool,
+    pub is_empty: bool,
+    pub has_raw_text: bool,
+    pub num_width: Pixels,
+    pub max_line_chars: usize,
+    pub total_lines: usize,
+    pub hunks: Vec<PreparedHunk>,
+    pub approx_bytes: usize,
+}
+
+impl PreparedDiff {
+    pub(crate) fn new(path: &str, text: &str) -> Self {
+        let parsed = diff::parse_lines(text);
+        let language = Language::from_path(path);
+        let digits = parsed.max_line_number().max(99).to_string().len();
+        let num_width = px((digits as f32 * 7. + 10.).max(34.));
+        let added = parsed.added;
+        let removed = parsed.removed;
+        let is_binary = parsed.is_binary;
+        let is_empty = parsed.is_empty();
+        let has_raw_text = !text.trim().is_empty();
+        let max_line_chars = parsed.max_line_chars();
+        let total_lines = parsed.total_lines();
+        let hunks: Vec<PreparedHunk> = parsed
+            .hunks
+            .iter()
+            .map(|hunk| PreparedHunk {
+                range_label: SharedString::from(hunk.range_label()),
+                context: SharedString::from(hunk.context.clone()),
+                line_count: hunk.lines.len(),
+            })
+            .collect();
+        let hunk_caches: Vec<HunkCache> = parsed
+            .hunks
+            .iter()
+            .map(|hunk| HunkCache::new(hunk.lines.len()))
+            .collect();
+        let approx_bytes = text.len()
+            + total_lines * std::mem::size_of::<diff::DiffLine>()
+            + hunks.len() * std::mem::size_of::<PreparedHunk>();
+        Self {
+            inner: RefCell::new(PreparedDiffInner {
+                parsed,
+                hunk_caches,
+            }),
+            language,
+            added,
+            removed,
+            is_binary,
+            is_empty,
+            has_raw_text,
+            num_width,
+            max_line_chars,
+            total_lines,
+            hunks,
+            approx_bytes,
+        }
+    }
+
+    pub(crate) fn empty_message(&self) -> &'static str {
+        if self.is_binary || self.has_raw_text {
+            CANT_SHOW
+        } else {
+            NO_CHANGES
+        }
+    }
+
+    pub(crate) fn gutter_width(&self) -> Pixels {
+        px(3.) + self.num_width * 2. + px(18.) + px(14.)
+    }
+
+    pub(crate) fn line(&self, hunk_idx: usize, line_idx: usize, look: &Look) -> PreparedLine {
+        let palette = HighlightPalette::of(look);
+        let chunk_idx = line_idx / CHUNK_LINES;
+        let offset = line_idx % CHUNK_LINES;
+
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let cache = &mut inner.hunk_caches[hunk_idx];
+        if cache.highlight_palette != Some(palette) {
+            cache.chunks.fill(None);
+            cache.highlight_palette = Some(palette);
+        }
+        if let Some(chunk) = &cache.chunks[chunk_idx] {
+            return chunk[offset].clone();
+        }
+
+        let hunk = &mut inner.parsed.hunks[hunk_idx];
+        let chunk_start = chunk_idx * CHUNK_LINES;
+        let chunk_end = (chunk_start + CHUNK_LINES).min(hunk.lines.len());
+
+        if !cache.intraline_chunks[chunk_idx] {
+            diff::annotate_intraline_range(&mut hunk.lines, chunk_start..chunk_end);
+            cache.intraline_chunks[chunk_idx] = true;
+        }
+
+        while cache.state_frontier < chunk_idx {
+            let cur = cache.state_frontier;
+            let (mut old_state, mut new_state) = cache.chunk_states[cur].unwrap_or_default();
+            let start = cur * CHUNK_LINES;
+            let end = (start + CHUNK_LINES).min(hunk.lines.len());
+            for line in &hunk.lines[start..end] {
+                advance_diff_line_state(self.language, line, &mut old_state, &mut new_state);
+            }
+            cache.state_frontier = cur + 1;
+            cache.chunk_states[cache.state_frontier] = Some((old_state, new_state));
+        }
+
+        let (mut old_state, mut new_state) = cache.chunk_states[chunk_idx].unwrap_or_default();
+        let mut built = Vec::with_capacity(chunk_end - chunk_start);
+        for line in &hunk.lines[chunk_start..chunk_end] {
+            let tokens = highlight_diff_line(self.language, line, &mut old_state, &mut new_state);
+            let word_bg = match line.kind {
+                LineKind::Added => Some(look.added_word),
+                LineKind::Removed => Some(look.removed_word),
+                LineKind::Context => None,
+            };
+            let highlights =
+                merge_highlights(line.text.len(), &tokens, &line.changed, word_bg, look);
+            let display = if line.text.is_empty() {
+                SharedString::new_static(" ")
+            } else {
+                SharedString::from(line.text.clone())
+            };
+            let old_label = line
+                .old_number
+                .map(|n| SharedString::from(n.to_string()))
+                .unwrap_or_default();
+            let new_label = line
+                .new_number
+                .map(|n| SharedString::from(n.to_string()))
+                .unwrap_or_default();
+            built.push(PreparedLine {
+                kind: line.kind,
+                display,
+                old_label,
+                new_label,
+                highlights: Arc::from(highlights),
+            });
+        }
+
+        if chunk_idx == cache.state_frontier && chunk_idx + 1 < cache.chunk_states.len() {
+            cache.state_frontier = chunk_idx + 1;
+            cache.chunk_states[cache.state_frontier] = Some((old_state, new_state));
+        }
+
+        let result = built[offset].clone();
+        cache.chunks[chunk_idx] = Some(built);
+        result
+    }
+}
+
+fn advance_diff_line_state(
+    language: Language,
+    line: &diff::DiffLine,
+    old_state: &mut SyntaxState,
+    new_state: &mut SyntaxState,
+) {
+    match line.kind {
+        LineKind::Removed => syntax::advance_state(language, &line.text, old_state),
+        LineKind::Added => syntax::advance_state(language, &line.text, new_state),
+        LineKind::Context => {
+            syntax::advance_state(language, &line.text, new_state);
+            *old_state = *new_state;
+        }
+    }
+}
+
+fn highlight_diff_line(
+    language: Language,
+    line: &diff::DiffLine,
+    old_state: &mut SyntaxState,
+    new_state: &mut SyntaxState,
+) -> Vec<Token> {
+    match line.kind {
+        LineKind::Removed => syntax::highlight_line(language, &line.text, old_state),
+        LineKind::Added => syntax::highlight_line(language, &line.text, new_state),
+        LineKind::Context => {
+            let tokens = syntax::highlight_line(language, &line.text, new_state);
+            *old_state = *new_state;
+            tokens
+        }
+    }
+}
 
 struct CachedDiff {
     path: String,
     text: String,
-    parsed: Arc<ParsedDiff>,
+    prepared: Rc<PreparedDiff>,
 }
 
-thread_local! {
-    static PARSED_DIFFS: RefCell<HashMap<u64, CachedDiff>> = RefCell::new(HashMap::new());
+#[derive(Default)]
+struct DiffCache {
+    entries: HashMap<u64, CachedDiff>,
+    order: VecDeque<u64>,
+    bytes: usize,
 }
 
-fn parsed_diff(path: &str, text: &str) -> Arc<ParsedDiff> {
-    let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
-    text.hash(&mut hasher);
-    let key = hasher.finish();
-    PARSED_DIFFS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache.get(&key)
+impl DiffCache {
+    fn touch(&mut self, key: u64) {
+        if self.order.back() == Some(&key) {
+            return;
+        }
+        if let Some(pos) = self.order.iter().position(|existing| *existing == key) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(key);
+    }
+
+    fn evict(&mut self) {
+        while (self.entries.len() > DIFF_CACHE_LIMIT || self.bytes > DIFF_CACHE_MAX_BYTES)
+            && self.entries.len() > 1
+        {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.bytes = self
+                    .bytes
+                    .saturating_sub(removed.prepared.approx_bytes + removed.text.len());
+            }
+        }
+    }
+
+    fn get_or_insert(&mut self, path: &str, text: &str) -> Rc<PreparedDiff> {
+        let mut hasher = DefaultHasher::new();
+        path.hash(&mut hasher);
+        text.hash(&mut hasher);
+        let key = hasher.finish();
+
+        if let Some(entry) = self.entries.get(&key)
             && entry.path == path
             && entry.text == text
         {
-            return entry.parsed.clone();
+            let prepared = entry.prepared.clone();
+            self.touch(key);
+            return prepared;
         }
-        if cache.len() >= DIFF_CACHE_LIMIT {
-            cache.clear();
+
+        if let Some(old) = self.entries.remove(&key) {
+            self.bytes = self
+                .bytes
+                .saturating_sub(old.prepared.approx_bytes + old.text.len());
         }
-        let parsed = Arc::new(diff::parse(text));
-        cache.insert(
+
+        let prepared = Rc::new(PreparedDiff::new(path, text));
+        self.bytes = self
+            .bytes
+            .saturating_add(prepared.approx_bytes + text.len());
+        self.entries.insert(
             key,
             CachedDiff {
                 path: path.to_owned(),
                 text: text.to_owned(),
-                parsed: parsed.clone(),
+                prepared: prepared.clone(),
             },
         );
-        parsed
-    })
+        self.touch(key);
+        self.evict();
+        prepared
+    }
+}
+
+thread_local! {
+    static PREPARED_DIFFS: RefCell<DiffCache> = RefCell::new(DiffCache::default());
+}
+
+pub(crate) fn prepared_diff(path: &str, text: &str) -> Rc<PreparedDiff> {
+    PREPARED_DIFFS.with(|cache| cache.borrow_mut().get_or_insert(path, text))
 }
 
 pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -79,16 +384,7 @@ pub(crate) struct FileHeader<'a> {
     pub wrap: Option<(bool, ClickHandler)>,
     pub on_open_file: Option<ClickHandler>,
     pub on_toggle: Option<ClickHandler>,
-    pub holes: &'a Holes,
-}
-
-pub(crate) struct DiffBody<'a> {
-    pub path: &'a str,
-    pub text: &'a str,
-    pub key: &'a str,
-    pub wrap: bool,
-    pub limit: usize,
-    pub on_show_more: ClickHandler,
+    pub in_list: bool,
     pub holes: &'a Holes,
 }
 
@@ -145,6 +441,7 @@ pub(crate) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
         wrap,
         on_open_file,
         on_toggle,
+        in_list,
         holes,
     } = header;
     let (dir, name) = split_path(path);
@@ -157,7 +454,13 @@ pub(crate) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
         .font_family(MONO)
         .text_size(px(12.5))
         .line_height(px(18.))
-        .tooltip(ui::tip(path.to_owned(), holes))
+        .map(|el| {
+            if in_list {
+                el.tooltip(ui::tip_in_list(path.to_owned(), holes))
+            } else {
+                el.tooltip(ui::tip(path.to_owned(), holes))
+            }
+        })
         .when(!dir.is_empty(), |row| {
             row.child(
                 div()
@@ -253,6 +556,211 @@ pub(crate) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
     }
 }
 
+pub(crate) fn render_hunk_header(
+    diff: &PreparedDiff,
+    hunk_idx: usize,
+    ctx_id: ElementId,
+    is_first_hunk: bool,
+    in_list: bool,
+    holes: &Holes,
+    look: &Look,
+) -> Div {
+    let hunk = &diff.hunks[hunk_idx];
+    let hunk_bg = mix(look.panel, look.raise, 0.45);
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .bg(look.panel)
+        .when(!is_first_hunk, |section| section.pt(px(2.)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(px(5.))
+                .bg(hunk_bg)
+                .font_family(MONO)
+                .text_size(px(11.5))
+                .line_height(px(18.))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_features(ui::even_digits())
+                        .text_color(look.quiet)
+                        .child(hunk.range_label.clone()),
+                )
+                .when(!hunk.context.is_empty(), |bar| {
+                    let context = hunk.context.clone();
+                    bar.child(
+                        div()
+                            .id(ctx_id)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(look.faint)
+                            .map(|el| {
+                                if in_list {
+                                    el.tooltip(ui::tip_in_list(context.clone(), holes))
+                                } else {
+                                    el.tooltip(ui::tip(context.clone(), holes))
+                                }
+                            })
+                            .child(context),
+                    )
+                }),
+        )
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal render helper")]
+pub(crate) fn render_diff_line(
+    diff: &PreparedDiff,
+    hunk_idx: usize,
+    line_idx: usize,
+    line_id: ElementId,
+    doc_order: u64,
+    wrap: bool,
+    scroll_x: Pixels,
+    look: &Look,
+) -> Div {
+    let line = diff.line(hunk_idx, line_idx, look);
+    let (row_bg, accent, sign, base_color) = match line.kind {
+        LineKind::Added => (look.added_row, Some(look.added), "+", look.text),
+        LineKind::Removed => (look.removed_row, Some(look.removed), "−", look.text),
+        LineKind::Context => (look.panel, None, "", look.code),
+    };
+    let old_color = if line.kind == LineKind::Removed {
+        look.removed
+    } else {
+        look.faint
+    };
+    let new_color = if line.kind == LineKind::Added {
+        look.added
+    } else {
+        look.faint
+    };
+    let old_opacity = if line.kind == LineKind::Removed {
+        0.85
+    } else {
+        0.6
+    };
+    let new_opacity = if line.kind == LineKind::Added {
+        0.85
+    } else {
+        0.6
+    };
+
+    let selectable = SelectableText::new(line_id, line.display)
+        .document_order(doc_order)
+        .highlights(line.highlights.iter().cloned());
+
+    let code_cell = if wrap {
+        div()
+            .flex_1()
+            .min_w_0()
+            .pl(px(2.))
+            .font_family(MONO)
+            .text_size(px(12.5))
+            .line_height(px(DIFF_LINE_HEIGHT))
+            .text_color(base_color)
+            .child(selectable)
+    } else {
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .pl(px(2.))
+            .font_family(MONO)
+            .text_size(px(12.5))
+            .line_height(px(DIFF_LINE_HEIGHT))
+            .text_color(base_color)
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .when(scroll_x > px(0.), |el| el.ml(-scroll_x))
+                    .child(selectable),
+            )
+    };
+
+    div()
+        .flex()
+        .items_stretch()
+        .w_full()
+        .pr(px(12.))
+        .bg(row_bg)
+        .child(
+            div()
+                .flex_none()
+                .w(px(3.))
+                .when_some(accent, |bar, color| bar.bg(color)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(diff.num_width)
+                .pr(px(8.))
+                .font_family(MONO)
+                .font_features(ui::even_digits())
+                .text_size(px(11.))
+                .line_height(px(DIFF_LINE_HEIGHT))
+                .text_right()
+                .text_color(old_color)
+                .opacity(old_opacity)
+                .child(line.old_label),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(diff.num_width)
+                .pr(px(8.))
+                .font_family(MONO)
+                .font_features(ui::even_digits())
+                .text_size(px(11.))
+                .line_height(px(DIFF_LINE_HEIGHT))
+                .text_right()
+                .text_color(new_color)
+                .opacity(new_opacity)
+                .child(line.new_label),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(18.))
+                .font_family(MONO)
+                .text_size(px(12.5))
+                .line_height(px(DIFF_LINE_HEIGHT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_center()
+                .when_some(accent, |cell, color| cell.text_color(color))
+                .child(sign),
+        )
+        .child(code_cell)
+}
+
+pub(crate) struct DiffBody<'a> {
+    pub path: &'a str,
+    pub text: &'a str,
+    pub key: &'a str,
+    pub wrap: bool,
+    pub limit: usize,
+    pub on_show_more: ClickHandler,
+    pub holes: &'a Holes,
+}
+
+pub(crate) fn diff_body(body: DiffBody<'_>, look: &Look) -> AnyElement {
+    let prepared = prepared_diff(body.path, body.text);
+    render_prepared_diff(
+        &prepared,
+        body.key,
+        body.wrap,
+        body.limit,
+        body.on_show_more,
+        body.holes,
+        look,
+    )
+}
+
 pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
     let StandaloneDiff {
         path,
@@ -265,8 +773,8 @@ pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
         on_show_more,
         holes,
     } = spec;
-    let parsed = parsed_diff(path, text);
-    let counts = (!parsed.is_empty()).then_some((parsed.added, parsed.removed));
+    let prepared = prepared_diff(path, text);
+    let counts = (!prepared.is_empty).then_some((prepared.added, prepared.removed));
     let header = file_card_header(
         FileHeader {
             id: SharedString::from(format!("diff-head-{key}")),
@@ -276,23 +784,12 @@ pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
             wrap: Some((wrap, on_toggle_wrap)),
             on_open_file,
             on_toggle: None,
+            in_list: false,
             holes,
         },
         look,
     );
-    let body = render_parsed_diff(
-        &parsed,
-        DiffBody {
-            path,
-            text,
-            key,
-            wrap,
-            limit,
-            on_show_more,
-            holes,
-        },
-        look,
-    );
+    let body = render_prepared_diff(&prepared, key, wrap, limit, on_show_more, holes, look);
     div()
         .id(SharedString::from(format!("diff-card-{key}")))
         .flex()
@@ -305,222 +802,66 @@ pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
-pub(crate) fn diff_body(body: DiffBody<'_>, look: &Look) -> AnyElement {
-    let parsed = parsed_diff(body.path, body.text);
-    render_parsed_diff(&parsed, body, look)
-}
-
-fn highlight_hunk_lines(language: Language, lines: &[diff::DiffLine]) -> Vec<Vec<Token>> {
-    let mut old_state = syntax::State::default();
-    let mut new_state = syntax::State::default();
-    lines
-        .iter()
-        .map(|line| match line.kind {
-            LineKind::Removed => syntax::highlight_line(language, &line.text, &mut old_state),
-            LineKind::Added => syntax::highlight_line(language, &line.text, &mut new_state),
-            LineKind::Context => {
-                let tokens = syntax::highlight_line(language, &line.text, &mut new_state);
-                old_state = new_state;
-                tokens
-            }
-        })
-        .collect()
-}
-
-fn render_parsed_diff(parsed: &ParsedDiff, body: DiffBody<'_>, look: &Look) -> AnyElement {
-    let DiffBody {
-        path,
-        text: raw_text,
-        key,
-        wrap,
-        limit,
-        on_show_more,
-        holes,
-    } = body;
-    if parsed.is_empty() {
-        let message = if parsed.is_binary || !raw_text.trim().is_empty() {
-            CANT_SHOW
-        } else {
-            NO_CHANGES
-        };
+fn render_prepared_diff(
+    prepared: &PreparedDiff,
+    key: &str,
+    wrap: bool,
+    limit: usize,
+    on_show_more: ClickHandler,
+    holes: &Holes,
+    look: &Look,
+) -> AnyElement {
+    if prepared.is_empty {
         return div()
             .px(px(12.))
             .py(px(10.))
             .text_size(ui::CONTROL)
             .text_color(look.quiet)
-            .child(message)
+            .child(prepared.empty_message())
             .into_any_element();
     }
-
-    let language = Language::from_path(path);
-    let digits = parsed.max_line_number().max(99).to_string().len();
-    let num_width = px((digits as f32 * 7. + 10.).max(34.));
-    let total_lines: usize = parsed.hunks.iter().map(|hunk| hunk.lines.len()).sum();
 
     let mut shown = 0_usize;
     let mut order = 0_u64;
     let mut hunks = Vec::new();
-    let hunk_bg = mix(look.panel, look.raise, 0.45);
 
-    for (hunk_idx, hunk) in parsed.hunks.iter().enumerate() {
+    for (hunk_idx, hunk) in prepared.hunks.iter().enumerate() {
         if shown >= limit {
             break;
         }
-        let hunk_tokens = highlight_hunk_lines(language, &hunk.lines);
-        let hunk_header = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(12.))
-            .py(px(5.))
-            .bg(hunk_bg)
-            .font_family(MONO)
-            .text_size(px(11.5))
-            .line_height(px(18.))
-            .child(
-                div()
-                    .flex_none()
-                    .font_features(ui::even_digits())
-                    .text_color(look.quiet)
-                    .child(hunk.range_label()),
-            )
-            .when(!hunk.context.is_empty(), |bar| {
-                bar.child(
-                    div()
-                        .id(SharedString::from(format!("hunk-ctx-{key}-{hunk_idx}")))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(look.faint)
-                        .tooltip(ui::tip(hunk.context.clone(), holes))
-                        .child(hunk.context.clone()),
-                )
-            });
+        let ctx_id = ElementId::Name(SharedString::from(format!("hunk-ctx-{key}-{hunk_idx}")));
+        let hunk_header = render_hunk_header(
+            prepared,
+            hunk_idx,
+            ctx_id,
+            hunk_idx == 0,
+            false,
+            holes,
+            look,
+        );
 
-        let mut line_rows = Vec::new();
-        for (line_idx, (line, tokens)) in hunk.lines.iter().zip(hunk_tokens.iter()).enumerate() {
-            if shown >= limit {
-                break;
-            }
+        let take = hunk.line_count.min(limit - shown);
+        let mut line_rows = Vec::with_capacity(take);
+        for line_idx in 0..take {
             shown += 1;
             order += 1;
-            let (row_bg, word_bg, accent, sign, base_color) = match line.kind {
-                LineKind::Added => (
-                    Some(look.added_row),
-                    Some(look.added_word),
-                    Some(look.added),
-                    "+",
-                    look.text,
-                ),
-                LineKind::Removed => (
-                    Some(look.removed_row),
-                    Some(look.removed_word),
-                    Some(look.removed),
-                    "−",
-                    look.text,
-                ),
-                LineKind::Context => (None, None, None, "", look.code),
-            };
-            let highlights =
-                merge_highlights(line.text.len(), tokens, &line.changed, word_bg, look);
-            let display = if line.text.is_empty() {
-                SharedString::new_static(" ")
-            } else {
-                SharedString::from(line.text.clone())
-            };
-            let line_id = SharedString::from(format!("dl-{key}-{hunk_idx}-{line_idx}"));
-            let old_label = line.old_number.map(|n| n.to_string()).unwrap_or_default();
-            let new_label = line.new_number.map(|n| n.to_string()).unwrap_or_default();
-            let old_color = if line.kind == LineKind::Removed {
-                look.removed
-            } else {
-                look.faint
-            };
-            let new_color = if line.kind == LineKind::Added {
-                look.added
-            } else {
-                look.faint
-            };
-            let old_opacity = if line.kind == LineKind::Removed {
-                0.85
-            } else {
-                0.6
-            };
-            let new_opacity = if line.kind == LineKind::Added {
-                0.85
-            } else {
-                0.6
-            };
-
-            let code_cell = div()
-                .flex_1()
-                .min_w_0()
-                .pl(px(2.))
-                .font_family(MONO)
-                .text_size(px(12.5))
-                .line_height(px(DIFF_LINE_HEIGHT))
-                .text_color(base_color)
-                .when(!wrap, |cell| cell.whitespace_nowrap())
-                .child(
-                    SelectableText::new(line_id, display)
-                        .document_order(order)
-                        .highlights(highlights),
-                );
-
-            let row = div()
-                .flex()
-                .items_stretch()
-                .w_full()
-                .pr(px(12.))
-                .when_some(row_bg, |row, bg| row.bg(bg))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(3.))
-                        .when_some(accent, |bar, color| bar.bg(color)),
+            let line_id = ElementId::Name(SharedString::from(format!(
+                "dl-{key}-{hunk_idx}-{line_idx}"
+            )));
+            let row = if wrap {
+                render_diff_line(
+                    prepared,
+                    hunk_idx,
+                    line_idx,
+                    line_id,
+                    order,
+                    true,
+                    px(0.),
+                    look,
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(num_width)
-                        .pr(px(8.))
-                        .font_family(MONO)
-                        .font_features(ui::even_digits())
-                        .text_size(px(11.))
-                        .line_height(px(DIFF_LINE_HEIGHT))
-                        .text_right()
-                        .text_color(old_color)
-                        .opacity(old_opacity)
-                        .child(old_label),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(num_width)
-                        .pr(px(8.))
-                        .font_family(MONO)
-                        .font_features(ui::even_digits())
-                        .text_size(px(11.))
-                        .line_height(px(DIFF_LINE_HEIGHT))
-                        .text_right()
-                        .text_color(new_color)
-                        .opacity(new_opacity)
-                        .child(new_label),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(18.))
-                        .font_family(MONO)
-                        .text_size(px(12.5))
-                        .line_height(px(DIFF_LINE_HEIGHT))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_center()
-                        .when_some(accent, |cell, color| cell.text_color(color))
-                        .child(sign),
-                )
-                .child(code_cell);
-
+            } else {
+                render_unwrapped_inline_line(prepared, hunk_idx, line_idx, line_id, order, look)
+            };
             line_rows.push(row);
         }
 
@@ -536,17 +877,10 @@ fn render_parsed_diff(parsed: &ParsedDiff, body: DiffBody<'_>, look: &Look) -> A
                 .into_any_element()
         };
 
-        hunks.push(
-            div()
-                .flex()
-                .flex_col()
-                .when(hunk_idx > 0, |section| section.pt(px(2.)))
-                .child(hunk_header)
-                .child(lines_area),
-        );
+        hunks.push(div().flex().flex_col().child(hunk_header).child(lines_area));
     }
 
-    let remaining = total_lines.saturating_sub(shown);
+    let remaining = prepared.total_lines.saturating_sub(shown);
     let more_label = if remaining > LINE_CHUNK {
         format!("Show {LINE_CHUNK} more lines ({remaining} left)")
     } else {
@@ -580,6 +914,110 @@ fn render_parsed_diff(parsed: &ParsedDiff, body: DiffBody<'_>, look: &Look) -> A
         .into_any_element()
 }
 
+fn render_unwrapped_inline_line(
+    diff: &PreparedDiff,
+    hunk_idx: usize,
+    line_idx: usize,
+    line_id: ElementId,
+    doc_order: u64,
+    look: &Look,
+) -> Div {
+    let line = diff.line(hunk_idx, line_idx, look);
+    let (row_bg, accent, sign, base_color) = match line.kind {
+        LineKind::Added => (look.added_row, Some(look.added), "+", look.text),
+        LineKind::Removed => (look.removed_row, Some(look.removed), "−", look.text),
+        LineKind::Context => (look.panel, None, "", look.code),
+    };
+    let old_color = if line.kind == LineKind::Removed {
+        look.removed
+    } else {
+        look.faint
+    };
+    let new_color = if line.kind == LineKind::Added {
+        look.added
+    } else {
+        look.faint
+    };
+    let old_opacity = if line.kind == LineKind::Removed {
+        0.85
+    } else {
+        0.6
+    };
+    let new_opacity = if line.kind == LineKind::Added {
+        0.85
+    } else {
+        0.6
+    };
+    div()
+        .flex()
+        .items_stretch()
+        .w_full()
+        .pr(px(12.))
+        .bg(row_bg)
+        .child(
+            div()
+                .flex_none()
+                .w(px(3.))
+                .when_some(accent, |bar, color| bar.bg(color)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(diff.num_width)
+                .pr(px(8.))
+                .font_family(MONO)
+                .font_features(ui::even_digits())
+                .text_size(px(11.))
+                .line_height(px(DIFF_LINE_HEIGHT))
+                .text_right()
+                .text_color(old_color)
+                .opacity(old_opacity)
+                .child(line.old_label),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(diff.num_width)
+                .pr(px(8.))
+                .font_family(MONO)
+                .font_features(ui::even_digits())
+                .text_size(px(11.))
+                .line_height(px(DIFF_LINE_HEIGHT))
+                .text_right()
+                .text_color(new_color)
+                .opacity(new_opacity)
+                .child(line.new_label),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(18.))
+                .font_family(MONO)
+                .text_size(px(12.5))
+                .line_height(px(DIFF_LINE_HEIGHT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_center()
+                .when_some(accent, |cell, color| cell.text_color(color))
+                .child(sign),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(2.))
+                .font_family(MONO)
+                .text_size(px(12.5))
+                .line_height(px(DIFF_LINE_HEIGHT))
+                .text_color(base_color)
+                .whitespace_nowrap()
+                .child(
+                    SelectableText::new(line_id, line.display)
+                        .document_order(doc_order)
+                        .highlights(line.highlights.iter().cloned()),
+                ),
+        )
+}
+
 fn split_path(path: &str) -> (&str, &str) {
     match path.rfind('/') {
         Some(slash) => (&path[..=slash], &path[slash + 1..]),
@@ -607,52 +1045,95 @@ fn merge_highlights(
     if len == 0 || (tokens.is_empty() && changed.is_empty()) {
         return Vec::new();
     }
-    let mut points = Vec::with_capacity(tokens.len() * 2 + changed.len() * 2);
-    for token in tokens {
-        if token.start < token.end && token.end <= len {
-            points.push(token.start);
-            points.push(token.end);
-        }
-    }
-    for span in changed {
-        if span.start < span.end && span.end <= len {
-            points.push(span.start);
-            points.push(span.end);
-        }
-    }
-    points.sort_unstable();
-    points.dedup();
+    let Some(bg) = word_bg.filter(|_| !changed.is_empty()) else {
+        return tokens
+            .iter()
+            .filter(|token| token.start < token.end && token.end <= len)
+            .map(|token| {
+                (
+                    token.start..token.end,
+                    HighlightStyle::color(token_color(token.kind, look).into()),
+                )
+            })
+            .collect();
+    };
 
-    let mut out = Vec::new();
-    for pair in points.windows(2) {
-        let (start, end) = (pair[0], pair[1]);
-        if start >= end {
-            continue;
+    let changed_style = HighlightStyle {
+        color: Some(look.text.into()),
+        background_color: Some(bg.into()),
+        ..Default::default()
+    };
+
+    let mut out = Vec::with_capacity(tokens.len() + changed.len() * 2);
+    let mut ti = 0;
+    let mut ci = 0;
+    let mut pos = 0;
+
+    while ti < tokens.len() || ci < changed.len() {
+        while ti < tokens.len() {
+            let t = tokens[ti];
+            if t.start >= t.end || t.end > len || t.end <= pos {
+                ti += 1;
+            } else {
+                break;
+            }
         }
-        let is_changed = changed
-            .iter()
-            .any(|span| span.start <= start && end <= span.end);
-        if is_changed && let Some(bg) = word_bg {
-            out.push((
-                start..end,
-                HighlightStyle {
-                    color: Some(look.text.into()),
-                    background_color: Some(bg.into()),
-                    ..Default::default()
-                },
-            ));
-            continue;
+        while ci < changed.len() {
+            let c = changed[ci];
+            if c.start >= c.end || c.end > len || c.end <= pos {
+                ci += 1;
+            } else {
+                break;
+            }
         }
-        if let Some(token) = tokens
-            .iter()
-            .find(|token| token.start <= start && end <= token.end)
-        {
-            out.push((
-                start..end,
-                HighlightStyle::color(token_color(token.kind, look).into()),
-            ));
+
+        match (tokens.get(ti), changed.get(ci)) {
+            (Some(t), Some(c)) => {
+                let t_start = t.start.max(pos);
+                let c_start = c.start.max(pos);
+                if c_start <= t_start {
+                    if c_start < c.end {
+                        out.push((c_start..c.end, changed_style));
+                        pos = c.end;
+                    }
+                    ci += 1;
+                } else {
+                    let seg_end = t.end.min(c_start);
+                    if t_start < seg_end {
+                        out.push((
+                            t_start..seg_end,
+                            HighlightStyle::color(token_color(t.kind, look).into()),
+                        ));
+                        pos = seg_end;
+                    }
+                    if seg_end == t.end {
+                        ti += 1;
+                    }
+                }
+            }
+            (None, Some(c)) => {
+                let c_start = c.start.max(pos);
+                if c_start < c.end {
+                    out.push((c_start..c.end, changed_style));
+                    pos = c.end;
+                }
+                ci += 1;
+            }
+            (Some(t), None) => {
+                let t_start = t.start.max(pos);
+                if t_start < t.end {
+                    out.push((
+                        t_start..t.end,
+                        HighlightStyle::color(token_color(t.kind, look).into()),
+                    ));
+                    pos = t.end;
+                }
+                ti += 1;
+            }
+            (None, None) => break,
         }
     }
+
     out
 }
 
@@ -738,12 +1219,12 @@ fn longest<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{highlight_hunk_lines, longest, merge_highlights, split_path};
+    use super::{CHUNK_LINES, PreparedDiff, longest, merge_highlights, split_path};
     use crate::look::Look;
     use meh_client::{
-        diff::{self, Span},
+        diff::Span,
         look::{self, Theme},
-        syntax::{Language, Token, TokenKind},
+        syntax::{Token, TokenKind},
     };
 
     #[test]
@@ -785,14 +1266,47 @@ mod tests {
 
     #[test]
     fn removed_markdown_fence_does_not_invert_added_fence_state() {
+        let look = Look::from(look::Look::of(Theme::SentryDark, true));
         let raw = "@@ -1,3 +1,3 @@\n-```js\n+```ts\n const x = 1;\n ```\n";
-        let parsed = diff::parse(raw);
-        let tokens = highlight_hunk_lines(Language::Markdown, &parsed.hunks[0].lines);
+        let prepared = PreparedDiff::new("notes.md", raw);
+        let line = prepared.line(0, 2, &look);
         assert!(
-            tokens[2]
-                .iter()
-                .any(|token| token.kind == TokenKind::Keyword),
+            line.highlights.iter().any(|(range, style)| *range == (0..5)
+                && style.color == Some(look.syntax.keyword.into())),
             "code inside fence must stay highlighted as TypeScript"
+        );
+    }
+
+    #[test]
+    fn lazy_chunk_jump_preserves_block_comment_and_theme_switches() {
+        let dark = Look::from(look::Look::of(Theme::SentryDark, true));
+        let light = Look::from(look::Look::of(Theme::SentryLight, false));
+        let mut raw = String::from("@@ -1,600 +1,600 @@\n");
+        raw.push_str(" /* open comment\n");
+        for i in 1..CHUNK_LINES * 2 {
+            raw.push_str(&format!(" let inside_{i} = {i};\n"));
+        }
+        raw.push_str(" close comment */\n");
+        raw.push_str(" pub fn after() {}\n");
+
+        let prepared = PreparedDiff::new("lib.rs", &raw);
+        let in_comment = prepared.line(0, CHUNK_LINES * 2 - 1, &dark);
+        assert_eq!(in_comment.highlights.len(), 1);
+        assert_eq!(
+            in_comment.highlights[0].1.color,
+            Some(dark.syntax.comment.into())
+        );
+
+        let after_dark = prepared.line(0, CHUNK_LINES * 2 + 1, &dark);
+        assert_eq!(
+            after_dark.highlights[0].1.color,
+            Some(dark.syntax.keyword.into())
+        );
+
+        let after_light = prepared.line(0, CHUNK_LINES * 2 + 1, &light);
+        assert_eq!(
+            after_light.highlights[0].1.color,
+            Some(light.syntax.keyword.into())
         );
     }
 
@@ -800,5 +1314,45 @@ mod tests {
     fn split_path_keeps_filename_apart_from_directory() {
         assert_eq!(split_path("docs/adapters.md"), ("docs/", "adapters.md"));
         assert_eq!(split_path("calc.py"), ("", "calc.py"));
+    }
+
+    #[test]
+    fn prepared_diff_matches_eager_parse_and_highlight_on_modified_hunks() {
+        let look = Look::from(look::Look::of(Theme::SentryDark, true));
+        let mut raw = String::from("@@ -1,600 +1,600 @@ fn handle()\n");
+        for i in 0..300 {
+            raw.push_str(&format!(
+                "-    let value_{i} = compute_old({i}, \"alpha_{i}\");\n"
+            ));
+            raw.push_str(&format!(
+                "+    let value_{i} = compute_new({i}, \"beta_{i}\");\n"
+            ));
+        }
+
+        let eager = meh_client::diff::parse(&raw);
+        let prepared = PreparedDiff::new("src/engine.rs", &raw);
+        assert_eq!(prepared.total_lines, eager.total_lines());
+        assert_eq!(prepared.added, eager.added);
+        assert_eq!(prepared.removed, eager.removed);
+
+        let mut old_state = meh_client::syntax::State::default();
+        let mut new_state = meh_client::syntax::State::default();
+        for (idx, line) in eager.hunks[0].lines.iter().enumerate() {
+            let tokens = super::highlight_diff_line(
+                meh_client::syntax::Language::Rust,
+                line,
+                &mut old_state,
+                &mut new_state,
+            );
+            let word_bg = match line.kind {
+                meh_client::diff::LineKind::Added => Some(look.added_word),
+                meh_client::diff::LineKind::Removed => Some(look.removed_word),
+                meh_client::diff::LineKind::Context => None,
+            };
+            let expected =
+                merge_highlights(line.text.len(), &tokens, &line.changed, word_bg, &look);
+            let got = prepared.line(0, idx, &look);
+            assert_eq!(got.highlights.as_ref(), expected.as_slice(), "line {idx}");
+        }
     }
 }

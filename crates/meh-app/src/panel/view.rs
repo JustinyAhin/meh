@@ -75,10 +75,6 @@ pub(crate) fn render_view<H: ViewHost>(
             }))
             .into_any_element(),
         View::Rows { rows, find } => {
-            if let Some(unfolding) = host.render_panel_rows(rows, find.as_deref(), &key, window, cx)
-            {
-                return unfolding;
-            }
             let field = find
                 .as_ref()
                 .map(|find| find_field(host, &key, find, window, cx));

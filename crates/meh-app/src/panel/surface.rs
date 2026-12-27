@@ -13,7 +13,7 @@ use meh_client::{
     drafts::{Of, Posted},
     views::{Pick, To},
 };
-use meh_proto::ui::{PromptTarget, Row, html_page::sanitize_prompt};
+use meh_proto::ui::{PromptTarget, html_page::sanitize_prompt};
 use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -77,17 +77,6 @@ pub(crate) trait ViewHost {
     fn on_send_typed(&self, its: String, typed: Rc<Typed>, clicked: Clicked) -> RunFn;
     fn subscribe_input_change(&self, field: &Entity<InputState>, window: &mut Window, cx: &mut App);
     fn subscribe_typed(&self, sub: TypedSubscription<'_>, window: &mut Window, cx: &mut App);
-
-    fn render_panel_rows(
-        &mut self,
-        _rows: &[Row],
-        _find: Option<&str>,
-        _key: &str,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<AnyElement> {
-        None
-    }
 
     fn render_panel_diff(
         &mut self,

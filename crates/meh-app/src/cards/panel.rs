@@ -47,14 +47,14 @@ use meh_client::{
     opening::Opening,
     outbox::is_starting,
     query::{Fresh, LiveQueries, LiveQuery, Shows},
-    views::{Clicks, FILE, Pick, Then, To, needs_a_newer_gateway, unfolding_rows, what_opens},
+    views::{Clicks, FILE, Pick, Then, To, needs_a_newer_gateway, what_opens},
 };
 use meh_link::api::views::{ClickInPanel, LookAtPanel, Looked, Saw};
 use meh_proto::{
     cards::Kind,
     id::ThreadId,
     pr::{PULL_REQUEST_PANEL, PrId},
-    ui::{Around, PromptTarget, Row, Step, View, html_page::sanitize_prompt},
+    ui::{Around, PromptTarget, Step, View, html_page::sanitize_prompt},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -146,6 +146,7 @@ pub(super) struct PanelView {
     pub(super) unfolded_seen: Option<Seen>,
     pub(super) diff_nowrap: bool,
     pub(super) diff_limit: BTreeMap<String, usize>,
+    diff_list: unfolding::DiffList,
     file_view: Option<(String, Entity<Large>, [Subscription; 2])>,
     files: InView,
     files_to_come: VecDeque<String>,
@@ -209,6 +210,7 @@ impl PanelView {
             unfolded_seen: None,
             diff_nowrap: saved.diff_nowrap,
             diff_limit: BTreeMap::new(),
+            diff_list: unfolding::DiffList::default(),
             file_view: None,
             files: InView::new(),
             files_to_come: VecDeque::new(),
@@ -275,9 +277,20 @@ impl PanelView {
         !threads.get(&self.thread).is_some_and(is_starting)
     }
 
+    fn current_scroll_offset(&self) -> Point<Pixels> {
+        if self.uses_diff_list() {
+            self.diff_list.scroll_offset()
+        } else {
+            self.scroll.offset()
+        }
+    }
+
     fn takes(&mut self, now: Shows<Looked>) -> Came {
         let is_typing = self.is_typing();
-        takes_in(
+        let was_empty = self.view.is_none();
+        let prev_at = self.shown_at.clone();
+        let prev_scroll = self.current_scroll_offset();
+        let came = takes_in(
             &mut self.view,
             &mut self.around,
             &mut self.trouble,
@@ -293,8 +306,22 @@ impl PanelView {
                 self.unfolded_initialized = false;
                 self.unfolded_views = Default::default();
                 self.diff_limit.clear();
+                self.diff_list.reset_for_navigation();
             },
-        )
+        );
+        if came == Came::View {
+            let navigated = !was_empty && prev_at != self.shown_at;
+            if navigated {
+                self.places.keep(prev_at, prev_scroll);
+            }
+            if (was_empty || navigated)
+                && !is_typing
+                && let Some(before) = self.places.of(&self.shown_at)
+            {
+                self.diff_list.set_pending_scroll(before);
+            }
+        }
+        came
     }
 
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -310,12 +337,13 @@ impl PanelView {
     fn hidden(&mut self, cx: &mut Context<Self>) {
         if self.view.is_some() && self.shown_at == self.looking {
             self.places
-                .keep(self.shown_at.clone(), self.scroll.offset());
+                .keep(self.shown_at.clone(), self.current_scroll_offset());
         }
         self.is_shown = false;
         self.look = None;
         self.unfolded_views
             .are(&self.hub.read(cx).board, None::<LookAtPanel>);
+        self.diff_list.clear_follow();
         if let Some((html, _)) = &self.html {
             html.update(cx, |html, cx| html.pause(cx));
         }
@@ -1042,6 +1070,10 @@ impl PanelView {
                         self.render_pull_requests_view(groups, ctx, window, cx)
                     }
                     View::File { path } => self.render_file_alone(path, cx),
+                    _ if self.uses_diff_list() => {
+                        let looked = shown.as_ref().unwrap();
+                        self.render_diff_list_view(looked, view, &key, ctx, window, cx)
+                    }
                     view => {
                         let entity = cx.entity();
                         let rendered = {
@@ -1087,7 +1119,7 @@ impl PanelView {
     fn saved_state(&self) -> Value {
         let mut places = self.places.to_saved();
         if self.view.is_some() && self.shown_at == self.looking {
-            let offset = self.scroll.offset();
+            let offset = self.current_scroll_offset();
             places.retain(|p| p.at != self.shown_at);
             places.insert(
                 0,
@@ -1381,40 +1413,6 @@ impl ViewHost for PanelViewHost<'_> {
                 }
             })
             .detach();
-    }
-
-    fn render_panel_rows(
-        &mut self,
-        rows: &[Row],
-        find: Option<&str>,
-        key: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        let view = View::Rows {
-            rows: rows.to_vec(),
-            find: find.map(str::to_owned),
-        };
-        if self.panel.shown_at.is_null()
-            && self.panel.around.search.is_none()
-            && self.panel.unfolded_seen.is_none()
-            && unfolding_rows(&view).is_some()
-        {
-            Some(self.panel.render_unfolding_files(
-                unfolding::UnfoldingSpec {
-                    entity: self.entity.clone(),
-                    holes: &self.holes,
-                    spots: &self.spots,
-                    rows,
-                    find,
-                    key,
-                },
-                window,
-                cx,
-            ))
-        } else {
-            None
-        }
     }
 
     fn render_panel_diff(
