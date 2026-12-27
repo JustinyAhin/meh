@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -221,6 +222,7 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
             Setting("Theme", leading = { ThemeMark(gateway.theme) }, trailing = {
                 Text(gateway.theme.label, style = Type.control, color = look.quiet)
             }) { open("themes") }
+            ShowWorkingRow(gateway)
             HubRow("mic", "Speech to text", gateway.speech.summary) { open("speech") }
             if (gateway.lock.canChange) LockRow(gateway)
         }
@@ -253,6 +255,32 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
                 },
                 style = Type.reading, color = look.quiet
             )
+        }
+    }
+}
+
+@Composable
+private fun ShowWorkingRow(gateway: Gateway) {
+    val on = gateway.showWorking
+    Box(
+        Modifier.semantics { stateDescription = if (on) "On" else "Off" }
+            .press { gateway.chooseShowWorking(!on) }
+    ) {
+        Panel {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.width(24.dp), Alignment.Center) { Icon("loader") }
+                Text(
+                    "Show working threads",
+                    Modifier.weight(1f),
+                    style = Type.sans(Size.control, FontWeight.SemiBold),
+                    color = LocalLook.current.text
+                )
+                Switch(on)
+            }
         }
     }
 }

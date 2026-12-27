@@ -8,7 +8,7 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        State, Telemetry, UsedIn, Whose,
+        ProjectIconOverride, State, Telemetry, UsedIn, Whose,
         advanced::{Expiry, Limit},
         setting::{CantSet, Setting, has_room, named, put_in, there},
         used_in::group_named,
@@ -219,6 +219,10 @@ pub enum Change {
         project: ProjectId,
         habitat: Option<HabitatKind>,
     },
+    ProjectIcon {
+        project: ProjectId,
+        icon: Option<ProjectIconOverride>,
+    },
     DeviceHabitat {
         device: DeviceId,
         habitat: Option<HabitatKind>,
@@ -265,6 +269,39 @@ fn known_one(habitat: HabitatKind) -> Result<HabitatKind, CantSet> {
         HabitatKind::Unknown => Err(CantSet::because("this gateway has to update first")),
         habitat => Ok(habitat),
     }
+}
+
+fn normalize_icon_override(
+    raw: &ProjectIconOverride,
+) -> Result<Option<ProjectIconOverride>, CantSet> {
+    let label = match &raw.label {
+        Some(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                if !trimmed.chars().all(char::is_alphabetic) {
+                    return Err(CantSet::because("icon letters can only contain letters"));
+                }
+                let upper: String = trimmed.chars().flat_map(char::to_uppercase).collect();
+                if upper.chars().count() > 2 {
+                    return Err(CantSet::because("icon letters can be at most 2 characters"));
+                }
+                Some(upper)
+            }
+        }
+        None => None,
+    };
+    if let Some(tint) = raw.tint
+        && tint >= 6
+    {
+        return Err(CantSet::because("icon colour must be between 0 and 5"));
+    }
+    let next = ProjectIconOverride {
+        label,
+        tint: raw.tint,
+    };
+    Ok((!next.is_empty()).then_some(next))
 }
 
 fn not_for_chats(state: &State, project: ProjectId) -> Result<(), CantSet> {
@@ -475,6 +512,15 @@ impl Setting for Change {
                 let habitat = habitat.map(known_one).transpose()?;
                 there(&mut state.projects, project, "project")?.habitat = habitat;
             }
+            Self::ProjectIcon { project, icon } => {
+                not_for_chats(state, *project)?;
+                let normalized = icon
+                    .as_ref()
+                    .map(normalize_icon_override)
+                    .transpose()?
+                    .flatten();
+                there(&mut state.projects, project, "project")?.icon = normalized;
+            }
             Self::DeviceHabitat { device, habitat } => {
                 let habitat = habitat.map(known_one).transpose()?;
                 there(&mut state.devices, device, "device")?.habitat = habitat;
@@ -612,6 +658,13 @@ impl Setting for Change {
                         format!("had new threads of {project} run in a sandbox")
                     }
                     Some(_) => format!("had new threads of {project} run in a worktree"),
+                }
+            }
+            Self::ProjectIcon { project, icon } => {
+                let project = state.project_name(*project);
+                match icon.as_ref().filter(|it| !it.is_empty()) {
+                    None => format!("reset the icon of {project}"),
+                    Some(_) => format!("changed the icon of {project}"),
                 }
             }
             Self::DeviceHabitat { device, habitat } => {

@@ -64,7 +64,32 @@ colours!(
     removed_word,
     removed_text,
     focus,
+    project_0_bg,
+    project_0_fg,
+    project_1_bg,
+    project_1_fg,
+    project_2_bg,
+    project_2_fg,
+    project_3_bg,
+    project_3_fg,
+    project_4_bg,
+    project_4_fg,
+    project_5_bg,
+    project_5_fg,
 );
+
+impl<C: Copy> Colours<C> {
+    pub fn project_tint(&self, index: u8) -> (C, C) {
+        match index % 6 {
+            0 => (self.project_0_bg, self.project_0_fg),
+            1 => (self.project_1_bg, self.project_1_fg),
+            2 => (self.project_2_bg, self.project_2_fg),
+            3 => (self.project_3_bg, self.project_3_fg),
+            4 => (self.project_4_bg, self.project_4_fg),
+            _ => (self.project_5_bg, self.project_5_fg),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Engraved {
@@ -294,6 +319,27 @@ impl Look {
         };
         let terminal_white = if is_dark { white } else { words(steps.quiet) };
         let (night, day) = if is_dark { (ink, text) } else { (text, ink) };
+        let project_hues = [
+            palette.blue,
+            palette.cyan,
+            palette.magenta,
+            palette.green,
+            palette.yellow,
+            palette.red,
+        ];
+        let project_base = if is_dark {
+            rail.towards(text, 0.14)
+        } else {
+            rail.towards(text, 0.08)
+        };
+        let project_tints = project_hues.map(|hue| {
+            let mut bg = project_base.towards(hue, if is_dark { 0.18 } else { 0.15 });
+            if bg.contrast(rail) < 1.08 {
+                bg = project_base;
+            }
+            let fg = text.towards(hue, 0.25).readable(WORDS, &[bg]);
+            (bg, fg)
+        });
         Self {
             is_dark,
             colours: Colours {
@@ -333,6 +379,18 @@ impl Look {
                 removed_word: word(removed),
                 removed_text: row_text(removed),
                 focus: news.towards(text, steps.focus),
+                project_0_bg: project_tints[0].0,
+                project_0_fg: project_tints[0].1,
+                project_1_bg: project_tints[1].0,
+                project_1_fg: project_tints[1].1,
+                project_2_bg: project_tints[2].0,
+                project_2_fg: project_tints[2].1,
+                project_3_bg: project_tints[3].0,
+                project_3_fg: project_tints[3].1,
+                project_4_bg: project_tints[4].0,
+                project_4_fg: project_tints[4].1,
+                project_5_bg: project_tints[5].0,
+                project_5_fg: project_tints[5].1,
             },
             terminal: [
                 black,

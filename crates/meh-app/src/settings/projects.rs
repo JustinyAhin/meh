@@ -3,13 +3,19 @@ mod page;
 pub use page::{ITS_CONNECTORS, ITS_SKILLS};
 
 use crate::{
+    look::look,
     over::{Line, then},
     rows::{Head, Row, group},
     shell::{At, Shell},
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{activity::Asked, sidebar::Page, words};
+use meh_client::{
+    activity::Asked,
+    project_icon::{self, ProjectIcon},
+    sidebar::Page,
+    words,
+};
 use meh_link::{
     api::{
         projects::RemoveProject,
@@ -28,6 +34,7 @@ impl Shell {
         let add = ui::button("add-project-here", "Add project", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)));
         let state = &self.hub.read(cx).index.state;
+        let icons = project_icon::all(&state.projects);
         let projects = state.real_projects();
         let mut projects: Vec<_> = projects.map(|(id, its)| (*id, its.clone())).collect();
         projects.sort_by_key(|(_, project)| project.name.to_lowercase());
@@ -36,9 +43,33 @@ impl Shell {
             let also = [project.remote.as_deref(), project.group.as_deref()];
             search.finds(&project.name, &also)
         });
+        let look = look(cx);
         let rows = projects.into_iter().enumerate().map(|(at, (id, project))| {
             let from = self.where_from(id, &project, cx);
-            let row = Row::new(project.name.clone()).icon("folder", cx);
+            let tile = match icons.get(&id) {
+                Some(ProjectIcon::Monogram { label, tint }) => {
+                    let (bg, fg) = look.project_tint(*tint);
+                    let size = if label.chars().count() == 1 {
+                        px(11.)
+                    } else {
+                        px(9.5)
+                    };
+                    div()
+                        .size(px(20.))
+                        .rounded(px(5.))
+                        .bg(bg)
+                        .text_color(fg)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(size)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(label.clone())
+                        .into_any_element()
+                }
+                _ => ui::icon("folder").text_color(look.quiet).into_any_element(),
+            };
+            let row = Row::new(project.name.clone()).lead(tile);
             let row = match (project.on_github(), &project.remote) {
                 (Some(repository), _) => row.detail(repository),
                 (None, Some(_)) => row.code(from),

@@ -137,12 +137,12 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
 
     let showing = sidebar::Showing {
         open: Some(solo),
+        other_expanded: true,
         ..sidebar::Showing::default()
     };
     let row = sidebar::sections(&index, &showing, 0)
-        .remove(0)
-        .rows
         .into_iter()
+        .flat_map(|section| section.rows)
         .find(|row| row.thread == solo)
         .unwrap();
     let on_the_page = subthreads::of(&index, parent).remove(&child).unwrap();

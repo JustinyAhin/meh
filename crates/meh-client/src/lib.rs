@@ -58,6 +58,7 @@ pub mod paying;
 pub mod picker;
 pub mod pleasantries;
 pub mod printed;
+pub mod project_icon;
 pub mod project_page;
 pub mod prompts;
 pub mod provider_keys;

@@ -26,10 +26,12 @@ object Size {
     val greeting = 32.sp
     val row = 44.dp
     val thread = 44.dp
-    val pinnedThread = 61.dp
+    val needsYouThread = 61.dp
     val project = 40.dp
     val betweenThreads = 1.dp
     val aboveProject = 14.dp
+    val aboveBlock = 20.dp
+    val projectTile = 24.dp
     val bar = 52.dp
     val icon = 16.dp
     val iconAlone = 20.dp

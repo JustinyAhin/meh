@@ -159,6 +159,20 @@ fn a_toast_can_be_read() {
 }
 
 #[test]
+fn project_tints_can_be_read_on_every_theme() {
+    for (name, Look { colours: its, .. }) in all() {
+        for index in 0..6 {
+            let (bg, fg) = its.project_tint(index);
+            let contrast = fg.contrast(bg);
+            assert!(
+                contrast >= 4.5,
+                "{name} tint {index}: {fg} on {bg} is {contrast}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_terminal_can_be_read() {
     for (name, look) in all() {
         for colour in &look.terminal[1..8] {

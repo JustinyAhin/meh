@@ -317,6 +317,12 @@ fn mark_with_wave(
     }
 }
 
+struct RingSpec {
+    diameter: f32,
+    stroke: f32,
+    box_size: f32,
+}
+
 fn ring_mark(
     is_working: bool,
     is_dashed: bool,
@@ -324,6 +330,33 @@ fn ring_mark(
     colour: Rgba,
     cx: &App,
 ) -> AnyElement {
+    ring_mark_sized(
+        is_working,
+        is_dashed,
+        wave,
+        colour,
+        RingSpec {
+            diameter: RING_DIAMETER,
+            stroke: RING_STROKE,
+            box_size: 12.,
+        },
+        cx,
+    )
+}
+
+fn ring_mark_sized(
+    is_working: bool,
+    is_dashed: bool,
+    wave: Option<RingWave>,
+    colour: Rgba,
+    spec: RingSpec,
+    cx: &App,
+) -> AnyElement {
+    let RingSpec {
+        diameter,
+        stroke,
+        box_size,
+    } = spec;
     let reduces = cx.reduce_motion();
     canvas(
         |_, _, _| (),
@@ -354,20 +387,20 @@ fn ring_mark(
             } else {
                 (RING_REST_SCALE, RING_REST_OPACITY)
             };
-            let radius = px((RING_DIAMETER / 2.) * scale);
+            let radius = px((diameter / 2.) * scale);
             let center = bounds.center();
             let top = center - point(px(0.), radius);
             let bottom = center + point(px(0.), radius);
             let radii = point(radius, radius);
             let mut path =
-                PathBuilder::stroke(px(RING_STROKE)).with_style(PathStyle::Stroke(StrokeOptions {
-                    line_width: RING_STROKE,
+                PathBuilder::stroke(px(stroke)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: stroke,
                     line_cap: LineCap::Butt,
                     line_join: LineJoin::Round,
                     ..Default::default()
                 }));
             if is_dashed {
-                path = path.dash_array(&[px(1.9), px(1.98)]);
+                path = path.dash_array(&[px(1.7), px(1.8)]);
             }
             path.move_to(top);
             path.arc_to(radii, px(0.), false, true, bottom);
@@ -384,8 +417,61 @@ fn ring_mark(
         },
     )
     .flex_none()
-    .size(px(12.))
+    .size(px(box_size))
     .into_any_element()
+}
+
+pub fn corner_mark_in_group(
+    state: State,
+    is_working: bool,
+    id: impl Into<SharedString>,
+    wave: Option<(ElementId, RingGroup)>,
+    news: &News,
+    look: &Look,
+    cx: &App,
+) -> Option<AnyElement> {
+    let dot = |colour| {
+        div()
+            .size(px(7.))
+            .rounded_full()
+            .bg(colour)
+            .into_any_element()
+    };
+    let wave = wave.map(|(id, group)| RingWave::Group(id, group));
+    let mark = match state {
+        State::NeedsYou => dot(look.needs_you),
+        State::Failed => dot(look.failed),
+        State::Unread => dot(look.news),
+        State::Working => ring_mark_sized(
+            is_working,
+            false,
+            wave,
+            look.ring,
+            RingSpec {
+                diameter: 6.4,
+                stroke: 1.25,
+                box_size: 10.,
+            },
+            cx,
+        ),
+        State::Later => ring_mark_sized(
+            false,
+            true,
+            None,
+            look.ring,
+            RingSpec {
+                diameter: 6.4,
+                stroke: 1.25,
+                box_size: 10.,
+            },
+            cx,
+        ),
+        State::Quiet => return None,
+    };
+    Some(match news.of(id, state, motion::SLOW, cx) {
+        Some(news) if state == State::NeedsYou => motion::ripple(mark, look.needs_you, news, cx),
+        _ => mark,
+    })
 }
 
 pub fn dot(colour: Rgba) -> Div {

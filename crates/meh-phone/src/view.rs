@@ -9,6 +9,7 @@ use meh_client::{
     now_ms,
     overview::icon_or_puzzle,
     pleasantries::{Moment, say},
+    project_icon::ProjectIcon,
     project_name,
     pull_request::Together,
     questions, search, sidebar,
@@ -233,15 +234,21 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
     let sections: Vec<Value> = sidebar::sections(index, showing, now)
         .into_iter()
         .map(|section| {
-            let (group, project) = match section.group {
-                sidebar::Group::Pinned => ("pinned", None),
-                sidebar::Group::Project(project) => ("project", Some(project)),
-                sidebar::Group::Chats => ("project", index.state.chats().next()),
-            };
+            let group = section.group.id();
             let rows: Vec<Value> = section
                 .rows
                 .into_iter()
                 .map(|row| {
+                    let project_icon = match row.project_icon {
+                        ProjectIcon::Monogram { label, tint } => json!({
+                            "kind": "monogram",
+                            "label": label,
+                            "tint": tint,
+                        }),
+                        ProjectIcon::Chat => json!({
+                            "kind": "chat",
+                        }),
+                    };
                     json!({
                         "thread": row.thread,
                         "title": row.title,
@@ -249,17 +256,21 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                         "for_you": row.state.is_for_you(),
                         "working": row.is_working && synced && !disconnected,
                         "says": row.says,
-                        "project": row.project,
+                        "project": row.project_name,
+                        "project_id": row.project_id,
+                        "project_icon": project_icon,
+                        "asks": row.asks,
+                        "active_subthreads": row.active_subthreads,
                         "detail": row.detail,
                         "pr": row.pr,
                     })
                 })
                 .collect();
             json!({
-                "id": project.map_or_else(|| group.to_owned(), |project| project.to_string()),
+                "id": group,
                 "name": section.name,
                 "group": group,
-                "project": project,
+                "folded": section.is_folded,
                 "rows": rows,
             })
         })
@@ -354,6 +365,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
         "workers": index.workers.len(),
         "pages": pages,
         "sections": sections,
+        "show_working": showing.show_working,
         "waiting": sidebar::waiting(index),
         "last": last,
         "threads": threads,

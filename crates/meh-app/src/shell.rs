@@ -531,7 +531,7 @@ impl Shell {
             settling: None,
             fields: Fields::default(),
             showing: Showing {
-                folded: kept.folded.clone(),
+                other_expanded: kept.other_threads_open,
                 ..Showing::default()
             },
             kept,
@@ -1008,8 +1008,9 @@ impl Shell {
         self.settling = None;
         self.savings.clear();
         self.letting_in = None;
-        self.showing.folded.clear();
+        self.showing.other_expanded = false;
         self.kept.folded.clear();
+        self.kept.other_threads_open = false;
         self.fields = Fields::default();
         self.in_projects = InProjects::default();
         self.page.update(cx, |page, _| page.close());

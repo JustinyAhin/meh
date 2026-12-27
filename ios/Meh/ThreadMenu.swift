@@ -104,11 +104,16 @@ final class Acts {
         let expired: Bool
         let asksToArchive: Bool
         let isBelow: Bool
+        let project: String?
+        let projectName: String?
 
         init(_ info: ThreadInfo) {
             (canStop, canSetGoal, pinned, marks) = (info.stoppable, info.canSetGoal, info.pinned, info.marks)
             (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
             isBelow = info.parentTitle != nil
+            let isChat = info.projectIcon == "message-circle"
+            project = isChat ? nil : info.project
+            projectName = isChat ? nil : info.projectName
         }
     }
 
@@ -133,11 +138,30 @@ final class Acts {
         if let marks = its.marks { often.append(Act(name: marks.words, icon: marks.icon) { self.mark(thread, marks) }) }
         often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) })
         if its.canSetGoal { often.append(Act(name: "Set a goal", icon: "target") { self.gateway.setGoal(in: thread) }) }
-        if its.expired { return [often] }
-        if its.isBelow { often.append(Act(name: "Make top-level", icon: "corner-left-up") { self.detach(thread) }) }
-        if its.archived { return [often, [Act(name: "Restore", icon: "archive-restore") { self.restore(thread) }]] }
-        let archive = its.asksToArchive ? "Archive…" : "Archive"
-        return [often, [Act(name: archive, icon: "archive") { self.askToArchive(thread) }]]
+        var groups: [[Act]] = []
+        if its.expired {
+            groups.append(often)
+        } else {
+            if its.isBelow { often.append(Act(name: "Make top-level", icon: "corner-left-up") { self.detach(thread) }) }
+            groups.append(often)
+        }
+        if let project = its.project, let name = its.projectName, !name.isEmpty {
+            groups.append([
+                Act(name: "New thread in \(name)", icon: "plus") {
+                    self.gateway.tell(["ask": "compose", "project": project])
+                    self.gateway.startOver = project
+                }
+            ])
+        }
+        if !its.expired {
+            if its.archived {
+                groups.append([Act(name: "Restore", icon: "archive-restore") { self.restore(thread) }])
+            } else {
+                let archive = its.asksToArchive ? "Archive…" : "Archive"
+                groups.append([Act(name: archive, icon: "archive") { self.askToArchive(thread) }])
+            }
+        }
+        return groups
     }
 
     func stop(_ thread: String) {

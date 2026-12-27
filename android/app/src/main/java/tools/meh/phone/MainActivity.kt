@@ -54,6 +54,12 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(look) {
                 gateway.ask("theme", "theme" to theme.slug, "dark" to look.isDark)
             }
+            LaunchedEffect(gateway.showWorking) {
+                gateway.ask("show_working", "on" to gateway.showWorking)
+            }
+            LaunchedEffect(gateway.otherThreadsOpen) {
+                gateway.ask("other_threads", "open" to gateway.otherThreadsOpen)
+            }
             CompositionLocalProvider(
                 LocalLook provides look,
                 LocalStill provides (gateway.shot != null),

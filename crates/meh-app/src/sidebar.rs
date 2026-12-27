@@ -14,7 +14,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, extensions, questions,
+    compose, extensions,
+    project_icon::ProjectIcon,
+    project_name, questions,
     sidebar::{self, Group, Marks, Page, Row, Section},
     skills, words,
 };
@@ -26,15 +28,15 @@ use std::rc::Rc;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_FIRST: Pixels = px(4.);
-const ABOVE_PROJECT: Pixels = px(14.);
+const ABOVE_BLOCK: Pixels = px(20.);
 const LINE: Pixels = px(30.);
-const SECTION_HEAD: Pixels = px(30.);
-const ROW: Pixels = px(28.);
-const PINNED_ROW: Pixels = px(44.);
+const DISCLOSURE: Pixels = px(28.);
+const ROW: Pixels = px(30.);
+const NEEDS_YOU_ROW: Pixels = px(46.);
+const ICON_TILE: Pixels = px(19.);
 const AROUND_WORDS: Pixels = px(7.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
-const PROJECT_BUTTONS: Pixels = px(54.);
 
 #[derive(Clone)]
 struct Dragged {
@@ -140,6 +142,7 @@ impl Shell {
     pub fn listed(&mut self, cx: &App) -> Vec<Section> {
         let hub = self.hub.read(cx);
         self.showing.open = self.at.thread();
+        self.showing.show_working = hub.prefs.show_working_in_sidebar;
         self.showing.unsent = hub.not_sent();
         sidebar::sections(&hub.index, &self.showing, meh_client::now_ms())
     }
@@ -162,13 +165,6 @@ impl Shell {
         let mut working_ids = Vec::new();
         if !is_cut_off {
             for section in &sections {
-                if section
-                    .hides
-                    .is_some_and(|hidden| hidden.state == State::Working && hidden.is_working)
-                {
-                    let sid = section_id(section.group);
-                    working_ids.push(SharedString::from(format!("fold-{sid}")).into());
-                }
                 for row in &section.rows {
                     if row.state == State::Working && row.is_working {
                         working_ids
@@ -331,39 +327,24 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let look = look(cx);
         let shown_in = section.group;
-        let id = section_id(shown_in);
+        let id = shown_in.id();
         let is_pinned = shown_in == Group::Pinned;
-        let name = if is_pinned {
-            let heading = div()
-                .flex()
-                .items_center()
-                .h(SECTION_HEAD)
-                .px(AROUND_WORDS)
-                .text_size(px(15.))
-                .text_color(look.text)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(div().min_w_0().truncate().child(section.name.clone()));
-            self.places.label(format!("name-{id}"), heading, cx)
-        } else {
-            let heading = self
-                .render_section_name(&id, &section, rings, cx)
-                .text_size(px(15.))
-                .text_color(look.text)
-                .font_weight(FontWeight::SEMIBOLD);
-            self.places.label(format!("name-{id}"), heading, cx)
-        };
+        let disclosure = (shown_in == Group::Other).then(|| {
+            let row = self.render_other_toggle(&section, cx);
+            self.places.label(format!("name-{id}"), row, cx)
+        });
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .flex()
             .flex_col()
             .gap(BETWEEN)
-            .mt(if is_first { ABOVE_FIRST } else { ABOVE_PROJECT })
-            .child(name)
+            .mt(if is_first { ABOVE_FIRST } else { ABOVE_BLOCK })
+            .children(disclosure)
             .children(
                 section
                     .rows
                     .into_iter()
-                    .map(|row| self.render_row(row, is_pinned, rings, cx)),
+                    .map(|row| self.render_row(row, rings, cx)),
             )
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
@@ -371,143 +352,123 @@ impl Shell {
             }))
     }
 
-    fn render_section_name(
-        &self,
-        id: &str,
-        section: &Section,
-        rings: &RingGroup,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_other_toggle(&self, section: &Section, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
-        let group = SharedString::from(format!("section-{id}"));
-        let fold_id = SharedString::from(format!("fold-{id}"));
         let is_folded = section.is_folded;
-        let does = if is_folded { "Unfold" } else { "Fold" };
-        let hides = section.hides;
-        let says = hides.map(|hidden| format!(", {}", hidden.says));
-        let says = says.unwrap_or_default();
-        let is_cut_off = self.is_disconnected(cx);
-        let mark = hides.map(|hidden| {
-            let mark_id = format!("mark-{id}");
-            let (state, is_working) = (hidden.state, hidden.is_working && !is_cut_off);
-            let wave = (state == State::Working && is_working)
-                .then(|| (fold_id.clone().into(), rings.clone()));
-            in_marks(ui::live_mark_in_group(
-                state, is_working, mark_id, wave, &self.news, &look, cx,
-            ))
-            .ml_auto()
-        });
-        let name = |arrow: Option<&'static str>| {
-            let arrow = arrow.map(|name| ui::icon(name).size(px(12.)).text_color(look.faint));
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .pl(AROUND_WORDS)
-                .child(div().min_w_0().truncate().child(section.name.clone()))
-                .children(arrow)
-        };
-        let at_rest = name(is_folded.then_some("chevron-right"))
-            .pr(px(7.))
-            .children(mark)
-            .group_hover(group.clone(), |style| style.invisible());
-        let pointed_at = name(Some(if is_folded {
+        let does = if is_folded { "Expand" } else { "Collapse" };
+        let chevron = if is_folded {
             "chevron-right"
         } else {
             "chevron-down"
-        }))
-        .right(PROJECT_BUTTONS)
-        .invisible()
-        .group_hover(group.clone(), |style| style.visible());
-        let shown_in = section.group;
-        let more = shown_in.project().map(|project| {
-            let name = SharedString::from(format!("more-{id}"));
-            ui::icon_button(name, "ellipsis", "Project settings", &self.holes, cx)
-                .size(px(24.))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    shell.go(At::Project(project), window, cx)
-                }))
-        });
-        let starts = match shown_in {
-            Group::Chats => "New chat".to_owned(),
-            _ => format!("New thread in {}", section.name),
         };
-        let new = ui::icon_button(
-            SharedString::from(format!("new-in-{id}")),
-            "plus",
-            starts,
-            &self.holes,
-            cx,
-        );
-        div()
-            .group(group.clone())
-            .relative()
-            .h(SECTION_HEAD)
-            .child(self.spots.record(fold_id.clone().into()))
-            .child(
-                div()
-                    .id(fold_id)
-                    .role(Role::Button)
-                    .named(format!("{does} {}{says}", section.name))
-                    .tab_index(0)
-                    .relative()
-                    .size_full()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .ring(look.focus)
-                    .child(at_rest)
-                    .child(pointed_at)
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.fold(shown_in, cx))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(3.))
-                    .top(px(3.))
-                    .flex()
-                    .invisible()
-                    .group_hover(group, |style| style.visible())
-                    .children(more)
-                    .child(
-                        new.size(px(24.))
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                cx.stop_propagation();
-                                match shown_in.project() {
-                                    Some(project) => shell.go(At::New(Some(project)), window, cx),
-                                    None => shell.new_chat(window, cx),
-                                }
-                            })),
-                    ),
-            )
+        div().child(
+            div()
+                .id("fold-other")
+                .role(Role::Button)
+                .named(format!("{does} {}", section.name))
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .h(DISCLOSURE)
+                .px(AROUND_WORDS)
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .text_color(look.quiet)
+                .hover(|style| style.bg(look.hover).text_color(look.text))
+                .ring(look.focus)
+                .child(div().min_w_0().truncate().child(section.name.clone()))
+                .child(ui::icon(chevron).size(px(12.)).text_color(look.faint))
+                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_other_threads(cx))),
+        )
     }
 
-    fn fold(&mut self, group: Group, cx: &mut Context<Self>) {
-        let its: Vec<_> = match group {
-            Group::Chats => self.hub.read(cx).index.state.chats().collect(),
-            _ => group.project().into_iter().collect(),
-        };
-        let folded = &mut self.showing.folded;
-        let is_folded = its.iter().any(|id| folded.contains(id));
-        for id in its {
-            match is_folded {
-                true => folded.remove(&id),
-                false => folded.insert(id),
-            };
-        }
-        let folded = folded.clone();
-        self.keep(cx, |kept| kept.folded = folded);
+    fn toggle_other_threads(&mut self, cx: &mut Context<Self>) {
+        self.showing.other_expanded = !self.showing.other_expanded;
+        let open = self.showing.other_expanded;
+        self.keep(cx, |kept| kept.other_threads_open = open);
     }
 
-    fn render_row(
+    fn render_project_tile(
         &self,
-        row: Row,
-        is_pin: bool,
-        rings: &RingGroup,
+        row: &Row,
+        group: SharedString,
+        grounds: (Rgba, Rgba),
+        is_working: bool,
+        wave: Option<(ElementId, RingGroup)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (base_ground, hover_ground) = grounds;
+        let look = look(cx);
+        let tile = match &row.project_icon {
+            ProjectIcon::Monogram { label, tint } => {
+                let (bg, fg) = look.project_tint(*tint);
+                let size = if label.chars().count() == 1 {
+                    px(10.5)
+                } else {
+                    px(9.)
+                };
+                div()
+                    .size(ICON_TILE)
+                    .rounded(px(5.))
+                    .bg(bg)
+                    .text_color(fg)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(size)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(label.clone())
+            }
+            ProjectIcon::Chat => div()
+                .size(ICON_TILE)
+                .rounded(px(5.))
+                .bg(look.raise_2)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    ui::icon("message-circle")
+                        .size(px(11.5))
+                        .text_color(look.quiet),
+                ),
+        };
+        let badge = ui::corner_mark_in_group(
+            row.state,
+            is_working,
+            format!("mark-{}", row.thread),
+            wave,
+            &self.news,
+            &look,
+            cx,
+        )
+        .map(|mark| {
+            div()
+                .absolute()
+                .right(px(-3.))
+                .bottom(px(-3.))
+                .size(px(11.))
+                .rounded_full()
+                .bg(base_ground)
+                .group_hover(group, move |style| style.bg(hover_ground))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark)
+        });
+        div()
+            .id(SharedString::from(format!("project-icon-{}", row.thread)))
+            .relative()
+            .flex_none()
+            .size(ICON_TILE)
+            .tooltip(ui::tip(row.project_name.clone(), &self.holes))
+            .child(tile)
+            .children(badge)
+            .into_any_element()
+    }
+
+    fn render_row(&self, row: Row, rings: &RingGroup, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
@@ -518,9 +479,7 @@ impl Shell {
         let selected = selected_thread == Some(thread) && !self.shows_trouble;
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
-        let within = row.project.as_ref();
-        let within = within.map(|project| format!(", in {project}"));
-        let within = within.unwrap_or_default();
+        let within = format!(", in {}", row.project_name);
         let state = match row.says {
             "" => String::new(),
             says => format!(", {says}"),
@@ -532,18 +491,33 @@ impl Shell {
         let is_working = row.is_working && !is_cut_off;
         let wave =
             (row.state == State::Working && is_working).then(|| (id.clone().into(), rings.clone()));
-        let mark = in_marks(ui::live_mark_in_group(
-            row.state,
+        let has_menu = self.has_menu_of(thread);
+        let base_ground = if selected {
+            look.pick
+        } else if has_menu {
+            look.hover
+        } else {
+            look.rail
+        };
+        let hover_ground = if selected { look.pick } else { look.hover };
+        let tile = self.render_project_tile(
+            &row,
+            group.clone(),
+            (base_ground, hover_ground),
             is_working,
-            format!("mark-{key}"),
             wave,
-            &self.news,
-            &look,
             cx,
-        ))
-        .h(TITLE);
+        );
+        let subthreads = (row.active_subthreads > 0).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(ui::icon("git-branch").size(px(11.)).text_color(look.faint))
+                .child(row.active_subthreads.to_string())
+        });
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
-        let detail = (pr.is_some() || !detail.is_empty()).then(|| {
+        let trailing = (subthreads.is_some() || pr.is_some() || !detail.is_empty()).then(|| {
             div()
                 .flex_none()
                 .text_size(px(12.))
@@ -553,6 +527,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(5.))
+                .children(subthreads)
                 .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
                 .when(!detail.is_empty(), |it| it.child(detail))
         });
@@ -565,7 +540,6 @@ impl Shell {
                 shell.show_thread_menu(thread, at, window, cx);
                 shell.menu_is_of(thread);
             }));
-        let has_menu = self.has_menu_of(thread);
         let at_rest = |it: Div| {
             if has_menu {
                 it.invisible()
@@ -581,18 +555,19 @@ impl Shell {
                     .group_hover(group.clone(), |style| style.visible())
             }
         };
-        let pinned_project = is_pin
-            .then(|| row.project.clone())
+        let asks_line = (row.state == State::NeedsYou)
+            .then(|| row.asks.clone())
             .flatten()
-            .map(|project| {
+            .map(|asks| {
                 div()
                     .h(px(16.))
                     .text_size(px(12.))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(look.quiet)
                     .truncate()
-                    .child(project)
+                    .child(asks)
             });
+        let is_two_line = asks_line.is_some();
         let line = div()
             .id(id.clone())
             .role(Role::Link)
@@ -601,10 +576,10 @@ impl Shell {
             .group(group.clone())
             .relative()
             .flex()
-            .when(is_pin, |it| it.items_start().pt(px(4.)))
-            .when(!is_pin, |it| it.items_center())
-            .gap(px(8.))
-            .h(if is_pin { PINNED_ROW } else { ROW })
+            .when(is_two_line, |it| it.items_start().pt(px(5.)))
+            .when(!is_two_line, |it| it.items_center())
+            .gap(px(9.))
+            .h(if is_two_line { NEEDS_YOU_ROW } else { ROW })
             .px(AROUND_WORDS)
             .rounded(px(6.))
             .cursor_pointer()
@@ -619,7 +594,7 @@ impl Shell {
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
             .child(self.spots.record(id.clone().into()))
-            .child(mark)
+            .child(div().when(is_two_line, |it| it.pt(px(1.))).child(tile))
             .child(
                 div()
                     .flex_1()
@@ -636,7 +611,7 @@ impl Shell {
                             .child(at_rest(
                                 div().flex_1().min_w_0().truncate().child(title.clone()),
                             ))
-                            .children(detail.map(at_rest))
+                            .children(trailing.map(at_rest))
                             .child(pointed_at(
                                 div()
                                     .flex()
@@ -656,7 +631,7 @@ impl Shell {
                                     .child(more),
                             )),
                     )
-                    .children(pinned_project),
+                    .children(asks_line),
             )
             .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
                 let pressed = &event.keystroke;
@@ -799,7 +774,19 @@ impl Shell {
             lines.push(away.by_key('a'));
         }
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
-        let is_chat = hub.index.state.is_for_chats(listed.project);
+        let project = listed.project;
+        let is_chat = hub.index.state.is_for_chats(project);
+        if !is_chat {
+            let proj_name = project_name(&hub.index, project);
+            lines.push(Line::default());
+            lines.push(Line::new(
+                format!("New thread in {proj_name}"),
+                move |shell, window, cx| shell.go(At::New(Some(project)), window, cx),
+            ));
+            lines.push(Line::new("Project settings", move |shell, window, cx| {
+                shell.go(At::Project(project), window, cx)
+            }));
+        }
         let what = match below {
             0 => "Its conversation".to_owned(),
             1 => "It and its subthread".to_owned(),
@@ -858,24 +845,6 @@ impl Shell {
         let archive = then(move |shell, window, cx| shell.put_away(archives, window, cx));
         self.confirm(asks.title, asks.text, asks.button, archive, window, cx);
     }
-}
-
-fn section_id(group: Group) -> String {
-    match group {
-        Group::Pinned => "pinned".to_owned(),
-        Group::Project(project) => project.to_string(),
-        Group::Chats => "chats".to_owned(),
-    }
-}
-
-fn in_marks(mark: AnyElement) -> Div {
-    div()
-        .w(px(16.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(mark)
 }
 
 fn line(

@@ -2,17 +2,19 @@ use crate::{
     emblem,
     groups::Grouped,
     look::{button_ground, look},
+    names::Named as _,
     rows::{Head, Row, failed, group, needs_you, section, section_of},
     settings::{
         connectors::{ADD_CONNECTOR, fit::name_and_host},
         habitat::HabitatOf,
     },
     shell::{At, Shell},
-    ui::{self, Weight, mono},
+    ui::{self, Ring as _, Weight, mono},
 };
 use gpui_kit::*;
 use meh_client::{
     connectors::differing_in,
+    project_icon::{self, PROJECT_TINT_COUNT, ProjectIcon},
     project_page::{
         From, LeadsTo, NO_INSTRUCTIONS, SetupFailed, Shared, WITHOUT_INSTRUCTIONS, not_added,
         setup_failed, shared_connectors, shared_skills, sign_in_problems,
@@ -26,7 +28,7 @@ use meh_link::{
         guide::ProjectGuide,
         settings::{Change, SetupPart},
     },
-    shared::{Setup, Whose},
+    shared::{ProjectIconOverride, Setup, Whose},
 };
 use meh_proto::id::ProjectId;
 
@@ -70,6 +72,7 @@ impl Shell {
         let read = self.guide_of(id);
         let mut page = vec![head.render()];
         page.extend(self.problems_of_project(id, cx));
+        page.push(self.project_icon_of(id, &project.icon, cx));
         page.push(self.instructions_of(id, &read, window, cx));
         page.push(self.skills_of(id, &read, window, cx));
         page.push(self.connectors_of(id, window, cx));
@@ -78,6 +81,125 @@ impl Shell {
         }
         page.extend(self.render_folders_of(id, cx));
         page
+    }
+
+    fn project_icon_of(
+        &self,
+        id: ProjectId,
+        current_override: &Option<ProjectIconOverride>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let icons = project_icon::all(&self.hub.read(cx).index.state.projects);
+        let (label, tint) = match icons.get(&id) {
+            Some(ProjectIcon::Monogram { label, tint }) => (label.clone(), *tint),
+            _ => ("?".to_owned(), 0),
+        };
+        let (bg, fg) = look.project_tint(tint);
+        let preview = div()
+            .size(px(26.))
+            .rounded(px(6.))
+            .bg(bg)
+            .text_color(fg)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(if label.chars().count() == 1 {
+                px(13.)
+            } else {
+                px(11.)
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(label.clone());
+        let swatches = (0..PROJECT_TINT_COUNT).map(|index| {
+            let (s_bg, _) = look.project_tint(index);
+            let selected = tint == index;
+            let current = current_override.clone();
+            div()
+                .id(("icon-tint", index as usize))
+                .role(Role::Button)
+                .named(format!("Icon colour {}", index + 1))
+                .tab_index(0)
+                .size(px(20.))
+                .rounded_full()
+                .bg(s_bg)
+                .border_2()
+                .border_color(if selected { look.text } else { s_bg })
+                .cursor_pointer()
+                .ring(look.focus)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    let mut next = current.clone().unwrap_or_default();
+                    next.tint = Some(index);
+                    shell.change(
+                        Change::ProjectIcon {
+                            project: id,
+                            icon: Some(next),
+                        },
+                        cx,
+                    );
+                }))
+        });
+        let current_for_letters = current_override.clone();
+        let default_label = label.clone();
+        let letters_value = current_override
+            .as_ref()
+            .and_then(|it| it.label.clone())
+            .unwrap_or_else(|| label.clone());
+        let letters = ui::button("icon-letters", "Letters…", Weight::Plain, cx).on_click(
+            cx.listener(move |shell, _, window, cx| {
+                let current = current_for_letters.clone();
+                let default_label = default_label.clone();
+                shell.ask_for(
+                    "Project icon letters (1–2 characters)",
+                    &letters_value,
+                    "Save",
+                    move |shell, typed, _, cx| {
+                        let trimmed = typed.trim();
+                        let mut next = current.clone().unwrap_or_default();
+                        let had_custom_label = current
+                            .as_ref()
+                            .and_then(|it| it.label.as_deref())
+                            .is_some();
+                        let unchanged_default = !had_custom_label
+                            && trimmed
+                                .chars()
+                                .flat_map(char::to_uppercase)
+                                .eq(default_label.chars());
+                        next.label =
+                            (!trimmed.is_empty() && !unchanged_default).then(|| trimmed.to_owned());
+                        let icon = (!next.is_empty()).then_some(next);
+                        shell.change(Change::ProjectIcon { project: id, icon }, cx);
+                    },
+                    window,
+                    cx,
+                );
+            }),
+        );
+        let reset = current_override.is_some().then(|| {
+            ui::button("icon-reset", "Reset", Weight::Plain, cx).on_click(cx.listener(
+                move |shell, _, _, cx| {
+                    shell.change(
+                        Change::ProjectIcon {
+                            project: id,
+                            icon: None,
+                        },
+                        cx,
+                    );
+                },
+            ))
+        });
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().flex().items_center().gap(px(5.)).children(swatches))
+            .child(letters)
+            .children(reset);
+        let row = Row::new("Sidebar icon")
+            .lead(preview)
+            .detail("Shown beside this project's threads.")
+            .control(controls);
+        section("Appearance", [row.render(cx)])
     }
 
     fn problems_of_project(&self, id: ProjectId, cx: &mut Context<Self>) -> Option<AnyElement> {

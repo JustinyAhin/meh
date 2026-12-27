@@ -1,6 +1,8 @@
 use crate::{
+    project_icon::{self, ProjectIcon},
     project_name,
     pull_request::Together,
+    subthreads,
     system::{System, device_icon},
     words,
 };
@@ -14,23 +16,34 @@ use meh_proto::{
     thread::{Does, State, Status, Went},
 };
 use std::{
-    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     iter::once,
 };
 
+pub const OLDER_AFTER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Pinned,
-    Project(ProjectId),
-    Chats,
+    ForYou,
+    Recent,
+    Other,
 }
 
 impl Group {
-    pub fn project(self) -> Option<ProjectId> {
+    pub fn id(self) -> &'static str {
         match self {
-            Self::Project(project) => Some(project),
-            Self::Pinned | Self::Chats => None,
+            Self::Pinned => "pinned",
+            Self::ForYou => "for_you",
+            Self::Recent => "recent",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pinned | Self::ForYou | Self::Recent => "",
+            Self::Other => "Other threads",
         }
     }
 }
@@ -42,16 +55,18 @@ pub struct Section {
     pub rows: Vec<Row>,
     pub is_folded: bool,
     pub hides: Option<Hidden>,
+    pub hidden_count: usize,
 }
 
 impl Section {
-    fn new(group: Group, name: String, rows: Vec<Row>) -> Self {
+    fn new(group: Group, rows: Vec<Row>) -> Self {
         Self {
             group,
-            name,
+            name: group.name().to_owned(),
             rows,
             is_folded: false,
             hides: None,
+            hidden_count: 0,
         }
     }
 
@@ -62,6 +77,7 @@ impl Section {
             .partition(|row| open == Some(row.thread));
         self.rows = kept;
         self.is_folded = true;
+        self.hidden_count = hidden.len();
         self.hides = Hidden::most_urgent(&hidden);
         self
     }
@@ -89,11 +105,15 @@ impl Hidden {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub thread: ThreadId,
+    pub project_id: ProjectId,
+    pub project_name: String,
+    pub project_icon: ProjectIcon,
     pub title: String,
     pub state: State,
     pub is_working: bool,
     pub says: &'static str,
-    pub project: Option<String>,
+    pub asks: Option<String>,
+    pub active_subthreads: usize,
     pub detail: String,
     pub pr: Option<Together>,
 }
@@ -101,7 +121,8 @@ pub struct Row {
 #[derive(Clone, Debug, Default)]
 pub struct Showing {
     pub open: Option<ThreadId>,
-    pub folded: BTreeSet<ProjectId>,
+    pub other_expanded: bool,
+    pub show_working: bool,
     pub unsent: BTreeSet<ThreadId>,
 }
 
@@ -133,54 +154,57 @@ pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Thre
 
 pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     let families = families(index, showing);
+    let icons = project_icon::all(&index.state.projects);
     let selected = showing.open.and_then(|id| top_of(index, showing, id));
     let mut pinned = vec![];
-    let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
-    for &top in families.keys().rev() {
+    let mut for_you = vec![];
+    let mut recent = vec![];
+    let mut other = vec![];
+
+    for (&top, below) in families.iter().rev() {
         let listed = &index.threads[&top];
+        let row = family_row(index, showing, top, below, &icons, now);
         if listed.summary.pinned {
-            pinned.push(top);
+            pinned.push(row);
             continue;
         }
-        by_project.entry(listed.project).or_default().push(top);
+        if row.state.is_for_you() {
+            for_you.push(row);
+            continue;
+        }
+        let is_working_like = matches!(row.state, State::Working | State::Later);
+        let is_older = now > 0
+            && listed.summary.last_active_ms > 0
+            && now.saturating_sub(listed.summary.last_active_ms) > OLDER_AFTER_MS;
+        let in_other = if is_working_like {
+            !showing.show_working
+        } else {
+            is_older
+        };
+        if in_other {
+            other.push(row);
+        } else {
+            recent.push(row);
+        }
     }
 
-    let rows = |tops: Vec<ThreadId>| -> Vec<Row> {
-        tops.into_iter()
-            .map(|top| family_row(index, showing, top, &families[&top], now))
-            .collect()
-    };
     let mut sections = vec![];
     if !pinned.is_empty() {
-        let mut rows = rows(pinned);
-        for row in &mut rows {
-            let project = index.threads[&row.thread].project;
-            row.project = Some(project_name(index, project));
-        }
-        sections.push(Section::new(Group::Pinned, "Pinned".into(), rows));
+        sections.push(Section::new(Group::Pinned, pinned));
     }
-    for (&project, shared) in index.state.real_projects() {
-        let Some(threads) = by_project.remove(&project) else {
-            continue;
-        };
-        let section = Section::new(Group::Project(project), shared.name.clone(), rows(threads));
-        sections.push(match showing.folded.contains(&project) {
-            true => section.folded(selected),
-            false => section,
+    if !for_you.is_empty() {
+        sections.push(Section::new(Group::ForYou, for_you));
+    }
+    if !recent.is_empty() {
+        sections.push(Section::new(Group::Recent, recent));
+    }
+    if !other.is_empty() {
+        let section = Section::new(Group::Other, other);
+        sections.push(match showing.other_expanded {
+            true => section,
+            false => section.folded(selected),
         });
     }
-    let chats: Vec<_> = index.state.chats().collect();
-    let theirs = chats.iter().filter_map(|id| by_project.remove(id));
-    let mut threads: Vec<_> = theirs.flatten().collect();
-    if threads.is_empty() {
-        return sections;
-    }
-    threads.sort_unstable_by_key(|top| Reverse(*top));
-    let section = Section::new(Group::Chats, "Chats".to_owned(), rows(threads));
-    sections.push(match chats.iter().any(|id| showing.folded.contains(id)) {
-        true => section.folded(selected),
-        false => section,
-    });
     sections
 }
 
@@ -218,38 +242,67 @@ fn families(index: &Index, showing: &Showing) -> BTreeMap<ThreadId, Vec<ThreadId
     families
 }
 
-fn promoted(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Hidden> {
+struct Promoted {
+    state: State,
+    is_working: bool,
+    says: &'static str,
+    asks: Option<String>,
+}
+
+fn promoted(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Promoted> {
     let listed = index.threads.get(&thread)?;
     if showing.is_put_away(thread, listed) {
         return None;
     }
     if listed.status.is == State::NeedsYou {
-        return Some(Hidden {
+        return Some(Promoted {
             state: State::NeedsYou,
             is_working: listed.status.moves(),
             says: says(&listed.status),
+            asks: subthreads::asks(listed),
         });
     }
     if showing.unsent.contains(&thread) {
-        return Some(Hidden {
+        return Some(Promoted {
             state: State::Failed,
             is_working: false,
             says: "message not sent",
+            asks: None,
         });
     }
     match listed.status.is {
-        State::Working => Some(Hidden {
+        State::Working => Some(Promoted {
             state: State::Working,
             is_working: listed.status.moves(),
             says: says(&listed.status),
+            asks: None,
         }),
-        State::Later => Some(Hidden {
+        State::Later => Some(Promoted {
             state: State::Later,
             is_working: false,
             says: says(&listed.status),
+            asks: None,
         }),
         State::NeedsYou | State::Failed | State::Unread | State::Quiet => None,
     }
+}
+
+fn active_subthread_count(index: &Index, showing: &Showing, below: &[ThreadId]) -> usize {
+    below
+        .iter()
+        .filter(|&&id| {
+            let Some(listed) = index.threads.get(&id) else {
+                return false;
+            };
+            if showing.is_put_away(id, listed) {
+                return false;
+            }
+            matches!(
+                listed.status.is,
+                State::NeedsYou | State::Working | State::Later
+            )
+        })
+        .count()
 }
 
 fn family_row(
@@ -257,9 +310,11 @@ fn family_row(
     showing: &Showing,
     top: ThreadId,
     below: &[ThreadId],
+    icons: &BTreeMap<ProjectId, ProjectIcon>,
     now: u64,
 ) -> Row {
-    let mut first = row(index, showing, top, now);
+    let mut first = row(index, showing, top, icons, now);
+    first.active_subthreads = active_subthread_count(index, showing, below);
     let hidden = below
         .iter()
         .filter_map(|id| promoted(index, showing, *id))
@@ -269,16 +324,28 @@ fn family_row(
     {
         (first.state, first.is_working, first.says) =
             (hidden.state, hidden.is_working, hidden.says);
+        if first.state == State::NeedsYou && first.asks.is_none() {
+            first.asks = hidden.asks;
+        }
         if first.state == State::Working
             && more_urgent_than_its_pr(&index.threads[&top].status).is_none()
         {
             first.detail.clear();
         }
     }
+    if first.state != State::NeedsYou {
+        first.asks = None;
+    }
     first
 }
 
-fn row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
+fn row(
+    index: &Index,
+    showing: &Showing,
+    thread: ThreadId,
+    icons: &BTreeMap<ProjectId, ProjectIcon>,
+    now: u64,
+) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
     let state = showing.state(thread, listed);
@@ -288,8 +355,18 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
             .then(|| words::age(summary.last_active_ms, now))
     };
     let detail = more_urgent_than_its_pr(&listed.status).or_else(age);
+    let project_icon = icons
+        .get(&listed.project)
+        .cloned()
+        .unwrap_or(ProjectIcon::Chat);
+    let asks = (state == State::NeedsYou)
+        .then(|| subthreads::asks(listed))
+        .flatten();
     Row {
         thread,
+        project_id: listed.project,
+        project_name: project_name(index, listed.project),
+        project_icon,
         title: summary.title.clone(),
         state,
         is_working: listed.status.moves(),
@@ -297,7 +374,8 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
             true => "message not sent",
             false => says(&listed.status),
         },
-        project: None,
+        asks,
+        active_subthreads: 0,
         detail: detail.unwrap_or_default(),
         pr,
     }
@@ -696,19 +774,22 @@ pub(crate) mod tests {
         assert_eq!(left(other), None);
     }
 
+    fn single_row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
+        let icons = project_icon::all(&index.state.projects);
+        row(index, showing, thread, &icons, now)
+    }
+
     fn lines(sections: &[Section]) -> Vec<String> {
         let mut lines = vec![];
         for section in sections {
             let folded = if section.is_folded { " (folded)" } else { "" };
-            lines.push(format!("{}{folded}", section.name));
+            lines.push(format!("{}{folded}", section.group.id()));
             for row in &section.rows {
                 lines.push(
                     format!("  {} {}", row.title, row.detail)
                         .trim_end()
                         .to_owned(),
                 );
-                let project = row.project.as_ref();
-                lines.extend(project.map(|project| format!("    in {project}")));
             }
         }
         lines
@@ -729,7 +810,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn threads_are_listed_under_projects_without_subthreads() {
+    fn threads_are_unclustered_across_projects_without_subthreads() {
         let mut bench = Bench::new();
         bench.thread("Retry on 502s", |s| s.pr = Some(pr(479)));
         bench.thread("Bump sqlx", |s| s.question = Some(QuestionId::made_at(1)));
@@ -743,50 +824,66 @@ pub(crate) mod tests {
         for open in [None, Some(top), Some(child)] {
             let showing = Showing {
                 open,
+                other_expanded: true,
                 ..Showing::default()
             };
             let sections = sections(&bench.index, &showing, 0);
             assert_eq!(
                 lines(&sections),
-                ["api-server", "  Fix race", "  Bump sqlx", "  Retry on 502s"],
+                [
+                    "for_you",
+                    "  Bump sqlx",
+                    "recent",
+                    "  Retry on 502s",
+                    "other",
+                    "  Fix race",
+                ],
             );
-            let first = &sections[0].rows[0];
-            assert_eq!((first.state, first.is_working), (State::Working, true));
-            assert_eq!(first.pr.as_ref().map(|pr| pr.each[0].number), Some(482));
+            let working = &sections[2].rows[0];
+            assert_eq!((working.state, working.is_working), (State::Working, true));
+            assert_eq!(working.active_subthreads, 1);
+            assert_eq!(working.pr.as_ref().map(|pr| pr.each[0].number), Some(482));
         }
         assert_eq!(top_of(&bench.index, &Showing::default(), child), Some(top));
     }
 
     #[test]
-    fn chats_of_every_group_are_one_section_below_projects_once_there_are_some() {
+    fn chats_and_projects_share_the_flat_list_with_project_icons() {
         let mut bench = Bench::new();
         let (own, work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
         bench.thread("Fix race", |_| {});
-        let listed = |bench: &Bench, showing: &Showing| lines(&sections(&bench.index, showing, 0));
-        let mut showing = Showing::default();
-        assert_eq!(listed(&bench, &showing), ["api-server", "  Fix race"]);
+        let showing = Showing::default();
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, 0)),
+            ["recent", "  Fix race"]
+        );
 
         bench.chat(own, "Compare phones");
         let trip = bench.chat(work, "Plan a trip");
-        let all = [
-            "api-server",
-            "  Fix race",
-            "Chats",
-            "  Plan a trip",
-            "  Compare phones",
-        ];
-        assert_eq!(listed(&bench, &showing), all);
-        showing.folded = [own].into();
+        let list = sections(&bench.index, &showing, 0);
         assert_eq!(
-            listed(&bench, &showing),
-            ["api-server", "  Fix race", "Chats (folded)"]
+            lines(&list),
+            ["recent", "  Plan a trip", "  Compare phones", "  Fix race"]
         );
+        assert_eq!(list[0].rows[0].project_icon, ProjectIcon::Chat);
+        assert_eq!(list[0].rows[0].project_name, "Chats");
+        assert!(matches!(
+            list[0].rows[2].project_icon,
+            ProjectIcon::Monogram { .. }
+        ));
+        assert_eq!(list[0].rows[2].project_name, "api-server");
 
-        showing.folded.clear();
-        let trip = bench.index.threads.get_mut(&trip).unwrap();
-        trip.summary.pinned = true;
-        let pinned = ["Pinned", "  Plan a trip", "    in Chats"];
-        assert_eq!(listed(&bench, &showing)[..3], pinned);
+        bench.index.threads.get_mut(&trip).unwrap().summary.pinned = true;
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, 0)),
+            [
+                "pinned",
+                "  Plan a trip",
+                "recent",
+                "  Compare phones",
+                "  Fix race"
+            ]
+        );
     }
 
     #[test]
@@ -804,9 +901,16 @@ pub(crate) mod tests {
             s.pretend("blocked", true);
         });
         bench.thread("About to start", |s| s.pretend("due", true));
-        let sections = sections(&bench.index, &Showing::default(), 0);
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
+        let sections = sections(&bench.index, &showing, 0);
         let row = |title: &str| {
-            let row = sections[0].rows.iter().find(|row| row.title == title);
+            let row = sections
+                .iter()
+                .flat_map(|s| &s.rows)
+                .find(|row| row.title == title);
             row.map(|row| (row.state, row.is_working, row.says))
                 .unwrap()
         };
@@ -903,7 +1007,7 @@ pub(crate) mod tests {
             };
             assert_eq!(
                 lines(&sections(&bench.index, &showing, 0)),
-                ["api-server", "  Top"]
+                ["for_you", "  Top"]
             );
             assert_eq!(top_of(&bench.index, &showing, below), Some(top));
         }
@@ -923,6 +1027,7 @@ pub(crate) mod tests {
         let away = bench.thread("Away", |s| s.archived = Some(Archived::ByHand));
         let showing = Showing {
             open: Some(middle),
+            show_working: true,
             ..Showing::default()
         };
         let sections = sections(&bench.index, &showing, 0);
@@ -951,6 +1056,7 @@ pub(crate) mod tests {
         let below = bench.thread("Grandchild", |s| {
             s.parent = Some(child);
             s.question = Some(QuestionId::made_at(1));
+            s.said = Some("Ship the migration?".into());
         });
         let unread_child = bench.thread("Unread child", |s| {
             s.parent = Some(top);
@@ -963,27 +1069,39 @@ pub(crate) mod tests {
         });
 
         let row_of = |bench: &Bench, showing: &Showing| {
-            sections(&bench.index, showing, now)
+            let mut showing = showing.clone();
+            showing.other_expanded = true;
+            sections(&bench.index, &showing, now)
                 .remove(0)
                 .rows
                 .remove(0)
         };
         let row = row_of(&bench, &Showing::default());
         assert_eq!(
-            (row.state, row.is_working, row.detail.as_str()),
-            (State::NeedsYou, false, "5m")
+            (
+                row.state,
+                row.is_working,
+                row.detail.as_str(),
+                row.asks.as_deref(),
+                row.active_subthreads,
+            ),
+            (State::NeedsYou, false, "5m", Some("Ship the migration?"), 2,)
         );
 
-        bench
-            .index
-            .threads
-            .get_mut(&below)
-            .unwrap()
-            .changes(|s| s.question = None);
+        bench.index.threads.get_mut(&below).unwrap().changes(|s| {
+            s.question = None;
+            s.said = None;
+        });
         let row = row_of(&bench, &Showing::default());
         assert_eq!(
-            (row.state, row.is_working, row.detail.as_str()),
-            (State::Working, true, "")
+            (
+                row.state,
+                row.is_working,
+                row.detail.as_str(),
+                row.asks.as_deref(),
+                row.active_subthreads,
+            ),
+            (State::Working, true, "", None, 1)
         );
 
         bench
@@ -998,6 +1116,7 @@ pub(crate) mod tests {
             State::Quiet,
             "unread and failed subthreads leave main row quiet"
         );
+        assert_eq!(row.active_subthreads, 0);
 
         let unsent = Showing {
             unsent: [failed_child].into(),
@@ -1005,6 +1124,7 @@ pub(crate) mod tests {
         };
         let row = row_of(&bench, &unsent);
         assert_eq!((row.state, row.says), (State::Failed, "message not sent"));
+        assert_eq!(row.active_subthreads, 0);
 
         bench
             .index
@@ -1028,7 +1148,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_unread_or_failed_subthread_leaves_its_parent_and_project_unmarked() {
+    fn an_unread_or_failed_subthread_leaves_its_parent_unmarked() {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
         bench.thread("Child", |s| (s.parent, s.unread) = (Some(top), Some(1)));
@@ -1037,126 +1157,159 @@ pub(crate) mod tests {
             s.pretend("failed", true);
             s.unread = Some(1);
         });
-        let other = bench.thread("Other", |_| {});
-        let listed = |showing: &Showing| sections(&bench.index, showing, 0).remove(0);
-        let rows = listed(&Showing::default()).rows;
+        let rows = sections(&bench.index, &Showing::default(), 0)
+            .remove(0)
+            .rows;
         let top_row = rows.iter().find(|row| row.thread == top).unwrap();
         assert_eq!(top_row.state, State::Quiet);
-
-        let mut showing = Showing {
-            open: Some(top),
-            folded: [bench.index.threads[&top].project].into(),
-            ..Showing::default()
-        };
-        assert_eq!(listed(&showing).hides, None);
-        showing.open = Some(other);
-        assert_eq!(listed(&showing).hides, None);
     }
 
     #[test]
-    fn a_project_shows_only_while_it_lists_a_thread() {
+    fn empty_blocks_are_omitted_and_archived_stays_hidden() {
         let mut bench = Bench::new();
         let quiet = bench.another_project("quiet");
-        let new = bench.another_project("new");
         bench.thread("Fix race", |_| {});
         let old = bench.thread("Old", |s| s.archived = Some(Archived::Merged));
         bench.index.threads.get_mut(&old).unwrap().project = quiet;
         let mut showing = Showing::default();
-        let expected = ["api-server", "  Fix race"];
-        assert_eq!(lines(&sections(&bench.index, &showing, 0)), expected);
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, 0)),
+            ["recent", "  Fix race"]
+        );
         showing.open = Some(old);
         assert_eq!(
             lines(&sections(&bench.index, &showing, 0)),
-            expected,
-            "reading one doesn't bring it back"
-        );
-        showing.folded = [bench.project, new].into();
-        assert_eq!(
-            lines(&sections(&bench.index, &showing, 0)),
-            ["api-server (folded)"],
-            "a folded one stays, to unfold it"
+            ["recent", "  Fix race"],
+            "reading an archived thread does not bring it back"
         );
     }
 
     #[test]
-    fn folding_a_project_hides_all_but_the_open_thread() {
+    fn other_threads_holds_working_by_default_and_older_idle_threads() {
         let mut bench = Bench::new();
-        bench.thread("Asks", |s| s.question = Some(QuestionId::made_at(1)));
+        let now = 20 * 24 * 60 * 60 * 1000;
+        let older = bench.thread("Older", |s| {
+            s.last_active_ms = now - OLDER_AFTER_MS - 60_000;
+        });
+        let working = bench.thread("Working", |s| {
+            s.last_active_ms = now - 60_000;
+            s.pretend("running", true);
+        });
+        let fresh = bench.thread("Fresh", |s| {
+            s.last_active_ms = now - 60_000;
+        });
+        let pinned_working = bench.thread("Pinned working", |s| {
+            s.pinned = true;
+            s.last_active_ms = now - 60_000;
+            s.pretend("running", true);
+        });
+        let _ = (older, fresh, pinned_working);
+
+        let folded = sections(&bench.index, &Showing::default(), now);
+        assert_eq!(
+            lines(&folded),
+            [
+                "pinned",
+                "  Pinned working",
+                "recent",
+                "  Fresh 1m",
+                "other (folded)",
+            ]
+        );
+        assert_eq!(folded[2].hidden_count, 2);
+        assert_eq!(folded[2].hides.map(|h| h.state), Some(State::Working));
+
+        let open_working = Showing {
+            open: Some(working),
+            ..Showing::default()
+        };
+        let with_open = sections(&bench.index, &open_working, now);
+        assert_eq!(
+            lines(&with_open),
+            [
+                "pinned",
+                "  Pinned working",
+                "recent",
+                "  Fresh 1m",
+                "other (folded)",
+                "  Working",
+            ]
+        );
+        assert_eq!(with_open[2].hidden_count, 1);
+        assert_eq!(with_open[2].hides, None);
+
+        let show_working = Showing {
+            show_working: true,
+            ..Showing::default()
+        };
+        let with_working = sections(&bench.index, &show_working, now);
+        assert_eq!(
+            lines(&with_working),
+            [
+                "pinned",
+                "  Pinned working",
+                "recent",
+                "  Fresh 1m",
+                "  Working",
+                "other (folded)",
+            ]
+        );
+        assert_eq!(with_working[2].hidden_count, 1);
+
+        let expanded = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
+        let older_age = words::age(now - OLDER_AFTER_MS - 60_000, now);
+        assert_eq!(
+            lines(&sections(&bench.index, &expanded, now)),
+            [
+                "pinned",
+                "  Pinned working",
+                "recent",
+                "  Fresh 1m",
+                "other",
+                "  Working",
+                &format!("  Older {older_age}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn folding_other_keeps_parent_visible_when_its_subthread_is_open() {
+        let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
-        let working = |s: &mut Summary| {
+        let open = bench.thread("Open", |s| {
             s.parent = Some(top);
             s.pretend("running", true);
-        };
-        let open = bench.thread("Open", working);
-        bench.thread("Beside", working);
-        let mut showing = Showing {
-            folded: [bench.project].into(),
+        });
+        let showing = Showing {
+            open: Some(open),
             ..Showing::default()
         };
-        let folded = |showing: &Showing| sections(&bench.index, showing, 0);
-        assert_eq!(lines(&folded(&showing)), ["api-server (folded)"]);
-
-        showing.open = Some(top);
-        let sections = folded(&showing);
-        assert_eq!(lines(&sections), ["api-server (folded)", "  Top"]);
-
-        showing.open = Some(open);
-        let sections = folded(&showing);
         assert_eq!(
-            lines(&sections),
-            ["api-server (folded)", "  Top"],
-            "the main thread stays visible while its subthread is open"
+            lines(&sections(&bench.index, &showing, 0)),
+            ["other (folded)", "  Top"]
         );
     }
 
     #[test]
-    fn a_folded_project_has_the_most_urgent_mark_it_hides() {
-        let mut bench = Bench::new();
-        let mut showing = Showing {
-            folded: [bench.project].into(),
-            ..Showing::default()
-        };
-        let hides = |bench: &Bench, showing: &Showing| {
-            let hidden = sections(&bench.index, showing, 0).remove(0).hides;
-            hidden.map(|it| (it.state, it.is_working, it.says))
-        };
-        bench.thread("Quiet", |_| {});
-        assert_eq!(hides(&bench, &showing), None);
-        bench.thread("Working", |s| s.pretend("running", true));
-        let working = Some((State::Working, true, "running"));
-        assert_eq!(hides(&bench, &showing), working);
-        let asks = bench.thread("Asks", |s| s.question = Some(QuestionId::made_at(1)));
-        let needs_you = Some((State::NeedsYou, false, "needs you"));
-        assert_eq!(hides(&bench, &showing), needs_you);
-        showing.open = Some(asks);
-        assert_eq!(
-            hides(&bench, &showing),
-            working,
-            "the open thread has its own mark"
-        );
-        showing.folded.clear();
-        assert_eq!(hides(&bench, &showing), None);
-    }
-
-    #[test]
-    fn pinned_threads_come_first_and_always_name_their_project() {
+    fn pinned_threads_come_first_and_keep_working_threads_visible() {
         let mut bench = Bench::new();
         bench.thread("Hunt", |s| {
             s.pinned = true;
             s.pretend("failed", true);
         });
         bench.thread("Notes", |s| (s.pinned, s.pr) = (true, Some(pr(7))));
+        bench.thread("Build", |s| {
+            s.pinned = true;
+            s.pretend("running", true);
+        });
         bench.thread("Other", |_| {});
         assert_eq!(
             lines(&sections(&bench.index, &Showing::default(), 0)),
             [
-                "Pinned",
-                "  Notes",
-                "    in api-server",
-                "  Hunt",
-                "    in api-server",
-                "api-server",
-                "  Other"
+                "pinned", "  Build", "  Notes", "  Hunt", "recent", "  Other",
             ]
         );
     }
@@ -1206,10 +1359,15 @@ pub(crate) mod tests {
             ..Showing::default()
         };
         let titles = |showing: &Showing| lines(&sections(&bench.index, showing, 0));
-        let expected = ["api-server", "  Restored"];
+        let expected = ["other (folded)", "  Restored"];
         assert_eq!(titles(&showing), expected);
         showing.unsent = [unsent].into();
-        let expected = ["api-server", "  Not sent archived", "  Restored"];
+        let expected = [
+            "for_you",
+            "  Not sent archived",
+            "other (folded)",
+            "  Restored",
+        ];
         assert_eq!(titles(&showing), expected);
     }
 
@@ -1219,7 +1377,7 @@ pub(crate) mod tests {
         bench.thread("Orphan", |s| s.parent = Some(ThreadId::made_at(999)));
         assert_eq!(
             lines(&sections(&bench.index, &Showing::default(), 0)),
-            ["api-server", "  Orphan"]
+            ["recent", "  Orphan"]
         );
     }
 
@@ -1228,14 +1386,18 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         bench.thread("Working", |s| s.pretend("running", true));
         bench.device_is(|info| info.online = false);
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
         assert_eq!(
-            lines(&sections(&bench.index, &Showing::default(), 0)),
-            ["api-server", "  Working offline",]
+            lines(&sections(&bench.index, &showing, 0)),
+            ["other", "  Working offline"]
         );
     }
 
     #[test]
-    fn in_a_project_the_newest_is_first_whatever_it_does() {
+    fn within_each_block_the_newest_is_first() {
         let mut bench = Bench::new();
         let other = bench.another_project("web-app");
         let ask = |at| {
@@ -1271,20 +1433,25 @@ pub(crate) mod tests {
             s.pretend("failed", true);
             s.archived = Some(Archived::ByHand);
         });
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
         assert_eq!(
-            lines(&sections(&bench.index, &Showing::default(), 0)),
+            lines(&sections(&bench.index, &showing, 0)),
             [
-                "api-server",
-                "  Quiet",
-                "  Seen",
+                "for_you",
+                "  Elsewhere",
                 "  Red",
                 "  Answered",
-                "  Talking",
-                "  Testing",
                 "  Late",
                 "  Early",
-                "web-app",
-                "  Elsewhere",
+                "recent",
+                "  Quiet",
+                "  Seen",
+                "other",
+                "  Talking",
+                "  Testing",
             ]
         );
     }
@@ -1303,7 +1470,7 @@ pub(crate) mod tests {
                 }];
                 change(s);
             });
-            let row = row(&bench.index, &Showing::default(), thread, 0);
+            let row = single_row(&bench.index, &Showing::default(), thread, 0);
             (row.state, row.is_working, row.detail)
         };
         let left = shown(|_| {});
@@ -1329,7 +1496,7 @@ pub(crate) mod tests {
                     auto_track: Default::default(),
                 }];
             });
-            row(&bench.index, &Showing::default(), thread, 0).detail
+            single_row(&bench.index, &Showing::default(), thread, 0).detail
         };
         assert_eq!(says(Awaited::Time), words::clock(9));
         assert_eq!(says(Awaited::Checks { pr: None }), "");
@@ -1346,7 +1513,7 @@ pub(crate) mod tests {
                 s.last_active_ms = now - 5 * 60_000;
                 change(s);
             });
-            let row = row(&bench.index, &Showing::default(), thread, now);
+            let row = single_row(&bench.index, &Showing::default(), thread, now);
             (row.pr.map(|pr| pr.each[0].number), row.detail)
         };
         let waits = |what: Awaited| {
@@ -1399,7 +1566,7 @@ pub(crate) mod tests {
                 s.pr = Some(PullRequest { status, ..pr(91) });
                 s.unread = is_unread.then_some(2);
             });
-            let row = row(&bench.index, &Showing::default(), red, 0);
+            let row = single_row(&bench.index, &Showing::default(), red, 0);
             (row.state, row.pr.unwrap().tone, row.says)
         };
         let (failed, says) = (Tone::Failed, "pull request needs a fix");
@@ -1409,7 +1576,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_subthread_that_needs_you_leaves_its_family_in_place() {
+    fn a_subthread_that_needs_you_promotes_its_parent_to_for_you() {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
         bench.thread("Other", |_| {});
@@ -1422,16 +1589,16 @@ pub(crate) mod tests {
         };
         assert_eq!(
             lines(&sections(&bench.index, &showing, 0)),
-            ["api-server", "  Other", "  Top"]
+            ["for_you", "  Top", "recent", "  Other"]
         );
     }
 
     #[test]
-    fn a_thread_stays_put_through_a_turn() {
+    fn a_pinned_thread_stays_put_through_a_turn() {
         let mut bench = Bench::new();
-        bench.thread("Older", |_| {});
-        let turn = bench.thread("Turn", |_| {});
-        bench.thread("Newer", |_| {});
+        bench.thread("Older", |s| s.pinned = true);
+        let turn = bench.thread("Turn", |s| s.pinned = true);
+        bench.thread("Newer", |s| s.pinned = true);
         let changes: [fn(&mut Summary); 5] = [
             |s| s.pretend("running", true),
             |s| s.question = Some(QuestionId::made_at(1)),
@@ -1446,7 +1613,7 @@ pub(crate) mod tests {
             bench.index.threads.get_mut(&turn).unwrap().changes(change);
             assert_eq!(
                 lines(&sections(&bench.index, &Showing::default(), 0)),
-                ["api-server", "  Newer", "  Turn", "  Older"]
+                ["pinned", "  Newer", "  Turn", "  Older"]
             );
         }
     }
@@ -1462,7 +1629,7 @@ pub(crate) mod tests {
                     at_ms,
                 }];
             });
-            let row = row(&bench.index, &Showing::default(), thread, 0);
+            let row = single_row(&bench.index, &Showing::default(), thread, 0);
             (row.says, row.state, row.detail)
         };
         assert_eq!(says(Some(9)), ("waiting", State::Later, words::clock(9)));
@@ -1490,7 +1657,7 @@ pub(crate) mod tests {
                     threads: vec![thread],
                 });
             });
-            let row = row(&bench.index, &Showing::default(), thread, 0);
+            let row = single_row(&bench.index, &Showing::default(), thread, 0);
             assert!(!row.is_working, "nothing flashes");
             (row.state, row.says, row.detail)
         };
@@ -1510,8 +1677,12 @@ pub(crate) mod tests {
             s.parent = Some(top);
             s.pretend("due", true);
         });
-        let sections = sections(&bench.index, &Showing::default(), 0);
-        assert_eq!(lines(&sections), ["api-server", "  Top"]);
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
+        let sections = sections(&bench.index, &showing, 0);
+        assert_eq!(lines(&sections), ["other", "  Top"]);
         assert_eq!(sections[0].rows[0].state, State::Working);
     }
 

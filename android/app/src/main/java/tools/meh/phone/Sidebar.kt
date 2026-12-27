@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -161,13 +162,19 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                     gateway.info(it)?.str("top")?.ifEmpty { it } ?: it
                 }
                 threadSections.forEachIndexed { index, section ->
-                    val pins = section.str("group") == "pinned"
                     val sid = section.str("id")
+                    val group = section.str("group")
                     if (index > 0 || pages.isNotEmpty()) {
-                        item(key = "gap:$sid") { Spacer(Modifier.height(Size.aboveProject)) }
+                        item(key = "gap:$sid") { Spacer(Modifier.height(Size.aboveBlock)) }
                     }
-                    stickyHeader(key = "head:$sid") {
-                        SectionHeading(section.str("name"))
+                    if (group == "other") {
+                        val isFolded = section.optBoolean("folded", true)
+                        val name = section.str("name")
+                        item(key = "other:$sid") {
+                            OtherThreadsToggle(name, isFolded) {
+                                gateway.chooseOtherThreadsOpen(isFolded)
+                            }
+                        }
                     }
                     items(section.rows("rows"), key = { "row:$sid:" + it.str("thread") }) { row ->
                         val thread = row.str("thread")
@@ -175,7 +182,7 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                         val turnIndex = visibleWorking.indexOf(thread).coerceAtLeast(0)
                         val turnCount = visibleWorking.size.coerceAtLeast(1)
                         ThreadRow(
-                            gateway, acts, row, pins, selectedThread == thread, turnIndex, turnCount
+                            gateway, acts, row, selectedThread == thread, turnIndex, turnCount
                         ) { go(place) }
                     }
                 }
@@ -352,23 +359,106 @@ private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card
 } else this
 
 @Composable
+private fun OtherThreadsToggle(name: String, folded: Boolean, action: () -> Unit) {
+    val look = LocalLook.current
+    Row(
+        Modifier.fillMaxWidth().height(Size.project.grown)
+            .press(action = action)
+            .padding(horizontal = Edge.icon)
+            .semantics { contentDescription = "${if (folded) "Expand" else "Collapse"} $name" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            name,
+            color = look.quiet,
+            style = Type.control,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Icon(if (folded) "chevron-right" else "chevron-down", 13.dp, look.faint)
+    }
+}
+
+@Composable
+private fun ProjectTile(
+    icon: JSONObject?,
+    state: String,
+    working: Boolean,
+    active: Boolean,
+    turnIndex: Int,
+    turnCount: Int
+) {
+    val look = LocalLook.current
+    val cutout = if (active) look.pick else look.rail
+    val shape = RoundedCornerShape(6.dp)
+    Box(Modifier.size(Size.projectTile)) {
+        if (icon != null && icon.str("kind") == "monogram" && icon.str("label").isNotEmpty()) {
+            val label = icon.str("label")
+            val (bg, fg) = look.projectTint(icon.optInt("tint", 0))
+            Box(
+                Modifier.fillMaxSize().background(bg, shape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    color = fg,
+                    style = Type.sans(if (label.length == 1) 12.sp else 10.5.sp, FontWeight.SemiBold),
+                    maxLines = 1
+                )
+            }
+        } else {
+            Box(
+                Modifier.fillMaxSize().background(look.raise2, shape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon("message-circle", 13.dp, look.quiet)
+            }
+        }
+        if (state != "quiet") {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 3.dp, y = 3.dp)
+                    .size(13.dp)
+                    .background(cutout, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.graphicsLayer { scaleX = 0.85f; scaleY = 0.85f }) {
+                    StateMark(state, working, turnIndex, turnCount, 10.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ThreadRow(
     gateway: Gateway,
     acts: Acts,
     row: JSONObject,
-    pins: Boolean,
     active: Boolean,
     turnIndex: Int,
     turnCount: Int,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
-    val height = if (pins) Size.pinnedThread else Size.thread
     val bold = row.bool("for_you")
     val state = row.str("state")
-    val project = row.str("project")
+    val asks = if (state == "needs_you") row.str("asks") else ""
+    val isTwoLine = asks.isNotEmpty()
+    val height = if (isTwoLine) Size.needsYouThread else Size.thread
+    val subthreads = row.optInt("active_subthreads", 0)
     val detail = row.str("detail")
     val pr = row.obj("pr")
+    val title = row.str("title")
+    val projectName = row.str("project")
+    val says = row.str("says")
+    val spoken = buildString {
+        append(title)
+        if (projectName.isNotEmpty()) append(", in $projectName")
+        if (says.isNotEmpty()) append(", $says")
+    }
     var menu by remember { mutableStateOf(false) }
 
     Box(Modifier.padding(top = Size.betweenThreads)) {
@@ -378,14 +468,17 @@ private fun ThreadRow(
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = choose, onLongClick = { menu = true }
-                ).semantics { stateDescription = row.str("says") }
+                ).semantics {
+                    contentDescription = spoken
+                    stateDescription = says
+                }
                 .padding(horizontal = Edge.icon)
-                .padding(vertical = if (pins) 9.dp else 0.dp),
-            verticalAlignment = if (pins) Alignment.Top else Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
+                .padding(vertical = if (isTwoLine) 9.dp else 0.dp),
+            verticalAlignment = if (isTwoLine) Alignment.Top else Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(Modifier.padding(top = if (pins) 2.dp else 0.dp)) {
-                StateMark(state, row.bool("working"), turnIndex, turnCount, Size.markColumn)
+            Box(Modifier.padding(top = if (isTwoLine) 2.dp else 0.dp)) {
+                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active, turnIndex, turnCount)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
@@ -401,19 +494,28 @@ private fun ThreadRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (pr != null || detail.isNotEmpty()) {
+                    if (subthreads > 0 || pr != null || detail.isNotEmpty()) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (subthreads > 0) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon("git-branch", 12.dp, look.faint)
+                                    Beside(subthreads.toString(), Modifier)
+                                }
+                            }
                             pr?.let { PullRequestIcon(it) }
                             Beside(detail, Modifier)
                         }
                     }
                 }
-                if (pins && project.isNotEmpty()) {
+                if (isTwoLine) {
                     Text(
-                        project,
+                        asks,
                         color = look.quiet,
                         style = Type.besideTitle,
                         maxLines = 1,

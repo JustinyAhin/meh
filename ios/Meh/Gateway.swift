@@ -14,6 +14,12 @@ enum RowState: String, Codable, Sendable {
     case quiet
 }
 
+struct ProjectIconInfo: Codable, Hashable, Sendable {
+    let kind: String
+    let label: String?
+    let tint: Int?
+}
+
 struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let thread: String
     let title: String
@@ -22,6 +28,10 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let working: Bool
     let says: String
     let project: String?
+    let projectId: String?
+    let projectIcon: ProjectIconInfo?
+    let asks: String?
+    let activeSubthreads: Int?
     let detail: String
     let pr: PullRequests?
     var id: String { thread }
@@ -43,7 +53,7 @@ struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let group: String
-    let project: String?
+    let folded: Bool?
     let rows: [SidebarRow]
 }
 

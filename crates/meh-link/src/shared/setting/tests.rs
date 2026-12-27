@@ -13,8 +13,8 @@ use crate::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Destination, Device, For, MAX_PROMPT_PROJECTS, McpServer, Profile, Project, PromptSource,
-        Setup, SignedIn, Telemetry, UsedIn,
+        Destination, Device, For, MAX_PROMPT_PROJECTS, McpServer, Profile, Project,
+        ProjectIconOverride, PromptSource, Setup, SignedIn, Telemetry, UsedIn,
         advanced::{Limit, TemporaryLimit},
     },
 };
@@ -367,6 +367,23 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "had site run threads as other projects do",
         ),
         (
+            Change::ProjectIcon {
+                project,
+                icon: Some(ProjectIconOverride {
+                    label: Some("si".into()),
+                    tint: Some(2),
+                }),
+            },
+            "changed the icon of site",
+        ),
+        (
+            Change::ProjectIcon {
+                project,
+                icon: None,
+            },
+            "reset the icon of site",
+        ),
+        (
             Change::DeviceHabitat {
                 device,
                 habitat: Some(HabitatKind::Worktree),
@@ -388,6 +405,30 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
     let its = &all.state.devices[&device];
     assert_eq!((its.name.as_str(), &its.group), ("big one", &None));
     assert!(all.state.no_updates && all.state.diagnostics.is_on());
+    for bad in [
+        ProjectIconOverride {
+            label: Some("!!".into()),
+            tint: None,
+        },
+        ProjectIconOverride {
+            label: Some("12".into()),
+            tint: None,
+        },
+        ProjectIconOverride {
+            label: Some("ABC".into()),
+            tint: None,
+        },
+        ProjectIconOverride {
+            label: None,
+            tint: Some(6),
+        },
+    ] {
+        let change = Change::ProjectIcon {
+            project,
+            icon: Some(bad),
+        };
+        all.refuses(&change);
+    }
 }
 
 #[test]

@@ -366,6 +366,8 @@ struct Actor {
     dirty: bool,
     notifications: Notifications,
     look: Look,
+    other_threads_open: bool,
+    show_working: bool,
     sign_ins: SignIns,
     savings: Savings,
     handed: AllHanded,
@@ -483,6 +485,8 @@ impl Actor {
             dirty: false,
             notifications: Notifications::default(),
             look: Look::of(Theme::System, true),
+            other_threads_open: false,
+            show_working: false,
             sign_ins: SignIns::default(),
         };
         let outcomes = Outcomes {
@@ -912,8 +916,9 @@ impl Actor {
             .follow(&self.board, is_looked_at, now_ms());
         let showing = sidebar::Showing {
             open: self.page.thread(),
+            other_expanded: self.other_threads_open,
+            show_working: self.show_working,
             unsent: self.board.not_sent(),
-            ..sidebar::Showing::default()
         };
         let disconnected = self.is_disconnected();
         let view = view::build(
@@ -1706,6 +1711,14 @@ impl Actor {
             }
             Ask::Theme { theme, dark } => {
                 self.look = Look::of(theme, dark);
+                self.dirty = true;
+            }
+            Ask::OtherThreads { open } => {
+                self.other_threads_open = open;
+                self.dirty = true;
+            }
+            Ask::ShowWorking { on } => {
+                self.show_working = on;
                 self.dirty = true;
             }
             Ask::PageSaid {

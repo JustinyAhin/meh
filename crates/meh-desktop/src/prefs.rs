@@ -30,6 +30,7 @@ pub struct Window {
     pub panel_width: Option<f32>,
     pub details_open: bool,
     pub folded: BTreeSet<ProjectId>,
+    pub other_threads_open: bool,
     pub bounds: Option<[f32; 4]>,
     pub maximized: bool,
     pub placement: Option<Placement>,
@@ -49,6 +50,7 @@ pub struct Prefs {
     pub zoom: Option<u16>,
     pub system_less_motion: bool,
     pub finishes_quietly: bool,
+    pub show_working_in_sidebar: bool,
     pub window: Window,
     pub thread: Option<ThreadId>,
     pub was_over: bool,
@@ -100,6 +102,7 @@ impl Prefs {
         self.wsl = None;
         self.awake.clear();
         self.window.folded.clear();
+        self.window.other_threads_open = false;
         self.thread = None;
         self.was_over = false;
         self.used_ms = None;

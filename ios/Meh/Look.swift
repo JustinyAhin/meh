@@ -36,4 +36,15 @@ extension Look {
         case .merged: merged
         }
     }
+
+    func projectTint(_ index: Int) -> (bg: Color, fg: Color) {
+        switch index % 6 {
+        case 0: (project0Bg, project0Fg)
+        case 1: (project1Bg, project1Fg)
+        case 2: (project2Bg, project2Fg)
+        case 3: (project3Bg, project3Fg)
+        case 4: (project4Bg, project4Fg)
+        default: (project5Bg, project5Fg)
+        }
+    }
 }

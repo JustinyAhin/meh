@@ -52,6 +52,7 @@ struct Sidebar: View {
     @State private var showsReachability = false
     @State private var visibleRows: Set<String> = []
     @State private var visibleFound: Set<String> = []
+    @AppStorage("other_threads_open") private var otherThreadsOpen = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.bottomLine) private var bottomLine
@@ -120,7 +121,7 @@ struct Sidebar: View {
                     .padding(.bottom, 4)
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if !hasTyped {
                         if !gateway.pinnedPages.isEmpty {
                             VStack(alignment: .leading, spacing: Size.betweenThreads) {
@@ -134,7 +135,7 @@ struct Sidebar: View {
                         }
                         ForEach(Array(gateway.sections.enumerated()), id: \.element.id) { index, section in
                             if index > 0 || !gateway.pinnedPages.isEmpty {
-                                Color.clear.frame(height: Size.aboveProject)
+                                Color.clear.frame(height: Size.aboveBlock)
                             }
                             rows(of: section, rings: rings)
                         }
@@ -232,32 +233,50 @@ struct Sidebar: View {
         return gateway.threads[open]?.top ?? open
     }
 
+    @ViewBuilder
     private func rows(of section: SidebarSection, rings: [String]) -> some View {
-        let isPinned = section.group == "pinned"
         let turnCount = max(rings.count, 1)
         let selected = selectedThread
-        return Section {
-            ForEach(section.rows) { row in
-                let turnIndex = rings.firstIndex(of: row.thread) ?? 0
-                RowView(
-                    row: row,
-                    isPin: isPinned,
-                    isOpen: selected == row.thread,
-                    turnIndex: turnIndex,
-                    turnCount: turnCount
-                ) {
-                    go(.thread(row.thread))
+        if section.group == "other" {
+            let isFolded = section.folded ?? true
+            Button {
+                otherThreadsOpen = isFolded
+                gateway.tell(["ask": "other_threads", "open": isFolded])
+            } label: {
+                HStack(spacing: 6) {
+                    Text(section.name)
+                        .font(.sans(Size.control, .regular))
+                        .foregroundStyle(look.quiet)
+                        .lineLimit(1)
+                    Icon(name: isFolded ? "chevron-right" : "chevron-down", size: 13)
+                        .foregroundStyle(look.faint)
+                    Spacer(minLength: 0)
                 }
-                .onScrollVisibilityChange(threshold: 0.25) { visible in
-                    if visible {
-                        visibleRows.insert(row.thread)
-                    } else {
-                        visibleRows.remove(row.thread)
-                    }
+                .padding(.horizontal, Self.toIcon)
+                .holdsText(Size.project)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(isFolded ? "Expand" : "Collapse") \(section.name)")
+            .named(section.name)
+        }
+        ForEach(section.rows) { row in
+            let turnIndex = rings.firstIndex(of: row.thread) ?? 0
+            RowView(
+                row: row,
+                isOpen: selected == row.thread,
+                turnIndex: turnIndex,
+                turnCount: turnCount
+            ) {
+                go(.thread(row.thread))
+            }
+            .onScrollVisibilityChange(threshold: 0.25) { visible in
+                if visible {
+                    visibleRows.insert(row.thread)
+                } else {
+                    visibleRows.remove(row.thread)
                 }
             }
-        } header: {
-            heading(section.name)
         }
     }
 
@@ -724,28 +743,92 @@ private struct ReachabilitySheet: View {
     }
 }
 
+private struct ProjectTile: View {
+    let icon: ProjectIconInfo?
+    let state: RowState
+    let working: Bool
+    let isOpen: Bool
+    let turnIndex: Int
+    let turnCount: Int
+    @Environment(\.look) private var look
+
+    private var cutout: Color { isOpen ? look.pick : look.rail }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            tile
+            if state != .quiet {
+                ZStack {
+                    Circle()
+                        .fill(cutout)
+                        .frame(width: 13, height: 13)
+                    StateMark(
+                        state: state,
+                        working: working,
+                        turnIndex: turnIndex,
+                        turnCount: turnCount,
+                        boxSize: 10
+                    )
+                    .scaleEffect(0.85)
+                }
+                .offset(x: 3, y: 3)
+            }
+        }
+        .frame(width: Size.projectTile, height: Size.projectTile)
+    }
+
+    @ViewBuilder
+    private var tile: some View {
+        if let icon, icon.kind == "monogram", let label = icon.label {
+            let tint = look.projectTint(icon.tint ?? 0)
+            RoundedRectangle(cornerRadius: 6)
+                .fill(tint.bg)
+                .overlay {
+                    Text(label)
+                        .font(.sans(label.count == 1 ? 12 : 10.5, .semibold))
+                        .foregroundStyle(tint.fg)
+                        .lineLimit(1)
+                }
+        } else {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(look.raise2)
+                .overlay {
+                    Icon(name: "message-circle", size: 13)
+                        .foregroundStyle(look.quiet)
+                }
+        }
+    }
+}
+
 private struct RowView: View {
     let row: SidebarRow
-    let isPin: Bool
     let isOpen: Bool
     let turnIndex: Int
     let turnCount: Int
     let action: () -> Void
     @Environment(\.look) private var look
 
-    private var height: CGFloat { isPin ? Size.pinnedThread : Size.thread }
+    private var asks: String? {
+        guard row.state == .needsYou, let text = row.asks, !text.isEmpty else { return nil }
+        return text
+    }
+
+    private var isTwoLine: Bool { asks != nil }
+    private var height: CGFloat { isTwoLine ? Size.needsYouThread : Size.thread }
+    private var subthreads: Int { row.activeSubthreads ?? 0 }
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: isPin ? .top : .center, spacing: Sidebar.markGap) {
-                StateMark(
+            HStack(alignment: isTwoLine ? .top : .center, spacing: 10) {
+                ProjectTile(
+                    icon: row.projectIcon,
                     state: row.state,
                     working: row.working,
+                    isOpen: isOpen,
                     turnIndex: turnIndex,
-                    turnCount: turnCount,
-                    boxSize: Size.markColumn
+                    turnCount: turnCount
                 )
-                .padding(.top, isPin ? 2 : 0)
+                .padding(.top, isTwoLine ? 2 : 0)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(row.title)
@@ -753,16 +836,23 @@ private struct RowView: View {
                             .foregroundStyle(isOpen || row.forYou ? look.text : look.thread)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if row.pr != nil || !row.detail.isEmpty {
-                            HStack(spacing: 4) {
+                        if subthreads > 0 || row.pr != nil || !row.detail.isEmpty {
+                            HStack(spacing: 5) {
+                                if subthreads > 0 {
+                                    HStack(spacing: 2) {
+                                        Icon(name: "git-branch", size: 12)
+                                            .foregroundStyle(look.faint)
+                                        Beside(words: "\(subthreads)")
+                                    }
+                                }
                                 if let pr = row.pr { PullRequestIcon(pr: pr) }
                                 if !row.detail.isEmpty { Beside(words: row.detail) }
                             }
                             .fixedSize()
                         }
                     }
-                    if isPin, let project = row.project {
-                        Text(project)
+                    if let asks {
+                        Text(asks)
                             .font(.besideTitle)
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
@@ -770,7 +860,7 @@ private struct RowView: View {
                 }
             }
             .padding(.horizontal, Sidebar.toIcon)
-            .padding(.vertical, isPin ? 9 : 0)
+            .padding(.vertical, isTwoLine ? 9 : 0)
             .holdsText(height)
             .background {
                 RoundedRectangle(cornerRadius: Rounded.control)
