@@ -63,19 +63,23 @@ test("a quote requests contiguous history and updates its excerpt on arrival", a
   assert.deepEqual(tab.errors, []);
 });
 
-test("a quote explicitly loads older history after automatic loading stopped", async () => {
+test("a jump resumes stopped history even when clicked during automatic loading", async () => {
   const events = log(queued("first"), started, delivered("first"), you("next"), started,
     { kind: "answering", messages: [{ message_id: "first", message_seq: 1, excerpt: "Original" }] }, said("a"), finished);
-  const { tab } = await host.open("coordinator", { edit(scene) {
-    scene.events = events.slice(1);
-    scene.summary.seq = events.length;
-  } });
-  await tab.run(`meh.hear({ tell: "older", events: [] }); ${frame}
-    document.querySelector(".reply-quote").click();`);
-  assert.deepEqual((await calls(tab)).flatMap((call) => call.call === "needOlder" ? [[call.before, call.automatic]] : []), [[2, true], [2, false]]);
-  assert.equal(await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(events.slice(0, 1))} }); ${frame}
-    return document.querySelector(".jump-target").dataset.key`), "first");
-  assert.deepEqual(tab.errors, []);
+  const stop = `meh.hear({ tell: "older", events: [] }); ${frame}`;
+  const click = 'document.querySelector(".reply-quote").click();';
+  const find = 'meh.hear({ tell: "find", seq: 1, words: [] });';
+  for (const jump of [stop + click, click + stop, stop + find]) {
+    const { tab } = await host.open("coordinator", { edit(scene) {
+      scene.events = events.slice(1);
+      scene.summary.seq = events.length;
+    } });
+    await tab.run(jump);
+    assert.deepEqual((await calls(tab)).flatMap((call) => call.call === "needOlder" ? [[call.before, call.automatic]] : []), [[2, true], [2, false]]);
+    assert.equal(await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(events.slice(0, 1))} }); ${frame}
+      return document.querySelector(".jump-target").dataset.key`), "first");
+    assert.deepEqual(tab.errors, []);
+  }
 });
 
 test("a jump without search words releases the highlight even with reduced motion", async () => {

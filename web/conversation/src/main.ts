@@ -561,12 +561,12 @@ function whenStill(change: () => void) {
   else change();
 }
 
-let loadingBefore: number | null = null;
+let loadingHistory: "automatic" | "explicit" | null = null;
 let stoppedBefore: number | null = null;
 
 function requestOlder(automatic: boolean) {
-  if (log.first <= 1 || loadingBefore !== null || (turns.filter !== "answers_only" && stoppedBefore !== log.first)) return;
-  loadingBefore = log.first;
+  if (log.first <= 1 || loadingHistory !== null || (turns.filter !== "answers_only" && stoppedBefore !== log.first)) return;
+  loadingHistory = automatic ? "automatic" : "explicit";
   earlier.hidden = false;
   loadEarlier.hidden = true;
   send({ call: "needOlder", before: log.first, automatic });
@@ -576,8 +576,8 @@ function updateHistory() {
   if (turns.filter !== "answers_only") return;
   const empty = !turns.visible.length && !turns.queue.some(({ from }) => from === "you") && !sending.some(({ from }) => !from);
   if ((empty || turns.needsHistory) && stoppedBefore !== log.first) requestOlder(true);
-  earlier.hidden = loadingBefore === null;
-  loadEarlier.hidden = log.first <= 1 || loadingBefore !== null;
+  earlier.hidden = loadingHistory === null;
+  loadEarlier.hidden = log.first <= 1 || loadingHistory !== null;
 }
 
 let returning: Place | null = null;
@@ -705,7 +705,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
       clearTimeout(telling);
       told = null;
     }
-    loadingBefore = stoppedBefore = null;
+    loadingHistory = stoppedBefore = null;
     loadEarlier.hidden = true;
     drawnSending = null;
     menu.close();
@@ -784,7 +784,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   older({ events }) {
     whenStill(() => {
-      loadingBefore = null;
+      const automatic = loadingHistory === "automatic";
+      loadingHistory = null;
       if (put(events)) {
         if (turns.filter === "all") loadEarlier.hidden = true;
         if (returning && scroll.following) openAt(returning);
@@ -792,6 +793,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
         stoppedBefore = log.first;
         earlier.hidden = true;
         loadEarlier.hidden = false;
+        if (automatic && wanted && wanted.seq < log.first) requestOlder(false);
       }
     });
   },
@@ -917,7 +919,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   find({ seq, words }) {
     wanted = { seq, words };
-    goToWanted();
+    goToWanted(true);
   },
   dismiss,
   secretTold({ request, error }) {
