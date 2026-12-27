@@ -43,7 +43,7 @@ pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector
     if asked.key.is_none() {
         new.server = sign_ins::with_its_sign_in(&gateway, new.server).await;
     }
-    let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
+    let caller = gateway.admits_again(&caller, &[Scope::Admin])?;
     gateway.with(|core| {
         let next = core.act(&caller, Keep::ForSure, |step| add(step, &asked, new))?;
         if next != Next::SignIn {

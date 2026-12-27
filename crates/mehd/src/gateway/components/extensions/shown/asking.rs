@@ -1,5 +1,5 @@
 use super::{super::keeping::CHANGED, Kind, Listed, Offered, Shown, button, permissions::Wants};
-use crate::gateway::{View, shared::access::Caller};
+use crate::gateway::{View, shared::access::Asker};
 use meh_link::{
     api::{
         Scope,
@@ -350,7 +350,7 @@ pub struct AsksOfATrial {
 
 pub fn asks_of_a_trial(
     view: &View,
-    caller: &Caller,
+    asker: &Asker,
     thread: ThreadId,
     (id, kept): (&str, &Kept),
 ) -> AsksOfATrial {
@@ -409,11 +409,11 @@ pub fn asks_of_a_trial(
             }),
         )
     };
-    let may_let_it = kept.runs_a_program() && view.may(caller, Scope::App);
+    let may_let_it = kept.runs_a_program() && asker.may(view, Scope::App);
     AsksOfATrial {
         lets_run: asked(false).filter(|_| may_let_it).map(lets_run),
         keep: asked(is_new)
-            .filter(|_| view.may(caller, Scope::Admin))
+            .filter(|_| asker.may(view, Scope::Admin))
             .map(keep),
     }
 }

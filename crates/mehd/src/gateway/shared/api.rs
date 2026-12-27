@@ -17,7 +17,10 @@ use room::Place;
 pub use room::{Room, if_theres_room};
 pub use unread::hears_the_answer_while_sending;
 
-use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};
+use crate::gateway::{
+    Gateway, GatewayError, Result,
+    shared::access::{Authenticated, Caller, WorkerCaller},
+};
 use axum::{
     Router,
     body::{Body, Bytes},
@@ -37,7 +40,6 @@ use meh_link::{
     },
     listen::Guest,
 };
-use meh_proto::id::DeviceId;
 use std::{any::TypeId, io, net::IpAddr, sync::Arc};
 use tokio::{
     sync::watch,
@@ -251,8 +253,8 @@ impl Routes {
     }
 }
 
-pub struct Admitted {
-    pub caller: Caller,
+pub struct Admitted<C> {
+    pub caller: C,
     pub until_out: watch::Receiver<()>,
 }
 
@@ -277,27 +279,27 @@ pub fn has_a_ticket(gateway: &Gateway, request: &Request) -> Result<Hidden> {
     Ok(ticket)
 }
 
-pub fn let_in(gateway: &Gateway, parts: &Parts, scopes: &[Scope]) -> Result<Admitted> {
-    admitted(gateway, parts, |device| gateway.lets_in(device, scopes))
+pub fn let_worker_in(gateway: &Gateway, parts: &Parts) -> Result<Admitted<WorkerCaller>> {
+    admitted(gateway, parts, |who| gateway.admits_worker(who.device()))
 }
 
-pub fn let_ask<E: Endpoint>(gateway: &Gateway, parts: &Parts) -> Result<Admitted> {
-    admitted(gateway, parts, |device| lets_ask::<E>(gateway, device))
+pub fn let_ask<E: Endpoint>(gateway: &Gateway, parts: &Parts) -> Result<Admitted<Caller>> {
+    admitted(gateway, parts, |who| lets_ask::<E>(gateway, who))
 }
 
-fn lets_ask<E: Endpoint>(gateway: &Gateway, device: DeviceId) -> Result<Caller> {
-    gateway.with(|core| core.view().admits_to::<E>(device))
+fn lets_ask<E: Endpoint>(gateway: &Gateway, who: Authenticated) -> Result<Caller> {
+    gateway.with(|core| core.view().admits_to::<E>(who))
 }
 
-fn admitted(
+fn admitted<C>(
     gateway: &Gateway,
     parts: &Parts,
-    lets_in: impl FnOnce(DeviceId) -> Result<Caller>,
-) -> Result<Admitted> {
+    lets_in: impl FnOnce(Authenticated) -> Result<C>,
+) -> Result<Admitted<C>> {
     let token = bearer(&parts.headers).ok_or(GatewayError::SignedOut)?;
-    let (device, until_out) = gateway.who_has(token)?;
+    let (who, until_out) = gateway.who_has(token)?;
     is_known_now(&parts.extensions);
-    let caller = lets_in(device)?;
+    let caller = lets_in(who)?;
     Ok(Admitted { caller, until_out })
 }
 
@@ -318,10 +320,10 @@ where
         mut until_out,
     } = let_ask::<E>(&gateway, &parts)?;
     let place = parts.extensions.get::<Arc<Place>>().cloned();
-    let device = caller.device();
+    let (who, device) = (Authenticated::from(&caller), caller.device());
     let is_out = async {
         while until_out.changed().await.is_ok() {
-            if let Err(why) = lets_ask::<E>(&gateway, device) {
+            if let Err(why) = lets_ask::<E>(&gateway, who) {
                 return why;
             }
         }

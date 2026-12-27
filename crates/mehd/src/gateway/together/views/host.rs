@@ -3,7 +3,7 @@ use crate::gateway::{
     Gateway, GatewayError, Result,
     components::extensions::{self, AccountDbAccess},
     shared::{
-        access::Caller,
+        access::Asker,
         account,
         api::{tells, where_it_runs},
     },
@@ -68,19 +68,19 @@ pub fn is_lost(error: &GatewayError) -> bool {
 
 pub async fn asks_folder(
     gateway: &Gateway,
-    caller: &Caller,
+    asker: &Asker,
     thread: ThreadId,
     look: Look,
 ) -> Result<Seen> {
     let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
     let what = order::Thread::new(thread, for_thread::LookInFolder { look }).into();
-    let told = tells(gateway, caller, device, what, LOOKS_WITHIN);
+    let told = tells(gateway, asker, device, what, LOOKS_WITHIN);
     Ok(read::<for_thread::LookInFolder>(told.await?)?)
 }
 
 pub struct Host {
     pub gateway: Gateway,
-    pub caller: Caller,
+    pub asker: Asker,
     pub thread: Option<ThreadId>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
@@ -195,7 +195,7 @@ impl Host {
         let thread = self
             .thread
             .ok_or_else(|| account::refused("a page has no files"))?;
-        asks_folder(&self.gateway, &self.caller, thread, look).await
+        asks_folder(&self.gateway, &self.asker, thread, look).await
     }
 
     pub fn left(&self) -> Trail {

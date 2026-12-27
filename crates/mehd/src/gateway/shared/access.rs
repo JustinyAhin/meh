@@ -5,7 +5,7 @@ mod tests;
 pub use challenges::Challenges;
 
 use crate::{
-    gateway::{GatewayError, Result, shared::api::Room},
+    gateway::{GatewayError, Result, View, shared::api::Room},
     random_token::random_token,
 };
 use challenges::Used;
@@ -59,12 +59,96 @@ impl Role {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Authenticated(DeviceId);
+
+impl Authenticated {
+    pub fn device(&self) -> DeviceId {
+        self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller(DeviceId);
 
 impl Caller {
     pub fn device(&self) -> DeviceId {
         self.0
+    }
+}
+
+impl From<&Caller> for Authenticated {
+    fn from(caller: &Caller) -> Self {
+        Self(caller.device())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerCaller(DeviceId);
+
+impl WorkerCaller {
+    pub fn device(&self) -> DeviceId {
+        self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Client(Caller),
+    Agent(WorkerCaller),
+}
+
+impl Asker {
+    pub fn device(&self) -> DeviceId {
+        match self {
+            Self::Client(caller) => caller.device(),
+            Self::Agent(worker) => worker.device(),
+        }
+    }
+
+    pub fn may(&self, view: &View, scope: Scope) -> bool {
+        match self {
+            Self::Client(caller) => view.may(caller, scope),
+            Self::Agent(_) => false,
+        }
+    }
+}
+
+impl From<Caller> for Asker {
+    fn from(caller: Caller) -> Self {
+        Self::Client(caller)
+    }
+}
+
+impl From<WorkerCaller> for Asker {
+    fn from(worker: WorkerCaller) -> Self {
+        Self::Agent(worker)
+    }
+}
+
+pub struct RequestedBy(pub Option<DeviceId>);
+
+impl From<&Caller> for RequestedBy {
+    fn from(caller: &Caller) -> Self {
+        Self(Some(caller.device()))
+    }
+}
+
+impl From<Option<&Caller>> for RequestedBy {
+    fn from(caller: Option<&Caller>) -> Self {
+        Self(caller.map(Caller::device))
+    }
+}
+
+impl From<&Asker> for RequestedBy {
+    fn from(asker: &Asker) -> Self {
+        Self(Some(asker.device()))
+    }
+}
+
+impl From<DeviceId> for RequestedBy {
+    fn from(device: DeviceId) -> Self {
+        Self(Some(device))
     }
 }
 
@@ -182,7 +266,7 @@ impl Access {
         &mut self,
         settings: &State,
         token: &str,
-    ) -> Result<(DeviceId, watch::Receiver<()>)> {
+    ) -> Result<(Authenticated, watch::Receiver<()>)> {
         let its = self.tokens.get(token);
         let its = its.filter(|(_, until)| *until > Instant::now());
         let (device, _) = *its.ok_or(GatewayError::SignedOut)?;
@@ -191,7 +275,7 @@ impl Access {
             ends: watch::channel(()).0,
             off: whats_off(settings, device),
         });
-        Ok((device, session.ends.subscribe()))
+        Ok((Authenticated(device), session.ends.subscribe()))
     }
 
     pub fn ends_for_who_is_out(&mut self, settings: &State) {
@@ -280,7 +364,7 @@ impl Access {
         }
     }
 
-    pub fn admits(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
+    pub fn admits(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<()> {
         match &self.moving {
             Moving::From(before) if *before == device => {}
             Moving::To(_) if scopes == [Scope::Work] => {}
@@ -290,16 +374,54 @@ impl Access {
         self.may(settings, device, scopes)
     }
 
-    pub fn admits_to<E: Endpoint>(&self, settings: &State, device: DeviceId) -> Result<Caller> {
+    pub fn admits_to<E: Endpoint>(
+        &self,
+        settings: &State,
+        Authenticated(device): Authenticated,
+    ) -> Result<Caller> {
+        const {
+            assert!(
+                !matches!(E::SCOPE, Scope::Work),
+                "a worker is let in with admits_worker"
+            )
+        };
         let is_an_app = || self.may(settings, device, &[Scope::App]).is_ok();
         if E::GOES_ON_IN_A_MOVE && matches!(self.moving, Moving::To(_)) && is_an_app() {
             not_suspended(settings, device)?;
-            return self.may(settings, device, &[E::SCOPE]);
+            self.may(settings, device, &[E::SCOPE])?;
+        } else {
+            self.admits(settings, device, &[E::SCOPE])?;
         }
-        self.admits(settings, device, &[E::SCOPE])
+        Ok(Caller(device))
     }
 
-    pub fn may(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
+    pub fn admits_again(
+        &self,
+        settings: &State,
+        caller: &Caller,
+        scopes: &[Scope],
+    ) -> Result<Caller> {
+        self.admits(settings, caller.device(), scopes)?;
+        Ok(caller.clone())
+    }
+
+    pub fn admits_worker(&self, settings: &State, device: DeviceId) -> Result<WorkerCaller> {
+        self.admits(settings, device, &[Scope::Work])?;
+        Ok(WorkerCaller(device))
+    }
+
+    #[cfg(test)]
+    pub fn admits_client(
+        &self,
+        settings: &State,
+        device: DeviceId,
+        scopes: &[Scope],
+    ) -> Result<Caller> {
+        self.admits(settings, device, scopes)?;
+        Ok(Caller(device))
+    }
+
+    pub fn may(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<()> {
         let role = self.role(settings, device)?;
         let of_its_kind = scopes.iter().filter(|scope| role.scopes().contains(scope));
         let of_its_kind: Vec<_> = of_its_kind.collect();
@@ -311,7 +433,7 @@ impl Access {
         if of_its_kind.into_iter().all(is_off) {
             return Err(GatewayError::Worker(TURNED_OFF.into()));
         }
-        Ok(Caller(device))
+        Ok(())
     }
 
     fn role(&self, settings: &State, device: DeviceId) -> Result<Role> {

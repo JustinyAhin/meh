@@ -127,11 +127,11 @@ pub async fn if_theres_room(
 ) -> Response {
     let who = bearer(request.headers()).and_then(|token| gateway.who_has(token).ok());
     let is_never_refused = NEVER_REFUSED.contains(&request.uri().path());
-    let Some((device, _)) = who.filter(|_| !is_never_refused) else {
+    let Some((who, _)) = who.filter(|_| !is_never_refused) else {
         return next.run(request).await;
     };
     let room = gateway.with(|core| core.view().room());
-    let Some(place) = room.takes(device) else {
+    let Some(place) = room.takes(who.device()) else {
         return problem(&GatewayError::Busy);
     };
     let place = Arc::new(place);

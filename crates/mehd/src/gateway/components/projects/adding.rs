@@ -151,7 +151,7 @@ async fn add_folder(
     };
     let mut told = None;
     loop {
-        let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
+        let caller = gateway.admits_again(&caller, &[Scope::Admin])?;
         let next =
             gateway.with(|core| core.act(&caller, Keep::ForSure, |step| folder.add(step, told)))?;
         let project = match next {

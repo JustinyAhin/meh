@@ -13,7 +13,7 @@ use super::{
     },
     links::Links,
     shared::{
-        access::{Access, Caller, Moving, is_in, may_answer, not_suspended},
+        access::{Access, Authenticated, Caller, Moving, is_in, may_answer, not_suspended},
         account,
         api::Room,
         devices::Devices,
@@ -530,8 +530,8 @@ impl View<'_> {
         self.access.is_the_gateway()
     }
 
-    pub fn admits_to<E: Endpoint>(&self, device: DeviceId) -> Result<Caller> {
-        self.access.admits_to::<E>(&self.board.state, device)
+    pub fn admits_to<E: Endpoint>(&self, who: Authenticated) -> Result<Caller> {
+        self.access.admits_to::<E>(&self.board.state, who)
     }
 
     pub fn beyond_doubt(&self, device: DeviceId) -> Result<()> {
@@ -709,10 +709,10 @@ impl Core {
         Ok(answer)
     }
 
-    pub fn note(&mut self, by: &Caller, did: &[String]) -> Result<()> {
+    pub fn note(&mut self, by: DeviceId, did: &[String]) -> Result<()> {
         let now_ms = now_ms();
         for did in did {
-            self.store.audit(now_ms, by.device(), did, false)?;
+            self.store.audit(now_ms, by, did, false)?;
         }
         Ok(())
     }

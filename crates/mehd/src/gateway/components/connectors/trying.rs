@@ -193,7 +193,7 @@ async fn tries(gateway: Gateway, which: String) -> Did {
 }
 
 async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
-    let caller = gateway.lets_in(by, &[Scope::Admin])?;
+    gateway.admits(by, &[Scope::Admin])?;
     let lacks_a_sign_in = gateway.with(|core| openly::lacks_a_sign_in(&core.view(), whose));
     if let Some(id) = whose.connector().filter(|_| lacks_a_sign_in) {
         return openly::goes_on_if_anybody_may(gateway, id).await;
@@ -214,7 +214,7 @@ async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
     });
     let looked = match (is_service, whose) {
         (Some(()), _) => serving::look_again(gateway, whose).await,
-        (None, Whose::Connector(id)) => look_on_devices(gateway, &caller, id).await,
+        (None, Whose::Connector(id)) => look_on_devices(gateway, by, id).await,
         (None, Whose::Extension(_)) => Err(was_removed()),
     };
     if let Err(why) = &looked {
@@ -228,15 +228,14 @@ async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
     looked
 }
 
-async fn look_on_devices(gateway: &Gateway, caller: &Caller, connector: ConnectorId) -> Result<()> {
-    let by = caller.device();
+async fn look_on_devices(gateway: &Gateway, by: DeviceId, connector: ConnectorId) -> Result<()> {
     let (workers, lent) = gateway.with(|core| begins(&mut core.view(), connector, by))?;
     let mut looking = JoinSet::new();
     for worker in workers {
-        let (gateway, caller, lent) = (gateway.clone(), caller.clone(), lent.clone());
+        let (gateway, lent) = (gateway.clone(), lent.clone());
         let what = LookAtConnector { connector, lent };
         let looks = async move {
-            let looked = gateway.ask_device(&caller, worker, None, what.into(), ANSWERS_WITHIN);
+            let looked = gateway.ask_device(by, worker, None, what.into(), ANSWERS_WITHIN);
             let looked = looked.await;
             gateway.with(|core| was_tried(&mut core.view(), connector.into(), by, worker));
             looked.map(drop)

@@ -281,7 +281,7 @@ async fn an_agent_only_reads_its_text() {
         page_hash: None,
         supports_prompt: false,
     };
-    let read = reads_a_panel(desk.gateway.clone(), desk.on_the_laptop(), asked);
+    let read = reads_a_panel(desk.gateway.clone(), desk.as_its_worker(), asked);
     let read = meh_testing::soon(read).await.unwrap();
     assert!(read.page.is_none());
     assert_eq!(says(read), "One thread");

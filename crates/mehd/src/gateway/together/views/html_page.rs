@@ -157,7 +157,7 @@ pub async fn read_thread_details(
         PageScope::Thread { thread } => Of::Thread(thread),
         PageScope::Project { project } => Of::Project(project, page),
     };
-    let versions = versions(&gateway, &caller, &extension, of).await?;
+    let versions = versions(&gateway, &caller.clone().into(), &extension, of).await?;
     let given = versions.into_iter().find(|(its, _)| its.from == from);
     let (given, of) = given.ok_or_else(|| refused("that changed meanwhile. Look again"))?;
     if given.tried.is_some() {

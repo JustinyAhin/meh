@@ -1,5 +1,8 @@
 use crate::{
-    gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
+    gateway::{
+        Gateway, GatewayError, Result, View,
+        shared::access::{Caller, RequestedBy},
+    },
     thread_validation::ThreadValidationError,
 };
 use meh_link::{
@@ -204,7 +207,7 @@ async fn tells_again_if_cut_off(
 
 pub async fn tells(
     gateway: &Gateway,
-    caller: &Caller,
+    caller: impl Into<RequestedBy>,
     device: DeviceId,
     what: What,
     within: Duration,

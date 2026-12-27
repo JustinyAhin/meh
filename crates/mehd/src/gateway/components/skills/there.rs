@@ -259,7 +259,7 @@ pub async fn there(
     let by = caller.device();
     let asking = asked.asks.and_then(|of| {
         let key = of.key();
-        let asks = ask(gateway.clone(), caller, of);
+        let asks = ask(gateway.clone(), caller.clone(), of);
         gateway.with(|core| {
             let (mut view, now) = (core.view(), now_ms());
             let lists = &mut view.mine_mut::<State>().lists;
@@ -273,7 +273,7 @@ pub async fn there(
     if let Some(asking) = asking.filter(|_| wait) {
         let _ = asking.ends().await;
     }
-    let turns_on = gateway.lets_in(by, &[Scope::Manage]).is_ok();
+    let turns_on = gateway.admits(by, &[Scope::Manage]).is_ok();
     gateway.with(|core| {
         let mut view = core.view();
         let mut asked = whose(view.index(), &whose_are_they)?;

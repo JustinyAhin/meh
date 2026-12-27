@@ -5,7 +5,7 @@ use crate::gateway::{
         extensions::{self, AccountDbAccess},
         views::{self, Now, RestsOn, Trial},
     },
-    shared::{access::Caller, account, api::where_it_runs},
+    shared::{access::Asker, account, api::where_it_runs},
 };
 use meh_extensions::{Account, Extension, InAccount, Project, SendsTo, Thread, ThreadInList};
 use meh_link::{
@@ -99,13 +99,13 @@ pub fn who_tries(trial: &Trial) -> String {
     mark_of(&("tries", &trial.folder, trial.since))
 }
 
-pub fn may_see_trials(view: &View, caller: &Caller, thread: ThreadId) -> bool {
+pub fn may_see_trials(view: &View, asker: &Asker, thread: ThreadId) -> bool {
     let its_device = index_of(view, thread).map(|its| its.worker);
-    its_device.is_some_and(|its| its == caller.device() || view.may(caller, Scope::Admin))
+    its_device.is_some_and(|its| its == asker.device() || asker.may(view, Scope::Admin))
 }
 
-fn trial_for(view: &View, caller: &Caller, thread: ThreadId) -> Option<Trial> {
-    views::trial(view, thread).filter(|_| may_see_trials(view, caller, thread))
+fn trial_for(view: &View, asker: &Asker, thread: ThreadId) -> Option<Trial> {
+    views::trial(view, thread).filter(|_| may_see_trials(view, asker, thread))
 }
 
 fn first_project_page(manifest: &str) -> Option<Option<PageId>> {
@@ -328,14 +328,14 @@ pub struct Tabs {
     pub now: Now,
 }
 
-pub fn tabs(view: &View, caller: &Caller, asked: &GetPanels) -> Result<Tabs> {
+pub fn tabs(view: &View, asker: &Asker, asked: &GetPanels) -> Result<Tabs> {
     let thread = asked.thread;
     let is_away = !view.is_linked(where_it_runs(view, thread)?);
     let is_wanted = |id: &str| asked.only.as_deref().is_none_or(|only| only == id);
     let state = &view.index().state;
-    let has_mehs = view.may(caller, Scope::Admin) && MEHS_PANELS.into_iter().any(is_wanted);
+    let has_mehs = asker.may(view, Scope::Admin) && MEHS_PANELS.into_iter().any(is_wanted);
     let all = state.views(&BTreeMap::new()).into_iter();
-    let trial = trial_for(view, caller, thread);
+    let trial = trial_for(view, asker, thread);
     let is_tried = |id: &str| trial.as_ref().is_some_and(|its| its.extension == id);
     let all = all.filter(|its| {
         let id = &its.extension;
@@ -346,7 +346,7 @@ pub fn tabs(view: &View, caller: &Caller, asked: &GetPanels) -> Result<Tabs> {
     if let Some(trial) = trial.as_ref().filter(|its| is_wanted(&its.extension)) {
         given.push(Given::tried(view, (thread, trial), Of::Thread(thread))?);
     }
-    let is_trying = may_see_trials(view, caller, thread)
+    let is_trying = may_see_trials(view, asker, thread)
         && index_of(view, thread).is_some_and(|its| its.summary.trying.is_some());
     let marks: Vec<_> = given.iter().map(Given::mark).collect();
     let now = Now {
@@ -391,15 +391,15 @@ pub fn now_of_mehs(view: &View, thread: ThreadId) -> Result<Now> {
     })
 }
 
-pub fn now(view: &View, caller: &Caller, what: &What, was: &RestsOn) -> Result<Now> {
+pub fn now(view: &View, asker: &Asker, what: &What, was: &RestsOn) -> Result<Now> {
     let (id, of) = match what {
-        What::Panels(asked) => return Ok(tabs(view, caller, asked)?.now),
+        What::Panels(asked) => return Ok(tabs(view, asker, asked)?.now),
         What::Panel(its) if is_mehs(view, &its.panel) => return now_of_mehs(view, its.thread),
         What::Panel(its) => (&its.panel, Of::Thread(its.thread)),
         What::Page(its) => (&its.extension, Of::of_page(its.of, its.page)),
     };
     let trial = match of {
-        Of::Thread(thread) => trial_for(view, caller, thread).map(|trial| (thread, trial)),
+        Of::Thread(thread) => trial_for(view, asker, thread).map(|trial| (thread, trial)),
         _ => None,
     };
     let given = match trial.filter(|(_, trial)| trial.extension == *id) {

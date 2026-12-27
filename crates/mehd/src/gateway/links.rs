@@ -4,7 +4,7 @@ mod tests;
 use super::{
     Core, Gateway, GatewayError, Result,
     shared::{
-        access::{Caller, is_in},
+        access::{RequestedBy, is_in},
         api::{Reached, Words},
     },
     together::{self, devices, follow, reports},
@@ -392,23 +392,20 @@ impl Gateway {
         others.map(|id| (*id, core.device_name(*id))).collect()
     }
 
-    pub(super) async fn ask_device<'a>(
+    pub(super) async fn ask_device(
         &self,
-        by: impl Into<Option<&'a Caller>>,
+        by: impl Into<RequestedBy>,
         device: DeviceId,
         words: Option<Words>,
         what: What,
         within: Duration,
     ) -> Result<Value> {
-        let by = by.into();
+        let RequestedBy(by) = by.into();
         if let Some((by, Words { did, goes_on })) = by.zip(words) {
-            self.audit(&mut self.core(), by.device(), &did, goes_on);
+            self.audit(&mut self.core(), by, &did, goes_on);
         }
         let name = || self.core().device_name(device);
-        match self
-            .reaches(by.map(Caller::device), device, what, within)
-            .await
-        {
+        match self.reaches(by, device, what, within).await {
             Reached::Answered(answer) => answer,
             Reached::Not => Err(GatewayError::Offline(name())),
             Reached::Lost => Err(GatewayError::CutOff(name())),

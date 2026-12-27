@@ -31,7 +31,7 @@ use axum::body::Body;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
-        Ask, Index, Listed, Scope, StartThread, ThreadCommand, UsableProfile, What,
+        Ask, Index, Listed, StartThread, ThreadCommand, UsableProfile, What,
         agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
         ask::{self, KnownComputer, KnownThread},
         files::{About, GetEnclosed},
@@ -146,8 +146,8 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                     passes(gateway, thread, command).await
                 }
                 ThreadCommand::SetParent { parent: Some(from) } => {
-                    let by = gateway.lets_in(device, &[Scope::Work])?;
-                    gateway.with(|core| adopt_thread(core, &by, thread, from))?;
+                    let by = gateway.admits_worker(device)?;
+                    gateway.with(|core| adopt_thread(core, by.device(), thread, from))?;
                     Ok(None)
                 }
                 command => passes(gateway, thread, command).await,
@@ -156,14 +156,14 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
         }
         Ask::TryExtension(tries) => {
             answer(tries, async |its| {
-                let by = gateway.lets_in(device, &[Scope::Work])?;
+                let by = gateway.admits_worker(device)?;
                 tries_extension(gateway.clone(), by, its.thread, its.folder).await
             })
             .await
         }
         Ask::ReadPanel(read) => {
             answer(read, async |its| {
-                let by = gateway.lets_in(device, &[Scope::Work])?;
+                let by = gateway.admits_worker(device)?;
                 reads_panel(gateway.clone(), by, its.thread, its.panel).await
             })
             .await
@@ -173,8 +173,8 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
         Ask::Finished(finished) => pass_on_news(gateway, finished).await,
         Ask::Search(search) => {
             answer(search, async |its| {
-                let by = gateway.lets_in(device, &[Scope::Work])?;
-                let mut answers = searches(gateway, &by, &its.search);
+                let by = gateway.admits_worker(device)?;
+                let mut answers = searches(gateway, &by.into(), &its.search);
                 let mut searched = Searched::default();
                 while let Some(results) = answers.recv().await {
                     searched.take(results);
@@ -245,9 +245,9 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
     if from.is_none() && !is_in_another && start.on != (Where::Computer { id: device }) {
         return Err(Failure::from(WITHOUT_COMMITS).into());
     }
-    let by = gateway.lets_in(device, &[Scope::Work])?;
+    let by = gateway.admits_worker(device)?;
     let did = format!("started subthread {}", start.id);
-    let noted = gateway.with(|core| core.note(&by, &[did]));
+    let noted = gateway.with(|core| core.note(by.device(), &[did]));
     log_error("couldn't write the audit log", noted);
     let mut start = StartThread {
         habitat: None,

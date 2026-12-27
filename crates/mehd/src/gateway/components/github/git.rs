@@ -112,7 +112,7 @@ async fn passes_on(
         },
         false => vec![],
     };
-    let caller = may_act(gateway, worker)?;
+    may_act(gateway, worker)?;
     let allowed = gateway.with(|core| {
         let view = core.view();
         may(&view)?;
@@ -129,7 +129,7 @@ async fn passes_on(
         let repository = &request.repository;
         let pushed = pushes.iter();
         let pushed = pushed.map(|name| format!("pushed {name} to {repository}"));
-        note(gateway, &caller, &pushed.collect::<Vec<_>>());
+        note(gateway, worker, &pushed.collect::<Vec<_>>());
     }
     Ok(Ok(sends(&github, &token, request).await?))
 }

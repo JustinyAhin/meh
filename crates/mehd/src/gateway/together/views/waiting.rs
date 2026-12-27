@@ -6,7 +6,7 @@ use crate::gateway::{
         views::{self, RestsOn, Watch},
     },
     shared::{
-        access::Caller,
+        access::{Asker, Caller},
         account::refused,
         api::{comes_back, where_it_runs},
     },
@@ -61,14 +61,14 @@ fn thread_of(what: &What) -> Option<ThreadId> {
 }
 
 impl Waits {
-    fn is(&self, gateway: &Gateway, caller: &Caller) -> Is {
+    fn is(&self, gateway: &Gateway, asker: &Asker) -> Is {
         let Some(was) = &self.was else {
             return Is::Different;
         };
         if self.files.as_ref().is_some_and(|files| files.has_changed()) {
             return Is::Different;
         }
-        match gateway.with(|core| now(&core.view(), caller, &self.what, was)) {
+        match gateway.with(|core| now(&core.view(), asker, &self.what, was)) {
             Ok(now) if now.given != was.now.given => Is::Different,
             Ok(now) if now.seq != was.now.seq => Is::WorkedOn,
             Ok(_) => Is::Same,
@@ -138,12 +138,13 @@ pub async fn wait_for_views(
     caller: Caller,
     asked: WaitForViews,
 ) -> Result<Vec<usize>> {
+    let asker = Asker::from(caller);
     if asked.views.len() > WaitForViews::MOST_AT_ONCE {
         return Err(refused("that's more than one screen shows"));
     }
     for on_screen in &asked.views {
         if let What::Panel(its) = &on_screen.what {
-            is_mehs_own(&gateway, &caller, &its.panel)?;
+            is_mehs_own(&gateway, &asker, &its.panel)?;
         }
     }
     let start = Instant::now();
@@ -170,7 +171,7 @@ pub async fn wait_for_views(
     loop {
         let is_over = start.elapsed() >= ANSWERS_WITHIN;
         let has_worked = start.elapsed() >= WHILE_IT_WORKS;
-        let how: Vec<_> = all.iter().map(|its| its.is(&gateway, &caller)).collect();
+        let how: Vec<_> = all.iter().map(|its| its.is(&gateway, &asker)).collect();
         let is_told = |is: &Is| match is {
             Is::Same => false,
             Is::WorkedOn => has_worked,

@@ -570,7 +570,7 @@ async fn a_deleted_thread_isnt_found_by_its_words() {
         project: None,
         file: None,
     };
-    let mut answers = searches(&home.gateway, &home.someone(), &search);
+    let mut answers = searches(&home.gateway, &home.someone().into(), &search);
     let order = home
         .near
         .is_asked(|what| matches!(what, What::Search(_)))

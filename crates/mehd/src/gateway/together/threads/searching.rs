@@ -1,7 +1,7 @@
 use crate::gateway::{
     Gateway, Result,
     shared::{
-        access::Caller,
+        access::{Asker, Caller},
         api::{Goes, Listener},
     },
 };
@@ -19,7 +19,7 @@ use tracing::Instrument;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const WAITING: usize = 16;
 
-pub fn searches(gateway: &Gateway, by: &Caller, search: &SearchThreads) -> mpsc::Receiver<Results> {
+pub fn searches(gateway: &Gateway, by: &Asker, search: &SearchThreads) -> mpsc::Receiver<Results> {
     let (out, answers) = mpsc::channel(WAITING);
     let devices: BTreeSet<_> = gateway.with(|core| {
         let view = core.view();
@@ -67,7 +67,7 @@ pub fn searches(gateway: &Gateway, by: &Caller, search: &SearchThreads) -> mpsc:
 
 async fn searches_on(
     gateway: &Gateway,
-    by: &Caller,
+    by: &Asker,
     device: DeviceId,
     search: SearchThreads,
 ) -> Result<Vec<Hit>> {
@@ -82,7 +82,7 @@ pub async fn search_threads(
     asked: SearchThreads,
     listener: Listener<Results>,
 ) -> Result<Goes> {
-    let mut answers = searches(&gateway, &caller, &asked);
+    let mut answers = searches(&gateway, &caller.into(), &asked);
     Ok(Box::pin(async move {
         while let Some(results) = answers.recv().await {
             if !listener.hears(&results).await {

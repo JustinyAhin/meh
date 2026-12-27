@@ -21,6 +21,7 @@ pub use components::{
     github, programs, updates,
 };
 pub use links::Orders;
+use shared::access::{Authenticated, WorkerCaller};
 pub use shared::streams::hand_on as hand_on_stream;
 pub(crate) use shared::{access::Caller, api::Routes};
 #[cfg(test)]
@@ -345,12 +346,31 @@ impl Gateway {
         out
     }
 
-    fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
+    fn who_has(&self, token: &str) -> Result<(Authenticated, watch::Receiver<()>)> {
         self.with(|core| core.access.who_has(core.settings.state(), token))
     }
 
-    fn lets_in(&self, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
+    fn admits(&self, device: DeviceId, scopes: &[Scope]) -> Result<()> {
         self.with(|core| core.access.admits(core.settings.state(), device, scopes))
+    }
+
+    fn admits_again(&self, caller: &Caller, scopes: &[Scope]) -> Result<Caller> {
+        self.with(|core| {
+            let settings = core.settings.state();
+            core.access.admits_again(settings, caller, scopes)
+        })
+    }
+
+    fn admits_worker(&self, device: DeviceId) -> Result<WorkerCaller> {
+        self.with(|core| core.access.admits_worker(core.settings.state(), device))
+    }
+
+    #[cfg(test)]
+    fn lets_in(&self, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
+        self.with(|core| {
+            let settings = core.settings.state();
+            core.access.admits_client(settings, device, scopes)
+        })
     }
 
     fn why_its_out(&self, device: DeviceId) -> GatewayError {
@@ -363,12 +383,12 @@ impl Gateway {
     }
 
     pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {
-        let itself = self.lets_in(self.0.own, &[Scope::Work])?;
+        let itself = self.admits_worker(self.0.own)?;
         together::skill_files::skill_files(self.clone(), itself, sum.to_owned()).await
     }
 
     pub async fn own_extension(&self, mark: &str) -> Result<Vec<u8>> {
-        let itself = self.lets_in(self.0.own, &[Scope::Work])?;
+        let itself = self.admits_worker(self.0.own)?;
         components::extensions::files_for_device(self.clone(), itself, mark.to_owned()).await
     }
 

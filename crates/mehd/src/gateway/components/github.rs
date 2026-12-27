@@ -14,10 +14,7 @@ use crate::{
     gateway::{
         Gateway, Result, Step, View,
         base::{Tx, work::Asking},
-        shared::{
-            access::Caller,
-            trouble::{Result as Asked, Trouble},
-        },
+        shared::trouble::{Result as Asked, Trouble},
     },
     log_error, now_ms,
 };
@@ -188,12 +185,12 @@ fn asks<T>(
     }))
 }
 
-fn may_act(gateway: &Gateway, worker: DeviceId) -> Result<Caller> {
+fn may_act(gateway: &Gateway, worker: DeviceId) -> Result<()> {
     gateway.with(|core| core.view().still_works())?;
-    gateway.lets_in(worker, &[Scope::Member])
+    gateway.admits(worker, &[Scope::Member])
 }
 
-fn note(gateway: &Gateway, caller: &Caller, did: &[String]) {
-    let noted = gateway.with(|core| core.note(caller, did));
+fn note(gateway: &Gateway, worker: DeviceId, did: &[String]) {
+    let noted = gateway.with(|core| core.note(worker, did));
     log_error("couldn't write the log", noted);
 }

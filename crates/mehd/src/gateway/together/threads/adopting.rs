@@ -49,7 +49,7 @@ impl From<CantAdopt> for Failure {
 
 pub fn adopt_thread(
     core: &mut Core,
-    by: &Caller,
+    by: DeviceId,
     thread: ThreadId,
     coordinator: Sender,
 ) -> Result<()> {
@@ -72,7 +72,7 @@ pub async fn detach_thread(gateway: Gateway, caller: Caller, asked: DetachThread
             let is_new = asked.was.is_some_and(|was| Some(was) != now.parent);
             is_new && now.parent.is_some()
         })?;
-        sets_parent(core, &caller, asked.thread, None)
+        sets_parent(core, caller.device(), asked.thread, None)
     })
 }
 
@@ -121,7 +121,7 @@ fn may_adopt(
 
 fn sets_parent(
     core: &mut Core,
-    by: &Caller,
+    by: DeviceId,
     thread: ThreadId,
     parent: Option<Sender>,
 ) -> Result<()> {

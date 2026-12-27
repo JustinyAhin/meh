@@ -87,7 +87,7 @@ pub fn loses(gateway: &Gateway, sum: &str) {
 }
 
 pub async fn gets(gateway: &Gateway, worker: DeviceId, sum: &str) -> bool {
-    let caller = gateway.lets_in(worker, &[Scope::Work]).unwrap();
+    let caller = gateway.admits_worker(worker).unwrap();
     let got = skill_for(gateway.clone(), caller, sum.to_owned()).await;
     got.is_ok_and(|got| Copy::read(&got, sum).is_ok())
 }

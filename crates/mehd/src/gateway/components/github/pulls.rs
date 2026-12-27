@@ -196,7 +196,7 @@ async fn after_a_change(gateway: &Gateway, id: &PrId) -> Result<Known<PrDetail>>
 }
 
 pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Known<PrDetail>> {
-    let caller = may_act(gateway, worker)?;
+    may_act(gateway, worker)?;
     let github = gateway.with(|core| core.view().github().clone());
     github.token()?;
     asking::are_on_github(&new)?;
@@ -206,7 +206,7 @@ pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Kno
     if opened.is_new {
         let number = opened.id.number();
         let what = format!("opened pull request {}#{number}", new.repository);
-        note(gateway, &caller, &[what]);
+        note(gateway, worker, &[what]);
     }
     after_a_change(gateway, &opened.id).await
 }
@@ -217,7 +217,7 @@ pub async fn change(
     id: &PrId,
     change: PrChange,
 ) -> Result<Known<PrDetail>> {
-    let caller = may_act(gateway, worker)?;
+    may_act(gateway, worker)?;
     let click = Click {
         worker,
         pr: id.clone(),
@@ -252,6 +252,6 @@ pub async fn change(
         PrChange::DontMerge => "turned off auto-merge for",
         PrChange::UpdateBranch => "updated the branch of",
     };
-    note(gateway, &caller, &[format!("{did} pull request {id}")]);
+    note(gateway, worker, &[format!("{did} pull request {id}")]);
     after_a_change(gateway, id).await
 }

@@ -187,10 +187,11 @@ async fn in_an_extensions(
         user_activation,
         ..
     } = asked;
-    let versions = match versions(&gateway, &caller, &panel, Of::Thread(thread)).await {
-        Err(error) if is_gone(&error) => return Ok(Did::Changed.into()),
-        versions => versions?,
-    };
+    let versions =
+        match versions(&gateway, &caller.clone().into(), &panel, Of::Thread(thread)).await {
+            Err(error) if is_gone(&error) => return Ok(Did::Changed.into()),
+            versions => versions?,
+        };
     let may_be = |given: &Given, of| gateway.with(|core| given.may_be_clicked(&core.view(), of));
     let seen = versions.into_iter().find(|(given, _)| given.from == from);
     let Some((given, of)) = seen.filter(|(given, of)| may_be(given, *of)) else {
@@ -209,7 +210,7 @@ async fn in_an_extensions(
         };
         let runs = Runs::loads(
             runs.0,
-            runs.1,
+            runs.1.into(),
             runs.2,
             clicks,
             Arc::new(meh_extension_db::Cancellation::new()),
@@ -298,7 +299,7 @@ pub async fn click_in_panel(
     caller: Caller,
     asked: ClickInPanel,
 ) -> Result<Clicked> {
-    let is_mehs = is_mehs_own(&gateway, &caller, &asked.panel)?;
+    let is_mehs = is_mehs_own(&gateway, &caller.clone().into(), &asked.panel)?;
     let look = LookAtPanel {
         thread: asked.thread,
         panel: asked.panel.clone(),
@@ -373,7 +374,7 @@ async fn in_its_settings(
     let work = move || async move {
         let runs = Runs::loads(
             runs.0,
-            runs.1,
+            runs.1.into(),
             runs.2,
             Clicks::InSettings(runs.3),
             Arc::new(meh_extension_db::Cancellation::new()),

@@ -12,7 +12,7 @@ use crate::gateway::{
         views::{self, Now, RestsOn, Turn, Turns},
     },
     shared::{
-        access::Caller,
+        access::{Asker, Caller, WorkerCaller},
         account::refused,
         api::{tells, where_it_runs},
     },
@@ -123,7 +123,7 @@ pub struct Runs {
 impl Runs {
     pub fn loads(
         gateway: Gateway,
-        caller: Caller,
+        asker: Asker,
         given: Given,
         clicks: Clicks,
         cancel: Arc<Cancellation>,
@@ -146,7 +146,7 @@ impl Runs {
         let migrations: Arc<[_]> = it.migrations.clone().into();
         let host = Host {
             gateway,
-            caller,
+            asker,
             thread,
             listed: given.listed.clone(),
             signed_in: given.signed_in.clone(),
@@ -208,12 +208,12 @@ impl Runs {
 
 pub async fn versions(
     gateway: &Gateway,
-    caller: &Caller,
+    asker: &Asker,
     id: &str,
     of: Of,
 ) -> Result<Vec<(Given, Of)>> {
     let tried = match of {
-        Of::Thread(thread) if is_own(id) => Found::now(gateway, caller, thread).await?,
+        Of::Thread(thread) if is_own(id) => Found::now(gateway, asker, thread).await?,
         _ => None,
     };
     match tried.filter(|its| its.trial.extension == id) {
@@ -227,18 +227,18 @@ pub async fn versions(
 
 async fn looks(
     gateway: Gateway,
-    caller: Caller,
+    asker: Asker,
     asked: impl Serialize + Clone + Send + 'static,
     id: String,
     of: Of,
     at: Option<Value>,
     viewer: Viewer,
 ) -> Result<Looked> {
-    let versions = versions(&gateway, &caller, &id, of).await?;
+    let versions = versions(&gateway, &asker, &id, of).await?;
     let mut failed = None;
     for (given, of) in versions {
         let looked = looks_at(
-            (gateway.clone(), caller.clone()),
+            (gateway.clone(), asker.clone()),
             asked.clone(),
             (given.clone(), of),
             at.clone(),
@@ -255,7 +255,7 @@ async fn looks(
 }
 
 async fn looks_at(
-    (gateway, caller): (Gateway, Caller),
+    (gateway, asker): (Gateway, Asker),
     asked: impl Serialize + Send + 'static,
     (given, of): (Given, Of),
     at: Option<Value>,
@@ -270,7 +270,7 @@ async fn looks_at(
             None => (vec![], None),
         };
         let (Ran { said, mut trail }, page_files) =
-            match Runs::loads(its.0, caller, its.1, Clicks::None, cancel)? {
+            match Runs::loads(its.0, asker, its.1, Clicks::None, cancel)? {
                 Ok(runs) => {
                     let ran = runs.draws(of, at).await?;
                     let is_html = matches!(&ran.said, Ok(its) if matches!(its.view, View::Html(_)));
@@ -357,13 +357,13 @@ async fn looks_at(
     })
 }
 
-pub fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bool> {
+pub fn is_mehs_own(gateway: &Gateway, asker: &Asker, panel: &str) -> Result<bool> {
     gateway.with(|core| {
         let view = core.view();
         if !is_mehs(&view, panel) {
             return Ok(false);
         }
-        match view.may(caller, Scope::Admin) {
+        match asker.may(&view, Scope::Admin) {
             true => Ok(true),
             false => Err(refused(
                 "this device can't open that. Open it in the desktop app",
@@ -374,7 +374,7 @@ pub fn is_mehs_own(gateway: &Gateway, caller: &Caller, panel: &str) -> Result<bo
 
 async fn looks_at_mehs(
     gateway: &Gateway,
-    caller: &Caller,
+    asker: &Asker,
     LookAtPanel {
         thread, panel, at, ..
     }: LookAtPanel,
@@ -393,7 +393,7 @@ async fn looks_at_mehs(
         note_panel(&mut view, thread, &panel);
         Result::Ok((where_it_runs(&view, thread)?, now_of_mehs(&view, thread)?))
     })?;
-    let told = tells(gateway, caller, device, what.into(), LONGEST).await?;
+    let told = tells(gateway, asker, device, what.into(), LONGEST).await?;
     let view = read::<for_thread::Panel>(told)?.view;
     let as_of = mark_of(&(thread, panel, &view));
     let rests_on = RestsOn {
@@ -412,7 +412,7 @@ async fn looks_at_mehs(
 
 async fn sees_panel(
     gateway: Gateway,
-    caller: Caller,
+    asker: Asker,
     mut asked: LookAtPanel,
     viewer: Viewer,
 ) -> Result<Looked> {
@@ -421,11 +421,11 @@ async fn sees_panel(
     let LookAtPanel {
         thread, panel, at, ..
     } = asked.clone();
-    if is_mehs_own(&gateway, &caller, &panel)? {
-        return looks_at_mehs(&gateway, &caller, asked).await;
+    if is_mehs_own(&gateway, &asker, &panel)? {
+        return looks_at_mehs(&gateway, &asker, asked).await;
     }
     let of = Of::Thread(thread);
-    looks(gateway, caller, asked, panel, of, at, viewer).await
+    looks(gateway, asker, asked, panel, of, at, viewer).await
 }
 
 pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
@@ -433,7 +433,7 @@ pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel)
     let supports_prompt = asked.supports_prompt;
     sees_panel(
         gateway,
-        caller,
+        caller.into(),
         asked,
         Viewer::App {
             page_hash,
@@ -443,8 +443,12 @@ pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel)
     .await
 }
 
-pub async fn reads_a_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
-    sees_panel(gateway, caller, asked, Viewer::Agent).await
+pub async fn reads_a_panel(
+    gateway: Gateway,
+    worker: WorkerCaller,
+    asked: LookAtPanel,
+) -> Result<Looked> {
+    sees_panel(gateway, worker.into(), asked, Viewer::Agent).await
 }
 
 pub async fn look_at_page(
@@ -465,7 +469,7 @@ pub async fn look_at_page(
     } = asked.clone();
     looks(
         gateway,
-        caller,
+        caller.into(),
         asked,
         extension,
         Of::of_page(of, page),
@@ -485,7 +489,7 @@ pub async fn look_at_settings(
         page_hash: None,
         supports_prompt: false,
     };
-    looks(gateway, caller, asked, id, Of::Settings, at, viewer).await
+    looks(gateway, caller.into(), asked, id, Of::Settings, at, viewer).await
 }
 
 pub fn line(it: Said) -> Glance {
@@ -505,11 +509,11 @@ struct Glanced {
 
 async fn glances_at(
     gateway: Gateway,
-    caller: Caller,
+    asker: Asker,
     given: Given,
     cancel: Arc<Cancellation>,
 ) -> Result<Glanced> {
-    let runs = Runs::loads(gateway, caller, given, Clicks::None, cancel)?;
+    let runs = Runs::loads(gateway, asker, given, Clicks::None, cancel)?;
     let runs = runs.map_err(refused)?;
     let Ran { said, trail } = match timeout(GLANCES_WITHIN, runs.glances()).await {
         Ok(ran) => ran?,
@@ -540,7 +544,7 @@ async fn glances_at(
 
 async fn glances_or_rehearses(
     gateway: Gateway,
-    caller: Caller,
+    asker: Asker,
     given: Given,
     found: Option<Arc<Found>>,
 ) -> Result<Option<Glanced>> {
@@ -548,11 +552,11 @@ async fn glances_or_rehearses(
     let id = given.id.clone();
     let work = move |cancel: Arc<Cancellation>| async move {
         let Some(found) = found else {
-            return glances_at(gateway, caller, given, cancel).await;
+            return glances_at(gateway, asker, given, cancel).await;
         };
         let Rehearsed {
             tab, is, watched, ..
-        } = rehearse(&gateway, &caller, &found).await?;
+        } = rehearse(&gateway, &asker, &found).await?;
         Ok(Glanced {
             tab,
             watched,
@@ -569,10 +573,10 @@ async fn glances_or_rehearses(
     }
 }
 
-async fn mehs_tabs(gateway: &Gateway, caller: &Caller, asked: &GetPanels) -> Result<Vec<Tab>> {
+async fn mehs_tabs(gateway: &Gateway, asker: &Asker, asked: &GetPanels) -> Result<Vec<Tab>> {
     let device = gateway.with(|core| where_it_runs(&core.view(), asked.thread))?;
     let what = order::Thread::new(asked.thread, for_thread::Panels {}).into();
-    let told = tells(gateway, caller, device, what, LONGEST).await?;
+    let told = tells(gateway, asker, device, what, LONGEST).await?;
     let mut tabs = read::<for_thread::Panels>(told)?;
     tabs.retain(|tab| asked.only.as_ref().is_none_or(|only| *only == tab.id));
     Ok(tabs)
@@ -587,16 +591,17 @@ fn its_tabs(now: Now, watched: Vec<Watched>) -> RestsOn {
 }
 
 pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> Result<Panels> {
+    let asker = Asker::from(caller);
     let thread = asked.thread;
     let is_there = gateway.with(|core| {
         let view = core.view();
         Result::Ok(view.is_linked(where_it_runs(&view, thread)?))
     })?;
     let tried = match is_there {
-        true => Found::now(&gateway, &caller, thread).await?,
+        true => Found::now(&gateway, &asker, thread).await?,
         false => None,
     };
-    let its = gateway.with(|core| tabs(&core.view(), &caller, &asked))?;
+    let its = gateway.with(|core| tabs(&core.view(), &asker, &asked))?;
     if its.is_away {
         let as_of = mark_of(&(&asked, &its.now.given));
         let (now, watched) = (its.now, vec![]);
@@ -609,17 +614,17 @@ pub async fn get_panels(gateway: Gateway, caller: Caller, asked: GetPanels) -> R
         });
     }
     let mut tabs = match its.has_mehs {
-        true => mehs_tabs(&gateway, &caller, &asked).await?,
+        true => mehs_tabs(&gateway, &asker, &asked).await?,
         false => vec![],
     };
     let found = tried.map(Arc::new);
     let mut all = JoinSet::new();
     for (at, given) in its.given.into_iter().enumerate() {
         let found = found.clone().filter(|_| given.tried.is_some());
-        let (gateway, caller, of) = (gateway.clone(), caller.clone(), Of::Thread(thread));
+        let (gateway, asker, of) = (gateway.clone(), asker.clone(), Of::Thread(thread));
         let glances = async move {
             let its = (gateway.clone(), given.clone());
-            let glanced = glances_or_rehearses(gateway, caller, given, found).await?;
+            let glanced = glances_or_rehearses(gateway, asker, given, found).await?;
             let is_still = its.0.with(|core| its.1.is_still(&core.view(), of));
             Result::Ok(glanced.filter(|_| is_still).map(|glanced| (at, glanced)))
         };

@@ -87,7 +87,7 @@ fn a_caller_is_who_was_let_in() {
     let (mut settings, access) = a_gateway();
     let phone = settings.joins(DeviceKind::Phone);
     let either = [Scope::Admin, Scope::Operate];
-    let caller = access.admits(&settings.0, phone, &either).unwrap();
+    let caller = access.admits_client(&settings.0, phone, &either).unwrap();
     assert_eq!(caller.device(), phone);
 }
 
@@ -131,12 +131,12 @@ fn while_it_moves_only_workers_links_and_the_gateway_before_get_in() {
         (phone, false),
         (worker, false),
     ] {
-        let cancels = access.admits_to::<CancelMove>(&settings.0, device);
+        let cancels = access.admits_to::<CancelMove>(&settings.0, Authenticated(device));
         assert_eq!(cancels.is_ok(), may);
-        let follows = access.admits_to::<FollowNews>(&settings.0, device);
+        let follows = access.admits_to::<FollowNews>(&settings.0, Authenticated(device));
         assert_eq!(follows.is_ok(), may);
     }
-    let moves = access.admits_to::<MoveGateway>(&settings.0, app);
+    let moves = access.admits_to::<MoveGateway>(&settings.0, Authenticated(app));
     assert!(matches!(moves, Err(GatewayError::Moving(_))));
     access.moves(Moving::From(app));
     assert!(is_in(&access, app, Scope::Read));

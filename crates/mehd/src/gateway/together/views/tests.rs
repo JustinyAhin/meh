@@ -6,6 +6,8 @@ mod trying;
 mod waiting;
 
 use super::{
+    super::for_agents,
+    given::may_see_trials,
     looking::{get_panels, look_at_page, look_at_panel, look_at_settings, turns},
     waiting::wait_for_views,
 };
@@ -16,11 +18,11 @@ use crate::gateway::{
         acme::{Acme, package},
         joins, project, summary,
     },
-    shared::access::Caller,
+    shared::access::{Asker, Caller, WorkerCaller},
 };
 use meh_link::{
     api::{
-        ForThread, Order, Report, Scope, ThreadCommand, What, WorkerInfo, for_thread, order,
+        ForThread, Order, Report, Scope, ThreadCommand, What, WorkerInfo, ask, for_thread, order,
         settings::Change,
         views::{
             GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf, Saw,
@@ -149,13 +151,25 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
 
 impl Desk {
     fn with(package: Package) -> Self {
+        Self::on(package, |gateway| Worker::joins(gateway, 2))
+    }
+
+    fn on_the_gateway(package: Package) -> Self {
+        Self::on(package, |gateway| {
+            let id = gateway.id();
+            let (link, orders) = gateway.link(id);
+            Worker { id, link, orders }
+        })
+    }
+
+    fn on(package: Package, joins_as: impl FnOnce(&Gateway) -> Worker) -> Self {
         let bench = Bench::new();
         let gateway = bench.gateway.clone();
         let Worker {
             id,
             link,
             mut orders,
-        } = Worker::joins(&gateway, 2);
+        } = joins_as(&gateway);
         let laptop = Laptop::joins(&gateway);
         let phone = joins(&gateway, 8, "phone", DeviceKind::Phone);
         let its = ProjectId::made_at(1);
@@ -247,6 +261,10 @@ impl Desk {
         let mut there = self.there.lock().unwrap();
         there.files.insert(path.to_owned(), text.to_owned());
         there.saved.send_replace(());
+    }
+
+    fn as_its_worker(&self) -> WorkerCaller {
+        self.gateway.admits_worker(self.worker.0).unwrap()
     }
 
     fn on_the_laptop(&self) -> Caller {
@@ -481,6 +499,40 @@ async fn one_that_takes_long_leaves_room_for_the_others() {
     assert!(click.is_some());
     drop((held, other));
     assert!(meh_testing::soon(waits).await.unwrap().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_no_more_on_the_gateways_own_device_than_on_another() {
+    let package = || toy(&json!({}), "render() { return ui.text(\"Toy\"); }");
+    for desk in [Desk::on_the_gateway(package()), Desk::with(package())] {
+        let (thread, device) = (desk.thread, desk.worker.0);
+        let reads = async |panel: &str| {
+            let panel = panel.to_owned();
+            let read = ask::ReadPanel { thread, panel }.into();
+            meh_testing::soon(for_agents::answers(&desk.gateway, device, read)).await
+        };
+        assert_eq!(reads(TOY).await.unwrap(), json!("Toy"));
+        for own in [PULL_REQUEST_PANEL, "preview", "info"] {
+            let refused = reads(own).await.expect_err(own);
+            assert!(refused.words.contains("can't open that"), "{refused:?}");
+        }
+        assert_eq!(desk.there.lock().unwrap().acted, Vec::<Value>::new());
+
+        let agent = Asker::from(desk.as_its_worker());
+        let elses = Worker::joins(&desk.gateway, 3).id;
+        let elses = Asker::from(desk.gateway.admits_worker(elses).unwrap());
+        let own = desk.gateway.admits_worker(desk.gateway.id()).unwrap();
+        desk.gateway.with(|core| {
+            let view = core.view();
+            for scope in [Scope::Read, Scope::Operate, Scope::Manage, Scope::Admin] {
+                assert!(!agent.may(&view, scope), "{scope:?}");
+            }
+            assert!(may_see_trials(&view, &agent, thread));
+            assert!(!may_see_trials(&view, &elses, thread));
+            let is_its_own = desk.gateway.id() == device;
+            assert_eq!(may_see_trials(&view, &own.into(), thread), is_its_own);
+        });
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

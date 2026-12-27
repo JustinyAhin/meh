@@ -196,7 +196,7 @@ pub(super) async fn add(
     takes(&http, &provider, &name, &secret).await?;
     let list = lists(&http, &provider, &name, &secret).await.ok();
     let has_a_list = list.is_some();
-    let caller = gateway.lets_in(caller.device(), &[Scope::Manage])?;
+    let caller = gateway.admits_again(&caller, &[Scope::Manage])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             if provider_of(step.settings(), &extension)?.0 != provider {

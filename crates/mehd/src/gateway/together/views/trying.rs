@@ -10,7 +10,7 @@ use crate::gateway::{
         views::{self, Trial},
     },
     shared::{
-        access::Caller,
+        access::{Asker, Caller, WorkerCaller},
         account::refused,
         api::{ToThread, relayed, where_it_runs},
     },
@@ -53,11 +53,11 @@ fn named_after(folder: &str) -> String {
 
 impl Found {
     async fn reads(
-        (gateway, caller): (&Gateway, &Caller),
+        (gateway, asker): (&Gateway, &Asker),
         (thread, folder): (ThreadId, String),
     ) -> Result<Self> {
         let number = gateway.with(|core| views::begins_reading(&mut core.view()));
-        let looks = |look| asks_folder(gateway, caller, thread, look);
+        let looks = |look| asks_folder(gateway, asker, thread, look);
         let found = timeout(LONGEST, InFolder::look(&folder, looks)).await;
         let mut found = found.map_err(|_| refused("reading its folder took too long"))??;
         let files = std::mem::take(&mut found.read);
@@ -107,16 +107,16 @@ impl Found {
         })
     }
 
-    pub async fn now(gateway: &Gateway, caller: &Caller, thread: ThreadId) -> Result<Option<Self>> {
+    pub async fn now(gateway: &Gateway, asker: &Asker, thread: ThreadId) -> Result<Option<Self>> {
         let trying = gateway.with(|core| {
             let view = core.view();
-            may_see_trials(&view, caller, thread)
+            may_see_trials(&view, asker, thread)
                 .then(|| view.index().threads[&thread].summary.trying.clone())
         });
         match trying.flatten() {
             Some(trying) => {
                 let of = (thread, trying.folder);
-                Self::reads((gateway, caller), of).await.map(Some)
+                Self::reads((gateway, asker), of).await.map(Some)
             }
             None => Ok(None),
         }
@@ -282,7 +282,7 @@ impl Beside {
 }
 
 async fn runs_all(
-    (gateway, caller): (&Gateway, &Caller),
+    (gateway, asker): (&Gateway, &Asker),
     (its, until): (&Found, Until),
     watched: &mut Vec<Watched>,
 ) -> Result<Said<Beside>> {
@@ -306,10 +306,10 @@ async fn runs_all(
     let runs = |of: Of| {
         let given = gateway.with(|core| its.given(&core.view(), Ok(package.clone()), Some(of)));
         let (given, _) = given?;
-        let (gateway, caller) = (gateway.clone(), caller.clone());
+        let (gateway, asker) = (gateway.clone(), asker.clone());
         let runs = Runs::loads(
             gateway,
-            caller,
+            asker,
             given,
             Clicks::None,
             std::sync::Arc::new(meh_extension_db::Cancellation::new()),
@@ -356,17 +356,17 @@ async fn runs_all(
     }))
 }
 
-pub async fn rehearse(gateway: &Gateway, caller: &Caller, its: &Found) -> Result<Rehearsed> {
-    runs_beside(gateway, caller, (its, Until::AMistake)).await
+pub async fn rehearse(gateway: &Gateway, asker: &Asker, its: &Found) -> Result<Rehearsed> {
+    runs_beside(gateway, asker, (its, Until::AMistake)).await
 }
 
 async fn runs_beside(
     gateway: &Gateway,
-    caller: &Caller,
+    asker: &Asker,
     (its, until): (&Found, Until),
 ) -> Result<Rehearsed> {
     let mut watched = its.files.clone();
-    let runs = runs_all((gateway, caller), (its, until), &mut watched);
+    let runs = runs_all((gateway, asker), (its, until), &mut watched);
     let ran = match timeout(REHEARSED_WITHIN, runs).await {
         Ok(Err(error)) if is_lost(&error) => return Err(error),
         Ok(Err(error)) => Err(error.to_string()),
@@ -404,7 +404,7 @@ async fn runs_beside(
     let kept = it.as_ref().and(shown).map(Kept::without_files);
     let asks = kept.as_ref().filter(|_| drew.is_ok()).map(|kept| {
         let of = (extension.as_str(), kept);
-        gateway.with(|core| asks_of_a_trial(&core.view(), caller, its.thread, of))
+        gateway.with(|core| asks_of_a_trial(&core.view(), asker, its.thread, of))
     });
     let asks = asks.unwrap_or_default();
     let is = BeingTried {
@@ -436,15 +436,16 @@ async fn runs_beside(
 
 pub async fn tries_extension(
     gateway: Gateway,
-    caller: Caller,
+    worker: WorkerCaller,
     thread: ThreadId,
     folder: String,
 ) -> Result<extension::Tried> {
-    let its = Found::reads((&gateway, &caller), (thread, folder)).await?;
-    let test = reads_its_tests((&gateway, &caller), (thread, &its.trial.folder)).await?;
+    let asker = Asker::from(worker);
+    let its = Found::reads((&gateway, &asker), (thread, folder)).await?;
+    let test = reads_its_tests((&gateway, &asker), (thread, &its.trial.folder)).await?;
     let package = its.newest.clone().ok();
     let turn = turns(&gateway).for_a_look(&its.trial.extension).await;
-    let work = move || async move { runs_beside(&gateway, &caller, (&its, Until::TheEnd)).await };
+    let work = move || async move { runs_beside(&gateway, &asker, (&its, Until::TheEnd)).await };
     let (beside, alone) = tokio::join!(in_turn(turn, work), runs_alone(package, test));
     let Rehearsed {
         drew,
@@ -468,11 +469,11 @@ pub async fn tries_extension(
 }
 
 async fn reads_its_tests(
-    (gateway, caller): (&Gateway, &Caller),
+    (gateway, asker): (&Gateway, &Asker),
     (thread, folder): (ThreadId, &str),
 ) -> Result<Said<Option<String>>> {
     let path = format!("{folder}/{TEST}");
-    let seen = asks_folder(gateway, caller, thread, Look::Read { path });
+    let seen = asks_folder(gateway, asker, thread, Look::Read { path });
     let Ok(seen) = timeout(LONGEST, seen).await else {
         return Ok(Err(format!("reading {TEST} took too long")));
     };
@@ -503,7 +504,7 @@ async fn runs_alone(package: Option<Package>, test: Said<Option<String>>) -> Che
 
 pub async fn reads_panel(
     gateway: Gateway,
-    caller: Caller,
+    worker: WorkerCaller,
     thread: ThreadId,
     panel: String,
 ) -> Result<String> {
@@ -515,7 +516,7 @@ pub async fn reads_panel(
         page_hash: None,
         supports_prompt: false,
     };
-    match reads_a_panel(gateway, caller, asked).await?.is {
+    match reads_a_panel(gateway, worker, asked).await?.is {
         Saw::View(view) => Ok(Drawn::in_words(&view)),
         Saw::Failed(why) => Err(refused(why)),
     }
@@ -526,12 +527,13 @@ pub async fn keep_tried(
     caller: Caller,
     asked: KeepTried,
 ) -> Result<Option<Another>> {
+    let asker = Asker::from(caller.clone());
     let KeepTried {
         thread,
         mark,
         agrees_to,
     } = asked;
-    let its = Found::now(&gateway, &caller, thread).await;
+    let its = Found::now(&gateway, &asker, thread).await;
     if let Ok(Some(found)) = &its
         && let Ok(package) = &found.newest
         && !package.migrations.is_empty()
@@ -563,7 +565,7 @@ pub async fn keep_tried(
         if agreed == Agreed::Yes {
             return Ok(None);
         }
-        let asks = asks_of_a_trial(&core.view(), &caller, thread, of);
+        let asks = asks_of_a_trial(&core.view(), &asker, thread, of);
         let now = asks.keep.ok_or_else(|| refused(CHANGED))?;
         let why = CHANGED.to_owned();
         Ok(Some(Another { why, now }))

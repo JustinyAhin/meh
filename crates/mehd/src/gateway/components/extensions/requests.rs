@@ -11,7 +11,7 @@ use crate::gateway::{
     Gateway, Keep, Result,
     base::db::json,
     shared::{
-        access::Caller,
+        access::{Caller, WorkerCaller},
         account,
         api::{DeviceRelay, Routes},
         settings::set,
@@ -208,7 +208,7 @@ pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage
     })
 }
 
-pub async fn files_for_device(gateway: Gateway, _: Caller, mark: String) -> Result<Vec<u8>> {
+pub async fn files_for_device(gateway: Gateway, _: WorkerCaller, mark: String) -> Result<Vec<u8>> {
     gateway.with(|core| {
         let view = core.view();
         let kept_marks: Vec<String> = view

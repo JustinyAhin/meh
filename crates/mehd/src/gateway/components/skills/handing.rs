@@ -2,7 +2,7 @@ use super::{State, fetching, is_as_it_says, model::Source};
 use crate::{
     gateway::{
         Gateway, GatewayError, Result, View,
-        shared::access::{Caller, is_for},
+        shared::access::{WorkerCaller, is_for},
     },
     packs::listed::Version,
 };
@@ -109,7 +109,7 @@ async fn read(gateway: &Gateway, from: &SkillsFrom, version: &Version) -> Result
     written.ok_or_else(|| GatewayError::Worker(NOT_YET.into()))
 }
 
-pub async fn skill_for(gateway: Gateway, caller: Caller, sum: String) -> Result<Vec<u8>> {
+pub async fn skill_for(gateway: Gateway, caller: WorkerCaller, sum: String) -> Result<Vec<u8>> {
     let finds =
         |tried: &BTreeSet<_>| gateway.with(|core| its(&core.view(), caller.device(), &sum, tried));
     let mut tried = BTreeSet::new();

@@ -540,7 +540,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
             return Err(why.into());
         }
     };
-    let caller = gateway.lets_in(caller.device(), &[Scope::Manage]);
+    let caller = gateway.admits_again(&caller, &[Scope::Manage]);
     let kept = caller.and_then(|caller| {
         gateway.with(|core| {
             core.act(&caller, Keep::ForSure, |step| {

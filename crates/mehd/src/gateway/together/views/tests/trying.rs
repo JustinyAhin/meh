@@ -5,10 +5,8 @@ use super::{
     },
     *,
 };
-use crate::gateway::together::for_agents;
 use meh_link::answer::FailureKind;
 use meh_link::api::{
-    ask,
     extensions::shown::{Another, Button, Does},
     settings::Grouped,
     views::{BeingTried, ClickInPanel, Did, Inside, KeepTried, Panels},
@@ -246,7 +244,7 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     let gateway = &desk.gateway;
     let (thread, folder) = (desk.thread, FOLDER.to_owned());
     let tries = async || {
-        let by = gateway.lets_in(desk.worker.0, &[Scope::Work]).unwrap();
+        let by = gateway.admits_worker(desk.worker.0).unwrap();
         let tried = tries_extension(gateway.clone(), by, thread, folder.clone());
         meh_testing::soon(tried).await.unwrap()
     };
@@ -445,7 +443,7 @@ async fn an_agent_hears_of_each_part_and_only_then_its_tests_run() {
     desk.tries(&with_a_page(sends));
     let gateway = &desk.gateway;
     let tries = async || {
-        let by = gateway.lets_in(desk.worker.0, &[Scope::Work]).unwrap();
+        let by = gateway.admits_worker(desk.worker.0).unwrap();
         let tried = tries_extension(gateway.clone(), by, desk.thread, FOLDER.to_owned());
         meh_testing::soon(tried).await.unwrap()
     };

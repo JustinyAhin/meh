@@ -3,10 +3,10 @@ use super::{
     Gateway, GatewayError,
     components::{connectors, extensions, github, programs, threads::described},
     shared::{
-        access,
+        access::WorkerCaller,
         api::{
             Admitted, CameFrom, LARGEST_BODY, Routes, Sent, event as sent,
-            hears_the_answer_while_sending, if_theres_room, let_in, problem, stream,
+            hears_the_answer_while_sending, if_theres_room, let_worker_in, problem, stream,
         },
         streams::hand_on,
     },
@@ -31,7 +31,7 @@ use hyper_util::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        ErrorCode, Linked, OLDEST_API, Problem, Scope, THREADS_AT_ONCE,
+        ErrorCode, Linked, OLDEST_API, Problem, THREADS_AT_ONCE,
         agents::{self, AgentFile, AskForAgent},
         door,
         files::{ENCLOSED, GetEnclosed},
@@ -137,13 +137,13 @@ impl IntoResponse for GatewayError {
 
 #[derive(Clone)]
 struct Member {
-    caller: access::Caller,
+    caller: WorkerCaller,
     session: watch::Receiver<()>,
 }
 
 async fn only_workers(State(gateway): State<Gateway>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
-    let Admitted { caller, until_out } = match let_in(&gateway, &parts, &[Scope::Work]) {
+    let Admitted { caller, until_out } = match let_worker_in(&gateway, &parts) {
         Ok(admitted) => admitted,
         Err(error) => return error.into_response(),
     };
@@ -173,7 +173,7 @@ impl FromRequestParts<Gateway> for Caller {
     }
 }
 
-struct Admits(access::Caller);
+struct Admits(WorkerCaller);
 
 impl FromRequestParts<Gateway> for Admits {
     type Rejection = GatewayError;

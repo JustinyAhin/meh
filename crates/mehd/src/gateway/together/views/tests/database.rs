@@ -408,7 +408,8 @@ export default extension<AccountPage>({
         kept18.mark.clone()
     });
 
-    let downloaded = files_for_device(acme.gateway.clone(), acme.caller(), mark18.clone())
+    let worker = acme.gateway.admits_worker(acme.gateway.id()).unwrap();
+    let downloaded = files_for_device(acme.gateway.clone(), worker, mark18.clone())
         .await
         .unwrap();
     let whole18: Package = serde_json::from_slice(&downloaded).unwrap();

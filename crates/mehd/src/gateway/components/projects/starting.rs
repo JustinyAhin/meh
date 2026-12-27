@@ -67,7 +67,7 @@ pub async fn start_project(
         commit,
     };
     let made = asks::<order::MakeProject>(&gateway, &caller, device, None, make.into()).await?;
-    let caller = gateway.lets_in(caller.device(), &[Scope::Operate])?;
+    let caller = gateway.admits_again(&caller, &[Scope::Operate])?;
     let did = match made.is_folder {
         true => format!("added folder {} for project {project} on {on}", made.path),
         false => format!(
@@ -76,7 +76,7 @@ pub async fn start_project(
         ),
     };
     gateway.with(|core| {
-        core.note(&caller, &[did])?;
+        core.note(caller.device(), &[did])?;
         core.act(&caller, Keep::ForSure, |step| {
             start(step, project, device, name, made.is_folder)
         })

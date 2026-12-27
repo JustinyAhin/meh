@@ -160,7 +160,7 @@ pub async fn start(
             until_ms: until_its_closed(now),
         };
         begun.insert(caller.device(), its);
-        let noted = core.note(&caller, &["started signing in to ChatGPT".into()]);
+        let noted = core.note(caller.device(), &["started signing in to ChatGPT".into()]);
         log_error("couldn't write the audit log", noted);
     });
     Ok(ChatGptSignInStarted { url })
@@ -274,7 +274,7 @@ fn is_the_same(
     profile: ProfileId,
     session: &Session,
 ) -> Result<ProfileId> {
-    let caller = gateway.lets_in(caller.device(), &[Scope::Manage])?;
+    let caller = gateway.admits_again(caller, &[Scope::Manage])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let (name, account) = whose(step, profile, session)?;
@@ -322,10 +322,10 @@ async fn is_new(
     back: Back,
     session: &Session,
 ) -> Result<ProfileId> {
-    let (by, account) = (caller.device(), account_of(session));
+    let account = account_of(session);
     super::adding::is_wanted(gateway, &caller, back.device, agent())?;
     let found = tries(gateway, &caller, back.device, account.clone(), session).await?;
-    let caller = gateway.lets_in(by, &[Scope::Manage])?;
+    let caller = gateway.admits_again(&caller, &[Scope::Manage])?;
     let kept = Secret::new(session.kept());
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
