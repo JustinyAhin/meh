@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     gateway::{
         bench::{Bench, Laptop, allow_writes, at_once, code, joins, pairs, with_a_thread},
-        components::{members::knock, notifications::say_what_rings},
+        components::{members::request_join, notifications::say_what_rings},
         shared::{devices::raise, flags::Raised},
     },
     now_ms,
@@ -344,7 +344,7 @@ fn a_device_at_the_door_rings_once_while_it_waits() {
     let knocks = || {
         let name = "MacBook".into();
         let asked = Knock { device, name };
-        at_once(knock(gateway.clone(), asked)).unwrap();
+        at_once(request_join(gateway.clone(), asked)).unwrap();
     };
     let rang = || {
         who_rang(&home, || {

@@ -1,7 +1,7 @@
 mod codes;
 mod copies;
 mod home;
-mod knocking;
+mod join_requests;
 mod pairing;
 mod questions;
 mod removing;

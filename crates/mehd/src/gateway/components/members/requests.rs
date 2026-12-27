@@ -1,5 +1,5 @@
 use super::{
-    knocking, may_remove, may_settle, may_suspend, pairing, replace,
+    join_requests, may_remove, may_settle, may_suspend, pairing, replace,
     signing_in::{make_challenge, sign_in},
 };
 use crate::{
@@ -28,7 +28,7 @@ pub fn routes() -> Routes {
         .open(make_challenge)
         .open_from(sign_in)
         .open(see_gateway)
-        .open(knock)
+        .open(request_join)
         .on(turn_away)
         .on(make_code)
         .on(type_code)
@@ -60,15 +60,15 @@ pub async fn see_gateway(gateway: Gateway, _: SeeGateway) -> Result<GatewaySeen>
     })
 }
 
-pub async fn knock(gateway: Gateway, asked: Knock) -> Result<Knocked> {
-    gateway.with(|core| knocking::knock(&mut core.view(), asked, now_ms()))
+pub async fn request_join(gateway: Gateway, asked: Knock) -> Result<Knocked> {
+    gateway.with(|core| join_requests::handle(&mut core.view(), asked, now_ms()))
 }
 
 pub async fn turn_away(gateway: Gateway, caller: Caller, asked: TurnAway) -> Result<()> {
     gateway.with(|core| {
         core.act(&caller, Keep::Soon, |step| {
             step.beyond_doubt(&caller)?;
-            knocking::turn_away(step, asked.device);
+            join_requests::reject(step, asked.device);
             Ok(())
         })
     })

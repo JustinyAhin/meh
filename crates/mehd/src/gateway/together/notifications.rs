@@ -149,10 +149,10 @@ fn log_what_happened(core: &mut Core) {
 
 fn ring_at_the_door(core: &mut Core, now_ms: u64) {
     let mut view = core.view();
-    for device in members::to_ring(&view) {
+    for device in members::unnotified_join_requests(&view) {
         let about = Ringing::About(device);
         if let Some(app) = notifications::who_rings(&view, now_ms, about) {
-            members::has_rung(&mut view, device);
+            members::mark_join_request_notified(&mut view, device);
             tracing::info!(%app, "told an app to ring for a device at the door");
             view.tell(app, News::DoorAlert { device });
         }

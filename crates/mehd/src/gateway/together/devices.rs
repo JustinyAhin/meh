@@ -42,7 +42,7 @@ pub async fn finish_pairing(gateway: Gateway, asked: FinishPairing) -> Result<Pa
             Ok(finished)
         });
         if let Err(GatewayError::Pairing(PairError::Mismatch)) = &finished {
-            members::typed_wrong(&mut core.view(), id);
+            members::handle_wrong_code(&mut core.view(), id);
         }
         finished
     })
@@ -153,7 +153,7 @@ pub fn tick(core: &mut Core, now_ms: u64) {
     give_up_on_restarts(core, now_ms);
     look_who_is_outdated(core, now_ms);
     core.view().show_whats_due(now_ms);
-    members::tick(&mut core.view(), now_ms);
+    members::expire_join_requests(&mut core.view(), now_ms);
 }
 
 fn give_up_on_restarts(core: &mut Core, now_ms: u64) {

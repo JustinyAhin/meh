@@ -1,5 +1,5 @@
 use super::{
-    super::requests::{knock, start_pairing, turn_away, type_code},
+    super::requests::{request_join, start_pairing, turn_away, type_code},
     Members, why,
 };
 use crate::{
@@ -24,12 +24,12 @@ use meh_proto::id::DeviceId;
 const SOON_MS: u64 = 60 * 1000;
 
 impl Members {
-    fn knocks(&self, device: DeviceId, name: &str) -> Knocked {
+    fn request_join(&self, device: DeviceId, name: &str) -> Knocked {
         let asked = Knock {
             device,
             name: name.into(),
         };
-        at_once(knock(self.gateway(), asked)).unwrap()
+        at_once(request_join(self.gateway(), asked)).unwrap()
     }
 
     fn waiting(&self) -> Vec<(String, u32)> {
@@ -73,11 +73,11 @@ impl Members {
 }
 
 #[test]
-fn who_knocks_is_shown_once_and_until_it_stops() {
+fn join_request_is_shown_once_until_it_expires() {
     let its = Members::new();
     let mac = DeviceId::made_at(1);
     for _ in 0..2 {
-        assert_eq!(its.knocks(mac, " Mac\nBook "), Knocked::Heard);
+        assert_eq!(its.request_join(mac, " Mac\nBook "), Knocked::Heard);
     }
     assert_eq!(its.waiting(), [("MacBook".into(), 0)]);
     its.gateway().tick(now_ms());
@@ -90,7 +90,7 @@ fn who_knocks_is_shown_once_and_until_it_stops() {
 fn only_a_few_wait_at_once_and_no_name_is_long() {
     let its = Members::new();
     for at in 1..9 {
-        its.knocks(DeviceId::made_at(at), &"M".repeat(500));
+        its.request_join(DeviceId::made_at(at), &"M".repeat(500));
     }
     let waiting = its.waiting();
     assert_eq!(waiting.len(), 3);
@@ -101,8 +101,8 @@ fn only_a_few_wait_at_once_and_no_name_is_long() {
 fn the_right_code_lets_it_in_and_a_wrong_one_says_so_and_can_be_typed_again() {
     let its = Members::new();
     let (mac, other) = (DeviceId::made_at(1), DeviceId::made_at(2));
-    its.knocks(mac, "MacBook");
-    its.knocks(other, "ThinkPad");
+    its.request_join(mac, "MacBook");
+    its.request_join(other, "ThinkPad");
     its.types("AAAAAA", mac);
     let is_wrong = |answer| {
         let refused = GatewayError::Pairing(PairError::Mismatch);
@@ -121,15 +121,15 @@ fn the_right_code_lets_it_in_and_a_wrong_one_says_so_and_can_be_typed_again() {
     its.comes_in(mac, &code()).unwrap();
     assert_eq!(its.waiting(), [("ThinkPad".into(), 0)]);
     assert!(its.is_there(mac));
-    assert_eq!(its.knocks(mac, "MacBook"), Knocked::Heard);
+    assert_eq!(its.request_join(mac, "MacBook"), Knocked::Heard);
     assert_eq!(its.waiting().len(), 1, "it knocked just before it heard");
 }
 
 #[test]
-fn who_is_turned_away_is_gone_and_nobody_can_knock_for_a_while() {
+fn rejected_device_is_removed_and_starts_cooldown() {
     let its = Members::new();
     let (mac, other) = (DeviceId::made_at(1), DeviceId::made_at(2));
-    its.knocks(mac, "MacBook");
+    its.request_join(mac, "MacBook");
     let turns = |device| {
         let caller = its.caller(its.laptop);
         at_once(turn_away(its.gateway(), caller, TurnAway { device }))
@@ -138,8 +138,8 @@ fn who_is_turned_away_is_gone_and_nobody_can_knock_for_a_while() {
     assert_eq!(its.waiting().len(), 1, "that one isn't there");
     turns(mac).unwrap();
     assert_eq!(its.waiting(), []);
-    assert_eq!(its.knocks(mac, "MacBook"), Knocked::TurnedAway);
-    assert_eq!(its.knocks(other, "MacBook"), Knocked::TurnedAway);
+    assert_eq!(its.request_join(mac, "MacBook"), Knocked::TurnedAway);
+    assert_eq!(its.request_join(other, "MacBook"), Knocked::TurnedAway);
     assert_eq!(its.bench.audited(), ["turned away MacBook"]);
 }
 
@@ -147,7 +147,7 @@ fn who_is_turned_away_is_gone_and_nobody_can_knock_for_a_while() {
 fn who_is_in_doubt_turns_nobody_away() {
     let its = Members::new();
     let device = DeviceId::made_at(1);
-    its.knocks(device, "MacBook");
+    its.request_join(device, "MacBook");
     its.is_asked_about(its.laptop, Concern::CopiedKey);
     let caller = its.caller(its.laptop);
     let refused = at_once(turn_away(its.gateway(), caller, TurnAway { device }));

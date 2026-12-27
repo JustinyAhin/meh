@@ -1,4 +1,4 @@
-use super::{State, knocking};
+use super::{State, join_requests};
 use crate::{
     gateway::{
         GatewayError, Result, Step, View,
@@ -143,7 +143,7 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
         tracing::warn!(device = %id, concern, "a device needs a look");
     }
     step.change(|its: &mut State| its.codes.close());
-    knocking::let_in(step, id);
+    join_requests::remove(step, id);
     Ok(PairingFinished {
         welcome,
         confirmation,
