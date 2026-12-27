@@ -118,7 +118,7 @@ export class Tray {
 
   aims(goal: Goal | null) {
     if (goal && !this.#goal) {
-      this.#goal = new GoalRow(this.#send, this.#isOneLine, () => this.#rowChanged());
+      this.#goal = new GoalRow(this.#send, this.#isOneLine, () => this.#goalChanged());
       const { drawer, el } = this.#goal;
       this.#card.prepend(el);
       if (drawer) this.#card.append(drawer.away, drawer.el);
@@ -157,6 +157,11 @@ export class Tray {
     this.#show();
   }
 
+  #goalChanged() {
+    if (this.#goal?.drawer?.isOpen && this.#sheet.drawer.isOpen) this.#closeSheet();
+    this.#rowChanged();
+  }
+
   #rowChanged() {
     this.#show();
     this.#changed();
@@ -171,6 +176,10 @@ export class Tray {
   }
 
   #sheetTurned() {
+    if (this.#sheet.drawer.isOpen && this.#goal?.drawer?.isOpen) {
+      this.#goal.cancel();
+      this.#goal.drawer.close();
+    }
     for (const row of this.#rows.values()) row.fit();
     this.#changed();
   }

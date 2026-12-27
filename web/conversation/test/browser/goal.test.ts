@@ -163,3 +163,14 @@ test("the goal bar, sheet and edit field follow the design system tokens", async
   );
   assert.equal(desktopField.bg, desktopField.raise2);
 });
+
+test("opening the queue or goal sheet on mobile closes the other", async () => {
+  const { tab } = await host.open("goalQueued", { platform: "mobile", width: 360, height: 700 });
+  const openCount = () => tab.run<number>(`return [...document.querySelectorAll(".tray-sheet")].filter((sheet) => !sheet.hidden).length`);
+  await tab.run(`document.querySelector("button.goal").click()`);
+  assert.equal(await openCount(), 1);
+  await tab.run(`document.querySelector(".tray-line").click()`);
+  assert.equal(await openCount(), 1);
+  assert.equal(await tab.run<boolean>(`return document.querySelector("button.goal").getAttribute("aria-expanded") === "false"`), true);
+  assert.equal(await tab.run<boolean>(`return document.querySelector(".tray-line").getAttribute("aria-expanded") === "true"`), true);
+});

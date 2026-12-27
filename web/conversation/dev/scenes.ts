@@ -764,6 +764,16 @@ export function scenes(now: number): Record<string, Scene> {
       [38, { kind: "plan", items: [{ text: "Find what makes them flaky", status: "done" }, { text: "Give each test its own cart", status: "doing" }, { text: "Run the suite 20 times", status: "pending" }] }],
       [0.1, { kind: "step", id: "s1", action: "edit", subject: "/home/you/src/checkout/cart.test.ts", status: "running" }],
     ], now),
+    goalQueued: scene("Flaky checkout tests", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text(`/goal ${GOAL}`) }],
+      [40, { kind: "goal_set", id: "m1", text: GOAL }],
+      [40, { kind: "turn_started" }],
+      [39, { kind: "agent_message", id: "m2", content: text("Three tests share one cart. I'll give each its own, then run the suite until it holds.") }],
+      [38, { kind: "plan", items: [{ text: "Find what makes them flaky", status: "done" }, { text: "Give each test its own cart", status: "doing" }, { text: "Run the suite 20 times", status: "pending" }] }],
+      [0.1, { kind: "step", id: "s1", action: "edit", subject: "/home/you/src/checkout/cart.test.ts", status: "running" }],
+      [0.05, { kind: "user_message", id: "q1", device: DESK, queued: true, content: text("Check the shipping total test too before finishing.") }],
+      [0.02, { kind: "user_message", id: "q2", device: DESK, queued: true, content: text("Run the full suite once you're done.") }],
+    ], now),
     goalStuck: scene("Flaky checkout tests", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: text(`/goal ${GOAL}`) }],
       [40, { kind: "goal_set", id: "m1", text: GOAL }],
