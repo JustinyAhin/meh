@@ -63,7 +63,7 @@ pub async fn comes(gateway: &Gateway, from: &SkillsFrom) {
 }
 
 pub fn given(gateway: &Gateway, worker: DeviceId) -> Vec<String> {
-    let given = gateway.with(|core| handing::given_to(&core.view(), worker));
+    let given = gateway.with(|core| distribution::skills_for_device(&core.view(), worker));
     given.into_iter().map(|its| its.name).collect()
 }
 
@@ -88,7 +88,7 @@ pub fn loses(gateway: &Gateway, sum: &str) {
 
 pub async fn gets(gateway: &Gateway, worker: DeviceId, sum: &str) -> bool {
     let caller = gateway.admits_worker(worker).unwrap();
-    let got = skill_for(gateway.clone(), caller, sum.to_owned()).await;
+    let got = skill_archive_for_device(gateway.clone(), caller, sum.to_owned()).await;
     got.is_ok_and(|got| Copy::read(&got, sum).is_ok())
 }
 
@@ -614,7 +614,7 @@ async fn a_device_hears_all_that_a_skill_says_its_for_and_people_the_start_of_it
     let worker = Worker::joins(home.gateway(), 2).id;
     let told = home
         .gateway()
-        .with(|core| handing::given_to(&core.view(), worker));
+        .with(|core| distribution::skills_for_device(&core.view(), worker));
     assert_eq!(told[0].about, about);
     let shown = home.shown().skills[0].about.clone();
     assert!(shown.ends_with('…'), "{shown}");

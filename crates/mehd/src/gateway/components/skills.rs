@@ -1,9 +1,9 @@
 mod brought;
 mod copies;
 mod device_skills;
+mod distribution;
 mod fetching;
 mod from_github;
-mod handing;
 mod looking;
 mod model;
 mod older;
@@ -32,7 +32,7 @@ use std::{
     sync::Arc,
 };
 
-pub use handing::skill_for;
+pub use distribution::skill_archive_for_device;
 pub use looking::follows_a_connector;
 #[cfg(test)]
 pub use looking::look;
@@ -183,7 +183,7 @@ pub fn shows(view: &mut View) {
 pub fn follow(view: &mut View) {
     looking::follow(view);
     fetching::follow(view);
-    handing::tell_everyone(view);
+    distribution::sync_all_devices(view);
     shows(view);
 }
 
@@ -209,7 +209,7 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
 
 pub fn connected(view: &mut View, worker: DeviceId) {
     view.mine_mut::<State>().told.remove(&worker);
-    handing::tell(view, worker);
+    distribution::sync_device(view, worker);
 }
 
 fn mark_now(view: &View, from: &SkillsFrom, source: &Source) -> Option<String> {
