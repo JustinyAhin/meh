@@ -69,7 +69,7 @@ impl Loaded {
             ..package
         };
         let kept = Kept::without_files(&package);
-        let package = match package.can_be_sent_whole() {
+        let package = match package.can_be_sent_whole() && package.migrations.is_empty() {
             true => package,
             false => package.to_be_fetched(),
         };
