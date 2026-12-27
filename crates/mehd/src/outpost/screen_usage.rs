@@ -10,10 +10,10 @@ use std::collections::HashMap;
 use tokio::sync::broadcast::error::RecvError;
 
 #[derive(Default)]
-struct Turn(Vec<((String, String), Option<Used>)>);
+struct TurnScreenUsage(Vec<((String, String), Option<Used>)>);
 
-impl Turn {
-    fn hears(&mut self, used: Used) -> Option<Used> {
+impl TurnScreenUsage {
+    fn record(&mut self, used: Used) -> Option<Used> {
         let key = (used.screen.by.clone(), used.screen.id.clone());
         match self.0.iter_mut().find(|(its, _)| *its == key) {
             Some((_, latest)) => {
@@ -27,12 +27,12 @@ impl Turn {
         }
     }
 
-    fn ends(self) -> impl Iterator<Item = Used> {
+    fn take_latest(self) -> impl Iterator<Item = Used> {
         self.0.into_iter().filter_map(|(_, latest)| latest)
     }
 }
 
-fn event(
+fn screen_used_event(
     Used {
         screen, picture, ..
     }: &Used,
@@ -53,19 +53,19 @@ fn event(
 }
 
 impl Outpost {
-    pub async fn follow_what_is_used(self) {
+    pub async fn track_screen_usage(self) {
         let mut updates = self.worker().updates();
-        let mut turns = HashMap::<ThreadId, Turn>::new();
+        let mut turns = HashMap::<ThreadId, TurnScreenUsage>::new();
         loop {
             tokio::select! {
                 used = self.0.runtime.screen_used() => {
-                    let first = turns.entry(used.thread).or_default().hears(used);
-                    self.keep_what_was_used(first).await;
+                    let first = turns.entry(used.thread).or_default().record(used);
+                    self.record_screen_usage(first).await;
                 }
                 update = updates.recv() => match update {
-                    Ok(Update::Event { thread, event, .. }) if begins_or_ends(&event.kind) => {
+                    Ok(Update::Event { thread, event, .. }) if is_turn_boundary(&event.kind) => {
                         let turn = turns.remove(&thread).unwrap_or_default();
-                        self.keep_what_was_used(turn.ends()).await;
+                        self.record_screen_usage(turn.take_latest()).await;
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
@@ -74,10 +74,10 @@ impl Outpost {
         }
     }
 
-    async fn keep_what_was_used(&self, all: impl IntoIterator<Item = Used>) {
+    async fn record_screen_usage(&self, all: impl IntoIterator<Item = Used>) {
         for (thread, event) in all
             .into_iter()
-            .filter_map(|used| Some((used.thread, event(&used)?)))
+            .filter_map(|used| Some((used.thread, screen_used_event(&used)?)))
         {
             let kept = self.worker().record(thread, event).await;
             log_error("couldn't keep which screen an agent used", kept);
@@ -85,7 +85,7 @@ impl Outpost {
     }
 }
 
-fn begins_or_ends(kind: &EventKind) -> bool {
+fn is_turn_boundary(kind: &EventKind) -> bool {
     matches!(
         kind,
         EventKind::TurnStarted | EventKind::TurnFinished { .. } | EventKind::Archived { .. }
@@ -110,15 +110,15 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_keeps_the_first_and_the_last_picture_of_each_screen() {
-        let mut turn = Turn::default();
+    fn turn_keeps_first_and_last_screenshot_per_screen() {
+        let mut turn = TurnScreenUsage::default();
         let first = [("a", 1), ("a", 2), ("b", 3), ("a", 4)];
-        let first = first.map(|(id, picture)| turn.hears(used(id, picture)));
+        let first = first.map(|(id, picture)| turn.record(used(id, picture)));
         let picture = |used: Used| used.picture.0[0];
         assert_eq!(
             first.map(|used| used.map(picture)),
             [Some(1), None, Some(3), None]
         );
-        assert_eq!(turn.ends().map(picture).collect::<Vec<_>>(), [4]);
+        assert_eq!(turn.take_latest().map(picture).collect::<Vec<_>>(), [4]);
     }
 }

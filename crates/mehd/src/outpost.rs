@@ -1,9 +1,9 @@
-mod about;
 mod accounts;
 mod archiving;
 mod checkouts;
 mod clones;
 mod commands;
+mod device_info;
 mod elsewhere;
 pub mod extensions;
 mod folder;
@@ -16,7 +16,7 @@ mod janitor;
 mod known_folders;
 pub mod landlord;
 pub(crate) mod last_used;
-mod left;
+mod leftover_processes;
 mod lending;
 mod limits;
 mod links;
@@ -33,6 +33,7 @@ mod pushes;
 mod reporting;
 mod repos;
 mod sandboxes;
+mod screen_usage;
 mod serving;
 mod settings;
 mod signing_in;
@@ -41,7 +42,6 @@ mod starting;
 mod tags;
 mod trying;
 mod usage;
-mod used;
 mod waits;
 
 pub use crate::mcp_proxy::ServerTarget;
@@ -63,9 +63,9 @@ use crate::{
     update::Updater,
     worker::{Worker, WorkerError},
 };
-use about::About;
 use accounts::Place;
 pub use commands::all_wanted as commands_wanted;
+use device_info::DeviceInfo;
 use elsewhere::Asked;
 use extensions::Here;
 use folders::Folders;
@@ -141,7 +141,7 @@ struct Inner {
 
 struct Held {
     settings: Settings,
-    about: About,
+    device_info: DeviceInfo,
     folders: Folders,
     load: Option<Load>,
     checkouts: Checkouts,
@@ -198,7 +198,7 @@ impl Outpost {
         let held = Mutex::new(Held {
             folders: Folders::new(),
             settings: Settings::load(&worker)?,
-            about: About::first(&home, hardware, clones_to, here.there()),
+            device_info: DeviceInfo::initial(&home, hardware, clones_to, here.there()),
             load: None,
             checkouts,
             places,

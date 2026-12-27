@@ -4,10 +4,10 @@ use meh_proto::event::EventKind;
 use std::time::Duration;
 use tokio::{sync::broadcast::error::RecvError, time::sleep};
 
-const EVERY: Duration = Duration::from_secs(60);
-const TOGETHER: Duration = Duration::from_secs(2);
+const POLL_INTERVAL: Duration = Duration::from_secs(60);
+const COALESCE_DELAY: Duration = Duration::from_secs(2);
 
-fn may_leave_or_end_something(kind: &EventKind) -> bool {
+fn may_change_leftover_processes(kind: &EventKind) -> bool {
     matches!(
         kind,
         EventKind::TurnFinished { .. }
@@ -18,15 +18,15 @@ fn may_leave_or_end_something(kind: &EventKind) -> bool {
 }
 
 impl Outpost {
-    pub async fn follow_what_is_left(self) {
+    pub async fn monitor_leftover_processes(self) {
         let mut updates = self.worker().updates();
         loop {
-            self.look_for_whats_left().await;
+            self.scan_leftover_processes().await;
             let something_changes = async {
                 loop {
                     match updates.recv().await {
                         Ok(Update::Event { event, .. })
-                            if may_leave_or_end_something(&event.kind) =>
+                            if may_change_leftover_processes(&event.kind) =>
                         {
                             return;
                         }
@@ -36,13 +36,13 @@ impl Outpost {
                 }
             };
             tokio::select! {
-                () = something_changes => sleep(TOGETHER).await,
-                () = sleep(EVERY) => {}
+                () = something_changes => sleep(COALESCE_DELAY).await,
+                () = sleep(POLL_INTERVAL) => {}
             }
         }
     }
 
-    pub async fn look_for_whats_left(&self) {
+    pub async fn scan_leftover_processes(&self) {
         let runners = self.runtime().runners();
         let looks = meh_telemetry::blocking(move || processes::left_running(&runners));
         let Some(mut left) = log_error("couldn't look for what threads left running", looks.await)

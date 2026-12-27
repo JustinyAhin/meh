@@ -155,7 +155,7 @@ impl Outpost {
 
     pub(super) fn failed_setups(&self, held: &Held) -> BTreeMap<ProjectId, FailedSetup> {
         if !held.settings.have_been_heard() {
-            return held.about.now().projects.setups_failed.clone();
+            return held.device_info.current().projects.setups_failed.clone();
         }
         let still_has = |project, script: &str| {
             let its = held.settings.state().projects.get(&project);

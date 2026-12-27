@@ -611,7 +611,7 @@ impl Outpost {
                 remotes,
                 folders: self.project_folders(held),
                 setups_failed: self.failed_setups(held),
-                ..held.about.now().clone().projects
+                ..held.device_info.current().clone().projects
             },
             agents: AgentsThere {
                 profiles,
@@ -619,9 +619,9 @@ impl Outpost {
                 sign_outs,
                 organizations,
                 own_sign_ins: self.own_sign_ins(held),
-                ..held.about.now().clone().agents
+                ..held.device_info.current().clone().agents
             },
-            ..held.about.now().clone()
+            ..held.device_info.current().clone()
         };
         if let Some(agents) = self.0.catalog.agents() {
             let used = self.used(held);
@@ -650,15 +650,15 @@ impl Outpost {
             info.problems = held.trouble.clone();
         }
         info.habitats = self.habitats(held);
-        let (now, before) = (&info.habitats, &held.about.now().habitats);
+        let (now, before) = (&info.habitats, &held.device_info.current().habitats);
         let inside = now.signed_in_for_sandboxes.iter();
         let inside = inside.filter(|id| !before.signed_in_for_sandboxes.contains(id));
         let back = info
             .agents
             .profiles
-            .difference(&held.about.now().agents.profiles);
+            .difference(&held.device_info.current().agents.profiles);
         let back: BTreeSet<_> = back.chain(inside).copied().collect();
-        self.says(held, info);
+        self.publish_info(held, info);
         if !back.is_empty() {
             self.0.limits_due.add(back.iter().copied());
             self.0.worker.signed_in(back);

@@ -383,7 +383,7 @@ impl Daemon {
         });
         let its = outpost.clone();
         keep("keeping which screens agents used", move || {
-            its.clone().follow_what_is_used()
+            its.clone().track_screen_usage()
         });
         let its = outpost.clone();
         keep(
@@ -396,7 +396,7 @@ impl Daemon {
         });
         let its = outpost.clone();
         keep("looking for what threads left running", move || {
-            its.clone().follow_what_is_left()
+            its.clone().monitor_leftover_processes()
         });
         let its = outpost.clone();
         keep("following threads", move || its.clone().follow());

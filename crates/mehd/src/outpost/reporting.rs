@@ -156,7 +156,7 @@ impl Outpost {
     fn hello(&self, at_once: Option<usize>) -> Result<Vec<Report>, String> {
         let its_projects = self.0.worker.projects().map_err(error_string)?;
         let held = self.0.held.lock().unwrap();
-        let (info, there) = (held.about.now().clone(), held.folders.clone());
+        let (info, there) = (held.device_info.current().clone(), held.folders.clone());
         let projects = its_projects
             .into_iter()
             .filter_map(|id| Some((id, held.knows(id)?)))

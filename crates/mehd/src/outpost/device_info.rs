@@ -11,10 +11,10 @@ use meh_link::{
 };
 use std::collections::BTreeMap;
 
-pub(super) struct About(WorkerInfo);
+pub(super) struct DeviceInfo(WorkerInfo);
 
-impl About {
-    pub(super) fn first(
+impl DeviceInfo {
+    pub(super) fn initial(
         home: &Home,
         hardware: Hardware,
         clones_to: String,
@@ -69,26 +69,26 @@ impl About {
         })
     }
 
-    pub(super) fn now(&self) -> &WorkerInfo {
+    pub(super) fn current(&self) -> &WorkerInfo {
         &self.0
     }
 }
 
 impl Outpost {
     pub fn info(&self) -> WorkerInfo {
-        self.0.held.lock().unwrap().about.0.clone()
+        self.0.held.lock().unwrap().device_info.0.clone()
     }
 
     pub fn set_info(&self, change: impl FnOnce(&mut WorkerInfo)) {
         let mut held = self.0.held.lock().unwrap();
-        let mut info = held.about.0.clone();
+        let mut info = held.device_info.0.clone();
         change(&mut info);
-        self.says(&mut held, info);
+        self.publish_info(&mut held, info);
     }
 
-    pub(super) fn says(&self, held: &mut Held, info: WorkerInfo) {
-        if info != held.about.0 {
-            held.about.0 = info.clone();
+    pub(super) fn publish_info(&self, held: &mut Held, info: WorkerInfo) {
+        if info != held.device_info.0 {
+            held.device_info.0 = info.clone();
             self.report(Report::Info { info });
         }
     }

@@ -608,7 +608,7 @@ async fn a_phone_sees_and_uses_what_an_agent_has_open() {
 async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
     let remote = remote().await;
     remote.ready().await;
-    tokio::spawn(remote.outpost.clone().follow_what_is_used());
+    tokio::spawn(remote.outpost.clone().track_screen_usage());
     change(
         &remote.app,
         [Asks::Extension(package(include_str!("toy.mjs")))],
