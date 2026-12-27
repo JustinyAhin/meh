@@ -8,7 +8,7 @@ mod repositories;
 mod requests;
 mod rules;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use crate::{
     gateway::{

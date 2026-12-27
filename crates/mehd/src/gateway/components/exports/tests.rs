@@ -12,7 +12,7 @@ use crate::gateway::{
         work::{Failed, Next, Then},
     },
     bench::{Bench, Worker, at_once, hello, project, summary},
-    together::for_agents::turns_ended,
+    together::for_agents::AgentGateway,
 };
 use axum::{
     Router,
@@ -166,7 +166,9 @@ impl Office {
         }];
         let ledger = "ledger".to_owned();
         let used = ask::TurnsUsed { ledger, turns };
-        turns_ended(gateway, self.worker.id, &used).unwrap();
+        AgentGateway::new(gateway.clone(), self.worker.id)
+            .record_turns(&used)
+            .unwrap();
     }
 
     fn waiting(&self) -> usize {

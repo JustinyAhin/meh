@@ -524,7 +524,14 @@ impl<'a> LookUps<'a> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use axum::{
+        Json, Router,
+        http::StatusCode,
+        response::{IntoResponse, Response},
+        routing::post,
+    };
     use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
 
     pub const REFUNDS: &str = "---\nname: refunds\ndescription: \"Refunds: how to\"\n\
                                metadata:\n  version: 1.0\n---\nRead `more/a b.md`.";
@@ -563,6 +570,28 @@ pub mod tests {
             let mut its = refunds("skill://refunds");
             its["resources"] = all.iter().map(|(uri, it)| resource(uri, it)).collect();
             its
+        }
+
+        pub async fn serve(&self) -> String {
+            let answers = self.clone();
+            let asked = post(async move |Json(asked): Json<Value>| -> Response {
+                let id = &asked["id"];
+                match answers.answer(&asked) {
+                    Some(result) => {
+                        Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+                    }
+                    None if asked["method"] == GET => {
+                        let error = json!({"code": -32602, "message": "there's no such skill"});
+                        Json(json!({"jsonrpc": "2.0", "id": id, "error": error})).into_response()
+                    }
+                    None => StatusCode::ACCEPTED.into_response(),
+                }
+            });
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let router = Router::new().route("/mcp", asked);
+            tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            format!("http://0.0.0.0:{port}/mcp")
         }
 
         pub fn answer(&self, asked: &Value) -> Option<Value> {

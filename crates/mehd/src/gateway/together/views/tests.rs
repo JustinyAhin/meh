@@ -6,7 +6,7 @@ mod trying;
 mod waiting;
 
 use super::{
-    super::for_agents,
+    super::for_agents::{self, AgentGateway},
     given::may_see_trials,
     looking::{get_panels, look_at_page, look_at_panel, look_at_settings, turns},
     waiting::wait_for_views,
@@ -509,7 +509,11 @@ async fn an_agent_gets_no_more_on_the_gateways_own_device_than_on_another() {
         let reads = async |panel: &str| {
             let panel = panel.to_owned();
             let read = ask::ReadPanel { thread, panel }.into();
-            meh_testing::soon(for_agents::answers(&desk.gateway, device, read)).await
+            meh_testing::soon(for_agents::answers(
+                &AgentGateway::new(desk.gateway.clone(), device),
+                read,
+            ))
+            .await
         };
         assert_eq!(reads(TOY).await.unwrap(), json!("Toy"));
         for own in [PULL_REQUEST_PANEL, "preview", "info"] {

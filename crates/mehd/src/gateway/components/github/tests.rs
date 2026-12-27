@@ -452,7 +452,7 @@ fn id(number: u64) -> PrId {
     PrId::new("acme/api", number).unwrap()
 }
 
-pub(super) fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
+pub fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
     let mut summary = summary(ProfileId::made_at(1));
     summary.pr = Some(PullRequest {
         node: String::new(),
@@ -814,14 +814,14 @@ async fn nobody_waits_for_a_gateway_that_moved() {
     assert_eq!(github.asked().len(), 0);
 }
 
-struct Desk {
+pub struct Desk {
     github: Pretend,
-    bench: Bench,
-    worker: Worker,
+    pub(in crate::gateway) bench: Bench,
+    pub(in crate::gateway) worker: Worker,
 }
 
 impl Desk {
-    async fn for_a_project_at(repository: &str) -> Self {
+    pub async fn for_a_project_at(repository: &str) -> Self {
         let github = Pretend::starts().await;
         github.set(|seen| seen.title = "it was so".into());
         let bench = github.bench();

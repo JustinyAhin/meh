@@ -1,6 +1,6 @@
-use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::is_for};
+use crate::gateway::{GatewayError, Result, shared::access::is_for};
 use meh_link::{
-    api::{Ask, StartThread, ThreadCommand, ancestors, ask},
+    api::{Ask, Index, StartThread, ThreadCommand, ancestors, ask},
     place,
 };
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
@@ -20,23 +20,27 @@ fn only_if(is_allowed: bool, why: &str) -> Result<()> {
     }
 }
 
+pub fn not_for_agents() -> GatewayError {
+    GatewayError::Worker(NOT_FOR_AGENTS.into())
+}
+
 struct Rights<'a> {
-    view: &'a View<'a>,
+    index: &'a Index,
     device: DeviceId,
 }
 
 impl Rights<'_> {
     fn is_for(&self, project: ProjectId) -> bool {
-        is_for(&self.view.index().state, self.device, project)
+        is_for(&self.index.state, self.device, project)
     }
 
     fn runs(&self, thread: ThreadId) -> bool {
-        let listed = self.view.index().threads.get(&thread);
+        let listed = self.index.threads.get(&thread);
         listed.is_some_and(|listed| listed.worker == self.device)
     }
 
     fn above(&self, thread: ThreadId) -> impl Iterator<Item = ThreadId> {
-        let threads = &self.view.index().threads;
+        let threads = &self.index.threads;
         ancestors(thread, |id| threads.get(&id)?.summary.parent)
     }
 
@@ -46,7 +50,7 @@ impl Rights<'_> {
     }
 
     fn are_in_reach(&self, one: ThreadId, other: ThreadId) -> bool {
-        let index = self.view.index();
+        let index = self.index;
         let both = index.threads.get(&one).zip(index.threads.get(&other));
         both.is_none_or(|(one, other)| place::may_reach(&index.state, one.project, other.project))
     }
@@ -56,7 +60,7 @@ impl Rights<'_> {
     }
 
     fn may_reach(&self, thread: ThreadId) -> Result<()> {
-        match self.view.index().threads.get(&thread) {
+        match self.index.threads.get(&thread) {
             Some(listed) if !self.is_for(listed.project) => Err(GatewayError::NoThread),
             _ => Ok(()),
         }
@@ -70,8 +74,8 @@ impl Rights<'_> {
     fn may_start(&self, start: &StartThread) -> Result<()> {
         self.may_have(start.project)?;
         let parent = start.parent.filter(|parent| self.runs(*parent));
-        let parent = parent.and_then(|parent| self.view.index().threads.get(&parent));
-        let state = &self.view.index().state;
+        let parent = parent.and_then(|parent| self.index.threads.get(&parent));
+        let state = &self.index.state;
         let is_beside = parent.is_none_or(|parent| {
             let is_beside = || place::is_beside(state, parent.project, start.project);
             parent.project == start.project || !parent.summary.is_sandboxed && is_beside()
@@ -107,7 +111,7 @@ impl Rights<'_> {
                 let from = from.as_ref();
                 let is_its_own = from.is_some_and(|from| self.runs(from.thread));
                 only_if(is_its_own, NOT_ITS_OWN)?;
-                let threads = &self.view.index().threads;
+                let threads = &self.index.threads;
                 let from_sandboxed = from
                     .and_then(|from| threads.get(&from.thread))
                     .is_some_and(|listed| listed.summary.is_sandboxed);
@@ -139,7 +143,7 @@ impl Rights<'_> {
             Ask::Commits(its) => self.may_reach(its.thread),
             Ask::Finished(its) => {
                 let news = &its.finished;
-                let index = self.view.index();
+                let index = self.index;
                 let is_known = index.threads.contains_key(&news.thread);
                 only_if(!is_known || self.runs(news.thread), NOT_ITS_OWN)?;
                 let both = news.from_project.zip(index.threads.get(&news.parent));
@@ -165,16 +169,10 @@ impl Rights<'_> {
     }
 }
 
-pub fn may_ask(gateway: &Gateway, device: DeviceId, what: &Ask) -> Result<()> {
-    gateway.with(|core| {
-        let view = &core.view();
-        Rights { view, device }.may_ask(what)
-    })
+pub fn may_ask(index: &Index, device: DeviceId, what: &Ask) -> Result<()> {
+    Rights { index, device }.may_ask(what)
 }
 
-pub fn may_get(gateway: &Gateway, device: DeviceId, of: ThreadId) -> Result<()> {
-    gateway.with(|core| {
-        let view = &core.view();
-        Rights { view, device }.may_reach(of)
-    })
+pub fn may_get(index: &Index, device: DeviceId, of: ThreadId) -> Result<()> {
+    Rights { index, device }.may_reach(of)
 }

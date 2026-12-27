@@ -27,7 +27,7 @@ pub(crate) use shared::{access::Caller, api::Routes};
 #[cfg(test)]
 pub use store::Store as OpenStore;
 pub use store::{STEPS, StoreError, delete_unfinished_copies, empty_secrets};
-pub use together::for_agents::enclosed;
+pub use together::for_agents::{AgentGateway, enclosed};
 pub use transfer::IncomingTransfer;
 
 use crate::{

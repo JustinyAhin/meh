@@ -6,7 +6,7 @@ use crate::gateway::{
     Keep, Step, While,
     components::threads::{NewQueuedMessage, get_blob},
     together::{
-        for_agents,
+        for_agents::{self, AgentGateway},
         threads::{Sent, send_or_queue},
     },
 };
@@ -175,7 +175,9 @@ impl Queue {
             parcel: None,
         });
         tokio::spawn(async move {
-            let answer = for_agents::answers(&gateway, far, what).await.unwrap();
+            let answer = for_agents::answers(&AgentGateway::new(gateway, far), what)
+                .await
+                .unwrap();
             read::<ThreadCommand>(answer).unwrap().unwrap()
         })
     }

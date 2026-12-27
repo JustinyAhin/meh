@@ -10,7 +10,11 @@ use super::{
         },
         streams::hand_on,
     },
-    together::{self, for_agents, skill_files::skill_files},
+    together::{
+        self,
+        for_agents::{self, AgentGateway},
+        skill_files::skill_files,
+    },
 };
 use crate::{git_request::GitRequest, ports, service_request::ServiceRequest};
 use axum::{
@@ -345,7 +349,7 @@ async fn enclosed(
     Caller(worker): Caller,
     Query(asked): Query<GetEnclosed>,
 ) -> Result<Response> {
-    let its = for_agents::enclosed(&gateway, worker, asked).await?;
+    let its = for_agents::enclosed(&AgentGateway::new(gateway, worker), asked).await?;
     let Sent { headers, body } = described(its);
     Ok((headers, body).into_response())
 }

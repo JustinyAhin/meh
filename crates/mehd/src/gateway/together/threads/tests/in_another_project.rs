@@ -1,5 +1,5 @@
 use super::{habitats::says, *};
-use crate::gateway::together::for_agents;
+use crate::gateway::together::for_agents::{self, AgentGateway};
 use meh_link::{
     answer::read,
     api::{Ask, Finished, ask},
@@ -87,7 +87,9 @@ impl Both {
         what: impl Into<Ask>,
     ) -> JoinHandle<std::result::Result<Value, Failure>> {
         let (gateway, what) = (self.home.gateway.clone(), what.into());
-        tokio::spawn(async move { for_agents::answers(&gateway, by, what).await })
+        tokio::spawn(
+            async move { for_agents::answers(&AgentGateway::new(gateway, by), what).await },
+        )
     }
 
     fn start(&self) -> ask::Start {

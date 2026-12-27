@@ -280,7 +280,8 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
         ask::ReadPanel { thread, panel }.into(),
     ];
     for asked in asks {
-        let answer = for_agents::answers(gateway, elses.id, asked).await;
+        let answer =
+            for_agents::answers(&AgentGateway::new(gateway.clone(), elses.id), asked).await;
         assert!(answer.unwrap_err().words.contains("its own threads"));
     }
     let project = gateway.index().threads[&thread].project;
@@ -301,7 +302,8 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
         ask::ReadPanel { thread, panel }.into(),
     ];
     for asked in asks {
-        let answer = for_agents::answers(gateway, desk.worker.0, asked).await;
+        let answer =
+            for_agents::answers(&AgentGateway::new(gateway.clone(), desk.worker.0), asked).await;
         assert_eq!(answer.unwrap_err().kind, FailureKind::NoThread);
     }
 }

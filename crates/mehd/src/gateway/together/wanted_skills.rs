@@ -2,10 +2,7 @@
 mod tests;
 
 use crate::{
-    gateway::{
-        Gateway, GatewayError, Keep, Result, While,
-        components::{connectors, skills},
-    },
+    gateway::{Result, together::for_agents::AgentGateway},
     mcp_servers::{
         ServerConfig,
         skill_sources::{SkillSourceEntry, list_skill_sources, strip_mcp_suffix},
@@ -16,7 +13,7 @@ use meh_link::{
     shared::{AskedFor, SkillsFrom, Whose},
 };
 use meh_proto::{
-    id::{DeviceId, ProjectId},
+    id::ProjectId,
     skills::{Sought, Which, pack_name},
 };
 
@@ -265,23 +262,17 @@ impl Skill {
     }
 }
 
-pub async fn wants(gateway: &Gateway, device: DeviceId, asked: WantSkill) -> Result<SkillIs> {
-    connectors::until_its_listed(gateway, asked.thread).await;
+pub async fn wants(agent: &AgentGateway, asked: WantSkill) -> Result<SkillIs> {
+    agent.wait_for_thread(asked.thread).await;
     let finds = || {
-        gateway.with(|core| {
-            let view = core.view();
-            let project = connectors::runs_there(&view, device, asked.thread);
-            let project = project.map_err(|why| GatewayError::Worker(why.into()))?;
-            Result::Ok(There::of(view.index(), project).finds(&asked))
+        agent.read_for_its_thread(asked.thread, |index, project| {
+            There::of(index, project).finds(&asked)
         })
     };
     let mut found = finds()?;
     if let Found::LookUp { whose, uri } = &found {
-        found = match connectors::looks_up_a_skill(gateway, *whose, uri).await {
-            Ok(true) => {
-                skills::follows_a_connector(gateway, *whose)?;
-                finds()?
-            }
+        found = match agent.find_connector_skill(*whose, uri).await? {
+            Ok(true) => finds()?,
             Ok(false) => Found::Is(SkillIs::NotThere),
             Err(why) => Found::Is(SkillIs::OutOfReach { why: why.message }),
         };
@@ -289,21 +280,15 @@ pub async fn wants(gateway: &Gateway, device: DeviceId, asked: WantSkill) -> Res
     match found {
         Found::Is(is) => Ok(is),
         Found::LookUp { .. } => Ok(SkillIs::NotThere),
-        Found::Wanted(skill) => asks_the_person(gateway, skill),
+        Found::Wanted(skill) => asks_the_person(agent, skill),
     }
 }
 
-fn asks_the_person(gateway: &Gateway, skill: Skill) -> Result<SkillIs> {
+fn asks_the_person(agent: &AgentGateway, skill: Skill) -> Result<SkillIs> {
     let Skill {
         name, from, which, ..
     } = skill;
-    let asked = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let now_ms = step.now_ms();
-            step.edit(|state| Ok(state.asks_for_skill(from, &which, now_ms)))
-        })
-    })?;
-    Ok(match asked {
+    Ok(match agent.note_wanted_skill(from, &which)? {
         AskedFor::TheFirstTime => SkillIs::Off {
             name,
             was_asked: false,

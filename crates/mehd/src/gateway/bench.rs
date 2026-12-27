@@ -392,6 +392,17 @@ impl Bench {
         refused
     }
 
+    pub(super) fn settings_and_secrets(&self) -> [(State, Secrets); 2] {
+        let store = Store::open(&self.database()).unwrap();
+        let kept = store.settings().unwrap().state().clone();
+        let core = self.gateway.core();
+        let known = core.settings.state().clone();
+        [
+            (kept, store.secrets().unwrap()),
+            (known, core.secrets.clone()),
+        ]
+    }
+
     pub(super) fn after_a_restart(&self) -> (State, BTreeMap<ThreadId, Listed>) {
         let store = Store::open(&self.database()).unwrap();
         let settings = store.settings().unwrap();

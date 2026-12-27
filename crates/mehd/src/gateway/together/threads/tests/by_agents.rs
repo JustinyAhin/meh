@@ -3,7 +3,10 @@ use super::{
     delivering::{Queue, id},
     *,
 };
-use crate::gateway::{Core, Keep, While, together::for_agents};
+use crate::gateway::{
+    Core, Keep, While,
+    together::for_agents::{self, AgentGateway},
+};
 use meh_link::{
     answer::read,
     api::{Ask, PutAway, ask, threads::AnswerQuestion},
@@ -88,7 +91,7 @@ impl Below {
             parcel: None,
         });
         tokio::spawn(async move {
-            let answer = for_agents::answers(&gateway, by, what).await?;
+            let answer = for_agents::answers(&AgentGateway::new(gateway, by), what).await?;
             Ok(read::<ThreadCommand>(answer)?.unwrap())
         })
     }

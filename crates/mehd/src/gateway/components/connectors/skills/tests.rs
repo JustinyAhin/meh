@@ -11,12 +11,6 @@ use crate::{
     },
     mcp::skills::tests::Files,
 };
-use axum::{
-    Json, Router,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::post,
-};
 use meh_link::{
     api::{
         Scope,
@@ -28,8 +22,6 @@ use meh_link::{
     shared::{AskedFor, McpServer},
 };
 use meh_proto::id::ThreadId;
-use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 const URI: &str = "skill://refunds/SKILL.md";
 
@@ -66,28 +58,7 @@ fn can_be_cloned(gateway: &Gateway, thread: ThreadId) {
 impl Shop {
     async fn new() -> Self {
         let files = Files::with_refunds();
-        let answers = files.clone();
-        let asked = post(async move |Json(asked): Json<Value>| -> Response {
-            match answers.answer(&asked) {
-                Some(result) => {
-                    let answer = json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
-                    Json(answer).into_response()
-                }
-                None if asked["method"] == "skills/get" => {
-                    let error = json!({"code": -32602, "message": "there's no such skill"});
-                    let answer = json!({"jsonrpc": "2.0", "id": asked["id"], "error": error});
-                    Json(answer).into_response()
-                }
-                None => StatusCode::ACCEPTED.into_response(),
-            }
-        });
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!(
-            "http://0.0.0.0:{}/mcp",
-            listener.local_addr().unwrap().port()
-        );
-        let router = Router::new().route("/mcp", asked);
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let url = files.serve().await;
         let bench = Bench::new();
         let laptop = Laptop::joins(&bench.gateway);
         let shop = Self {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::together::{
-    for_agents,
+    for_agents::{self, AgentGateway},
     threads::{archive_thread, detach_thread},
 };
 use meh_link::api::{
@@ -89,7 +89,11 @@ impl Adopting {
             command: set_parent(parent),
             parcel: None,
         });
-        let answered = soon(for_agents::answers(&self.home.gateway, by, what)).await;
+        let answered = soon(for_agents::answers(
+            &AgentGateway::new(self.home.gateway.clone(), by),
+            what,
+        ))
+        .await;
         answered.map(drop).map_err(|why| why.to_string())
     }
 
@@ -291,6 +295,7 @@ async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
     let mut its = Adopting::new();
     let gateway = its.home.gateway.clone();
     let far = its.home.far.id;
+    let far_agents = AgentGateway::new(gateway.clone(), far);
     let news = || {
         let finished = Finished {
             thread: adopted(),
@@ -304,7 +309,7 @@ async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
             from_project: None,
             shown: None,
         };
-        for_agents::answers(&gateway, far, order::Finished { finished }.into())
+        for_agents::answers(&far_agents, order::Finished { finished }.into())
     };
     let is_news = |what: &What| matches!(what, What::Finished(_));
     its.adopts(adopted()).await.unwrap();

@@ -1,6 +1,7 @@
 use crate::{
     gateway::{
-        Gateway, agent_file, ask_connector, enclosed, github, hand_on_stream, proxy_service_request,
+        AgentGateway, Gateway, agent_file, ask_connector, enclosed, github, hand_on_stream,
+        proxy_service_request,
     },
     git_request::{GitRequest, forward_response, request_headers},
     http_response::text_response,
@@ -162,7 +163,7 @@ impl GatewayClient {
     pub async fn download_attachment(&self, asked: GetEnclosed) -> Result<Body, DownloadError> {
         match self {
             Self::Local(gateway) => {
-                let sent = enclosed(gateway, gateway.id(), asked).await;
+                let sent = enclosed(&AgentGateway::new(gateway.clone(), gateway.id()), asked).await;
                 sent.map(|(_, body)| body).map_err(|error| {
                     let failure = Failure::from(error);
                     let kinds = [FailureKind::Unreachable, FailureKind::TimedOut];

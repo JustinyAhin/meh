@@ -2,7 +2,9 @@
 mod tests;
 
 use super::{
-    follow, for_agents, lending,
+    follow,
+    for_agents::{self, AgentGateway},
+    lending,
     threads::{
         GIVES_UP_AFTER, folders_are, happened, has_folders, is_gone, left_a_trail, says,
         says_hello, starts_what_waits,
@@ -116,9 +118,10 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 return Ok(());
             };
             let gateway = gateway.clone();
+            let asking = AgentGateway::new(gateway.clone(), worker);
             tokio::spawn(async move {
                 let _place = place;
-                let result = for_agents::answers(&gateway, worker, what).await;
+                let result = for_agents::answers(&asking, what).await;
                 let answered = order::Answered { ask, result };
                 gateway.with(|core| core.view().send(worker, answered));
             });
