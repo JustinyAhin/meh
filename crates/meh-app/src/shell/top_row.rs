@@ -96,7 +96,6 @@ fn open_tab(
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
-    let fill = if look.dark { look.raise } else { look.raise_2 };
     div()
         .id("open-tab")
         .flex()
@@ -108,7 +107,7 @@ fn open_tab(
         .gap(px(7.))
         .items_center()
         .rounded(px(TAB_RADIUS))
-        .bg(fill)
+        .bg(look.ink)
         .text_size(px(13.))
         .text_color(look.text)
         .tooltip(ui::tip(title.clone(), holes))
