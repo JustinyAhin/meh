@@ -338,6 +338,13 @@ pub struct Local {
 }
 
 impl Local {
+    pub fn holds_a_question(&self) -> bool {
+        self.asks.is_some()
+            || self.unshown.is_some()
+            || self.needs_secret.is_some()
+            || self.unshown_secret.is_some()
+    }
+
     pub fn is_free_again(&mut self) {
         self.wakes = 0;
         self.goal_turns = GoalTurns::default();

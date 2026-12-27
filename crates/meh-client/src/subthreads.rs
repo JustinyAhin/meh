@@ -588,6 +588,9 @@ mod tests {
                 what: Awaited::Checks { pr: None },
                 text: "checks".into(),
                 until_ms: now + 60_000,
+                has_deadline: false,
+                is_automatic: false,
+                auto_track: Default::default(),
             }];
             s.last_active_ms = now - 6 * 60_000;
         });
@@ -689,6 +692,9 @@ mod tests {
                 what: Awaited::Checks { pr: None },
                 text: "checks".into(),
                 until_ms: now + 60_000,
+                has_deadline: false,
+                is_automatic: false,
+                auto_track: Default::default(),
             }];
             s.last_active_ms = now - 120_000;
         });

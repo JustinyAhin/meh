@@ -82,6 +82,7 @@ impl Thread {
     fn decides(&mut self, fact: Option<&Fact>, now_ms: u64) -> Did {
         let decided = decides(
             Known {
+                thread: thread(99),
                 summary: &self.summary,
                 hold: &self.hold,
                 waits: &self.summary.waits.clone(),

@@ -105,6 +105,7 @@ impl Actor {
             has_place: self.slot.is_some(),
             account: self.account_status(),
             is_agent_off: self.shared.agent_is_off(self.summary.profile),
+            asks_a_person: local.holds_a_question() || self.summary.asks_something(),
         }
     }
 

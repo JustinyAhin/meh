@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_proto::{
     event::{Awaited, EventKind, PullRequest, Wait},
-    id::WaitId,
+    id::{ThreadId, WaitId},
     pr::PrDetail,
     thread::Summary,
     watched::Built,
@@ -62,6 +62,7 @@ impl Fact {
 }
 
 pub struct Known<'a> {
+    pub thread: ThreadId,
     pub summary: &'a Summary,
     pub hold: &'a Hold,
     pub waits: &'a [Wait],
@@ -307,7 +308,14 @@ pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
     decided.says_what_failed_by_then(&thread);
     let is_over = |wait: &&Wait| !decided.over.iter().any(|over| over.waits.contains(wait));
     let left: Vec<_> = thread.waits.iter().filter(is_over).collect();
-    let rest = over(&left, thread.unheard, thread.approvals, fact, thread.now_ms);
+    let rest = over(
+        thread.thread,
+        &left,
+        thread.unheard,
+        thread.approvals,
+        fact,
+        thread.now_ms,
+    );
     decided.over.extend(rest);
     if let Some(Fact::Built { is, .. }) = fact
         && thread

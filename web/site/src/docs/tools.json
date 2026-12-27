@@ -110,7 +110,7 @@
     },
     {
       "name": "thread_start",
-      "about": "Start another agent on a separate piece of work, in its own worktree branched from your last commit. Commit first if it needs your changes.",
+      "about": "Start another agent on a separate piece of work, in its own worktree branched from your last commit. Commit first if it needs your changes. You'll hear automatically when it finishes, fails, or needs an answer.",
       "arguments": [
         {
           "name": "prompt",
@@ -229,13 +229,13 @@
     },
     {
       "name": "wait",
-      "about": "Wait for threads, checks, a review, a GitHub run or some time. Returns at once: end your turn, and what happens comes as your next message. Never poll, sleep or watch.",
+      "about": "Wait for checks, a review, a GitHub run, some time, or an unrelated thread. Your own subthreads wake you automatically. Returns at once: end your turn, and never poll or sleep.",
       "arguments": [
         {
           "name": "on",
           "kind": "string[]",
           "required": false,
-          "about": "Names of threads or links to them, checks, review, or a link to a GitHub run, commit or pull request. checks are your pull request's, or else your last push's. You hear of each when it's over, of a run also when it stops for an approval, and of threads once all are. Leave it out to wait for some time"
+          "about": "checks, review, a link to a GitHub run, commit or pull request, or an unrelated thread's name or link (your own subthreads wake you automatically). checks are your pull request's, or else your last push's. Leave it out to wait for some time"
         },
         {
           "name": "why",

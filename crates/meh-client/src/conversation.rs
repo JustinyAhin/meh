@@ -16,7 +16,7 @@ use crate::{
     look::Look,
     names::Names,
     now_ms,
-    on_page::{OnPage, OutOfReach},
+    on_page::{AwaitedThread, OnPage, OutOfReach},
     opening::{Opening, Screen},
     outbox::is_starting,
     printed::Printed,
@@ -44,7 +44,7 @@ use meh_proto::{
         Block, Data, Looks,
         frame::{Hosts, policy},
     },
-    event::{Event, EventKind, Live, Step},
+    event::{Awaited, Event, EventKind, Live, Step},
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     made::Made,
     outline::Turn,
@@ -519,6 +519,7 @@ pub struct Conversation<V> {
     made: Option<(ThreadId, Vec<Made>)>,
     screens: Option<(ThreadId, Vec<ScreenRef>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
+    awaited_threads: BTreeMap<ThreadId, AwaitedThread>,
     held: Option<(ThreadId, Option<Held>)>,
     absent: Option<(ThreadId, Option<Absent>)>,
     only: Option<(BlockRef, Block)>,
@@ -628,6 +629,7 @@ impl<V: View> Conversation<V> {
             made: None,
             screens: None,
             subthreads: None,
+            awaited_threads: BTreeMap::new(),
             held: None,
             absent: None,
             only: None,
@@ -956,6 +958,34 @@ impl<V: View> Conversation<V> {
         if self.subthreads != subthreads {
             self.subthreads = subthreads;
             self.tell_subthreads();
+        }
+        let mut awaited_threads = BTreeMap::new();
+        let mut collect = |waits: &[meh_proto::event::Wait]| {
+            for wait in waits {
+                let Awaited::Threads { threads } = &wait.what else {
+                    continue;
+                };
+                for &id in threads {
+                    if let Some(its) = index.threads.get(&id) {
+                        awaited_threads.insert(
+                            id,
+                            AwaitedThread {
+                                title: its.summary.title.clone(),
+                                is_child: its.summary.parent == Some(thread),
+                                is_over: its.status.is_over() || its.summary.archived.is_some(),
+                            },
+                        );
+                    }
+                }
+            }
+        };
+        if let Some(listed) = listed {
+            collect(&listed.summary.waits);
+        }
+        self.read(|copy| collect(&copy.summary.waits));
+        let awaited_changed = self.awaited_threads != awaited_threads;
+        if awaited_changed {
+            self.awaited_threads = awaited_threads;
         }
         let held = Some((thread, holds::of(index, thread)));
         if self.held != held {
@@ -1486,6 +1516,7 @@ impl<V: View> Conversation<V> {
         self.printed.clear();
         self.workflows.clear();
         self.live_status = None;
+        self.awaited_threads.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.sends_when_stopped = false;
         self.strip_height = 0.;
@@ -1650,6 +1681,7 @@ impl<V: View> Conversation<V> {
         match news {
             ThreadNews::Turns { page } => {
                 self.live_status = None;
+                self.awaited_threads.clear();
                 self.lock().copy = Some(Copy::from(*page));
                 self.saves(Saves::starts_over);
                 self.goes_by_the_list();
@@ -1705,6 +1737,7 @@ impl<V: View> Conversation<V> {
             }
             ThreadNews::Gone => {
                 self.live_status = None;
+                self.awaited_threads.clear();
                 self.waiting = Waiting::Gone;
                 self.opening_failed("gone");
                 self.shown = false;
@@ -1817,7 +1850,13 @@ impl<V: View> Conversation<V> {
         let listed_expired = self.listed.as_ref().is_some_and(expired);
         self.read(|copy| {
             let (away, cut_off) = (self.away_since_ms, self.cut_off.as_ref());
-            let mut now = OnPage::new(&copy.summary, away, cut_off, is_about_to_start);
+            let mut now = OnPage::new(
+                &copy.summary,
+                away,
+                cut_off,
+                is_about_to_start,
+                &self.awaited_threads,
+            );
             now.has_expired |= listed_expired;
             now
         })

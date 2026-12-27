@@ -284,6 +284,9 @@ pub fn every_kind() -> Vec<EventKind> {
             },
             text: text(),
             until_ms: 1,
+            has_deadline: true,
+            is_automatic: false,
+            auto_track: Default::default(),
         }),
         EventKind::WaitOver {
             id: wait,

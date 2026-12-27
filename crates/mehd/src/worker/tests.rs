@@ -1978,6 +1978,9 @@ fn wait(text: &str) -> Wait {
         what: threads(&[ThreadId::made_at(1)]),
         text: text.to_owned(),
         until_ms: now_ms() + 60_000,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     }
 }
 
@@ -1991,8 +1994,14 @@ fn other(title: &str, line: u64) -> Other {
     Other::There {
         title: title.to_owned(),
         line,
+        parent: None,
         goes_on: false,
+        is_active: false,
         needs_you: false,
+        failed: false,
+        asks_parent: false,
+        question: None,
+        needs_person: false,
         is: format!("{title} came"),
     }
 }

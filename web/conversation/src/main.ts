@@ -196,7 +196,7 @@ const context: ViewContext = {
 const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
 
-const waits = new Waits(send);
+const waits = new Waits(context);
 const heldLine = new HeldLine(send);
 const startingMark = el("span", { class: "mark" });
 setIcon(startingMark, "running");
@@ -506,18 +506,18 @@ let drawnAside = "";
 function drawAside() {
   const { asideRev } = turns;
   const queue = turns.queue.filter((message) => message.from === "you" && !isSentNow(message));
-  const { profile, background, waits: waitsFor, wake_ups: wakeUps } = summary!;
+  const { profile, background, waiting: waitingFor } = summary!;
   const agent = agentName(names, profile);
   const does = itDoes();
   const isInATurn = turns.isReading || does === "running";
   const late = sending.filter((message) => waitsInTray(message) && !message.from).map(inTray);
   drawReason();
   tray.aims(summary!.goal);
-  const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${isInATurn} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
+  const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${isInATurn} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitingFor])}`;
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, does);
-  waits.update(isInATurn ? [] : waitsFor, isInATurn ? [] : wakeUps, turns.going, background);
+  waits.update(isInATurn ? [] : waitingFor);
   going.update(turns.going, background, isInATurn);
 }
 

@@ -3,6 +3,7 @@ import { el, icon } from "./dom.ts";
 const MOST = 5;
 
 export const ARE_SHOWN = MOST - 1;
+export const SUBTHREADS_SHOWN = 3;
 
 export const isMany = (rows: number) => rows > MOST;
 

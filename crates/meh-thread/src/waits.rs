@@ -1,12 +1,12 @@
 use crate::{Approval, Fact, PrNews, SeenPr, approval::needs_another};
 use meh_proto::{
-    event::{Awaited, Checks, EventKind, Wait, WaitEnd},
-    id::{ThreadId, WaitId},
-    thread::{Mark, Summary, WaitsForYou},
+    event::{AutoTrack, Awaited, Checks, EventKind, Wait, WaitEnd},
+    id::{QuestionId, ThreadId, WaitId},
+    thread::{Doing, Mark, Summary, WaitsForYou},
     words,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MOST_WAITS: usize = 8;
 const NO_CHECKS_MS: u64 = 90_000;
@@ -21,24 +21,53 @@ pub enum Other {
     There {
         title: String,
         line: u64,
+        parent: Option<ThreadId>,
         goes_on: bool,
+        is_active: bool,
         needs_you: bool,
+        failed: bool,
+        asks_parent: bool,
+        question: Option<QuestionId>,
+        needs_person: bool,
         is: String,
     },
 }
 
 impl Other {
     pub fn there(summary: &Summary, is: String) -> Self {
+        Self::there_with(summary, None, is)
+    }
+
+    pub fn there_with(summary: &Summary, only_the_person: Option<bool>, is: String) -> Self {
+        let now = summary.now();
         let goes_on = summary.goes_on_by_itself();
+        let is_active = matches!(now.doing, Doing::Working(_) | Doing::Starting);
         let waits_for_you = summary.waits_for_you;
         let needs_you = summary.mark() == Mark::NeedsYou
             || (summary.pause().is_some() && !goes_on)
             || waits_for_you.is_some_and(WaitsForYou::needs_a_person);
+        let is_open = summary.archived.is_none();
+        let is_person_only_question = summary.question.is_some()
+            && only_the_person.unwrap_or_else(|| summary.is_question_only_for_a_person());
+        let asks_parent = is_open && summary.question.is_some() && !is_person_only_question;
+        let needs_person = is_open
+            && (summary.secret.is_some()
+                || summary.sign_in.is_some()
+                || is_person_only_question
+                || summary.stuck().is_some()
+                || waits_for_you == Some(WaitsForYou::OutOfTurns)
+                || (summary.pause().is_some() && !goes_on));
         Self::There {
             title: summary.title.clone(),
             line: summary.seq,
+            parent: summary.parent,
             goes_on,
+            is_active,
             needs_you,
+            failed: is_open && now.failed,
+            asks_parent,
+            question: is_open.then_some(summary.question).flatten(),
+            needs_person,
             is,
         }
     }
@@ -110,6 +139,8 @@ pub struct Over {
     pub covers: BTreeMap<ThreadId, Seen>,
     pub takes_in: Vec<String>,
     pub news: Vec<PrNews>,
+    pub wakes: bool,
+    pub continue_with: Option<Wait>,
 }
 
 impl Over {
@@ -123,6 +154,8 @@ impl Over {
             covers: BTreeMap::new(),
             takes_in: vec![],
             news: vec![],
+            wakes: true,
+            continue_with: None,
         }
     }
 
@@ -148,27 +181,121 @@ impl Over {
     }
 }
 
-pub fn begins(waits: &[Wait], new: Wait) -> Option<(Vec<Wait>, Vec<EventKind>)> {
-    let is_replaced = |old: &Wait| old.what.is_same_as(&new.what);
-    let (replaced, mut now): (Vec<_>, Vec<_>) = waits.iter().cloned().partition(is_replaced);
-    if now.len() >= MOST_WAITS {
-        return None;
+fn unique_threads(threads: impl IntoIterator<Item = ThreadId>) -> Vec<ThreadId> {
+    let mut seen = BTreeSet::new();
+    let mut out = vec![];
+    for id in threads {
+        if seen.insert(id) {
+            out.push(id);
+        }
     }
-    let over = replaced.into_iter().map(|old| EventKind::WaitOver {
-        id: old.id,
+    out
+}
+
+fn auto_wait_text(count: usize, fallback: &str) -> String {
+    if count == 1 {
+        fallback.to_owned()
+    } else {
+        "subthreads".to_owned()
+    }
+}
+
+fn cancelled_event(wait: Wait) -> EventKind {
+    EventKind::WaitOver {
+        id: wait.id,
         end: WaitEnd::Cancelled,
         note: String::new(),
-    });
+    }
+}
+
+pub fn begins(waits: &[Wait], mut new: Wait) -> Option<(Vec<Wait>, Vec<EventKind>)> {
+    if new.is_automatic
+        && let Awaited::Threads { threads } = &mut new.what
+    {
+        let incoming = unique_threads(std::mem::take(threads));
+        if incoming.is_empty() {
+            return Some((waits.to_vec(), vec![]));
+        }
+        let (existing_auto, mut now): (Vec<_>, Vec<_>) = waits
+            .iter()
+            .cloned()
+            .partition(|old| old.is_automatic && matches!(old.what, Awaited::Threads { .. }));
+        let existing_threads = existing_auto.iter().flat_map(|old| match &old.what {
+            Awaited::Threads { threads } => threads.iter().copied(),
+            _ => [].iter().copied(),
+        });
+        let merged = unique_threads(existing_threads.chain(incoming.iter().copied()));
+        let mut auto_track = AutoTrack::default();
+        for old in &existing_auto {
+            auto_track
+                .asked
+                .extend(old.auto_track.asked.iter().map(|(&k, &v)| (k, v)));
+            auto_track
+                .after_seq
+                .extend(old.auto_track.after_seq.iter().map(|(&k, &v)| (k, v)));
+        }
+        for &id in &incoming {
+            match new.auto_track.after_seq.get(&id) {
+                Some(&seq) => {
+                    auto_track.after_seq.insert(id, seq);
+                }
+                None => {
+                    auto_track.after_seq.remove(&id);
+                }
+            }
+        }
+        let until_ms = existing_auto
+            .iter()
+            .map(|old| old.until_ms)
+            .max()
+            .unwrap_or(0)
+            .max(new.until_ms);
+        if existing_auto.len() == 1
+            && let Awaited::Threads { threads: current } = &existing_auto[0].what
+            && *current == merged
+            && existing_auto[0].auto_track == auto_track
+            && existing_auto[0].until_ms >= until_ms
+        {
+            return Some((waits.to_vec(), vec![]));
+        }
+        let text = auto_wait_text(merged.len(), &new.text);
+        let merged_wait = Wait {
+            id: new.id,
+            what: Awaited::Threads { threads: merged },
+            text,
+            until_ms,
+            has_deadline: false,
+            is_automatic: true,
+            auto_track,
+        };
+        now.push(merged_wait.clone());
+        let events = [EventKind::Waiting(merged_wait)]
+            .into_iter()
+            .chain(existing_auto.into_iter().map(cancelled_event))
+            .collect();
+        return Some((now, events));
+    }
+    let is_replaced = |old: &Wait| !old.is_automatic && old.what.is_same_as(&new.what);
+    let (replaced, mut now): (Vec<_>, Vec<_>) = waits.iter().cloned().partition(is_replaced);
+    if !new.is_automatic && now.iter().filter(|wait| !wait.is_automatic).count() >= MOST_WAITS {
+        return None;
+    }
+    let over = replaced.into_iter().map(cancelled_event);
     now.push(new.clone());
     let events = [EventKind::Waiting(new)].into_iter().chain(over);
     Some((now, events.collect()))
 }
 
 pub fn look_again_at(waits: &[Wait]) -> Option<u64> {
-    waits.iter().map(|wait| wait.until_ms).min()
+    waits
+        .iter()
+        .filter(|wait| !wait.is_automatic)
+        .map(|wait| wait.until_ms)
+        .min()
 }
 
 pub(crate) fn over(
+    own: ThreadId,
     waits: &[&Wait],
     mut unheard: Vec<Unheard>,
     approvals: &[Approval],
@@ -180,14 +307,37 @@ pub(crate) fn over(
         _ => None,
     };
     let all = unheard.clone();
-    let ends = waits.iter().filter_map(|wait| {
-        others(wait)
-            .and_then(|others| about(wait, others, &all, &mut unheard))
-            .or_else(|| has_been_built(wait, approvals, fact?))
-            .or_else(|| cant_be_seen(wait, fact?))
-            .or_else(|| its_time_is_up(wait, now_ms))
-    });
-    ends.collect()
+    let (explicit, automatic): (Vec<_>, Vec<_>) =
+        waits.iter().copied().partition(|w| !w.is_automatic);
+    let mut ends: Vec<Over> = explicit
+        .into_iter()
+        .filter_map(|wait| {
+            others(wait)
+                .and_then(|others| about(wait, others, &all, &mut unheard))
+                .or_else(|| has_been_built(wait, approvals, fact?))
+                .or_else(|| cant_be_seen(wait, fact?))
+                .or_else(|| its_time_is_up(wait, now_ms))
+        })
+        .collect();
+    let explicit_covered: BTreeSet<ThreadId> = ends
+        .iter()
+        .flat_map(|over| over.covers.keys().copied())
+        .collect();
+    for wait in automatic {
+        let Some(mut ended) =
+            others(wait).and_then(|others| auto_about(own, wait, others, &mut unheard, now_ms))
+        else {
+            continue;
+        };
+        if ended.wakes
+            && !ended.covers.is_empty()
+            && ended.covers.keys().all(|id| explicit_covered.contains(id))
+        {
+            ended.wakes = false;
+        }
+        ends.push(ended);
+    }
+    ends
 }
 
 fn has_waited(since_ms: u64, looked_ms: u64) -> bool {
@@ -228,7 +378,7 @@ fn cant_be_seen(wait: &Wait, fact: &Fact) -> Option<Over> {
 }
 
 fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
-    if now_ms < wait.until_ms {
+    if wait.is_automatic || now_ms < wait.until_ms {
         return None;
     }
     let what = &wait.text;
@@ -314,9 +464,264 @@ pub(crate) fn over_for_its<'a>(
     })
 }
 
-pub fn would_end(waits: &[Wait], others: &Others, unheard: &[Unheard]) -> bool {
+pub fn would_end(own: ThreadId, waits: &[Wait], others: &Others, unheard: &[Unheard]) -> bool {
     let mut waits = waits.iter();
-    waits.any(|wait| ends_with(wait, others, unheard).is_some())
+    waits.any(|wait| {
+        if wait.is_automatic {
+            auto_would_end(own, wait, others)
+        } else {
+            ends_with(wait, others, unheard).is_some()
+        }
+    })
+}
+
+struct AutoPartition<'a> {
+    dropped: Vec<ThreadId>,
+    kept: Vec<(ThreadId, &'a Other)>,
+}
+
+fn auto_partition<'a>(
+    own: ThreadId,
+    wait: &'a Wait,
+    others: &'a Others,
+) -> Option<AutoPartition<'a>> {
+    let Awaited::Threads { threads } = &wait.what else {
+        return None;
+    };
+    let mut dropped = vec![];
+    let mut kept = vec![];
+    for &id in threads {
+        let other = others.get(&id)?;
+        match other {
+            Other::There { parent, .. } if *parent == Some(own) => kept.push((id, other)),
+            _ => dropped.push(id),
+        }
+    }
+    Some(AutoPartition { dropped, kept })
+}
+
+fn is_waiting_for_delivery(id: ThreadId, other: &Other, wait: &Wait) -> bool {
+    let Some(&after) = wait.auto_track.after_seq.get(&id) else {
+        return false;
+    };
+    matches!(other, Other::There { line, goes_on: false, .. } if *line <= after)
+}
+
+fn is_reported_question(id: ThreadId, other: &Other, wait: &Wait) -> bool {
+    matches!(
+        other,
+        Other::There {
+            asks_parent: true,
+            question: Some(q),
+            ..
+        } if wait.auto_track.asked.get(&id) == Some(q)
+    )
+}
+
+fn is_auto_urgent(id: ThreadId, other: &Other, wait: &Wait) -> bool {
+    if is_waiting_for_delivery(id, other, wait) || is_reported_question(id, other, wait) {
+        return false;
+    }
+    matches!(
+        other,
+        Other::There {
+            is_active: false,
+            needs_person: false,
+            failed: true,
+            ..
+        } | Other::There {
+            is_active: false,
+            needs_person: false,
+            asks_parent: true,
+            ..
+        }
+    )
+}
+
+fn is_auto_still_waiting(id: ThreadId, other: &Other, wait: &Wait) -> bool {
+    if is_auto_urgent(id, other, wait) {
+        return false;
+    }
+    if is_waiting_for_delivery(id, other, wait) || is_reported_question(id, other, wait) {
+        return true;
+    }
+    matches!(
+        other,
+        Other::There { goes_on: true, .. }
+            | Other::There {
+                needs_person: true,
+                ..
+            }
+    )
+}
+
+fn auto_would_end(own: ThreadId, wait: &Wait, others: &Others) -> bool {
+    let Some(AutoPartition { dropped, kept }) = auto_partition(own, wait, others) else {
+        return false;
+    };
+    if kept.is_empty() || !dropped.is_empty() {
+        return true;
+    }
+    let has_urgent = kept
+        .iter()
+        .any(|(id, other)| is_auto_urgent(*id, other, wait));
+    let has_done = kept.iter().any(|(id, other)| {
+        !is_auto_urgent(*id, other, wait) && !is_auto_still_waiting(*id, other, wait)
+    });
+    has_urgent || has_done
+}
+
+fn next_auto_track(
+    kept: &[(ThreadId, &Other)],
+    wait: &Wait,
+    record_urgent_questions: bool,
+) -> AutoTrack {
+    let mut track = AutoTrack::default();
+    for &(id, other) in kept {
+        if record_urgent_questions
+            && is_auto_urgent(id, other, wait)
+            && let Other::There {
+                asks_parent: true,
+                question: Some(q),
+                ..
+            } = other
+        {
+            track.asked.insert(id, *q);
+            continue;
+        }
+        if is_reported_question(id, other, wait)
+            && let Some(&q) = wait.auto_track.asked.get(&id)
+        {
+            track.asked.insert(id, q);
+        }
+        if is_waiting_for_delivery(id, other, wait)
+            && let Some(&seq) = wait.auto_track.after_seq.get(&id)
+        {
+            track.after_seq.insert(id, seq);
+        }
+    }
+    track
+}
+
+fn build_auto_continue(
+    entries: &[(ThreadId, &Other)],
+    wait: &Wait,
+    now_ms: u64,
+    record_urgent_questions: bool,
+) -> Option<Wait> {
+    if entries.is_empty() {
+        return None;
+    }
+    let threads: Vec<_> = entries.iter().map(|(id, _)| *id).collect();
+    let text = match entries {
+        [(_, Other::There { title, .. })] => format!("\"{title}\""),
+        _ => "subthreads".to_owned(),
+    };
+    Some(Wait {
+        id: WaitId::made_at(now_ms),
+        what: Awaited::Threads { threads },
+        text,
+        until_ms: wait.until_ms,
+        has_deadline: false,
+        is_automatic: true,
+        auto_track: next_auto_track(entries, wait, record_urgent_questions),
+    })
+}
+
+fn auto_about(
+    own: ThreadId,
+    wait: &Wait,
+    others: &Others,
+    unheard: &mut Vec<Unheard>,
+    now_ms: u64,
+) -> Option<Over> {
+    let AutoPartition { dropped, kept } = auto_partition(own, wait, others)?;
+    if kept.is_empty() {
+        return Some(Over {
+            waits: vec![wait.clone()],
+            end: WaitEnd::Cancelled,
+            note: String::new(),
+            detail: String::new(),
+            covers: BTreeMap::new(),
+            takes_in: vec![],
+            news: vec![],
+            wakes: false,
+            continue_with: None,
+        });
+    }
+    let has_urgent = kept
+        .iter()
+        .any(|(id, other)| is_auto_urgent(*id, other, wait));
+    let still_waiting: Vec<_> = kept
+        .iter()
+        .copied()
+        .filter(|(id, other)| is_auto_still_waiting(*id, other, wait))
+        .collect();
+    let has_done = kept.len() > still_waiting.len() && !has_urgent;
+    if !has_urgent && !still_waiting.is_empty() {
+        if dropped.is_empty() && !has_done {
+            return None;
+        }
+        let continue_with = build_auto_continue(&still_waiting, wait, now_ms, false);
+        return Some(Over {
+            waits: vec![wait.clone()],
+            end: WaitEnd::Cancelled,
+            note: String::new(),
+            detail: String::new(),
+            covers: BTreeMap::new(),
+            takes_in: vec![],
+            news: vec![],
+            wakes: false,
+            continue_with,
+        });
+    }
+    let mut covers = BTreeMap::new();
+    let mut lines = vec![];
+    let mut next_entries = still_waiting.clone();
+    for &(id, other) in &kept {
+        if is_auto_still_waiting(id, other, wait) {
+            continue;
+        }
+        if let Other::There {
+            line,
+            needs_you,
+            asks_parent,
+            question,
+            is,
+            ..
+        } = other
+        {
+            lines.push(is.clone());
+            covers.insert(
+                id,
+                Seen {
+                    line: *line,
+                    needs_you: *needs_you || *asks_parent,
+                },
+            );
+            if *asks_parent && question.is_some() && is_auto_urgent(id, other, wait) {
+                next_entries.push((id, other));
+            }
+        }
+    }
+    let continue_with = build_auto_continue(&next_entries, wait, now_ms, true);
+    let mut over = Over {
+        waits: vec![wait.clone()],
+        end: WaitEnd::Happened,
+        note: String::new(),
+        detail: lines.join("\n"),
+        covers,
+        takes_in: vec![],
+        news: vec![],
+        wakes: true,
+        continue_with,
+    };
+    unheard.retain(|item| !over.takes(item));
+    if !still_waiting.is_empty() {
+        over.detail
+            .push_str("\nOther subthreads are still running; you'll hear when they finish.");
+    }
+    Some(over)
 }
 
 fn ends_with(wait: &Wait, others: &Others, unheard: &[Unheard]) -> Option<Others> {
@@ -376,6 +781,7 @@ fn about(
                 goes_on,
                 needs_you,
                 is,
+                ..
             } => {
                 lines.push(is.clone());
                 needs = needs.or(needs_you.then_some(title));

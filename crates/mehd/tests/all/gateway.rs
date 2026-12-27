@@ -3979,6 +3979,9 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
         what: Awaited::Review { pr: None },
         text: "a review of #482".into(),
         until_ms: u64::MAX,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     };
     let worker = remote.local_device.worker();
     worker.wait(thread, wait.clone()).await.unwrap();

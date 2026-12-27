@@ -451,8 +451,7 @@ export type Summary = {
   has_expired: boolean;
   goal: Goal | null;
   background: Array<BackgroundTask>;
-  waits: Array<Wait>;
-  wake_ups: Array<WakeUp>;
+  waiting: Array<WaitingItem>;
 };
 
 export type Tell =
@@ -506,9 +505,34 @@ export type Tone = "quiet" | "open" | "failed" | "queued" | "merged";
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
 
-export type Wait = { id: Id, for: Awaited, text: string, until_ms: number };
+export type Wait = {
+  id: Id;
+  for: Awaited;
+  text: string;
+  until_ms: number;
+  has_deadline?: boolean;
+  is_automatic?: boolean;
+};
 
 export type WaitEnd = "happened" | "too_late" | "cancelled";
+
+export type WaitLink = { label: string, target: WaitTarget };
+
+export type WaitTarget = { "is": "thread", thread: Id } | { "is": "url", url: string };
+
+export type WaitingItem = {
+  ids: Array<Id>;
+  kind: WaitingKind;
+  label: string;
+  text: string;
+  target?: WaitTarget;
+  links?: Array<WaitLink>;
+  at_ms?: number;
+  show_time: boolean;
+  is_timer: boolean;
+};
+
+export type WaitingKind = "pr" | "build" | "timer" | "thread";
 
 export type WakeUp = { id: string, text?: string, at_ms?: number };
 

@@ -104,6 +104,9 @@ fn wait(what: Awaited) -> Wait {
         what,
         text: text.into(),
         until_ms: LIMIT,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     }
 }
 
@@ -184,6 +187,7 @@ fn decided_with(
     let mut summary = summary(json!({}));
     summary.pr = Some(known.short());
     let known = Known {
+        thread: thread(99),
         summary: &summary,
         hold: &Hold::default(),
         waits: &waits,
@@ -400,6 +404,7 @@ fn decided_of_two(waits: Vec<Wait>, seen: Vec<Seen>) -> Decided {
     summary.has_pull_requests(vec![one.short(), two.short()]);
     summary.waits.clone_from(&waits);
     let known = Known {
+        thread: thread(99),
         summary: &summary,
         hold: &Hold::default(),
         waits: &waits,
@@ -473,6 +478,7 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
         let mut summary = summary(state);
         summary.pr = Some(known.short());
         let its_thread = Known {
+            thread: thread(99),
             summary: &summary,
             hold,
             waits: &[],
@@ -574,8 +580,14 @@ fn other(at: u64, goes_on: bool, needs_you: bool) -> (ThreadId, Other) {
     let other = Other::There {
         title: at.to_string(),
         line: 5,
+        parent: Some(thread(99)),
         goes_on,
+        is_active: goes_on,
         needs_you,
+        failed: false,
+        asks_parent: false,
+        question: None,
+        needs_person: false,
         is,
     };
     (thread(at), other)
@@ -789,4 +801,240 @@ fn a_wait_for_a_build_ends_with_how_it_went_and_no_other_does() {
     );
     let none = happened("aaaaaaa has no checks.");
     assert_eq!(ends(&commit, &commit, None, BEGAN + 90_000), none);
+}
+
+fn auto_wait(threads: Vec<ThreadId>, until_ms: u64) -> Wait {
+    Wait {
+        id: WaitId::made_at(BEGAN),
+        what: Awaited::Threads { threads },
+        text: "subthreads".into(),
+        until_ms,
+        has_deadline: false,
+        is_automatic: true,
+        auto_track: Default::default(),
+    }
+}
+
+#[test]
+fn begins_merges_automatic_waits_without_disturbing_explicit_waits() {
+    let [a, b, c] = [1, 2, 3].map(thread);
+    let (waits, events) = crate::begins(&[], auto_wait(vec![a], 100)).unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(events.len(), 1);
+
+    let (waits, events) = crate::begins(&waits, auto_wait(vec![b], 200)).unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(
+        waits[0].what,
+        Awaited::Threads {
+            threads: vec![a, b]
+        }
+    );
+    assert_eq!(waits[0].until_ms, 200);
+    assert!(waits[0].is_automatic);
+    assert_eq!(events.len(), 2);
+
+    let (same, no_events) = crate::begins(&waits, auto_wait(vec![a], 150)).unwrap();
+    assert_eq!(same, waits);
+    assert!(no_events.is_empty());
+
+    let explicit_a = wait(Awaited::Threads { threads: vec![a] });
+    let (waits, _) = crate::begins(&waits, explicit_a).unwrap();
+    assert_eq!(waits.len(), 2);
+    let auto = waits.iter().find(|w| w.is_automatic).unwrap();
+    assert_eq!(
+        auto.what,
+        Awaited::Threads {
+            threads: vec![a, b]
+        },
+        "explicit wait does not turn off auto-wake"
+    );
+
+    let explicit_ac = wait(Awaited::Threads {
+        threads: vec![a, c],
+    });
+    let (waits, _) = crate::begins(&waits, explicit_ac).unwrap();
+    assert_eq!(
+        waits.iter().filter(|w| !w.is_automatic).count(),
+        2,
+        "overlapping explicit waits keep independent wake conditions"
+    );
+}
+
+#[test]
+fn automatic_wait_rules_cover_shrink_urgent_grandchild_person_answered_and_no_timeout() {
+    let own = thread(99);
+    let q1 = QuestionId::made_at(7);
+    let child = |at: u64,
+                 parent: Option<ThreadId>,
+                 goes_on: bool,
+                 failed: bool,
+                 asks_parent: bool,
+                 needs_person: bool| {
+        (
+            thread(at),
+            Other::There {
+                title: format!("Child {at}"),
+                line: 5,
+                parent,
+                goes_on,
+                is_active: false,
+                needs_you: asks_parent || needs_person,
+                failed,
+                asks_parent,
+                question: asks_parent.then_some(q1),
+                needs_person,
+                is: format!("{at} status"),
+            },
+        )
+    };
+    let check_with = |w: Wait, are: Vec<(ThreadId, Other)>| {
+        let fact = Fact::Others {
+            waits: vec![w.id],
+            are: are.into_iter().collect(),
+        };
+        decided_with(vec![w], &[], &running(), Some(fact), SOON)
+    };
+    let check = |threads: Vec<ThreadId>, are: Vec<(ThreadId, Other)>| {
+        check_with(auto_wait(threads, LIMIT), are)
+    };
+
+    let d = check(
+        vec![thread(1), thread(2)],
+        vec![
+            child(1, Some(own), false, false, false, false),
+            child(2, Some(own), true, false, false, false),
+        ],
+    );
+    assert_eq!(d.over.len(), 1);
+    assert!(
+        !d.over[0].wakes,
+        "silently drops finished sibling while 2 runs"
+    );
+    assert_eq!(
+        d.over[0].continue_with.as_ref().unwrap().what,
+        Awaited::Threads {
+            threads: vec![thread(2)]
+        }
+    );
+
+    let d = check(
+        vec![thread(1), thread(2)],
+        vec![
+            child(1, Some(own), false, false, false, false),
+            child(2, Some(own), false, false, false, true),
+        ],
+    );
+    assert_eq!(d.over.len(), 1);
+    assert!(
+        !d.over[0].wakes,
+        "does not wake early when sibling needs a person"
+    );
+
+    let d = check(
+        vec![thread(1), thread(2)],
+        vec![
+            child(1, Some(own), false, false, false, false),
+            child(2, Some(own), false, false, false, false),
+        ],
+    );
+    assert_eq!(d.over.len(), 1);
+    assert!(d.over[0].wakes);
+    assert_eq!(d.over[0].note, "");
+    assert!(d.over[0].continue_with.is_none());
+    assert!(d.over[0].detail.contains("1 status"));
+    assert!(d.over[0].detail.contains("2 status"));
+
+    let d = check(
+        vec![thread(1), thread(2), thread(3)],
+        vec![
+            child(1, Some(own), true, true, false, false),
+            child(2, Some(own), true, false, false, false),
+            child(3, Some(own), false, false, false, false),
+        ],
+    );
+    assert_eq!(d.over.len(), 1);
+    assert!(
+        d.over[0].wakes,
+        "wakes on failure even if child has grandchild wait"
+    );
+    assert!(d.over[0].detail.contains("1 status"));
+    assert!(d.over[0].detail.contains("3 status"));
+    assert!(d.over[0].detail.contains("still running"));
+    let next = d.over[0].continue_with.as_ref().unwrap();
+    assert!(next.is_automatic);
+    assert_eq!(
+        next.what,
+        Awaited::Threads {
+            threads: vec![thread(2)]
+        }
+    );
+
+    let d = check(
+        vec![thread(1), thread(2)],
+        vec![
+            child(1, Some(own), true, false, true, false),
+            child(2, Some(own), true, false, false, false),
+        ],
+    );
+    assert_eq!(d.over.len(), 1);
+    assert!(
+        d.over[0].wakes,
+        "wakes on parent question even with grandchild wait"
+    );
+    let next = d.over[0].continue_with.clone().unwrap();
+    assert_eq!(
+        next.what,
+        Awaited::Threads {
+            threads: vec![thread(2), thread(1)]
+        }
+    );
+    assert_eq!(next.auto_track.asked.get(&thread(1)), Some(&q1));
+
+    let same_question = check_with(
+        next.clone(),
+        vec![
+            child(1, Some(own), false, false, true, false),
+            child(2, Some(own), true, false, false, false),
+        ],
+    );
+    assert!(
+        same_question.over.is_empty(),
+        "does not re-wake for the same unanswered question"
+    );
+
+    let after_person_answers = check_with(
+        next,
+        vec![
+            child(1, Some(own), false, false, false, false),
+            child(2, Some(own), false, false, false, false),
+        ],
+    );
+    assert_eq!(after_person_answers.over.len(), 1);
+    assert!(after_person_answers.over[0].wakes);
+
+    let d = check(
+        vec![thread(1)],
+        vec![child(1, None, true, false, false, false)],
+    );
+    assert_eq!(d.over.len(), 1);
+    assert!(!d.over[0].wakes);
+    assert_eq!(d.over[0].end, WaitEnd::Cancelled);
+    assert!(d.over[0].continue_with.is_none());
+
+    let d = decided_with(
+        vec![auto_wait(vec![thread(1)], LIMIT)],
+        &[],
+        &running(),
+        None,
+        LIMIT + 1_000,
+    );
+    assert!(
+        d.over.is_empty(),
+        "automatic waits do not expire on deadline"
+    );
+    assert_eq!(
+        crate::look_again_at(&[auto_wait(vec![thread(1)], LIMIT)]),
+        None
+    );
 }

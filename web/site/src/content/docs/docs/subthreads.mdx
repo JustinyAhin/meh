@@ -51,10 +51,10 @@ through the gateway across restarts and offline gaps. What happens next depends 
 
 **If the parent is mid-turn**, the notice is delivered between tool calls.
 
-**If the parent called [`wait`](/docs/agent-tools/#waiting)**, the worker wakes it once the awaited subthreads finish, or right
-away if one fails or needs attention.
+**If the parent is idle and delegated that work**, the worker wakes it automatically once its active subthreads finish, or right
+away if one fails or asks a question the parent can answer.
 
-**If the parent is idle and didn't wait**, the notice queues for the parent's next turn without starting one on its own, and meh
+**If a subthread ran on a follow-up you sent directly**, the notice queues for the parent's next turn without starting one on its own, and meh
 marks the subthread unread so you notice it.
 
 A parent can answer a direct subthread's ordinary questions with `thread_answer`, stop or archive a descendant, or take over an

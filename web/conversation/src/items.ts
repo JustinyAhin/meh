@@ -1,5 +1,5 @@
 import { kindOf } from "./cards/kinds.ts";
-import type { BackgroundTask, BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
+import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
@@ -88,12 +88,6 @@ export function shownPathOf(block: Block): string | undefined {
 }
 
 export const isGoing = ({ state }: SubthreadNow) => state === "needs_you" || state === "working" || state === "later";
-
-export function waitsForShown(wait: Wait, going: readonly Going[], tasks: readonly BackgroundTask[]): boolean {
-  if (wait.for.what !== "threads" || tasks.length > 0 || !going.length) return false;
-  const wanted = new Set(wait.for.threads);
-  return wanted.size === going.length && going.every(({ thread }) => wanted.has(thread));
-}
 
 export const shownResults = ({ results }: ItemOf<"subthreads">) => results.filter(({ asks, isLatest, now }) => !(asks && isLatest && now?.state === "needs_you"));
 

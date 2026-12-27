@@ -1,4 +1,4 @@
-import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, ScreenRef, SubthreadNow, Summary, Usage, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
+import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
 import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -141,8 +141,30 @@ export const idle: Summary = {
   asks_nothing: false,
   has_expired: false,
   goal: null,
-  background: [], waits: [], wake_ups: [],
+  background: [], waiting: [],
 };
+
+function toWaitingItem(event: Extract<EventKind, { kind: "waiting" }>): WaitingItem {
+  const cap = (s: string) => (!s || /[A-Z]/.test(s.split(/\s/, 1)[0] ?? "") ? s : s[0]!.toUpperCase() + s.slice(1));
+  const what = event.for;
+  if (what.what === "time") {
+    return { ids: [event.id], kind: "timer", label: event.text || "Timer", text: event.text, at_ms: event.until_ms, show_time: true, is_timer: true };
+  }
+  if (what.what === "checks") {
+    return { ids: [event.id], kind: "pr", label: cap(event.text), text: event.text, at_ms: event.until_ms, show_time: !!event.has_deadline, is_timer: false };
+  }
+  if (what.what === "review") {
+    return { ids: [event.id], kind: "pr", label: cap(event.text.replace(/^a /, "")), text: event.text, at_ms: event.until_ms, show_time: !!event.has_deadline, is_timer: false };
+  }
+  if (what.what === "build") {
+    return { ids: [event.id], kind: "build", label: cap(event.text), text: event.text, at_ms: event.until_ms, show_time: !!event.has_deadline, is_timer: false };
+  }
+  if (what.what === "threads") {
+    const target = what.threads.length === 1 ? { is: "thread" as const, thread: what.threads[0]! } : undefined;
+    return { ids: [event.id], kind: "thread", label: event.text.replace(/^"|"$/g, ""), text: event.text, ...(target && { target }), at_ms: event.until_ms, show_time: !!event.has_deadline, is_timer: false };
+  }
+  return { ids: [event.id], kind: "timer", label: cap(event.text), text: event.text, at_ms: event.until_ms, show_time: !!event.has_deadline, is_timer: false };
+}
 
 export function summaryAfter(before: Summary, event: Event): Summary {
   const now = { ...before, seq: event.seq };
@@ -167,11 +189,25 @@ export function summaryAfter(before: Summary, event: Event): Summary {
     case "goal_over":
       return { ...now, goal: null };
     case "waiting":
-      return { ...now, waits: [...before.waits, event] };
+      return { ...now, waiting: [...before.waiting, toWaitingItem(event)] };
     case "wait_over":
-      return { ...now, waits: before.waits.filter(({ id }) => id !== event.id) };
+      return { ...now, waiting: before.waiting.filter(({ ids }) => !ids.includes(event.id)) };
     case "wake_ups":
-      return { ...now, wake_ups: event.wake_ups };
+      return {
+        ...now,
+        waiting: [
+          ...before.waiting.filter(({ ids }) => ids.length > 0),
+          ...event.wake_ups.map((w): WaitingItem => ({
+            ids: [],
+            kind: "timer",
+            label: w.text || "Scheduled",
+            text: w.text ?? "",
+            ...(w.at_ms !== undefined && { at_ms: w.at_ms }),
+            show_time: w.at_ms !== undefined,
+            is_timer: true,
+          })),
+        ],
+      };
     case "expired":
       return { ...now, has_expired: true };
     default:
@@ -841,6 +877,18 @@ export function scenes(now: number): Record<string, Scene> {
       [12, { kind: "turn_started" }],
       [11, { kind: "step", id: "s3", action: "run", subject: "gh run rerun --failed", status: "done" }],
       [10.8, { kind: "waiting", id: "w1", for: { what: "checks" }, text: "checks on #482", until_ms: half + 60 * MINUTE }],
+      [10.5, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now, { pr: { ...pr, state: "open", checks: "pending", status: "checks_run" } }),
+
+    waitingMany: scene("Release 2.4", [
+      [12, { kind: "user_message", id: "m1", device: DESK, content: text("Wait for the checks, the review, the macOS build and notarization.") }],
+      [12, { kind: "turn_started" }],
+      [11, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "pending", status: "checks_run" }, note: "Opened pull request #482." }],
+      [10.9, { kind: "waiting", id: "w1", for: { what: "checks" }, text: "checks on #482", until_ms: half + 60 * MINUTE }],
+      [10.8, { kind: "waiting", id: "w2", for: { what: "review" }, text: "a review of #482", until_ms: half + 120 * MINUTE, has_deadline: true }],
+      [10.7, { kind: "waiting", id: "w3", for: { what: "build", of: { kind: "run", repository: "acme/api-server", run: 912 } }, text: "macOS installer", until_ms: half + 60 * MINUTE }],
+      [10.6, { kind: "waiting", id: "w4", for: { what: "time" }, text: "Apple to notarize the app", until_ms: half + 30 * MINUTE, has_deadline: true }],
+      [10.5, { kind: "agent_message", id: "m2", content: text("I'm waiting on the checks, a review, the macOS build, and Apple notarization.") }],
       [10.5, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now, { pr: { ...pr, state: "open", checks: "pending", status: "checks_run" } }),
 

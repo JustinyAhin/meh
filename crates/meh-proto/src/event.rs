@@ -14,7 +14,7 @@ use crate::{
     words,
 };
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeMap};
 use workflow::Workflow;
 
 pub mod workflow;
@@ -381,6 +381,20 @@ pub enum PlanStatus {
     Done,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoTrack {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub asked: BTreeMap<ThreadId, QuestionId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub after_seq: BTreeMap<ThreadId, u64>,
+}
+
+impl AutoTrack {
+    pub fn is_empty(&self) -> bool {
+        self.asked.is_empty() && self.after_seq.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Wait {
@@ -389,6 +403,13 @@ pub struct Wait {
     pub what: Awaited,
     pub text: String,
     pub until_ms: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_deadline: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_automatic: bool,
+    #[serde(default, skip_serializing_if = "AutoTrack::is_empty")]
+    #[cfg_attr(feature = "typescript", ts(skip))]
+    pub auto_track: AutoTrack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

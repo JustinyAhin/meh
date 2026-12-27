@@ -83,8 +83,14 @@ async fn a_question_from_elsewhere_arrives_once_whichever_of_its_two_ways_is_fir
         let needs_you = Other::There {
             title: "Far".into(),
             line: 5,
+            parent: Some(its.parent),
             goes_on: false,
+            is_active: false,
             needs_you: true,
+            failed: false,
+            asks_parent: false,
+            question: None,
+            needs_person: true,
             is: "It waits for the person.".into(),
         };
         let ended = Fact::Others {

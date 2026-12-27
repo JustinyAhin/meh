@@ -3,7 +3,7 @@ import { type ItemView, type ViewContext, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Result, shownResults } from "./items.ts";
 import { type Mark, SubthreadRow } from "./subthread-row.ts";
 import type { Id, SubthreadEnd } from "./proto.ts";
-import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
+import { Rest, SUBTHREADS_SHOWN } from "./rest.ts";
 import { beside, took } from "./words.ts";
 
 const MARKS: Record<SubthreadEnd, Mark> = { finished: "done", stopped: "stopped", failed: "failed" };
@@ -26,11 +26,12 @@ export class ResultsView implements ItemView {
   update(item: Item) {
     this.#item = item as ItemOf<"subthreads">;
     const all = shownResults(this.#item);
+    const isOver = all.length > SUBTHREADS_SHOWN;
     const isOpen = this.#context.opened.has(this.#key);
-    const results = isMany(all.length) && !isOpen ? mostTelling(all) : all;
+    const results = isOver && !isOpen ? mostTelling(all) : all;
     for (const result of results) this.#row(result).show({ title: result.title, mark: MARKS[result.end], said: result.said, project: result.now?.project ?? "", device: result.now?.device ?? "", facts: beside(result.now, took(result.tookMs)), pr: result.now?.pr ?? null, shown: result.shown });
     const rows = results.map((result) => this.#row(result).el);
-    if (isMany(all.length)) {
+    if (isOver) {
       this.#rest.show(`${all.length - results.length} more`, isOpen);
       rows.push(this.#rest.el);
     }
@@ -61,6 +62,6 @@ export class ResultsView implements ItemView {
 function mostTelling(all: Result[]): Result[] {
   const failed = all.filter(({ end }) => end === "failed");
   const others = all.filter(({ end }) => end !== "failed");
-  const picked = [...failed.reverse(), ...others.reverse()].slice(0, ARE_SHOWN);
+  const picked = [...failed.reverse(), ...others.reverse()].slice(0, SUBTHREADS_SHOWN);
   return all.filter((result) => picked.includes(result));
 }

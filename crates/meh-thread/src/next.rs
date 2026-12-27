@@ -14,6 +14,7 @@ pub struct Thread {
     pub has_place: bool,
     pub account: Account,
     pub is_agent_off: bool,
+    pub asks_a_person: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +63,7 @@ pub enum What {
     Goal,
     Lost,
     Past,
+    AutoWait,
     News,
 }
 
@@ -195,12 +197,15 @@ pub fn coming(
     waits_for_you: Option<WaitsForYou>,
     next_turn_is_free: bool,
     goes_on_for_its_goal: bool,
+    asks_a_person: bool,
 ) -> Coming {
-    let starts = waiting.iter().filter(|item| item.starts_by_itself());
+    let starts = waiting
+        .iter()
+        .filter(|item| item.starts_by_itself() && !(asks_a_person && item.what == What::AutoWait));
     let whats: Vec<_> = starts.map(|item| item.what).collect();
     let goes_on = next_turn_is_free && whats.contains(&What::GoOn);
     match waits_for_you {
-        _ if whats.is_empty() && !goes_on_for_its_goal => Coming::Nothing,
+        _ if whats.is_empty() && !(goes_on_for_its_goal && !asks_a_person) => Coming::Nothing,
         Some(why) if !goes_on => Coming::Held(why),
         Some(_) | None => Coming::Starts,
     }
@@ -240,7 +245,10 @@ fn may_interrupt(thread: &Thread) -> bool {
 }
 
 fn go_mid_turn(thread: &Thread, takes_more: bool) -> Next {
-    let items = what_may_go(thread);
+    let mut items = what_may_go(thread);
+    if thread.asks_a_person {
+        items.retain(|item| item.what != What::AutoWait);
+    }
     if may_interrupt(thread) && items.iter().any(|item| item.starts) {
         return Next::Interrupt;
     }
@@ -258,10 +266,20 @@ fn start(thread: &Thread) -> Next {
     );
     let (waits_for_you, is_free) = (thread.waits_for_you, thread.next_turn_is_free);
     let for_its_goal = thread.goes_on_for_its_goal;
-    if coming(&thread.waiting, waits_for_you, is_free, for_its_goal) != Coming::Starts {
+    if coming(
+        &thread.waiting,
+        waits_for_you,
+        is_free,
+        for_its_goal,
+        thread.asks_a_person,
+    ) != Coming::Starts
+    {
         return if has_begun { Next::EndTurn } else { Next::Rest };
     }
     let mut items = what_may_go(thread);
+    if thread.asks_a_person && !items.iter().any(|item| item.is_from_a_person()) {
+        items.retain(|item| item.what != What::AutoWait);
+    }
     if thread.is_agent_off && has_begun {
         return Next::Wait;
     }

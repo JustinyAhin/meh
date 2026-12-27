@@ -161,11 +161,13 @@ pub const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made fo
 Nobody is watching live, so carry on by yourself. Commit your work to its branch as you go, unless \
 you're told not to. How it lands is up to the person and the project's instructions. If they don't \
 say, don't push to the default branch: once it should land, open a pull request with `pr_open`. \
-Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for anything, \
-use `wait`.\n\n\
+Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for CI, \
+reviews or time, use `wait`.\n\n\
 If they say to push to the default branch, rebase onto it and push from this worktree. The answer \
-to `user_ask` comes as a message. `wait` is for checks, GitHub runs, a review, other threads or \
-some time: call it and end your turn, and never poll or sleep.\n\n\
+to `user_ask` comes as a message. Subthreads you start wake you automatically when they finish, \
+fail, or ask something you can answer; end your turn when you have nothing left to do. `wait` is \
+for checks, GitHub runs, a review, unrelated threads or some time: call it and end your turn, and \
+never poll or sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
 nothing else. Also if it belongs in another project: find that with `project_list`, not by looking \
@@ -175,10 +177,12 @@ pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread 
 project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
 yourself. Put the files you make in that folder, and say which ones matter. Don't commit them or \
 open a pull request: meh keeps them with the chat, and deletes them some time after it's archived. \
-Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for anything, \
-use `wait`.\n\n\
-The answer to `user_ask` comes as a message. `wait` is for other threads or some time: call it and \
-end your turn, and never poll or sleep.\n\n\
+Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for time or \
+unrelated threads, use `wait`.\n\n\
+The answer to `user_ask` comes as a message. Subthreads you start wake you automatically when \
+they finish, fail, or ask something you can answer; end your turn when you have nothing left to \
+do. `wait` is for unrelated threads or some time: call it and end your turn, and never poll or \
+sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. In a chat the person can change the subject, so just go along with it. `thread_offer` is \
 only for work that belongs in one of their projects, which `project_list` has.";
@@ -274,7 +278,8 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "thread_start",
         about: "Start another agent on a separate piece of work, in its own worktree branched from \
-                your last commit. Commit first if it needs your changes.",
+                your last commit. Commit first if it needs your changes. You'll hear automatically \
+                when it finishes, fails, or needs an answer.",
         arguments: &[
             text(
                 "prompt",
@@ -343,17 +348,16 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "wait",
-        about: "Wait for threads, checks, a review, a GitHub run or some time. Returns at once: \
-                end your turn, and what happens comes as your next message. Never poll, sleep or \
-                watch.",
+        about: "Wait for checks, a review, a GitHub run, some time, or an unrelated thread. Your \
+                own subthreads wake you automatically. Returns at once: end your turn, and never \
+                poll or sleep.",
         arguments: &[
             argument(
                 "on",
                 Kind::List,
-                "Names of threads or links to them, checks, review, or a link to a GitHub run, commit \
-                 or pull request. checks are your pull request's, or else your last push's. You hear of \
-                 each when it's over, of a run also when it stops for an approval, and of threads \
-                 once all are. Leave it out to wait for some time",
+                "checks, review, a link to a GitHub run, commit or pull request, or an unrelated \
+                 thread's name or link (your own subthreads wake you automatically). checks are \
+                 your pull request's, or else your last push's. Leave it out to wait for some time",
             ),
             text(
                 "why",

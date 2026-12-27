@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, goingSummary, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, whyNotGoing, worked } from "../src/words.ts";
+import { asks, gallery, goingSummary, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -209,31 +209,41 @@ test("a turn with nothing for you says what woke it, and how long after the last
   assert.equal(nothingForYou(turnsOf(you("a"), started, timer, finished, passed, started, finished).last!), "60 minutes passed. Nothing needed you.");
 });
 
-test("what it goes on with by itself says when, as far as it's known", () => {
+test("what it waits for hides default deadlines and formats timers and links", () => {
   const c18 = clock(at(18, 0));
-  assert.equal(goesOn({ id: "c", text: "Look at the checks again", at_ms: at(18, 0) }, today), `Carries on at ${c18}: Look at the checks again`);
-  assert.equal(goesOn({ id: "c", at_ms: at(18, 0) }, today), `Carries on at ${c18}.`);
-  assert.equal(goesOn({ id: "c", text: "Look again" }, today), "Carries on later: Look again");
-});
+  const item = (more: Partial<Parameters<typeof waitingLine>[0]> = {}): Parameters<typeof waitingLine>[0] => ({
+    ids: ["w"],
+    kind: "pr",
+    label: "Checks on #482",
+    text: "checks on #482",
+    at_ms: at(18, 0),
+    show_time: false,
+    is_timer: false,
+    ...more,
+  });
+  assert.deepEqual(waitingLine(item(), today), { before: "Waiting for checks on #482.", link: null, after: "" });
+  assert.equal(waitingTooltip(item(), today), `Until ${c18}`);
+  assert.equal(waitingTime(item(), today), "");
 
-test("what it waits for says until when", () => {
-  const c18 = clock(at(18, 0));
-  const wait = { id: "w", for: { what: "checks" }, text: "checks on #482", until_ms: at(18, 0) } as unknown as Parameters<typeof waiting>[0];
-  assert.deepEqual(waiting(wait, today), [`Waiting for checks on #482, until ${c18}.`]);
-});
+  const explicit = item({ show_time: true, target: { is: "url", url: "https://github.com/a/b/pull/482" } });
+  assert.deepEqual(waitingLine(explicit, today), { before: "Waiting for ", link: "checks on #482", after: `, until ${c18}.` });
+  assert.equal(waitingTooltip(explicit, today), "");
+  assert.equal(waitingTime(explicit, today), `until ${c18}`);
 
-test("the threads it waits for can be opened by their names, or shortened when already shown", () => {
-  const until = `, until ${clock(at(18, 0))}.`;
-  const said = (text: string, ...threads: string[]) => waiting({ id: "w", for: { what: "threads", threads }, text, until_ms: at(18, 0) }, today);
-  const shown = (...threads: string[]) => waiting({ id: "w", for: { what: "threads", threads }, text: '"Test it"', until_ms: at(18, 0) }, today, true);
-  const [a, b] = [{ thread: "a", title: 'Say "hi" and "bye"' }, { thread: "b", title: "Test it" }];
-  assert.deepEqual(said('"Say "hi" and "bye""', "a"), ['Waiting for "', a, `"${until}`]);
-  assert.deepEqual(said('"Test it" and "Ship it"', "b", "c"), ['Waiting for "', b, '" and "', { thread: "c", title: "Ship it" }, `"${until}`]);
-  assert.deepEqual(said('"Test it" and 2 other threads', "b", "c", "d"), ['Waiting for "', b, `" and 2 other threads${until}`]);
-  assert.deepEqual(said('"Say "hi" and "bye"" and "Test it"', "a", "b"), [`Waiting for "Say "hi" and "bye"" and "Test it"${until}`]);
-  assert.deepEqual(said("them", "a"), [`Waiting for them${until}`]);
-  assert.deepEqual(shown("b"), [`Waiting for it${until}`]);
-  assert.deepEqual(shown("b", "c"), [`Waiting for them${until}`]);
+  const thread = item({ kind: "thread", label: "Fix release", text: '"Fix release"', target: { is: "thread", thread: "t1" } });
+  assert.deepEqual(waitingLine(thread, today), { before: 'Waiting for "', link: "Fix release", after: '".' });
+
+  const timer = item({ kind: "timer", label: "Apple to notarize", text: "Apple to notarize", show_time: true, is_timer: true });
+  assert.deepEqual(waitingLine(timer, today), { before: `At ${c18}: Apple to notarize.`, link: null, after: "" });
+  assert.equal(waitingTime(timer, today), c18);
+
+  const plainTimer = item({ kind: "timer", label: "Timer", text: "", show_time: true, is_timer: true });
+  assert.deepEqual(waitingLine(plainTimer, today), { before: `Carries on at ${c18}.`, link: null, after: "" });
+
+  const later = item({ kind: "timer", label: "Look again", text: "Look again", at_ms: undefined, show_time: false, is_timer: true });
+  assert.deepEqual(waitingLine(later, today), { before: "Carries on later: Look again.", link: null, after: "" });
+
+  assert.equal(waitingSummary(4), "Waiting on 4 things");
 });
 
 test("the mid-turn summary counts subthreads and background tasks", () => {

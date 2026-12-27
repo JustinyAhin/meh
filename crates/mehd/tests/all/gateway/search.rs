@@ -378,10 +378,29 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
             meh_testing::until(is_at_rest, |ends| *ends == 3).await;
             settled(two.own.worker()).await;
             let waits = two.own.worker().summary(parent).unwrap().waits;
-            assert_eq!(waits.len(), 1, "it goes on until the news is there");
+            assert_eq!(
+                waits.iter().filter(|wait| !wait.is_automatic).count(),
+                1,
+                "it goes on until the news is there"
+            );
+            assert!(
+                waits.iter().any(|wait| wait.is_automatic),
+                "automatic wait also goes on until the news is there"
+            );
             deliver_notifications(&two.own);
             let has_all = |said: &Option<String>| {
                 let its = ["Your subthread \"Beside\" finished: ", place];
+                said.as_ref()
+                    .is_some_and(|said| its.iter().all(|it| said.contains(it)))
+            };
+            meh_testing::until(said, has_all).await;
+        } else {
+            meh_testing::until(told, |told| {
+                told.iter().filter(|its| *its == "Far").count() == 2
+            })
+            .await;
+            let has_all = |said: &Option<String>| {
+                let its = ["\"Far\"", place];
                 said.as_ref()
                     .is_some_and(|said| its.iter().all(|it| said.contains(it)))
             };
@@ -412,11 +431,6 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
     let refused = run_on(&two.own, called(&two.own, "Lowest"), asked).await;
     let refused = refused.unwrap_err().text;
     assert!(refused.contains("nested too deep"), "{refused}");
-
-    two.remote.send(parent, "Go on").await.unwrap();
-    let was_told = |said: &Option<String>| said.as_ref().is_some_and(|it| it.contains("Go on"));
-    let said = meh_testing::until(said, was_told).await.unwrap();
-    assert!(said.contains(place), "{said}");
 
     let group = Some("Work".to_owned());
     let of = Grouped::Project(web);

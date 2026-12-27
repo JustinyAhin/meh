@@ -27,6 +27,9 @@ fn a_wait() -> Vec<Wait> {
         what: Awaited::Time,
         text: "50 minutes".into(),
         until_ms: 9,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     }]
 }
 

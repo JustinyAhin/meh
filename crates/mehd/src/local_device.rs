@@ -42,7 +42,7 @@ pub mod skills;
 mod starting;
 mod tags;
 mod usage;
-mod waits;
+pub mod waits;
 
 pub use crate::mcp_proxy::ServerTarget;
 

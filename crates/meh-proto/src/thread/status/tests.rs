@@ -56,6 +56,9 @@ const WAITS: Change = |it| {
         what: Awaited::Time,
         text: String::new(),
         until_ms: 9,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     }];
 };
 const LIMIT: Change = |it| (it.paused_until_ms, it.auto_resume) = (Some(5), true);

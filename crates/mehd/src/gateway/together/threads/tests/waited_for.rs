@@ -51,6 +51,9 @@ impl Waiting {
             },
             text: "others".into(),
             until_ms: u64::MAX,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         }];
         let report = Report::Thread {
             thread: self.home.start.id,

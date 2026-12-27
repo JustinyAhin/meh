@@ -121,6 +121,9 @@ async fn a_thread_that_works_waits_or_that_the_person_wants_isnt_archived_by_ano
         what: Awaited::Time,
         text: "an hour".into(),
         until_ms: now_ms() + 3_600_000,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     };
     bench.worker.wait(thread, wait).await.unwrap();
     bench.stays_open_as(thread, bench.a_thread_archives(thread).await, Waits);

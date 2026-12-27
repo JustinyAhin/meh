@@ -4,7 +4,7 @@ import { TaskRow } from "./going/task-row.ts";
 import type { ViewContext } from "./item-view.ts";
 import type { Going, PlacedStep } from "./items.ts";
 import { open as opens, slide } from "./motion.ts";
-import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
+import { Rest, SUBTHREADS_SHOWN } from "./rest.ts";
 import { type Mark, SubthreadRow, dot } from "./subthread-row.ts";
 import type { BackgroundTask, Printed, WorkflowProgress } from "./proto.ts";
 import { beside, goingSummary, running } from "./words.ts";
@@ -65,12 +65,12 @@ export class GoingBox {
     if (!isInATurn && wasInATurn) {
       this.#context.opened.delete(IS_MID_TURN_OPEN);
       this.#context.opened.delete(IS_OTHER_OPEN);
-      if (hasOpenTask && isMany(this.#subthreads.length + this.#tasks.length)) this.#context.opened.add(IS_OPEN);
+      if (hasOpenTask && this.#subthreads.length + this.#tasks.length > SUBTHREADS_SHOWN) this.#context.opened.add(IS_OPEN);
     }
     if (isInATurn && !wasInATurn && hasOpenTask) {
       this.#context.opened.add(IS_MID_TURN_OPEN);
       const nonUrgent = this.#subthreads.filter(({ now }) => now.state !== "needs_you").length + this.#tasks.length;
-      if (isMany(nonUrgent)) this.#context.opened.add(IS_OTHER_OPEN);
+      if (nonUrgent > SUBTHREADS_SHOWN) this.#context.opened.add(IS_OTHER_OPEN);
     }
     this.#isInATurn = isInATurn;
     this.#arrange();
@@ -146,12 +146,12 @@ export class GoingBox {
 
   #arrangeList(list: HTMLElement, all: HTMLElement[], openKey: string, rest: Rest, needYou: number) {
     const { opened } = this.#context;
-    if (!isMany(all.length)) opened.delete(openKey);
+    const isOver = all.length > SUBTHREADS_SHOWN;
+    if (!isOver) opened.delete(openKey);
     const isOpen = opened.has(openKey);
-    const cap = needYou === ARE_SHOWN + 1 ? needYou : ARE_SHOWN;
-    const shown = isMany(all.length) && !isOpen ? all.slice(0, cap) : all;
-    if (isMany(all.length)) rest.show(`${all.length - shown.length} more`, isOpen, needYou > shown.length ? dot("needs-you", "Needs you") : null);
-    const next = isMany(all.length) ? [...shown, rest.el] : shown;
+    const shown = isOver && !isOpen ? all.slice(0, SUBTHREADS_SHOWN) : all;
+    if (isOver) rest.show(`${all.length - shown.length} more`, isOpen, needYou > shown.length ? dot("needs-you", "Needs you") : null);
+    const next = isOver ? [...shown, rest.el] : shown;
     const now = [...list.children] as HTMLElement[];
     if (next.length === now.length && next.every((node, i) => node === now[i])) return;
     slide(now.filter((node) => next.includes(node)), () => {

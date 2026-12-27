@@ -774,11 +774,23 @@ impl Actor {
                     ..Change::default()
                 })?;
             }
-            Command::Record { kind, tool_call } => self.commit(Change {
-                events: vec![kind],
-                tool_calls: tool_call.into_iter().collect(),
-                ..Change::default()
-            })?,
+            Command::Record {
+                kind,
+                auto_wait,
+                tool_call,
+            } => {
+                let mut events = vec![kind];
+                if let Some(wait) = auto_wait
+                    && let Some((_, began)) = meh_thread::begins(&self.summary.waits, wait)
+                {
+                    events.extend(began);
+                }
+                self.commit(Change {
+                    events,
+                    tool_calls: tool_call.into_iter().collect(),
+                    ..Change::default()
+                })?;
+            }
             Command::SaveToolCall(tool_call) => self.commit(Change {
                 tool_calls: vec![tool_call],
                 ..Change::default()

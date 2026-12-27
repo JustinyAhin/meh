@@ -40,6 +40,7 @@ fn with<const N: usize>(items: [Item; N]) -> Thread {
         has_place: true,
         account: Account::Ready,
         is_agent_off: false,
+        asks_a_person: false,
     }
 }
 
@@ -307,7 +308,7 @@ fn a_thread_is_about_to_start_only_if_whats_waiting_starts_it() {
         ),
     ] {
         assert_eq!(
-            coming(&items, waits_for_you, is_free, false),
+            coming(&items, waits_for_you, is_free, false, false),
             expected,
             "{items:?} {waits_for_you:?} {is_free}"
         );
@@ -404,4 +405,70 @@ fn a_goal_starts_a_turn_only_when_nothing_else_does() {
         ),
         ("news of the goal at rest", with([told()]), Rest),
     ]);
+}
+
+#[test]
+fn only_auto_wait_holds_while_asking_a_person() {
+    let auto_wait = || item("auto wait", What::AutoWait, true);
+    let asking = |items: Vec<Item>| Thread {
+        asks_a_person: true,
+        waiting: items,
+        ..with([])
+    };
+    check([
+        (
+            "auto wait holds while asking",
+            asking(vec![auto_wait()]),
+            Rest,
+        ),
+        (
+            "explicit wait still wakes while asking",
+            asking(vec![ended_wait()]),
+            start_counted(["ended wait"]),
+        ),
+        (
+            "explicit wait does not pull in held auto wait while asking",
+            asking(vec![auto_wait(), ended_wait()]),
+            start_counted(["ended wait"]),
+        ),
+        (
+            "other thread message still wakes while asking",
+            asking(vec![a_threads()]),
+            start_counted(["a thread's"]),
+        ),
+        (
+            "auto wait does not steer mid-turn while asking",
+            Thread {
+                state: LISTENING,
+                ..asking(vec![auto_wait()])
+            },
+            Wait,
+        ),
+        (
+            "person message delivers held auto wait together",
+            asking(vec![auto_wait(), yours()]),
+            start(["auto wait", "yours"]),
+        ),
+        (
+            "person answer delivers held auto wait together",
+            asking(vec![auto_wait(), answer()]),
+            start(["auto wait", "answer"]),
+        ),
+    ]);
+    assert_eq!(
+        coming(&[auto_wait()], None, false, false, true),
+        Coming::Nothing
+    );
+    assert_eq!(
+        coming(&[ended_wait()], None, false, false, true),
+        Coming::Starts
+    );
+    assert_eq!(
+        coming(&[a_threads()], None, false, false, true),
+        Coming::Starts
+    );
+    assert_eq!(
+        coming(&[auto_wait(), yours()], None, false, false, true),
+        Coming::Starts
+    );
 }

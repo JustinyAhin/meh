@@ -249,6 +249,9 @@ fn on_page() -> Vec<OnPage> {
         what: Awaited::Checks { pr: None },
         text: "text".into(),
         until_ms: 1,
+        has_deadline: true,
+        is_automatic: false,
+        auto_track: Default::default(),
     }];
     has_pr.wake_ups = vec![WakeUp {
         id: "text".into(),
@@ -259,9 +262,16 @@ fn on_page() -> Vec<OnPage> {
         says: "text".into(),
         since_ms: 1,
     };
+    let known = BTreeMap::new();
     vec![
-        OnPage::new(&has_pr, None, None, false),
-        OnPage::new(&summary("Compare phones"), Some(1), Some(&cut_off), true),
+        OnPage::new(&has_pr, None, None, false, &known),
+        OnPage::new(
+            &summary("Compare phones"),
+            Some(1),
+            Some(&cut_off),
+            true,
+            &known,
+        ),
     ]
 }
 

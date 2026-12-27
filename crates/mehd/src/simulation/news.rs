@@ -86,6 +86,9 @@ fn wait_for(what: Awaited) -> Wait {
         what,
         text: "it".into(),
         until_ms: now_ms() + 60_000,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     }
 }
 
@@ -94,8 +97,14 @@ pub(super) fn are_over(waits: &[WaitId], threads: &[(ThreadId, u64)]) -> Fact {
         let other = Other::There {
             title: "Far".into(),
             line,
+            parent: None,
             goes_on: false,
+            is_active: false,
             needs_you: false,
+            failed: false,
+            asks_parent: false,
+            question: None,
+            needs_person: false,
             is: "It came.".into(),
         };
         (thread, other)

@@ -77,6 +77,7 @@ impl Actor {
             let tries = self.next_local().tries;
             let store = &self.shared.store;
             let known = Known {
+                thread: self.thread,
                 summary: &self.summary,
                 hold: &self.local.hold,
                 waits,
@@ -282,30 +283,43 @@ fn ends(over: Over) -> Change {
     let Some(first) = over.waits.first() else {
         return Change::default();
     };
-    let item = NewItem {
-        id: Id::Is(format!("wait:{}", first.id)),
-        body: Body::WaitOver {
-            note: over.note.clone(),
-            detail: over.detail,
-            covers: over.covers,
-            news: over.news,
-        },
-        starts: true,
-    };
-    let notes = std::iter::once(over.note).chain(std::iter::repeat(String::new()));
-    let events = over.waits.iter().zip(notes).map(|(wait, note)| {
-        let (id, end) = (wait.id, over.end);
-        EventKind::WaitOver { id, end, note }
-    });
-    Change {
-        events: events.collect(),
-        items: vec![
-            ItemChange::Withdraw(over.takes_in),
-            ItemChange::Put {
-                item,
-                shown_by: Some(0),
+    let notes = std::iter::once(over.note.clone()).chain(std::iter::repeat(String::new()));
+    let mut events: Vec<_> = over
+        .waits
+        .iter()
+        .zip(notes)
+        .map(|(wait, note)| {
+            let (id, end) = (wait.id, over.end);
+            EventKind::WaitOver { id, end, note }
+        })
+        .collect();
+    if let Some(next) = over.continue_with {
+        events.push(EventKind::Waiting(next));
+    }
+    let mut items = vec![];
+    if !over.takes_in.is_empty() {
+        items.push(ItemChange::Withdraw(over.takes_in));
+    }
+    if over.wakes {
+        let item = NewItem {
+            id: Id::Is(format!("wait:{}", first.id)),
+            body: Body::WaitOver {
+                note: over.note,
+                detail: over.detail,
+                covers: over.covers,
+                news: over.news,
+                is_automatic: first.is_automatic,
             },
-        ],
+            starts: true,
+        };
+        items.push(ItemChange::Put {
+            item,
+            shown_by: Some(0),
+        });
+    }
+    Change {
+        events,
+        items,
         ..Change::default()
     }
 }

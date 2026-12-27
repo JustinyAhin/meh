@@ -382,6 +382,9 @@ async fn news_that_comes_just_as_a_wait_ends_is_shown_too() {
         what: Awaited::Threads { threads: vec![far] },
         text: "Far".into(),
         until_ms: u64::MAX,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     };
     bench.worker.wait(thread, wait.clone()).await.unwrap();
     bench.worker.settled().await;

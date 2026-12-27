@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, isUnseen, lead, picturesIn, shownResults, stretches, waitsForShown } from "../src/items.ts";
-import type { Archived, Block, Event, EventKind, GoalEnd, Made, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
+import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, isUnseen, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
+import type { Archived, Block, Event, EventKind, GoalEnd, Made, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
@@ -316,22 +316,6 @@ test("what's still going is what the gateway says, with what needs you first and
   assert.deepEqual(turns.going.map(({ thread }) => thread), ["h", "c", "d", "b", "a"]);
   turns.showSubthreads({});
   assert.deepEqual(turns.going, []);
-});
-
-test("a wait shortens only when its threads are the exact ones shown above", () => {
-  const turns = turnsOf(you("a"), started, begin("s"), said("m"), finished);
-  const wait = (...threads: string[]): Wait => ({ id: "w", for: { what: "threads", threads }, text: "them", until_ms: 0 });
-  const checks: Wait = { id: "c", for: { what: "checks" }, text: "checks", until_ms: 0 };
-  const task = { id: "b1", subject: "npm test" };
-  assert.equal(waitsForShown(wait("s"), turns.going, []), false);
-  assert.equal(waitsForShown(checks, turns.going, []), false);
-  turns.showSubthreads({ s: now("working") });
-  assert.equal(waitsForShown(wait("s"), turns.going, []), true);
-  assert.equal(waitsForShown(wait("s"), turns.going, [task]), false);
-  turns.showSubthreads({ s: now("working"), t: now("needs_you") });
-  assert.equal(waitsForShown(wait("s"), turns.going, []), false);
-  assert.equal(waitsForShown(wait("s", "t"), turns.going, []), true);
-  assert.equal(waitsForShown(wait("s", "u"), turns.going, []), false);
 });
 
 test("a result of a subthread that began in a turn that isn't here has its name and time", () => {

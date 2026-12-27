@@ -105,6 +105,8 @@ pub struct Summary {
     pub secret: Option<SecretRequest>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     blocked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    asks_only_a_person: bool,
     pub waiting_since_ms: Option<u64>,
     paused_until_ms: Option<u64>,
     auto_resume: bool,
@@ -225,6 +227,7 @@ impl Summary {
             choices: vec![],
             secret: None,
             blocked: false,
+            asks_only_a_person: false,
             waiting_since_ms: None,
             paused_until_ms: None,
             auto_resume: false,
@@ -310,6 +313,7 @@ impl Summary {
                 question,
                 choices,
                 blocks,
+                offer,
                 ..
             } => {
                 self.secret = None;
@@ -317,6 +321,7 @@ impl Summary {
                 self.choices.clone_from(choices);
                 self.asked = gist::whole_question(question);
                 self.blocked = *blocks;
+                self.asks_only_a_person = *blocks || offer.is_some();
                 self.said = gist::question(question);
                 self.waiting_since_ms = Some(event.at_ms);
             }
@@ -634,6 +639,10 @@ impl Summary {
         self.question.is_some() || self.secret.is_some()
     }
 
+    pub fn is_question_only_for_a_person(&self) -> bool {
+        self.blocked || self.asks_only_a_person
+    }
+
     pub fn still_asks(&self, kind: &EventKind) -> bool {
         match kind {
             EventKind::Asked { id, .. } => self.question == Some(*id),
@@ -667,6 +676,7 @@ impl Summary {
 
     fn stop_waiting(&mut self) {
         self.blocked = false;
+        self.asks_only_a_person = false;
         self.choices.clear();
         self.asked.clear();
         if self.asks_something() {
@@ -1044,6 +1054,9 @@ mod tests {
             what: Awaited::Review { pr: None },
             text: "a review".into(),
             until_ms: u64::MAX,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         }));
         log.push(finished(TurnEnd::Finished));
         assert_eq!((log.0.mark(), log.0.is_unread()), (Mark::Waiting, false));
@@ -1415,6 +1428,9 @@ mod tests {
             what: Awaited::Checks { pr: None },
             text: "checks on #482".into(),
             until_ms: 99,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         };
         let (checks, other) = (wait(1), wait(2));
         log.push(EventKind::TurnStarted);
@@ -1515,6 +1531,9 @@ mod tests {
             what: Awaited::Checks { pr: None },
             text: "checks".into(),
             until_ms: 9,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         }));
         let wake_ups = vec![WakeUp {
             id: "one".into(),
@@ -1582,6 +1601,9 @@ mod tests {
             what: Awaited::Review { pr: None },
             text: "a review".into(),
             until_ms: 99,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         });
         let wait_over = EventKind::WaitOver {
             id: wait,

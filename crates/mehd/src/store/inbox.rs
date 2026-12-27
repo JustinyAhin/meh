@@ -40,6 +40,8 @@ pub enum Body {
         covers: BTreeMap<ThreadId, Seen>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         news: Vec<PrNews>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_automatic: bool,
     },
     WaitCancelled {
         text: String,
@@ -270,9 +272,16 @@ fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<
     if items.is_empty() && !for_its_goal {
         return Ok(Coming::Nothing);
     }
+    let asks_a_person = summary.asks_something() || local.holds_a_question();
     let hold = hold_after_the_stop(db, thread, local, &items)?;
     let is_free = hold.next_turn_is_free;
-    Ok(coming(&items, hold.why(), is_free, for_its_goal))
+    Ok(coming(
+        &items,
+        hold.why(),
+        is_free,
+        for_its_goal,
+        asks_a_person,
+    ))
 }
 
 fn goes_on_for_its_goal(
@@ -1018,12 +1027,17 @@ impl Item {
             },
             Body::Over { finished, .. } => What::Subthread {
                 is_shown: self.event.is_some(),
-                is_awaited: waits.iter().any(|wait| wait.is_for(finished.thread)),
+                is_awaited: waits
+                    .iter()
+                    .any(|wait| !wait.is_automatic && wait.is_for(finished.thread)),
             },
             Body::GoOn { .. } => What::GoOn,
             Body::Goal { .. } => What::Goal,
             Body::Lost { .. } => What::Lost,
             Body::Past { .. } => What::Past,
+            Body::WaitOver {
+                is_automatic: true, ..
+            } => What::AutoWait,
             Body::WaitOver { .. }
             | Body::WaitCancelled { .. }
             | Body::PullRequest(_)

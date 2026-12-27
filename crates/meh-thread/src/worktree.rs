@@ -139,6 +139,9 @@ mod tests {
             what: Awaited::Checks { pr: None },
             text: "checks".into(),
             until_ms: 1,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         };
         let not_done: [fn(&mut Summary); 4] = [
             |s| s.pretend("running", true),

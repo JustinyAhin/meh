@@ -1,4 +1,4 @@
-import type { Absent, AgentActivity, Goal, Held, Id, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { Absent, AgentActivity, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, WaitingItem } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, withItsOwn, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -413,25 +413,35 @@ export function quoted(message: string): string {
   return `“${line.slice(0, MOST_QUOTED).replace(/\s+\S*$/, "")}…”`;
 }
 
-function threadNames(text: string, threads: readonly Id[]): Sender[] {
-  const named = text.replace(/ and \d+ other threads$/, "");
-  if (!/^".*"$/.test(named)) return [];
-  const all = named.slice(1, -1);
-  const titles = threads.length === 2 ? all.split('" and "') : [all];
-  if (titles.length > 2) return [];
-  return titles.map((title, at) => ({ thread: threads[at]!, title }));
+export function waitingTime(item: WaitingItem, now: number): string {
+  if (!item.show_time || item.at_ms === undefined) return "";
+  const at = clockOn(item.at_ms, now);
+  return item.is_timer ? at : `until ${at}`;
 }
 
-export function waiting(wait: Wait, now: number, isShown = false): (string | Sender)[] {
-  const until = `, until ${clockOn(wait.until_ms, now)}.`;
-  if (isShown && wait.for.what === "threads") {
-    return [`Waiting for ${wait.for.threads.length === 1 ? "it" : "them"}${until}`];
+export function waitingTooltip(item: WaitingItem, now: number): string {
+  if (item.show_time || item.at_ms === undefined) return "";
+  return `Until ${clockOn(item.at_ms, now)}`;
+}
+
+export function waitingLine(item: WaitingItem, now: number): { before: string; link: string | null; after: string } {
+  if (item.is_timer) {
+    if (item.at_ms !== undefined) {
+      const at = clockOn(item.at_ms, now);
+      return { before: item.text ? `At ${at}: ${item.text}.` : `Carries on at ${at}.`, link: null, after: "" };
+    }
+    return { before: item.text ? `Carries on later: ${item.text}.` : "Carries on later.", link: null, after: "" };
   }
-  const [first, second] = wait.for.what === "threads" ? threadNames(wait.text, wait.for.threads) : [];
-  if (!first) return [`Waiting for ${wait.text}${until}`];
-  const rest = wait.text.slice(first.title.length + 1);
-  if (!second) return ['Waiting for "', first, rest + until];
-  return ['Waiting for "', first, '" and "', second, `"${until}`];
+  const until = item.show_time && item.at_ms !== undefined ? `, until ${clockOn(item.at_ms, now)}.` : ".";
+  if (!item.target) return { before: `Waiting for ${item.text}${until}`, link: null, after: "" };
+  if (item.target.is === "thread" && item.text === `"${item.label}"`) {
+    return { before: 'Waiting for "', link: item.label, after: `"${until}` };
+  }
+  return { before: "Waiting for ", link: item.text, after: until };
+}
+
+export function waitingSummary(total: number): string {
+  return `Waiting on ${total} things`;
 }
 
 export function goingSummary(working: number, later: number, offline: number, tasks: number): string {
@@ -439,11 +449,6 @@ export function goingSummary(working: number, later: number, offline: number, ta
   const parts = [subthreads && count(subthreads, "subthread"), tasks && count(tasks, "background task")].filter(Boolean);
   const verb = working > 0 || tasks > 0 ? "running" : later > 0 ? "waiting" : "offline";
   return `${parts.join(", ")} ${verb}`;
-}
-
-export function goesOn({ text, at_ms }: WakeUp, now: number): string {
-  const when = at_ms === undefined ? "later" : `at ${clockOn(at_ms, now)}`;
-  return `Carries on ${when}${text ? `: ${text}` : "."}`;
 }
 
 export function setAgo({ since_ms, turns }: Pick<Goal, "since_ms" | "turns">, now: number): string {

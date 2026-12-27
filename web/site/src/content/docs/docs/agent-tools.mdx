@@ -53,9 +53,9 @@ into the conversation log.
 
 ## Waiting and planning<a id="waiting" />
 
-Polling CI checks, reviews, or subthreads in a loop forces an agent to re-read its whole conversation on every check. Calling
-`wait` declares what it's waiting for and ends the turn; the worker watches and wakes the agent once the condition is met. Every
-wait has a deadline of 1 hour by default and at most 24 hours.
+Polling CI checks, reviews, or other threads in a loop forces an agent to re-read its whole conversation on every check.
+Subthreads wake their parent automatically; calling `wait` declares an external dependency and ends the turn, and the worker
+watches and wakes the agent once the condition is met. Every wait has a deadline of 1 hour by default and at most 24 hours.
 
 <Plate
   name="waits"

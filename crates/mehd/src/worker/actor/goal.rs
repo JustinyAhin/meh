@@ -20,8 +20,8 @@ const HOW_IT_ENDS: &str = "It's met once everything it asks for is true now, not
 of it. Match each part to evidence: a test result, a command's output or the file itself. Reuse a \
 check if nothing it covers has changed since, and don't check what the goal doesn't ask for. Then call \
 goal_update with status met and that evidence. If only the person can get you further, call it with \
-status blocked and what you need. Until then, meh starts another turn whenever yours ends. To wait for \
-something, use wait.";
+status blocked and what you need. Until then, meh starts another turn whenever yours ends, unless \
+your subthreads are still running or you used wait.";
 
 fn goes_on(goal: &Goal) -> String {
     format!(

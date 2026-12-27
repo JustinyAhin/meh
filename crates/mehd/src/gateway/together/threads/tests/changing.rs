@@ -74,6 +74,9 @@ impl Home {
                 what: Awaited::Checks { pr: None },
                 text: "checks on #482".into(),
                 until_ms: 1,
+                has_deadline: false,
+                is_automatic: false,
+                auto_track: Default::default(),
             })
         });
         let paused = EventKind::Paused {

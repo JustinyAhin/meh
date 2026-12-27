@@ -469,6 +469,9 @@ pub(super) fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
         what,
         text: String::new(),
         until_ms: u64::MAX,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     };
     summary.waits = waits_for.into_iter().map(wait).collect();
     summary

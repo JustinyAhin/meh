@@ -38,7 +38,9 @@ async fn agents_reach_meh_through_mcp() {
     );
     let name = started
         .strip_prefix("Started \"Test\" as ")
-        .and_then(|rest| rest.strip_suffix(". Use wait to hear when it's finished."))
+        .and_then(|rest| {
+            rest.strip_suffix(". You'll hear when it finishes, fails, or needs an answer.")
+        })
         .unwrap_or_else(|| panic!("{started}"));
     assert!(name.ends_with("-test"), "{name}");
     let children = place.use_tool(&own, "thread_list", json!({}));

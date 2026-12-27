@@ -14,6 +14,7 @@ use crate::{
     local_device::{
         LocalDevice, On, Opened, TrialResult,
         file_transfers::{ActiveTransfer, TransferFile, file_link_blocks},
+        waits::{automatic_wait, automatic_wait_after},
     },
     log_error,
     mcp::Refusal,
@@ -337,7 +338,7 @@ impl Tools {
                         .unwrap_or_else(|| MessageId::made_at(now_ms())),
                 );
                 let from = Some(from);
-                let reply = if listed.worker == local_device.own() {
+                let (reply, should_enroll, after_seq) = if listed.worker == local_device.own() {
                     let with = id.map(|id| id.to_string()).unwrap_or_default();
                     let its = local_device.share_files(
                         (to, local_device.file_visibility(to)?),
@@ -351,7 +352,9 @@ impl Tools {
                         ..Said::new(content, None)
                     };
                     worker.hear(to, said).await.map_err(error_string)?;
-                    sent(worker.summary(to).map_err(error_string)?.waits_for_you)
+                    let waits_for_you = worker.summary(to).map_err(error_string)?.waits_for_you;
+                    let enroll = !waits_for_you.is_some_and(WaitsForYou::needs_a_person);
+                    (sent(waits_for_you), enroll, None)
                 } else {
                     let transfer = offer(local_device, thread, project, files).await?;
                     let command = ThreadCommand::Send {
@@ -375,10 +378,20 @@ impl Tools {
                         false => local_device.ask(asked).await?,
                     };
                     match left.unwrap_or_default() {
-                        left if left.is_held => is_held(&local_device.device_name(&listed)),
-                        left => sent(left.waits_for_you),
+                        left if left.is_held => (
+                            is_held(&local_device.device_name(&listed)),
+                            true,
+                            Some(listed.summary.seq),
+                        ),
+                        left => {
+                            let enroll =
+                                !left.waits_for_you.is_some_and(WaitsForYou::needs_a_person);
+                            (sent(left.waits_for_you), enroll, Some(listed.summary.seq))
+                        }
                     }
                 };
+                let auto_wait = (should_enroll && listed.summary.parent == Some(thread))
+                    .then(|| automatic_wait_after(to, &listed.summary.title, after_seq));
                 let told = EventKind::ThreadTold {
                     thread: to,
                     title: listed.summary.title,
@@ -388,7 +401,7 @@ impl Tools {
                 log_error(
                     "couldn't note what a thread was told",
                     worker
-                        .record_tool(thread, told, saved_call(call_id, &reply))
+                        .record_tool_and_wait(thread, told, auto_wait, saved_call(call_id, &reply))
                         .await,
                 );
                 Ok(reply)
@@ -415,9 +428,29 @@ impl Tools {
                     answer,
                     from,
                 };
+                let remote_seq = if find_here(local_device, thread, to).ok().flatten().is_none() {
+                    local_device
+                        .lookup_thread_in_group(project, to)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|known| known.listed.summary.seq)
+                } else {
+                    None
+                };
                 let left = tell_as_thread(local_device, to, command).await?;
                 let reply = got_its("answer", left.waits_for_you);
-                if let Some(saved) = saved_call(call_id, &reply) {
+                let should_enroll = !left.waits_for_you.is_some_and(WaitsForYou::needs_a_person);
+                let saved = saved_call(call_id, &reply);
+                if should_enroll {
+                    let _ = worker
+                        .wait_tool(
+                            thread,
+                            vec![automatic_wait_after(to, "subthread", remote_seq)],
+                            saved,
+                        )
+                        .await;
+                } else if let Some(saved) = saved {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }
                 Ok(reply)
@@ -1445,7 +1478,7 @@ async fn start(
     let most = worker.advanced().subthreads as usize;
     if !all.contains_key(&new_id) && going_below(&all, parent) >= most {
         let why = format!("you already have {most} threads running, the most there can be");
-        return Err(Problem::refused(why).hint("wait, for one of them"));
+        return Err(Problem::refused(why).hint("end your turn; you'll hear when one finishes"));
     }
     let above = ancestors(parent, |id| all.get(&id)?.summary.parent);
     if above.count() >= MOST_LEVELS_BELOW {
@@ -1565,8 +1598,10 @@ async fn start(
         _ => String::new(),
     };
     let reply = format!(
-        "Started \"{title}\"{within}{place} as {name}.{waits} Use wait to hear when it's finished."
+        "Started \"{title}\"{within}{place} as {name}.{waits} You'll hear when it finishes, \
+         fails, or needs an answer."
     );
+    let auto_wait = Some(automatic_wait(thread, &title));
     let kind = EventKind::SubthreadStarted {
         thread,
         title: title.clone(),
@@ -1575,7 +1610,7 @@ async fn start(
     log_error(
         "couldn't note that a subthread started",
         worker
-            .record_tool(parent, kind, saved_call(call_id, &reply))
+            .record_tool_and_wait(parent, kind, auto_wait, saved_call(call_id, &reply))
             .await,
     );
     Ok(reply)
@@ -1605,11 +1640,18 @@ async fn adopt(
     };
     let told = local_device.ask_with_retry(asked).await;
     told.map_err(not_from_the_gateway)?;
+    let is_active = listed.status.is_busy()
+        || listed.status.does == Does::Waits
+        || listed.status.ends_its_pause_by_itself();
+    let wakes = match is_active {
+        true => "; you'll hear when it finishes.",
+        false => ".",
+    };
     let reply = format!(
-        "Adopted \"{title}\", {}. Its results and questions come to you from now on. Use wait to \
-         hear when it's finished.",
+        "Adopted \"{title}\", {}. Its results and questions come to you from now on{wakes}",
         state(&listed)
     );
+    let auto_wait = is_active.then(|| automatic_wait(which, &title));
     let kind = EventKind::SubthreadAdopted {
         thread: which,
         title,
@@ -1617,7 +1659,7 @@ async fn adopt(
     log_error(
         "couldn't note that a thread was adopted",
         worker
-            .record_tool(own, kind, saved_call(call_id, &reply))
+            .record_tool_and_wait(own, kind, auto_wait, saved_call(call_id, &reply))
             .await,
     );
     Ok(reply)

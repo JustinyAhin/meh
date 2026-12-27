@@ -95,6 +95,9 @@ mod tests {
             what: Awaited::Time,
             text: "an hour".into(),
             until_ms: 9,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         });
         let written = EventKind::UserMessage {
             id: MessageId::made_at(1),

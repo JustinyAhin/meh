@@ -192,6 +192,7 @@ fn what_arrives_starts_a_turn_or_shows_as_queued() {
         has_place: false,
         account: Account::Ready,
         is_agent_off: false,
+        asks_a_person: false,
     };
     let is_off = Thread { is_agent_off: true, ..rests.clone() };
     let works = State::Working { takes_more: true };

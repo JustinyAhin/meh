@@ -166,6 +166,24 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .going { margin: 0 calc(-1 * var(--bleed)) 14px 0; }
 .going-summary > .act { line-height: 20px; }
 .going-summary + .going { margin-top: 2px; }
+.waits-summary > .act { line-height: 20px; }
+.wait-act { align-self: start; font-size: 12px; line-height: 20px; color: var(--faint); white-space: nowrap; }
+.wait-act:hover:enabled { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.wait-act:disabled { opacity: 0.5; cursor: default; }
+.waits-drawer { list-style: none; margin: 2px calc(-1 * var(--bleed)) 6px var(--indent); padding: 4px; border-radius: var(--corner-card); background: var(--raise); font-size: var(--control); line-height: 20px; color: var(--quiet); }
+.wait-row { position: relative; display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; align-items: center; gap: 0 calc(var(--indent) - var(--mark)); padding: 5px calc(var(--bleed) - 4px); border-radius: var(--corner-control); }
+.wait-row.has-link:hover { background: var(--raise-2); }
+.wait-row .mark { display: grid; place-items: center; }
+.wait-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.wait-label.is-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.wait-label.is-link:focus-visible { outline: none; }
+.wait-label.is-link:focus-visible::after { outline: var(--outline); outline-offset: -2px; }
+.wait-time { font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wait-cancel { position: relative; z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; margin: -1px -4px -1px 0; border-radius: 5px; color: var(--faint); }
+.wait-cancel:hover:enabled { background: var(--raise-2); color: var(--text); }
+.wait-cancel .icon { width: 12px; height: 12px; stroke: currentColor; }
+.wait-cancel:disabled { opacity: 0.5; cursor: default; }
+.wait-cancel-gap { width: 18px; }
 .subthreads { margin-right: var(--hang, 0px); }
 :is(.going, .subthreads) > li { position: relative; display: grid; align-items: center; gap: 0 calc(var(--indent) - var(--mark)); padding: 5px calc(var(--bleed) - 4px); border-radius: var(--corner-control); }
 :is(.going, .subthreads) .mark { display: grid; place-items: center; }
@@ -739,7 +757,9 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
 .latest .icon { stroke: currentColor; }
 
 @media (pointer: coarse) {
-  :is(.act, .step-line, .details > button, .link:is(button), .from .link) { padding-block: 2px; margin-block: -2px; }
+  :is(.act, .step-line, .details > button, .link:is(button), .from .link, .wait-act) { padding-block: 2px; margin-block: -2px; }
+  .wait-row { padding-block: 7px; }
+  .wait-cancel { width: 32px; height: 32px; margin: -6px -6px -6px 0; }
   .under .link { padding-block: 3px; margin-block: -3px; }
   .glimpses { height: 30px; padding-block: 4px; margin-block: -5px; }
   .glimpses .tile { overflow: visible; }

@@ -143,6 +143,9 @@ impl Watched {
             what,
             text: text.into(),
             until_ms: now_ms() + ms,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         };
         let worker = self.simulation.devices[LOCAL_DEVICE].worker();
         worker.wait(self.thread, wait).await.unwrap();

@@ -177,6 +177,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "silent-phone", scene: "finished", height: 560, inset: 8, platform: "mobile", do: `${isSentThere} await new Promise(requestAnimationFrame); passes(5000);` },
   { name: "unsent-queue", scene: "queue", height: 900, inset: 96, joined: true, do: send },
   { name: "waiting", scene: "waiting", height: 760 },
+  { name: "waiting-many", scene: "waitingMany", height: 560 },
+  { name: "waiting-many-open", scene: "waitingMany", height: 560, do: `document.querySelector(".waits-summary .act")?.click()` },
   { name: "starting", scene: "starting", height: 560 },
   { name: "held-away", scene: "held", height: 560 },
   { name: "agent-off", scene: "agentOff", height: 560 },

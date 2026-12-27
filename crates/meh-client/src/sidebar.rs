@@ -1324,6 +1324,9 @@ pub(crate) mod tests {
                     what,
                     text: String::new(),
                     until_ms: 9,
+                    has_deadline: false,
+                    is_automatic: false,
+                    auto_track: Default::default(),
                 }];
             });
             row(&bench.index, &Showing::default(), thread, 0).detail
@@ -1353,6 +1356,9 @@ pub(crate) mod tests {
                     what: what.clone(),
                     text: String::new(),
                     until_ms: 9,
+                    has_deadline: false,
+                    is_automatic: false,
+                    auto_track: Default::default(),
                 }];
             }
         };

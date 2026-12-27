@@ -125,6 +125,9 @@ fn a_wait_thats_over() -> Wait {
         what: Awaited::Time,
         text: "a minute".into(),
         until_ms: 0,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     }
 }
 
@@ -255,6 +258,9 @@ async fn a_wait_for_a_thread_elsewhere_outlasts_a_lost_connection() {
         },
         text: "\"Far\"".into(),
         until_ms: u64::MAX,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     };
     let worker = apart.there.worker();
     worker.wait(parent, wait.clone()).await.unwrap();
@@ -281,6 +287,9 @@ async fn a_wait_for_a_thread_elsewhere_outlasts_a_new_gateway() {
         },
         text: "\"Child\"".into(),
         until_ms: u64::MAX,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     };
     let worker = apart.here.worker();
     worker.wait(parent, wait.clone()).await.unwrap();
@@ -337,6 +346,9 @@ async fn deleting_a_subthread_that_a_wait_is_for_is_told_once() {
         },
         text: "\"In line\"".into(),
         until_ms: u64::MAX,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     };
     worker.wait(parent, wait).await.unwrap();
     let watching = tokio::spawn(apart.here.clone().bring_facts_to_threads());

@@ -133,6 +133,9 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
             what,
             text: "it".into(),
             until_ms: u64::MAX,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         };
         worker.wait(thread, wait).await.unwrap();
         simulation.ends(LOCAL_DEVICE, thread, "One").await;

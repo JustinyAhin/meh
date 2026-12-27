@@ -218,6 +218,9 @@ pub mod tests {
             what: Awaited::Checks { pr: None },
             text: "checks".into(),
             until_ms: 1,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         }
     }
 

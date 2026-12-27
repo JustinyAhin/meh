@@ -62,6 +62,9 @@ impl Watching {
             what: Awaited::Build { of: of.clone() },
             text: of.to_string(),
             until_ms: u64::MAX,
+            has_deadline: false,
+            is_automatic: false,
+            auto_track: Default::default(),
         };
         summary.waits = all.iter().map(wait).collect();
         let report = Report::Thread {

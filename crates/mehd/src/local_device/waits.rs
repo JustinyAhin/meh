@@ -11,7 +11,7 @@ use meh_link::{
     api::Listed,
 };
 use meh_proto::{
-    event::{Awaited, EventKind, PullRequest, Wait},
+    event::{AutoTrack, Awaited, EventKind, PullRequest, Wait},
     id::{THREAD_LINK, ThreadId, WaitId},
     thread::Summary,
     watched::Watched,
@@ -72,6 +72,29 @@ fn named(of: &Watched) -> String {
     match of {
         Watched::Commit { .. } | Watched::PullRequest { .. } => format!("checks on {of}"),
         Watched::Run { .. } => format!("{of} on GitHub"),
+    }
+}
+
+pub fn automatic_wait(thread: ThreadId, title: &str) -> Wait {
+    automatic_wait_after(thread, title, None)
+}
+
+pub fn automatic_wait_after(thread: ThreadId, title: &str, after_seq: Option<u64>) -> Wait {
+    let now = now_ms();
+    let mut auto_track = AutoTrack::default();
+    if let Some(seq) = after_seq {
+        auto_track.after_seq.insert(thread, seq);
+    }
+    Wait {
+        id: WaitId::made_at(now),
+        what: Awaited::Threads {
+            threads: vec![thread],
+        },
+        text: format!("\"{title}\""),
+        until_ms: now + (MOST_MINUTES * 60_000.0) as u64,
+        has_deadline: false,
+        is_automatic: true,
+        auto_track,
     }
 }
 
@@ -136,11 +159,15 @@ impl LocalDevice {
             "Waiting for {}. End your turn now: what happens comes as your next message.",
             words::all(&texts)
         );
+        let has_deadline = wait.minutes.is_some();
         let waits = all.into_iter().map(|(what, text)| Wait {
             id: WaitId::made_at(now),
             what,
             text,
             until_ms,
+            has_deadline,
+            is_automatic: false,
+            auto_track: Default::default(),
         });
         let waits = waits.collect();
         let tool_call = call_id.map(|id| SavedToolCall {
@@ -275,7 +302,11 @@ impl LocalDevice {
             if has_work && is_near && listed.project != project {
                 is = format!("{is}. {}", in_another(self, &listed));
             }
-            known.insert(id, Other::there(its, is));
+            let only_the_person = is_near
+                .then(|| self.worker().asks(id).ok().flatten())
+                .flatten()
+                .map(|asks| asks.only_the_person);
+            known.insert(id, Other::there_with(its, only_the_person, is));
             if has_work && !is_near {
                 far.push((id, listed));
             } else if has_work {
@@ -376,6 +407,8 @@ async fn changed(updates: &mut Receiver<Update>) -> bool {
                 | EventKind::Note { .. }
                 | EventKind::GoalStuck { .. }
                 | EventKind::GoalOver { .. }
+                | EventKind::ParentChanged { .. }
+                | EventKind::Restored
                 | EventKind::Waiting(_) => return true,
                 _ => {}
             },

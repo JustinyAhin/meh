@@ -335,15 +335,15 @@ test("a long plan and many subthreads show what matters mid-turn and open to the
     assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "19 subthreads, 1 background task running");
     const allNeedYou = Object.fromEntries(Object.entries(scene.subthreads!).map(([thread, one]) => [thread, { ...one, state: "needs_you" }]));
     await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(allNeedYou)} }); ${frame}`);
-    assert.deepEqual([await count(".going"), await last(".going")], [5, "16 more"]);
+    assert.deepEqual([await count(".going"), await last(".going")], [4, "17 more"]);
     assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "1 background task running");
-    for (const [list, all] of [[".plan", 21], [".going", 21]] as const) {
+    for (const [list, all, closed] of [[".plan", 21, 5], [".going", 21, 4]] as const) {
       const press = `document.querySelector('${list} > .rest > button').click(); ${frame}`;
       await tab.run(press);
       assert.deepEqual([await count(list), await last(list)], [all, "Show fewer"]);
       assert.equal(await tab.run("return document.activeElement.textContent"), "Show fewer");
       await tab.run(press);
-      assert.equal(await count(list), 5);
+      assert.equal(await count(list), closed);
     }
     await tab.close();
   }
@@ -353,11 +353,11 @@ test("many results show what failed and the latest, and open to the rest", async
   const { tab } = await host.open("manyResults");
   const names = () => tab.run<string[]>("return [...document.querySelectorAll('.subthreads .title')].map((title) => title.textContent.split(' ')[1])");
   const rest = "document.querySelector('.subthreads > .rest > button')";
-  assert.deepEqual([await names(), await tab.run(`return ${rest}.textContent`)], [["billing", "sync", "ui", "web"], "16 more"]);
+  assert.deepEqual([await names(), await tab.run(`return ${rest}.textContent`)], [["billing", "ui", "web"], "17 more"]);
   await tab.run(`${rest}.click(); ${frame}`);
   assert.equal((await names()).length, 20);
   await tab.run(`${rest}.click(); ${frame}`);
-  assert.equal((await names()).length, 4);
+  assert.equal((await names()).length, 3);
 });
 
 test("when more subthreads need you than are shown, the row that opens them says so", async () => {
@@ -1038,7 +1038,7 @@ test("what still runs and what it waits for is there before the turns they began
   assert.deepEqual(await behind(background.tab), ["Run the whole test suite 8m"]);
   const waiting = await host.open("waiting", { edit: newest });
   assert.match(await waiting.tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482/);
-  const wakesUp = await host.open("finished", { edit: (scene) => void (scene.summary.wake_ups = [{ id: "w1", text: "Look at the deploy", at_ms: NOW + 60_000 }]) });
+  const wakesUp = await host.open("finished", { edit: (scene) => void (scene.summary.waiting = [{ ids: [], kind: "timer", label: "Look at the deploy", text: "Look at the deploy", at_ms: NOW + 60_000, show_time: true, is_timer: true }]) });
   assert.match(await wakesUp.tab.run("return document.querySelector('.waits').innerText"), /Look at the deploy/);
 });
 
@@ -1313,7 +1313,7 @@ test("a card is two lines at any width", async () => {
 
 test("what it waits for can be cancelled", async () => {
   const { tab, scene } = await host.open("waiting");
-  assert.match(await tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482, until \d{1,2}:\d\d(?:\s[AP]M)?( tomorrow)?\. Cancel$/);
+  assert.match(await tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482\.\s+Cancel$/);
   await tab.run(`${button("Cancel")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "cancelWait" && call.wait), ["w1"]);
   await teller(tab, scene)({ kind: "wait_over", id: "w1", end: "cancelled", note: "Stopped waiting for checks on #482." });
@@ -1840,22 +1840,28 @@ test("background commands show a terminal mark in mono, helpers keep the ring, a
   assert.ok(rows.every((height) => height === 20), `${rows}`);
 });
 
-test("waits shorten when the exact awaited subthreads are shown above, and keep names for subsets or mixed cards", async () => {
-  const { tab, scene } = await host.open("needsYou", {
-    edit: ({ summary }) => (summary.waits = [{ id: "w", for: { what: "threads", threads: ["01JTHREADINSTALLMACOS00000", "01JTHREADINSTALLLINUX00000"] }, text: '"Install on macOS" and "Install on Linux"', until_ms: NOW + 60_000 }]),
+test("multiple external waits collapse by default, expand to rows, and cancel one or all", async () => {
+  const { tab } = await host.open("waiting", {
+    edit: ({ summary }) => (summary.waiting = [
+      { ids: ["w1"], kind: "pr", label: "Checks on #482", text: "checks on #482", target: { is: "url", url: "https://github.com/acme/api/pull/482" }, at_ms: NOW + 60_000, show_time: false, is_timer: false },
+      { ids: ["w2"], kind: "timer", label: "Apple to notarize", text: "Apple to notarize", at_ms: NOW + 120_000, show_time: true, is_timer: true },
+      { ids: ["w3", "w4"], kind: "thread", label: "Fix release signing", text: '"Fix release signing"', target: { is: "thread", thread: "other" }, at_ms: NOW + 180_000, show_time: false, is_timer: false },
+    ]),
   });
-  const text = () => tab.run<string>("return document.querySelector('.waits').innerText.trim()");
-  const tell = teller(tab, scene);
-  assert.match(await text(), /^Waiting for them, until .+\. Cancel$/);
-  await tab.run("document.querySelector('.waits button.link').focus()");
-  await tell({ kind: "background", tasks: [{ id: "b1", subject: "npm test" }] });
-  assert.match(await text(), /^Waiting for "Install on macOS" and "Install on Linux", until .+\. Cancel$/);
-  assert.equal(await tab.run("return document.activeElement?.textContent"), "Cancel");
-  await tell({ kind: "background", tasks: [] });
-  assert.match(await text(), /^Waiting for them, until .+\. Cancel$/);
-  assert.equal(await tab.run("return document.activeElement?.textContent"), "Cancel");
-  await now(tab, scene, "01JTHREADINSTALLLINUX00000", { state: "quiet", is_working: false });
-  assert.match(await text(), /^Waiting for "Install on macOS" and "Install on Linux", until .+\. Cancel$/);
+  assert.equal(await tab.run("return document.querySelector('.waits-summary .act').textContent.trim()"), "Waiting on 3 things");
+  assert.equal(await tab.run("return document.querySelector('.waits-drawer')"), null);
+  await tab.run(`document.querySelector('.waits-summary .act').click(); ${frame}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.waits-drawer .wait-row').length"), 3);
+  await tab.run("document.querySelectorAll('.wait-row .wait-label.is-link')[0].click()");
+  await tab.run("document.querySelectorAll('.wait-row .wait-label.is-link')[1].click()");
+  await tab.run("document.querySelectorAll('.wait-row .wait-cancel')[2].click()");
+  assert.deepEqual(
+    (await calls(tab)).map((said) => said.call === "openLink" ? ["link", said.url] : said.call === "openPanel" ? ["thread", said.detail] : said.call === "cancelWait" ? ["cancel", said.wait] : null).filter(Boolean),
+    [["link", "https://github.com/acme/api/pull/482"], ["thread", "other"], ["cancel", "w3"], ["cancel", "w4"]],
+  );
+  await tab.run(`${button("Cancel all")}.click()`);
+  const cancelled = (await calls(tab)).filter((said) => said.call === "cancelWait").map((said) => said.wait);
+  assert.deepEqual(cancelled.slice(-4), ["w1", "w2", "w3", "w4"]);
 });
 
 test("mid-turn going preserves open tasks, focus, five questions, offline marks, scroll room, and thread switches", async () => {
@@ -1879,7 +1885,7 @@ test("mid-turn going preserves open tasks, focus, five questions, offline marks,
   const fiveUrgent = Object.fromEntries(Object.entries(scene.subthreads!).slice(0, 6).map(([thread, one], i) => [thread, { ...one, state: i < 5 ? "needs_you" : "working", asks: i < 5 ? `Question ${i}?` : null }]));
   await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(fiveUrgent)} }); ${frame}`);
   await tell({ kind: "background", tasks: [] });
-  assert.deepEqual(await tab.run("return [document.querySelectorAll('.going > .subthread').length, document.querySelector('.going > .rest')?.innerText.trim()]"), [5, "1 more"]);
+  assert.deepEqual(await tab.run("return [document.querySelectorAll('.going > .subthread').length, document.querySelector('.going > .rest')?.innerText.trim()]"), [3, "3 more"]);
 
   const oneUrgentFourWorking = Object.fromEntries(Object.entries(scene.subthreads!).slice(0, 5).map(([thread, one], i) => [thread, { ...one, state: i === 0 ? "needs_you" : "working", asks: i === 0 ? "Question?" : null }]));
   await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(oneUrgentFourWorking)} }); ${frame}`);
@@ -1914,13 +1920,13 @@ test("a step's time is right beside it", async () => {
   assert.ok(gap > 0 && gap < 12, `${gap}`);
 });
 
-test("the threads it waits for open from their names", async () => {
+test("a single non-child thread wait opens from its name", async () => {
   const { tab } = await host.open("waiting", {
-    edit: ({ summary }) => (summary.waits = [{ id: "w", for: { what: "threads", threads: ["a", "b"] }, text: '"Install on Linux" and "Install on Windows"', until_ms: NOW + 60_000 }]),
+    edit: ({ summary }) => (summary.waiting = [{ ids: ["w"], kind: "thread", label: "Install on Linux", text: '"Install on Linux"', target: { is: "thread", thread: "a" }, at_ms: NOW + 60_000, show_time: false, is_timer: false }]),
   });
-  assert.match(await tab.run<string>("return document.querySelector('.waits').innerText"), /^Waiting for "Install on Linux" and "Install on Windows", until .+\. Cancel$/);
-  await tab.run("document.querySelectorAll('.waits .link:not(:last-child)').forEach((link) => link.click())");
-  assert.deepEqual((await calls(tab)).map((said) => said.call === "openPanel" && [said.name, said.detail]), [["thread", "a"], ["thread", "b"]]);
+  assert.match(await tab.run<string>("return document.querySelector('.waits').innerText"), /^Waiting for "Install on Linux"\.\s+Cancel$/);
+  await tab.run("document.querySelector('.waits .link').click()");
+  assert.deepEqual((await calls(tab)).map((said) => said.call === "openPanel" && [said.name, said.detail]), [["thread", "a"]]);
 });
 
 test("what a finished thread waits for keeps its distance from what came last", async () => {
@@ -1935,7 +1941,7 @@ test("what a finished thread waits for keeps its distance from what came last", 
           const end = scene.events.pop()!;
           for (const event of [...events, ...more]) scene.events.push({ ...event, seq: scene.events.length + 1, at_ms: end.at_ms } as Event);
           scene.events.push({ ...end, seq: scene.events.length + 1 });
-          scene.summary = scene.events.reduce(summaryAfter, { ...scene.summary, background: [], waits: [], wake_ups: [] });
+          scene.summary = scene.events.reduce(summaryAfter, { ...scene.summary, background: [], waiting: [] });
         },
       });
       await tab.run(atRest);

@@ -329,6 +329,9 @@ fn wait(what: Awaited, text: &str) -> Wait {
         what,
         text: text.to_owned(),
         until_ms: 60_000,
+        has_deadline: false,
+        is_automatic: false,
+        auto_track: Default::default(),
     }
 }
 

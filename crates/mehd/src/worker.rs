@@ -345,6 +345,7 @@ enum Command {
     },
     Record {
         kind: EventKind,
+        auto_wait: Option<Wait>,
         tool_call: Option<SavedToolCall>,
     },
     SaveToolCall(SavedToolCall),
@@ -1573,7 +1574,7 @@ impl Worker {
         let items = self.shared.store.with(|store| store.waiting(thread))?;
         let unheard: Vec<_> = items.iter().filter_map(Item::unheard).collect();
         let waits = self.summary(thread)?.waits;
-        Ok(would_end(&waits, others, &unheard))
+        Ok(would_end(thread, &waits, others, &unheard))
     }
 
     pub fn has_news(&self, finished: &Finished) -> Result<bool> {
@@ -1811,11 +1812,30 @@ impl Worker {
     pub async fn record_tool(
         &self,
         thread: ThreadId,
+        kind: EventKind,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
+        self.record_tool_and_wait(thread, kind, None, tool_call)
+            .await
+    }
+
+    pub async fn record_tool_and_wait(
+        &self,
+        thread: ThreadId,
         mut kind: EventKind,
+        auto_wait: Option<Wait>,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
         self.shared.media.describe(kind.content_mut()).await;
-        self.ask(thread, Command::Record { kind, tool_call }).await
+        self.ask(
+            thread,
+            Command::Record {
+                kind,
+                auto_wait,
+                tool_call,
+            },
+        )
+        .await
     }
 
     pub async fn stay_quiet(
@@ -1835,6 +1855,7 @@ impl Worker {
                 let note = serde_json::Value::Null;
                 let forget = Command::Record {
                     kind: EventKind::Noted { by, note },
+                    auto_wait: None,
                     tool_call: None,
                 };
                 self.ask(thread, forget).await?;
