@@ -32,8 +32,9 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{
-        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, PrState, PrStatus,
-        PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, LiveStatusEffect,
+        PrState, PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait,
+        WakeUp,
         samples::{self, every_kind, every_live, id},
     },
     made::Made,
@@ -55,6 +56,7 @@ use ts_rs::{Config, TS, TypeVisitor};
 
 const TYPES: &str = "../../web/conversation/src/proto.ts";
 const STATUSES: &str = "../../web/conversation/src/pr-status.ts";
+const LIVE_STATUS: &str = "../../web/conversation/src/live-status.ts";
 const PR_STATUS_FOR_EXTENSIONS: &str = "../../web/conversation/src/frame/pr-status.ts";
 const LIMITS_OF_A_PAGE: &str = "../../web/conversation/src/frame/limits.ts";
 const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
@@ -325,6 +327,40 @@ import type {{ PrStatus, Tone }} from \"./proto.ts\";
 export const PR: Record<PrStatus, {{ icon: IconName; tone: Tone; says: string }}> = {{
 {lines}}};
 "
+    )
+}
+
+fn live_status() -> String {
+    let mut clears_thought = BTreeSet::new();
+    let mut clears_trouble = BTreeSet::new();
+    for kind in every_kind() {
+        let name = serde_json::to_value(&kind).unwrap()["kind"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        match kind.live_status_effect() {
+            LiveStatusEffect::ClearAll => {
+                clears_thought.insert(name.clone());
+                clears_trouble.insert(name);
+            }
+            LiveStatusEffect::ClearTrouble => {
+                clears_trouble.insert(name);
+            }
+            LiveStatusEffect::Keep => {}
+        }
+    }
+    let list = |names: &BTreeSet<String>| {
+        names
+            .iter()
+            .map(|name| format!("  {},\n", json!(name)))
+            .collect::<String>()
+    };
+    format!(
+        "import type {{ Event }} from \"./proto.ts\";\n\n\
+         export const CLEARS_THOUGHT: ReadonlySet<Event[\"kind\"]> = new Set([\n{}]);\n\n\
+         export const CLEARS_TROUBLE: ReadonlySet<Event[\"kind\"]> = new Set([\n{}]);\n",
+        list(&clears_thought),
+        list(&clears_trouble),
     )
 }
 
@@ -1140,6 +1176,11 @@ fn a_page_of_an_extension_has_the_limits_of_the_gateway() {
 fn the_page_draws_a_pull_request_as_the_apps_do() {
     is_up_to_date(STATUSES, &statuses());
     is_up_to_date(PR_STATUS_FOR_EXTENSIONS, &pr_status_for_extensions());
+}
+
+#[test]
+fn the_page_clears_live_status_as_rust_does() {
+    is_up_to_date(LIVE_STATUS, &live_status());
 }
 
 #[test]

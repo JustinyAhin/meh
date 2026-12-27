@@ -1626,8 +1626,9 @@ impl<V: View> Conversation<V> {
                     self.tell_workflow(&task);
                 }
                 live => {
-                    live.apply_status(&mut self.live_status);
-                    self.tell(&Tells::Live { live: &live });
+                    if let Some(live) = live.apply_status(&mut self.live_status) {
+                        self.tell(&Tells::Live { live: &live });
+                    }
                 }
             },
             ThreadNews::CaughtUp => {

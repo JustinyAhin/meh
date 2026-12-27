@@ -882,6 +882,13 @@ async fn live_status_replayed_before_page_is_ready_still_shows_on_load() {
         })
         .expect("live status restored on load");
     assert!(load_at < live_at, "{told:?}");
+    bench.comes(What::News(ThreadNews::Live {
+        live: Live::Thinking { summary: None },
+    }));
+    assert!(
+        bench.told_all().iter().all(|it| it["tell"] != "live"),
+        "bare thinking must not be forwarded over an active summary"
+    );
 }
 
 #[tokio::test]

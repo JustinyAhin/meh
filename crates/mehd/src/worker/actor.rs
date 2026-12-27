@@ -1360,7 +1360,7 @@ impl Actor {
             }
             Some(SessionOutput::Ephemeral(output)) => match output {
                 EphemeralOutput::Live(live) => {
-                    if self.shared.record_live(self.thread, &live) {
+                    if let Some(live) = self.shared.record_live(self.thread, &live) {
                         let _ = self.shared.updates.send(Update::Live {
                             thread: self.thread,
                             live,

@@ -460,7 +460,7 @@ impl Shared {
         self.agents_off.lock().unwrap().contains(&profile)
     }
 
-    pub(super) fn record_live(&self, thread: ThreadId, live: &Live) -> bool {
+    pub(super) fn record_live(&self, thread: ThreadId, live: &Live) -> Option<Live> {
         let mut statuses = self.live_status.lock().unwrap();
         let mut current = statuses.remove(&thread);
         let applied = live.apply_status(&mut current);

@@ -47,9 +47,9 @@ pub fn has_news(view: &mut View, thread: ThreadId, news: ThreadNews) {
     if let Some(watched) = view.mine_mut::<State>().followed.0.get_mut(&thread) {
         let wake = match news {
             ThreadNews::Live { live } => {
-                if !live.apply_status(&mut watched.live) {
+                let Some(live) = live.apply_status(&mut watched.live) else {
                     return;
-                }
+                };
                 match &live {
                     Live::Thinking { .. } | Live::Trouble { .. } => {
                         watched.live_revision += 1;
@@ -69,9 +69,7 @@ pub fn has_news(view: &mut View, thread: ThreadId, news: ThreadNews) {
                 }
             }
             ThreadNews::Event { event } => {
-                if event.kind.apply_to_live_status(&mut watched.live)
-                    || event.kind.clears_live_status()
-                {
+                if event.kind.apply_to_live_status(&mut watched.live) {
                     watched.live_revision += 1;
                 }
                 ThreadWake::News(ThreadNews::Event { event })

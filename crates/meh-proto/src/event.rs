@@ -1104,54 +1104,130 @@ pub enum Live {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveStatusEffect {
+    Keep,
+    ClearTrouble,
+    ClearAll,
+}
+
 impl Live {
+    fn normalized(&self) -> Self {
+        match self {
+            Self::Thinking {
+                summary: Some(text),
+            } if text.trim().is_empty() => Self::Thinking { summary: None },
+            other => other.clone(),
+        }
+    }
+
     fn has_summary(&self) -> bool {
         matches!(self, Self::Thinking { summary: Some(text) } if !text.trim().is_empty())
     }
 
-    pub fn apply_status(&self, current: &mut Option<Live>) -> bool {
+    pub fn apply_status(&self, current: &mut Option<Live>) -> Option<Self> {
         match self {
             Self::Thinking { .. }
                 if !self.has_summary() && current.as_ref().is_some_and(Self::has_summary) =>
             {
-                false
+                None
             }
             Self::Thinking { .. } | Self::Trouble { .. } => {
-                *current = Some(self.clone());
-                true
+                let normalized = self.normalized();
+                *current = Some(normalized.clone());
+                Some(normalized)
             }
             Self::Text { .. } => {
                 *current = None;
-                true
+                Some(self.clone())
             }
-            Self::Background { .. } | Self::Workflow { .. } | Self::Unknown => true,
+            Self::Background { .. } | Self::Workflow { .. } | Self::Unknown => Some(self.clone()),
         }
     }
 }
 
 impl EventKind {
-    pub fn clears_live_status(&self) -> bool {
-        matches!(
-            self,
+    pub fn live_status_effect(&self) -> LiveStatusEffect {
+        match self {
             Self::AgentMessage { .. }
-                | Self::Replied { .. }
-                | Self::Delivered { .. }
-                | Self::TurnStarted
-                | Self::TurnFinished { .. }
-                | Self::Asked { .. }
-                | Self::SecretAsked(_)
-                | Self::Paused { .. }
-                | Self::SignInNeeded { .. }
-        )
+            | Self::Replied { .. }
+            | Self::Delivered { .. }
+            | Self::TurnStarted
+            | Self::TurnFinished { .. }
+            | Self::Asked { .. }
+            | Self::SecretAsked(_)
+            | Self::Paused { .. }
+            | Self::SignInNeeded { .. } => LiveStatusEffect::ClearAll,
+            Self::Step(_)
+            | Self::Plan { .. }
+            | Self::Compacted
+            | Self::Shown { .. }
+            | Self::ScreenUsed { .. }
+            | Self::Responded(_)
+            | Self::Resumed => LiveStatusEffect::ClearTrouble,
+            Self::Created { .. }
+            | Self::Renamed { .. }
+            | Self::UserMessage { .. }
+            | Self::MessageEdited { .. }
+            | Self::MessageRemoved { .. }
+            | Self::MessageHeld { .. }
+            | Self::MessageMoved { .. }
+            | Self::Waiting(_)
+            | Self::WaitOver { .. }
+            | Self::CheckedOut(_)
+            | Self::Blocked(_)
+            | Self::Background { .. }
+            | Self::WakeUps { .. }
+            | Self::Note { .. }
+            | Self::Answered { .. }
+            | Self::QuestionWithdrawn { .. }
+            | Self::SecretGiven { .. }
+            | Self::SecretDeclined { .. }
+            | Self::SecretWithdrawn { .. }
+            | Self::Suggested(_)
+            | Self::SuggestionOver { .. }
+            | Self::ThreadSplitOff { .. }
+            | Self::SubthreadStarted { .. }
+            | Self::SubthreadAdopted { .. }
+            | Self::ParentChanged { .. }
+            | Self::SubthreadFinished { .. }
+            | Self::ThreadTold { .. }
+            | Self::ThreadRead { .. }
+            | Self::ThreadStopped { .. }
+            | Self::ModelChanged { .. }
+            | Self::GoalSet { .. }
+            | Self::GoalEdited { .. }
+            | Self::GoalResumed { .. }
+            | Self::GoalStuck { .. }
+            | Self::GoalOver { .. }
+            | Self::PrChanged { .. }
+            | Self::Pinned { .. }
+            | Self::Unread { .. }
+            | Self::Archived { .. }
+            | Self::Trying { .. }
+            | Self::Noted { .. }
+            | Self::Restored
+            | Self::Expired
+            | Self::Skipped(_)
+            | Self::Unknown => LiveStatusEffect::Keep,
+        }
     }
 
     pub fn apply_to_live_status(&self, current: &mut Option<Live>) -> bool {
-        let clears = self.clears_live_status()
-            || (matches!(self, Self::Step(_)) && matches!(current, Some(Live::Trouble { .. })));
-        if clears {
-            return current.take().is_some();
+        match self.live_status_effect() {
+            LiveStatusEffect::ClearAll => {
+                *current = None;
+                true
+            }
+            LiveStatusEffect::ClearTrouble => {
+                if matches!(current, Some(Live::Trouble { .. })) {
+                    *current = None;
+                    return true;
+                }
+                false
+            }
+            LiveStatusEffect::Keep => false,
         }
-        false
     }
 }
 
@@ -1227,15 +1303,19 @@ mod tests {
         let thinking = Live::Thinking {
             summary: Some("Checking tests".into()),
         };
-        assert!(thinking.apply_status(&mut status));
+        assert_eq!(thinking.apply_status(&mut status), Some(thinking.clone()));
         assert_eq!(status, Some(thinking.clone()));
-        assert!(!Live::Thinking { summary: None }.apply_status(&mut status));
+        assert_eq!(
+            Live::Thinking { summary: None }.apply_status(&mut status),
+            None
+        );
         assert_eq!(status, Some(thinking.clone()));
-        assert!(
-            !Live::Thinking {
+        assert_eq!(
+            Live::Thinking {
                 summary: Some("   ".into()),
             }
-            .apply_status(&mut status)
+            .apply_status(&mut status),
+            None
         );
         assert_eq!(status, Some(thinking.clone()));
         let background = Live::Background {
@@ -1244,7 +1324,10 @@ mod tests {
             output: "ok".into(),
             last_output_ms: None,
         };
-        background.apply_status(&mut status);
+        assert_eq!(
+            background.apply_status(&mut status),
+            Some(background.clone())
+        );
         assert_eq!(status, Some(thinking.clone()));
         let running_step = EventKind::Step(Step {
             id: "s1".into(),
@@ -1258,7 +1341,7 @@ mod tests {
             helper: None,
             tool: None,
         });
-        assert!(!running_step.clears_live_status());
+        assert!(!running_step.apply_to_live_status(&mut status));
         let done_step = EventKind::Step(Step {
             status: StepStatus::Done,
             ..match running_step.clone() {
@@ -1266,18 +1349,38 @@ mod tests {
                 _ => unreachable!(),
             }
         });
-        assert!(!done_step.clears_live_status());
         assert!(!done_step.apply_to_live_status(&mut status));
-        assert_eq!(status, Some(thinking));
+        assert_eq!(status, Some(thinking.clone()));
         let trouble = Live::Trouble {
             text: "Retrying".into(),
         };
-        trouble.apply_status(&mut status);
+        assert_eq!(trouble.apply_status(&mut status), Some(trouble.clone()));
         assert_eq!(status, Some(trouble.clone()));
+        assert!(!EventKind::Pinned { pinned: true }.apply_to_live_status(&mut status));
+        assert!(
+            !EventKind::UserMessage {
+                id: MessageId::made_at(1),
+                content: vec![],
+                device: None,
+                queued: true,
+                from: None,
+            }
+            .apply_to_live_status(&mut status)
+        );
+        assert_eq!(status, Some(trouble.clone()));
+        assert!(EventKind::Plan { items: vec![] }.apply_to_live_status(&mut status));
+        assert_eq!(status, None);
+        trouble.apply_status(&mut status);
         assert!(done_step.apply_to_live_status(&mut status));
         assert_eq!(status, None);
         trouble.apply_status(&mut status);
-        Live::Thinking { summary: None }.apply_status(&mut status);
+        assert_eq!(
+            Live::Thinking {
+                summary: Some("   ".into()),
+            }
+            .apply_status(&mut status),
+            Some(Live::Thinking { summary: None })
+        );
         assert_eq!(status, Some(Live::Thinking { summary: None }));
         Live::Text {
             message: MessageId::made_at(1),
@@ -1285,27 +1388,30 @@ mod tests {
         }
         .apply_status(&mut status);
         assert_eq!(status, None);
-        assert!(EventKind::TurnStarted.clears_live_status());
+        assert!(EventKind::TurnStarted.apply_to_live_status(&mut status));
         assert!(
             EventKind::AgentMessage {
                 id: MessageId::made_at(1),
                 content: vec![],
             }
-            .clears_live_status()
+            .apply_to_live_status(&mut status)
         );
         assert!(
             EventKind::Replied {
                 id: MessageId::made_at(1),
                 content: vec![],
             }
-            .clears_live_status()
+            .apply_to_live_status(&mut status)
         );
         assert!(
             EventKind::Delivered {
                 messages: vec![MessageId::made_at(1)],
                 answers: vec![],
             }
-            .clears_live_status()
+            .apply_to_live_status(&mut status)
         );
+        status = Some(thinking);
+        assert!(EventKind::TurnStarted.apply_to_live_status(&mut status));
+        assert_eq!(status, None);
     }
 }

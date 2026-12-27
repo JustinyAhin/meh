@@ -9,6 +9,7 @@ import { Frames } from "./cards/frames.ts";
 import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
+import { CLEARS_THOUGHT, CLEARS_TROUBLE } from "./live-status.ts";
 import { Log } from "./log.ts";
 import { awaited, type Picture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
@@ -137,11 +138,6 @@ const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
 const mood: Mood = { trouble: "", thought: "", isAway: false, cutOff: null };
-
-const CLEARS_THOUGHT: ReadonlySet<Event["kind"]> = new Set([
-  "agent_message", "replied", "turn_started", "turn_finished", "delivered",
-  "asked", "secret_asked", "paused", "sign_in_needed",
-]);
 let answered: Id | null = null;
 const answer = (call: Call) => {
   if (call.call === "answer") answered = call.question;
@@ -451,13 +447,15 @@ function askForMissing() {
 function add(events: Event[], next: Summary, news: boolean) {
   if (!summary || next.seq >= summary.seq) summary = next;
   let clearsThought = false;
+  let clearsTrouble = false;
   for (const event of log.add(events, next)) {
     apply(event);
     if (CLEARS_THOUGHT.has(event.kind)) clearsThought = true;
+    if (CLEARS_TROUBLE.has(event.kind)) clearsTrouble = true;
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
   }
   setAway();
-  setTrouble();
+  if (clearsTrouble) setTrouble();
   if (clearsThought) setThought();
 }
 
