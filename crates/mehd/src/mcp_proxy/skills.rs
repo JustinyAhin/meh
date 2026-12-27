@@ -7,7 +7,7 @@ use crate::{
     formatting::error_string,
     outpost::{
         Outpost,
-        skills::{kept::File, offered::Offered},
+        skills::{offered::Offered, storage::SkillFile},
     },
     packs::copy::Copy,
 };
@@ -86,13 +86,13 @@ impl McpProxy {
         let tells = meh_telemetry::blocking(move || {
             let files = copy.files().iter();
             let files: Vec<_> = files
-                .map(|(path, its)| File {
+                .map(|(path, its)| SkillFile {
                     path,
                     content: &its.content.0,
-                    runs: its.is_program || its.content.0.starts_with(b"#!"),
+                    executable: its.is_program || its.content.0.starts_with(b"#!"),
                 })
                 .collect();
-            let place = outpost.lays_out(thread, &offered, &files)?;
+            let place = outpost.materialize_skill(thread, &offered, &files)?;
             io::Result::Ok(answer::told(&offered.from(), &place, &files))
         });
         tells.await.map_err(error_string)?.map_err(error_string)

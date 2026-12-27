@@ -1,7 +1,7 @@
 mod guide;
-pub mod kept;
 pub mod offered;
 mod served;
+pub mod storage;
 mod uncommitted;
 
 pub use crate::repository::{guide::skills_for, shared_skills};

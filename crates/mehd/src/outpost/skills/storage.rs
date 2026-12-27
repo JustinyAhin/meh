@@ -13,24 +13,24 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const SUM: usize = 16;
-const COMING: &str = "coming";
-const ONLY_READ: u32 = 0o555;
-const READ_NOT_RUN: u32 = 0o444;
-const LARGEST_COMPARED: u64 = 256 * 1024;
-const MOST_LINES: usize = 20;
-const LONGEST_LINE: usize = 200;
-const MOST_COMPARED: usize = 5;
-const COMPARES_FOR: Duration = Duration::from_millis(200);
+const HASH_PREFIX_LEN: usize = 16;
+const TEMP_SUFFIX: &str = "coming";
+const READ_EXEC_MODE: u32 = 0o555;
+const READ_ONLY_MODE: u32 = 0o444;
+const MAX_DIFF_BYTES: u64 = 256 * 1024;
+const MAX_DIFF_LINES: usize = 20;
+const MAX_DIFF_LINE_CHARS: usize = 200;
+const MAX_DIFFED_FILES: usize = 5;
+const DIFF_TIMEOUT: Duration = Duration::from_millis(200);
 
-static CHANGES: Mutex<()> = Mutex::new(());
+static STORAGE_LOCK: Mutex<()> = Mutex::new(());
 
-fn no_other_changes() -> MutexGuard<'static, ()> {
-    CHANGES.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock_storage() -> MutexGuard<'static, ()> {
+    STORAGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn write_whole(place: &Path, content: &[u8], mode: u32) -> io::Result<()> {
-    let coming = place.with_file_name(format!("{:x}.{COMING}", rand::random::<u64>()));
+fn write_atomic(place: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+    let coming = place.with_file_name(format!("{:x}.{TEMP_SUFFIX}", rand::random::<u64>()));
     let written = fs::write(&coming, content)
         .and_then(|()| fs::set_permissions(&coming, fs::Permissions::from_mode(mode)))
         .and_then(|()| fs::rename(&coming, place));
@@ -40,36 +40,36 @@ fn write_whole(place: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     written
 }
 
-pub struct Kept(PathBuf);
+pub struct SkillArchiveCache(PathBuf);
 
-impl Kept {
-    pub fn in_folder(folder: PathBuf) -> io::Result<Self> {
+impl SkillArchiveCache {
+    pub fn open(folder: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&folder)?;
         Ok(Self(folder))
     }
 
-    fn is_used(place: &Path) {
+    fn touch_mtime(place: &Path) {
         let _ = fs::File::open(place).and_then(|file| file.set_modified(SystemTime::now()));
     }
 
-    pub fn copy(&self, sum: &str) -> Saved<Copy> {
+    pub fn read(&self, sum: &str) -> Saved<Copy> {
         let place = self.0.join(sum);
         let its = Saved::at(&place, |written| Copy::read(written, sum));
         if matches!(its, Saved::AsItWas(_)) {
-            Self::is_used(&place);
+            Self::touch_mtime(&place);
         }
         its
     }
 
-    pub fn keep(&self, sum: &str, sent: &[u8]) -> io::Result<Copy> {
+    pub fn store(&self, sum: &str, sent: &[u8]) -> io::Result<Copy> {
         let copy = Copy::read(sent, sum)?;
-        let _alone = no_other_changes();
-        write_whole(&self.0.join(sum), sent, READ_NOT_RUN)?;
+        let _alone = lock_storage();
+        write_atomic(&self.0.join(sum), sent, READ_ONLY_MODE)?;
         Ok(copy)
     }
 
-    pub fn only(&self, given: &BTreeSet<String>, most: u64) -> io::Result<()> {
-        let _alone = no_other_changes();
+    pub fn prune(&self, given: &BTreeSet<String>, most: u64) -> io::Result<()> {
+        let _alone = lock_storage();
         let mut all = vec![];
         for one in fs::read_dir(&self.0)? {
             let one = one?;
@@ -83,7 +83,7 @@ impl Kept {
                     let age = about.modified()?.elapsed().unwrap_or_default();
                     all.push((age, about.len(), one.path()));
                 }
-                false => delete_one(&one.path())?,
+                false => remove_path(&one.path())?,
             }
         }
         all.sort();
@@ -91,47 +91,47 @@ impl Kept {
         for (_, size, place) in all {
             kept += size;
             if kept > most {
-                delete_one(&place)?;
+                remove_path(&place)?;
             }
         }
         Ok(())
     }
 }
 
-fn delete_one(place: &Path) -> io::Result<()> {
+fn remove_path(place: &Path) -> io::Result<()> {
     match place.symlink_metadata()?.is_dir() {
         true => delete(place),
         false => fs::remove_file(place),
     }
 }
 
-pub struct File<'a> {
+pub struct SkillFile<'a> {
     pub path: &'a str,
     pub content: &'a [u8],
-    pub runs: bool,
+    pub executable: bool,
 }
 
-pub fn lay_out(
+pub fn materialize_skill_dir(
     folder: &Path,
     (name, sum): (&str, &str),
-    files: &[File],
-    differs: impl FnOnce(Differing),
+    files: &[SkillFile],
+    differs: impl FnOnce(FileDiffs),
 ) -> io::Result<PathBuf> {
-    let _alone = no_other_changes();
-    let place = folder.join(format!("{name}-{sum:.SUM$}"));
-    match is_laid(&place, files) {
-        Laid::AsItWas => return Ok(place),
-        Laid::Differs(its) if !its.files.is_empty() => differs(its),
-        Laid::Differs(_) | Laid::Gone => {}
+    let _alone = lock_storage();
+    let place = folder.join(format!("{name}-{sum:.HASH_PREFIX_LEN$}"));
+    match verify_skill_dir(&place, files) {
+        DirCheck::Matches => return Ok(place),
+        DirCheck::Differs(its) if !its.files.is_empty() => differs(its),
+        DirCheck::Differs(_) | DirCheck::Missing => {}
     }
     fs::create_dir_all(folder)?;
-    let coming = folder.join(format!("{name}-{:x}.{COMING}", rand::random::<u64>()));
-    let laid_out = write_all(&coming, files).and_then(|()| {
+    let coming = folder.join(format!("{name}-{:x}.{TEMP_SUFFIX}", rand::random::<u64>()));
+    let laid_out = write_skill_tree(&coming, files).and_then(|()| {
         if place.symlink_metadata().is_ok() {
-            delete_one(&place)?;
+            remove_path(&place)?;
         }
         fs::rename(&coming, &place)?;
-        fs::set_permissions(&place, fs::Permissions::from_mode(ONLY_READ))
+        fs::set_permissions(&place, fs::Permissions::from_mode(READ_EXEC_MODE))
     });
     if laid_out.is_err() {
         let _ = delete(&coming);
@@ -139,59 +139,65 @@ pub fn lay_out(
     laid_out.map(|()| place)
 }
 
-fn folders_of<'a>(files: &'a [File]) -> BTreeSet<&'a Path> {
+fn parent_dirs<'a>(files: &'a [SkillFile]) -> BTreeSet<&'a Path> {
     let folders = files
         .iter()
         .flat_map(|file| Path::new(file.path).ancestors().skip(1));
     folders.collect()
 }
 
-const fn mode_of(runs: bool) -> u32 {
-    match runs {
-        true => ONLY_READ,
-        false => READ_NOT_RUN,
+const fn file_mode(executable: bool) -> u32 {
+    match executable {
+        true => READ_EXEC_MODE,
+        false => READ_ONLY_MODE,
     }
 }
 
-fn write_all(root: &Path, files: &[File]) -> io::Result<()> {
-    let folders = folders_of(files);
+fn write_skill_tree(root: &Path, files: &[SkillFile]) -> io::Result<()> {
+    let folders = parent_dirs(files);
     for folder in &folders {
         fs::create_dir_all(root.join(folder))?;
     }
     for file in files {
         let place = root.join(file.path);
         fs::write(&place, file.content)?;
-        fs::set_permissions(&place, fs::Permissions::from_mode(mode_of(file.runs)))?;
+        fs::set_permissions(
+            &place,
+            fs::Permissions::from_mode(file_mode(file.executable)),
+        )?;
     }
     let mut inside = folders
         .iter()
         .filter(|folder| !folder.as_os_str().is_empty())
         .rev();
     inside.try_for_each(|folder| {
-        fs::set_permissions(root.join(folder), fs::Permissions::from_mode(ONLY_READ))
+        fs::set_permissions(
+            root.join(folder),
+            fs::Permissions::from_mode(READ_EXEC_MODE),
+        )
     })
 }
 
 #[derive(Default)]
-pub struct Differing {
+pub struct FileDiffs {
     pub files: BTreeMap<String, Was>,
     pub text: BTreeMap<String, Vec<String>>,
 }
 
-enum Laid {
-    AsItWas,
-    Gone,
-    Differs(Differing),
+enum DirCheck {
+    Matches,
+    Missing,
+    Differs(FileDiffs),
 }
 
-fn changed_lines(before: &[u8], now: &[u8]) -> Option<Vec<String>> {
+fn unified_diff_lines(before: &[u8], now: &[u8]) -> Option<Vec<String>> {
     let (before, now) = (std::str::from_utf8(before), std::str::from_utf8(now));
     let (before, now) = (before.ok()?, now.ok()?);
     if [before, now].iter().any(|text| text.contains('\0')) {
         return None;
     }
     let mut compares = TextDiff::configure();
-    let compared = compares.timeout(COMPARES_FOR).diff_lines(before, now);
+    let compared = compares.timeout(DIFF_TIMEOUT).diff_lines(before, now);
     let groups = compared.grouped_ops(1);
     let ops = groups.iter().flatten();
     let changes = ops.flat_map(|op| compared.iter_changes(op));
@@ -202,42 +208,42 @@ fn changed_lines(before: &[u8], now: &[u8]) -> Option<Vec<String>> {
             ChangeTag::Equal => ' ',
         };
         let line = change.value().trim_end_matches(['\r', '\n']);
-        let line: String = line.chars().take(LONGEST_LINE).collect();
+        let line: String = line.chars().take(MAX_DIFF_LINE_CHARS).collect();
         format!("{mark} {line}")
     });
-    Some(lines.take(MOST_LINES).collect())
+    Some(lines.take(MAX_DIFF_LINES).collect())
 }
 
-fn is_laid(root: &Path, files: &[File]) -> Laid {
+fn verify_skill_dir(root: &Path, files: &[SkillFile]) -> DirCheck {
     let there = root.symlink_metadata();
     if there.is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
-        return Laid::Gone;
+        return DirCheck::Missing;
     }
-    let mut looks = Looks {
+    let mut verifier = DirVerifier {
         root,
         files,
-        folders: folders_of(files),
+        folders: parent_dirs(files),
         is_right: true,
-        differs: Differing::default(),
+        differs: FileDiffs::default(),
     };
-    looks.at_folders();
-    looks.at_files();
-    match looks.is_right && looks.differs.files.is_empty() {
-        true => Laid::AsItWas,
-        false => Laid::Differs(looks.differs),
+    verifier.check_dirs();
+    verifier.check_files();
+    match verifier.is_right && verifier.differs.files.is_empty() {
+        true => DirCheck::Matches,
+        false => DirCheck::Differs(verifier.differs),
     }
 }
 
-struct Looks<'a> {
+struct DirVerifier<'a> {
     root: &'a Path,
-    files: &'a [File<'a>],
+    files: &'a [SkillFile<'a>],
     folders: BTreeSet<&'a Path>,
     is_right: bool,
-    differs: Differing,
+    differs: FileDiffs,
 }
 
-impl Looks<'_> {
-    fn differs(&mut self, path: &Path, was: Was) {
+impl DirVerifier<'_> {
+    fn record_diff(&mut self, path: &Path, was: Was) {
         self.is_right = false;
         let files = &mut self.differs.files;
         if files.len() <= MOST_FILES {
@@ -245,19 +251,19 @@ impl Looks<'_> {
         }
     }
 
-    fn compares(&mut self, file: &File, now: &[u8]) {
+    fn record_text_diff(&mut self, file: &SkillFile, now: &[u8]) {
         let is_small = [file.content, now]
             .iter()
-            .all(|text| text.len() as u64 <= LARGEST_COMPARED);
+            .all(|text| text.len() as u64 <= MAX_DIFF_BYTES);
         if is_small
-            && self.differs.text.len() < MOST_COMPARED
-            && let Some(lines) = changed_lines(file.content, now)
+            && self.differs.text.len() < MAX_DIFFED_FILES
+            && let Some(lines) = unified_diff_lines(file.content, now)
         {
             self.differs.text.insert(file.path.to_owned(), lines);
         }
     }
 
-    fn at_folders(&mut self) {
+    fn check_dirs(&mut self) {
         let mut there = BTreeSet::new();
         for folder in self.folders.clone() {
             let place = match folder.as_os_str().is_empty() {
@@ -272,13 +278,13 @@ impl Looks<'_> {
                 continue;
             };
             there.insert(folder);
-            self.is_right &= mode(&about) == ONLY_READ;
-            self.at_whats_in(folder, &place);
+            self.is_right &= permission_bits(&about) == READ_EXEC_MODE;
+            self.check_extra_entries(folder, &place);
         }
         self.folders = there;
     }
 
-    fn at_whats_in(&mut self, folder: &Path, place: &Path) {
+    fn check_extra_entries(&mut self, folder: &Path, place: &Path) {
         let Ok(there) = fs::read_dir(place) else {
             self.is_right = false;
             return;
@@ -291,12 +297,12 @@ impl Looks<'_> {
             let path = folder.join(one.file_name());
             let is_a_file = self.files.iter().any(|file| Path::new(file.path) == path);
             if !is_a_file && !self.folders.contains(&*path) {
-                self.differs(&path, Was::Added);
+                self.record_diff(&path, Was::Added);
             }
         }
     }
 
-    fn at_files(&mut self) {
+    fn check_files(&mut self) {
         for file in self.files {
             let path = Path::new(file.path);
             let is_in_one = path
@@ -306,35 +312,35 @@ impl Looks<'_> {
             let about = place.symlink_metadata();
             match about {
                 Ok(about) if is_in_one && about.is_file() => {
-                    self.is_right &= mode(&about) == mode_of(file.runs);
+                    self.is_right &= permission_bits(&about) == file_mode(file.executable);
                     let is_as_long = about.len() == file.content.len() as u64;
-                    if !is_as_long && about.len() > LARGEST_COMPARED {
-                        self.differs(path, Was::Changed);
+                    if !is_as_long && about.len() > MAX_DIFF_BYTES {
+                        self.record_diff(path, Was::Changed);
                         continue;
                     }
                     match fs::read(&place) {
                         Ok(content) if content == file.content => {}
                         Ok(content) => {
-                            self.differs(path, Was::Changed);
-                            self.compares(file, &content);
+                            self.record_diff(path, Was::Changed);
+                            self.record_text_diff(file, &content);
                         }
                         Err(_) => self.is_right = false,
                     }
                 }
-                Ok(_) if is_in_one => self.differs(path, Was::Changed),
-                Err(error) if !is_not_there(&error) => self.is_right = false,
-                _ => self.differs(path, Was::Missing),
+                Ok(_) if is_in_one => self.record_diff(path, Was::Changed),
+                Err(error) if !is_not_found_error(&error) => self.is_right = false,
+                _ => self.record_diff(path, Was::Missing),
             }
         }
     }
 }
 
-fn is_not_there(error: &io::Error) -> bool {
+fn is_not_found_error(error: &io::Error) -> bool {
     use io::ErrorKind::{NotADirectory, NotFound};
     matches!(error.kind(), NotFound | NotADirectory)
 }
 
-fn mode(about: &fs::Metadata) -> u32 {
+fn permission_bits(about: &fs::Metadata) -> u32 {
     about.permissions().mode() & 0o777
 }
 
@@ -347,22 +353,24 @@ mod tests {
     };
 
     #[test]
-    fn what_an_agent_got_is_put_right_and_each_file_that_wasnt_is_told() {
+    fn materialized_skill_is_repaired_and_mismatches_are_reported() {
         let folder = meh_testing::Folder::new();
         let all = [
             ("SKILL.md", REFUNDS, false),
             ("more/run.sh", "#!/bin/sh", true),
         ];
-        let files = all.map(|(path, content, runs)| File {
+        let files = all.map(|(path, content, executable)| SkillFile {
             path,
             content: content.as_bytes(),
-            runs,
+            executable,
         });
         let sum = "a".repeat(64);
         let lays = || {
             let mut found = BTreeMap::new();
             let into = &folder.join("skills");
-            let place = lay_out(into, ("refunds", &sum), &files, |its| found = its.files).unwrap();
+            let place =
+                materialize_skill_dir(into, ("refunds", &sum), &files, |its| found = its.files)
+                    .unwrap();
             let found = found
                 .into_iter()
                 .map(|(path, was)| format!("{path} {was:?}"));
@@ -372,9 +380,9 @@ mod tests {
         assert!(found.is_empty(), "nothing was there");
         let run = place.join("more/run.sh");
         let mode = |at: &Path| at.metadata().unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&place.join("SKILL.md")), READ_NOT_RUN);
+        assert_eq!(mode(&place.join("SKILL.md")), READ_ONLY_MODE);
         for its in [&run, &place.join("more"), &place] {
-            assert_eq!(mode(its), ONLY_READ);
+            assert_eq!(mode(its), READ_EXEC_MODE);
         }
         let since = place.metadata().unwrap().modified().unwrap();
         assert_eq!(lays(), (place.clone(), vec![]));
@@ -436,7 +444,8 @@ mod tests {
                     let same = folder.join("same");
                     fs::rename(&place, &same).unwrap();
                     for its in [&same.join("more"), &same] {
-                        fs::set_permissions(its, fs::Permissions::from_mode(ONLY_READ)).unwrap();
+                        fs::set_permissions(its, fs::Permissions::from_mode(READ_EXEC_MODE))
+                            .unwrap();
                     }
                     links(&same, &place);
                 },
@@ -459,7 +468,10 @@ mod tests {
             assert_eq!(fs::read_to_string(&run).unwrap(), "#!/bin/sh");
             let left = |at: &Path| fs::read_dir(at).unwrap().count();
             assert_eq!((left(&place), left(&more)), (2, 1));
-            assert_eq!((mode(&place), mode(&more)), (ONLY_READ, ONLY_READ));
+            assert_eq!(
+                (mode(&place), mode(&more)),
+                (READ_EXEC_MODE, READ_EXEC_MODE)
+            );
         }
         assert!(Path::new("/etc").exists());
         let beside = fs::read_dir(folder.join("skills")).unwrap().count();
@@ -469,34 +481,41 @@ mod tests {
     }
 
     #[test]
-    fn whats_changed_is_told_with_a_line_around_it_and_never_too_much() {
-        let of = |before: &str, now: &str| changed_lines(before.as_bytes(), now.as_bytes());
+    fn diff_includes_context_and_respects_line_limits() {
+        let of = |before: &str, now: &str| unified_diff_lines(before.as_bytes(), now.as_bytes());
         let before = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
         let now = "one\n2\nthree\nfour\nfive\nsix\nseven\neight";
         let told = of(before, now).unwrap();
         let expected = ["  one", "- two", "+ 2", "  three", "  seven", "+ eight"];
         assert_eq!(told, expected);
-        assert_eq!(changed_lines(b"a", &[0xff, 0xfe]), None, "it's no text");
+        assert_eq!(
+            unified_diff_lines(b"a", &[0xff, 0xfe]),
+            None,
+            "it's no text"
+        );
         assert_eq!(of("a", "a\0b"), None);
         let long = "x".repeat(1000);
         let many = vec![long.as_str(); 1000].join("\n");
         let told = of("", &many).unwrap();
-        assert_eq!(told.len(), MOST_LINES);
-        assert!(told.iter().all(|line| line.len() == LONGEST_LINE + 2));
+        assert_eq!(told.len(), MAX_DIFF_LINES);
+        assert!(
+            told.iter()
+                .all(|line| line.len() == MAX_DIFF_LINE_CHARS + 2)
+        );
     }
 
     #[test]
-    fn a_file_too_large_to_compare_is_only_named() {
+    fn oversized_changed_file_omits_line_diff() {
         let folder = meh_testing::Folder::new();
         let sum = "a".repeat(64);
-        let file = |content: &'static str| File {
+        let file = |content: &'static str| SkillFile {
             path: "SKILL.md",
             content: content.as_bytes(),
-            runs: false,
+            executable: false,
         };
         let lays = || {
-            let mut found = Differing::default();
-            let place = lay_out(&folder, ("ship", &sum), &[file("Ship.\n")], |its| {
+            let mut found = FileDiffs::default();
+            let place = materialize_skill_dir(&folder, ("ship", &sum), &[file("Ship.\n")], |its| {
                 found = its;
             });
             (place.unwrap().join("SKILL.md"), found)
@@ -509,41 +528,45 @@ mod tests {
         };
         let small = becomes("Ship it.\n");
         assert_eq!(small.text["SKILL.md"], ["- Ship.", "+ Ship it."]);
-        let large = becomes(&"x".repeat(LARGEST_COMPARED as usize + 1));
+        let large = becomes(&"x".repeat(MAX_DIFF_BYTES as usize + 1));
         assert_eq!(large.files["SKILL.md"], Was::Changed);
         assert!(large.text.is_empty());
     }
 
     #[test]
-    fn a_copy_is_used_again_unless_it_was_changed_and_until_its_not_given_any_more() {
+    fn archive_cache_reuses_valid_entries_and_prunes_by_size_and_allowlist() {
         let folder = meh_testing::Folder::new();
         let place = folder.join("copies");
-        let kept = Kept::in_folder(place.clone()).unwrap();
+        let cache = SkillArchiveCache::open(place.clone()).unwrap();
         let copy = |sheet: &str| {
             let its = Copy::of(files(&[("SKILL.md", sheet, false)])).unwrap();
             (sum_of_all(&its.sums()), its)
         };
         let [(sum, its), (other, another)] = [copy(REFUNDS), copy("Else.")];
         let sent = its.written().unwrap();
-        assert_eq!(kept.copy(&sum), Saved::Lacks);
-        assert!(kept.keep(&other, &sent).is_err());
-        assert_eq!(kept.keep(&sum, &sent).unwrap(), its);
-        assert_eq!(kept.copy(&sum), Saved::AsItWas(its.clone()));
-        write_whole(&place.join(&sum), b"Else.", READ_NOT_RUN).unwrap();
-        assert_eq!(kept.copy(&sum), Saved::Differs);
-        kept.keep(&sum, &sent).unwrap();
+        assert_eq!(cache.read(&sum), Saved::Lacks);
+        assert!(cache.store(&other, &sent).is_err());
+        assert_eq!(cache.store(&sum, &sent).unwrap(), its);
+        assert_eq!(cache.read(&sum), Saved::AsItWas(its.clone()));
+        write_atomic(&place.join(&sum), b"Else.", READ_ONLY_MODE).unwrap();
+        assert_eq!(cache.read(&sum), Saved::Differs);
+        cache.store(&sum, &sent).unwrap();
 
-        kept.keep(&other, &another.written().unwrap()).unwrap();
+        cache.store(&other, &another.written().unwrap()).unwrap();
         let both: BTreeSet<_> = [sum.clone(), other.clone()].into();
-        kept.only(&both, u64::MAX).unwrap();
-        assert_eq!(kept.copy(&other), Saved::AsItWas(another));
+        cache.prune(&both, u64::MAX).unwrap();
+        assert_eq!(cache.read(&other), Saved::AsItWas(another));
         let long_ago = SystemTime::now() - Duration::from_secs(60);
         let unused = fs::File::open(place.join(&other)).unwrap();
         unused.set_modified(long_ago).unwrap();
-        kept.only(&both, sent.len() as u64).unwrap();
-        assert_eq!(kept.copy(&other), Saved::Lacks, "there's only room for one");
-        assert_eq!(kept.copy(&sum), Saved::AsItWas(its));
-        kept.only(&BTreeSet::new(), u64::MAX).unwrap();
-        assert_eq!(kept.copy(&sum), Saved::Lacks, "nobody may use it any more");
+        cache.prune(&both, sent.len() as u64).unwrap();
+        assert_eq!(
+            cache.read(&other),
+            Saved::Lacks,
+            "there's only room for one"
+        );
+        assert_eq!(cache.read(&sum), Saved::AsItWas(its));
+        cache.prune(&BTreeSet::new(), u64::MAX).unwrap();
+        assert_eq!(cache.read(&sum), Saved::Lacks, "nobody may use it any more");
     }
 }

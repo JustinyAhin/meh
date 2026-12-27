@@ -1,4 +1,4 @@
-use crate::{mcp::skills::SHEET, outpost::skills::kept::File};
+use crate::{mcp::skills::SHEET, outpost::skills::storage::SkillFile};
 use std::{collections::BTreeMap, path::Path};
 
 const LONGEST_SHEET: usize = 100_000;
@@ -21,7 +21,7 @@ fn some_of(names: &[String]) -> String {
     }
 }
 
-fn by_folder(files: &[&File]) -> String {
+fn by_folder(files: &[&SkillFile]) -> String {
     let mut folders: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for file in files {
         let (folder, name) = file.path.split_once('/').unwrap_or(("", file.path));
@@ -35,7 +35,7 @@ fn by_folder(files: &[&File]) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-pub fn told(from: &str, place: &Path, files: &[File]) -> String {
+pub fn told(from: &str, place: &Path, files: &[SkillFile]) -> String {
     let (sheet, others): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.path == SHEET);
     let mut parts = vec![format!(
         "From {from}. All its files are in {}. They're read-only, so copy one before you change it.",
@@ -57,10 +57,10 @@ mod tests {
     use super::*;
 
     fn told(sheet: &str, others: &[&str]) -> String {
-        let file = |path, content| File {
+        let file = |path, content| SkillFile {
             path,
             content,
-            runs: false,
+            executable: false,
         };
         let others = others.iter().map(|path| file(path, &[0; 1500][..]));
         let files: Vec<_> = [file(SHEET, sheet.as_bytes())]
