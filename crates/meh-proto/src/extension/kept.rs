@@ -82,7 +82,7 @@ fn names_its_agent(manifest: &str) {
     }
 }
 
-fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
+fn leaves_out_what_is_newer(said: &mut Spelled, api: u32, drop_html: bool) -> Option<()> {
     let ours = Ours::try_from(said.clone()).ok()?;
     let is_newer = |kind: &Api| !kind.is_known_to(api);
     let newer: Vec<_> = ours.kinds_of_api().filter(is_newer).collect();
@@ -97,8 +97,10 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32) -> Option<()> {
     if api < SINCE_WRITES {
         leaves_out("settings", "writes");
     }
-    if api < SINCE_HTML {
+    if api < SINCE_HTML || drop_html {
         leaves_out("scopes", "html");
+    }
+    if api < SINCE_HTML {
         leaves_out("scopes", "thread_activity");
     }
     if api < SINCE_DATABASE {
@@ -301,8 +303,12 @@ impl Kept {
     }
 
     fn manifest_for(&self, api: u32) -> Option<String> {
+        self.manifest_for_with(api, false)
+    }
+
+    fn manifest_for_with(&self, api: u32, drop_html: bool) -> Option<String> {
         let mut manifest = Manifest::read(&self.manifest).ok()?;
-        leaves_out_what_is_newer(&mut manifest.said, api)?;
+        leaves_out_what_is_newer(&mut manifest.said, api, drop_html)?;
         let ours = Ours::try_from(manifest.said.clone()).ok()?;
         if ours.mistake.is_some() {
             return None;
@@ -315,7 +321,7 @@ impl Kept {
         let shape = keeps_its_shape.then_some(ONE_SHAPE);
         let needs_folder = api >= SINCE_WHOLE_FOLDERS
             && self.package().is_some_and(|mut pkg| {
-                pkg.view = pkg.view.filter(|_| api >= SINCE_HTML);
+                pkg.view = pkg.view.filter(|_| api >= SINCE_HTML && !drop_html);
                 pkg.needs_its_folder(&ours)
             });
         let whole_folder = needs_folder.then_some(SINCE_WHOLE_FOLDERS);
@@ -334,32 +340,64 @@ impl Kept {
         if self.to_fetch.is_some() {
             return None;
         }
-        let manifest: Arc<str> = self.manifest_for(api)?.into();
-        let is_in_the_old_shape = |manifest: &str| {
-            let ours = ours_in(manifest);
-            ours.is_ok_and(|ours| ours.is_in_the_old_shape())
+        let build = |drop_html: bool| -> Result<Package, bool> {
+            let manifest: Arc<str> = self.manifest_for_with(api, drop_html).ok_or(false)?.into();
+            let is_in_the_old_shape = |manifest: &str| {
+                let ours = ours_in(manifest);
+                ours.is_ok_and(|ours| ours.is_in_the_old_shape())
+            };
+            let changes_shape =
+                !is_in_the_old_shape(&self.manifest) && is_in_the_old_shape(&manifest);
+            let code = self.code.clone();
+            let code = code.map(|code| match changes_shape && !code.is_empty() {
+                true => as_an_older_engine_loads_it(&code).into(),
+                false => code,
+            });
+            let kept = Self {
+                manifest,
+                code,
+                view: self
+                    .view
+                    .clone()
+                    .filter(|_| api >= SINCE_HTML && !drop_html),
+                ..self.clone()
+            };
+            let package = kept.package().ok_or(false)?;
+            let ours = ours_in(&package.manifest).map_err(|_| false)?;
+            if (package.needs_its_folder(&ours) || !package.can_be_sent_whole())
+                && api < SINCE_WHOLE_FOLDERS
+            {
+                return Err(true);
+            }
+            package.fits_its_api().map_err(|_| false)?;
+            if api < SINCE_COMMANDS && !package.uses_its_account().map_err(|_| false)? {
+                return Err(false);
+            }
+            Ok(package)
         };
-        let changes_shape = !is_in_the_old_shape(&self.manifest) && is_in_the_old_shape(&manifest);
-        let code = self.code.clone();
-        let code = code.map(|code| match changes_shape && !code.is_empty() {
-            true => as_an_older_engine_loads_it(&code).into(),
-            false => code,
-        });
-        let kept = Self {
-            manifest,
-            code,
-            view: self.view.clone().filter(|_| api >= SINCE_HTML),
-            ..self.clone()
-        };
-        let package = kept.package()?;
-        package.fits_its_api().ok()?;
-        if api < SINCE_COMMANDS && !package.uses_its_account().ok()? {
+        match build(false) {
+            Ok(package) => return Some(package),
+            Err(false) => return None,
+            Err(true) => {}
+        }
+        let can_drop_html = api < SINCE_WHOLE_FOLDERS
+            && self.view.is_some()
+            && ours_in(&self.manifest)
+                .is_ok_and(|ours| !ours.pages.is_empty() && !ours.scopes.thread_activity);
+        if !can_drop_html {
             return None;
         }
-        if !package.can_be_sent_whole() && api < SINCE_WHOLE_FOLDERS {
-            return None;
-        }
-        Some(package)
+        let package = build(true).ok()?;
+        let has_non_html = self.service.is_some()
+            || ours_in(&package.manifest).is_ok_and(|ours| {
+                ours.page.is_some()
+                    || ours.panel.is_some()
+                    || ours.settings.is_some()
+                    || !ours.commands.is_empty()
+                    || ours.agent.is_some()
+                    || ours.provider.is_some()
+            });
+        has_non_html.then_some(package)
     }
 
     #[must_use]
@@ -572,5 +610,86 @@ mod tests {
         let ours = ours_in(&downgraded.manifest).unwrap();
         assert!(ours.pages.is_empty());
         assert_eq!(ours.page.unwrap().named.name, "Issues");
+    }
+
+    #[test]
+    fn api_17_downgrade_drops_oversized_view_when_pages_are_stripped() {
+        use crate::extension::{Migration, PageSource};
+        let account = json!({
+            "authorize": "https://acme.dev/a",
+            "token": "https://acme.dev/t",
+            "client": "1",
+            "hosts": {"acme.dev": "Bearer"},
+        });
+        let manifest = json!({
+            "name": "sentry",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 19,
+                "name": "Sentry",
+                "icon": "sentry",
+                "scopes": {"html": true, "database": true},
+                "account": account,
+                "page": {"name": "meh usage", "of": "account"},
+                "pages": {"traces": {"name": "Traces", "of": "account"}},
+                "settings": {},
+            }}
+        })
+        .to_string();
+        let full = Package {
+            view: Some(PageSource {
+                html: format!("<div>{}</div>", "x".repeat(45 * 1024)).into(),
+                code: format!("const s = \"{}\";", "y".repeat(30 * 1024)).into(),
+            }),
+            migrations: vec![Migration {
+                name: "001_init.sql".to_owned(),
+                sql: "CREATE TABLE kv (k TEXT PRIMARY KEY);".into(),
+            }],
+            ..Package::new(manifest, "export default {};")
+        };
+        assert_eq!(full.is_all_known(), Ok(()));
+        let kept = Kept::without_files(&full).with_files_of(&full);
+
+        let api17 = kept.as_known_to(17).unwrap();
+        assert!(api17.is_known_to(17));
+        assert!(api17.view.is_none());
+        let ours17 = ours_in(&api17.manifest).unwrap();
+        assert!(!ours17.scopes.html && !ours17.scopes.database);
+        assert!(ours17.pages.is_empty());
+        assert_eq!(ours17.page.unwrap().named.name, "meh usage");
+        assert!(ours17.settings.is_some());
+
+        let api18 = kept.as_known_to(18).unwrap();
+        assert!(api18.is_known_to(18));
+        assert!(api18.view.is_some());
+    }
+
+    #[test]
+    fn api_17_downgrade_does_not_strip_oversized_view_when_thread_activity_is_declared() {
+        use crate::extension::PageSource;
+        let manifest = json!({
+            "name": "graph-like",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 19,
+                "name": "Graph",
+                "icon": "box",
+                "scopes": {"html": true, "thread_activity": true},
+                "page": {"name": "Graph", "of": "project"},
+                "pages": {"extra": {"name": "Extra", "of": "project"}},
+            }}
+        })
+        .to_string();
+        let full = Package {
+            view: Some(PageSource {
+                html: format!("<div>{}</div>", "x".repeat(45 * 1024)).into(),
+                code: format!("const s = \"{}\";", "y".repeat(30 * 1024)).into(),
+            }),
+            ..Package::new(manifest, "export default {};")
+        };
+        assert_eq!(full.is_all_known(), Ok(()));
+        let kept = Kept::without_files(&full).with_files_of(&full);
+        assert!(kept.package_known_to(17).is_none());
+        assert!(kept.as_known_to(17).is_none());
     }
 }

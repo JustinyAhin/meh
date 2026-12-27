@@ -1,15 +1,19 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "sentry",
-  "description": "Its tools for your agents, and your threads as traces",
+  "description": "Its tools for your agents, your meh usage, and production traces",
   "homepage": "https://meh.tools/docs/extensions/sentry/",
   "extensions": {
     "tools.meh": {
-      "api": 14,
+      "api": 19,
       "name": "Sentry",
       "icon": "sentry",
       "display": { "experimental": true },
-      "page": { "name": "Over time", "icon": "chart-line", "of": "account" },
+      "scopes": { "html": true, "database": true },
+      "page": { "name": "meh usage", "icon": "chart-line", "of": "account" },
+      "pages": {
+        "traces": { "name": "Traces", "icon": "activity", "of": "account" }
+      },
       "settings": { "writes": true, "exports": "sentry" },
       "account": {
         "authorize": "https://sentry.io/oauth/authorize/",

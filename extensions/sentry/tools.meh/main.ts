@@ -1,7 +1,15 @@
-import { extension, ui, type Account, type Choice, type Json, type Page, type Point, type Refused, type Settings, type Typed, type View } from "meh";
+import { extension, ui, type Account, type AccountPage, type Choice, type Database, type Json, type Page, type Point, type Refused, type Settings, type SqlRow, type SqlStatement, type Typed, type View } from "meh";
 
-type Organization = { slug: string; links: { regionUrl: string } };
-type Project = { id: string; slug: string };
+export type TraceRange = "24h" | "7d" | "14d" | "30d";
+export type TraceKind = "routes" | "mcp" | "agents" | "web";
+export type TracesAt = { view?: "overview" | "detail"; org?: string; project?: string; env?: string; range?: TraceRange; kind?: TraceKind; item?: string; op?: string; refresh?: number | boolean; retry?: number };
+export type SeriesPoint = { ts: number; count: number; p50: number; p95: number; incomplete?: boolean };
+export type TracesHeader = { orgs: { slug: string; regionUrl: string; organizationUrl: string }[]; org: string; regionUrl: string; organizationUrl: string; projects: { id: string; slug: string }[]; project: string; projectSlug: string; environments: string[]; env: string; range: TraceRange; fetchedMs: number; staleNotice?: string };
+type DetailCtx = { kind: TraceKind; item: string; op: string };
+type EmptyExtra = { header?: TracesHeader; detailContext?: DetailCtx; canTry30d?: boolean; try30dAt?: TracesAt; retryAt?: TracesAt };
+
+type Organization = { slug: string; links: { regionUrl: string; organizationUrl?: string } };
+type Project = { id: string; slug: string; name?: string; platform?: string };
 type Team = { slug: string; isMember: boolean; access: string[] };
 type Sent = { region: string; organization: string; project: string; slug: string };
 type New = { creates_in: string; team?: string };
@@ -624,4 +632,430 @@ const settings: Settings<string | New> = {
   },
 };
 
-export default extension({ page, settings });
+type Scope = { get: Account["get"]; region: string; org: string; project: string; env: string; start: number; end: number };
+type ErrCount = { total: number; server: number; client: number };
+
+const [P75, P95, STATUS, OP, MCP_TOOL, AGENT] = ["p75(span.duration)", "p95(span.duration)", "span.status", "span.op", "mcp.tool.name", "gen_ai.agent.name"];
+const [COST_SUM, IN_TOK, OUT_TOK] = ["sum(gen_ai.cost.total_tokens)", "sum(gen_ai.usage.input_tokens)", "sum(gen_ai.usage.output_tokens)"];
+const ERR_PRED = `has:${STATUS} !${STATUS}:ok`;
+const TIME_COLS = [COUNT, TIME, P95, TOTAL_TIME];
+const TRACE_KINDS: TraceKind[] = ["routes", "mcp", "agents", "web"];
+const RANGE_DAYS: Record<TraceRange, number> = { "24h": 1, "7d": 7, "14d": 14, "30d": 30 };
+const CLIENT_ERRS = new Set("invalid_argument,permission_denied,unauthenticated,not_found,failed_precondition,already_exists,out_of_range,cancelled,canceled".split(","));
+
+const str = (v: unknown, fb = "") => String(v ?? fb);
+const num = numberIn;
+const NONE: Promise<Row[]> = Promise.resolve([]);
+const isoUtc = (ms: number) => new Date(ms).toISOString().slice(0, 19);
+const sql = (s: string, params?: (string | number)[]): SqlStatement => (params ? { sql: s, params } : { sql: s });
+const kvSet = (k: string, v: string, now: number) => sql("INSERT OR REPLACE INTO kv VALUES (?,?,?)", [k, v, now]);
+const tokSum = (r: Row) => num(r, IN_TOK) + num(r, OUT_TOK);
+const exactPair = (inv: number, chat: number, chatMissing = false) => (chatMissing || (inv > 0 && chat > 0) ? null : inv || chat);
+const toMs = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? (v < 1e12 ? v * 1e3 : v) : Date.parse(str(v)) || 0);
+const statusKind = (s: unknown): "ok" | "server" | "client" => {
+  const c = str(s).trim().toLowerCase();
+  return !c || c === "ok" ? "ok" : CLIENT_ERRS.has(c) ? "client" : "server";
+};
+const isBudgetErr = (e: unknown) => /more than meh reads|can ask \d+ times/i.test(e instanceof Error ? e.message : str(e));
+const isRetryable = (e: unknown) => isBudgetErr(e) || ((st) => st === 429 || st === undefined || st >= 500)((e as Refused | undefined)?.status);
+const staleNoticeOf = (e: unknown) => `${isBudgetErr(e) ? "Too many pages in one pass." : (e as Refused | undefined)?.status === 429 ? "Sentry rate limited refresh." : "Couldn't reach Sentry."} Showing cached data.`;
+
+const validSentryUrl = (raw: unknown, originOnly = false) => {
+  if (typeof raw !== "string") return undefined;
+  const clean = raw.trim().replace(/\/+$/, "");
+  const host = clean.match(originOnly ? /^https:\/\/([a-z0-9.-]+)$/i : /^https:\/\/([a-z0-9.-]+)(\/[^\s?#]*)?$/i)?.[1]?.toLowerCase();
+  return host && (host === "sentry.io" || host.endsWith(".sentry.io")) ? clean : undefined;
+};
+
+const chunkedInserts = (table: string, cols: string, rows: (string | number)[][]) => {
+  const w = cols.split(",").length;
+  const [step, ph, out] = [Math.max(1, Math.floor(240 / w)), `(${Array(w).fill("?").join(",")})`, [] as SqlStatement[]];
+  for (let i = 0; i < rows.length; i += step) {
+    const chunk = rows.slice(i, i + step);
+    out.push(sql(`INSERT OR REPLACE INTO ${table} (${cols}) VALUES ${chunk.map(() => ph).join(",")}`, chunk.flat()));
+  }
+  return out;
+};
+
+const cachedQuery = async <T>(
+  db: Database, key: string, ttl: number, now: number, force: boolean, load: () => Promise<T>,
+  opts?: { saveKey?: (v: T) => string; clearPrefix?: string },
+) => {
+  const row = (await db.query<SqlRow>("SELECT payload,fetched_ms,expires_ms FROM cache WHERE cache_key=?", [key]))[0];
+  let hit: { val: T; ms: number; exp: number } | undefined;
+  if (typeof row?.["payload"] === "string") try { hit = { val: JSON.parse(row["payload"]) as T, ms: Number(row["fetched_ms"] ?? 0), exp: Number(row["expires_ms"] ?? 0) }; } catch {}
+  if (!force && hit && hit.exp > now) return { value: hit.val, fetchedMs: hit.ms, staleNotice: undefined as string | undefined };
+  try {
+    const value = await load();
+    const outKey = opts?.saveKey ? opts.saveKey(value) : key;
+    const pre = opts?.clearPrefix ? [sql("DELETE FROM cache WHERE substr(cache_key,1,?)=?", [opts.clearPrefix.length, opts.clearPrefix])] : [];
+    await db.batch([
+      ...pre,
+      sql("INSERT OR REPLACE INTO cache VALUES (?,?,?,?)", [outKey, JSON.stringify(value), now, now + ttl]),
+      sql("DELETE FROM cache WHERE expires_ms<?", [now - DAY]),
+      sql("DELETE FROM cache WHERE cache_key NOT IN (SELECT cache_key FROM cache ORDER BY fetched_ms DESC LIMIT 200)"),
+    ]);
+    return { value, fetchedMs: now, staleNotice: undefined as string | undefined };
+  } catch (err) {
+    if (isRetryable(err) && hit && hit.ms > 0 && now - hit.ms <= DAY) return { value: hit.val, fetchedMs: hit.ms, staleNotice: staleNoticeOf(err) };
+    throw err;
+  }
+};
+
+const discover = <T>(s: Scope, path: "events" | "events-timeseries", q: string, extra: Param[]) => {
+  const ps: Param[] = [["dataset", "spans"], ["project", s.project], ...(s.env ? ([["environment", s.env]] as Param[]) : []), ["query", q], ["start", isoUtc(s.start)], ["end", isoUtc(s.end)], ...extra];
+  return s.get<T>(`${s.region}/api/0/organizations/${part(s.org)}/${path}/?${ps.map(([k, v]) => `${k}=${part(v)}`).join("&")}`);
+};
+
+const spanTable = async (s: Scope, q: string, fields: string[], sort = `-${COUNT}`, per = 100) =>
+  (await asked(discover<Table>(s, "events", q, [...fields.map((f): Param => ["field", f]), ["sort", sort], ["per_page", String(per)]]), (b) => Array.isArray(b?.data))).data;
+
+const spanSeries = async (s: Scope, q: string, interval: string) => {
+  const step = interval === "1h" ? 3_600_000 : DAY;
+  const { timeSeries } = await asked(discover<Answered>(s, "events-timeseries", q, [["yAxis", COUNT], ["yAxis", TIME], ["yAxis", P95], ["interval", interval]]), (b) => Array.isArray(b?.timeSeries));
+  const byTs = new Map<number, SeriesPoint>();
+  for (const sr of timeSeries) {
+    for (const pt of sr?.values ?? []) {
+      const ts = toMs(pt.timestamp);
+      if (!ts) continue;
+      const e = byTs.get(ts) ?? { ts, count: 0, p50: 0, p95: 0 };
+      const v = Number(pt.value) || 0;
+      if (sr.yAxis === COUNT) e.count += v;
+      else if (sr.yAxis === TIME) e.p50 = Math.max(e.p50, v);
+      else if (sr.yAxis === P95) e.p95 = Math.max(e.p95, v);
+      if ((pt as { incomplete?: boolean }).incomplete || ts < s.start || ts + step > s.end) e.incomplete = true;
+      byTs.set(ts, e);
+    }
+  }
+  return [...byTs.values()].sort((a, b) => a.ts - b.ts);
+};
+
+const kindQuery = (k: TraceKind) =>
+  k === "routes" ? "is_transaction:1 !span.op:[pageload,navigation,mcp.server]"
+  : k === "web" ? "is_transaction:1 span.op:[pageload,navigation]"
+  : k === "mcp" ? `span.op:mcp.server has:${MCP_TOOL}`
+  : `${OPERATION}:invoke_agent has:${AGENT}`;
+
+const itemQuery = (k: TraceKind, item: string, op: string) =>
+  k === "routes" || k === "web" ? `${op ? `is_transaction:1 ${OP}:${quoted(op)}` : kindQuery(k)} transaction:${quoted(item)}`
+  : k === "mcp" ? `span.op:mcp.server ${MCP_TOOL}:${quoted(item)}`
+  : `${OPERATION}:invoke_agent ${AGENT}:${quoted(item)}`;
+
+const metricsOf = (r: Row) => ({
+  count: numberIn(r, COUNT), p50: numberIn(r, TIME), p95: numberIn(r, P95), totalTime: numberIn(r, TOTAL_TIME),
+});
+
+const itemKeyOf = (k: TraceKind, r: Row): [string, string] | undefined =>
+  k === "mcp" ? (r[MCP_TOOL] ? [str(r[MCP_TOOL]), "mcp.server"] : undefined)
+  : k === "agents" ? (r[AGENT] ? [str(r[AGENT]), "gen_ai.invoke_agent"] : undefined)
+  : r["transaction"] ? [str(r["transaction"]), str(r[OP])] : undefined;
+
+const collectErrors = (rows: Row[], keyOf: (r: Row) => string | undefined) => {
+  const map = new Map<string, ErrCount>();
+  for (const r of rows) {
+    const [key, n] = [keyOf(r), numberIn(r, COUNT)];
+    if (!key || n <= 0) continue;
+    const e = map.get(key) ?? { total: 0, server: 0, client: 0 };
+    e.total += n;
+    if (statusKind(r[STATUS]) === "client") e.client += n;
+    else e.server += n;
+    map.set(key, e);
+  }
+  return map;
+};
+
+const emptyView = (reason: "signed_out" | "no_orgs" | "no_projects" | "error" | "no_spans", title: string, message: string, extra?: EmptyExtra) =>
+  ({ data: { mode: "empty" as const, reason, title, message, ...extra }, text: `${title}\n${message}` });
+
+const loadOverview = async (
+  db: Database, kv: Map<string, string>, s: Scope, header: TracesHeader,
+  prefKind: TraceKind | undefined, now: number, force: boolean, clearOld: boolean,
+) => {
+  const { org, project, projectSlug, env, range } = header;
+  const ttl = (range === "24h" ? 5 : 15) * MINUTE;
+  const ask = (q: string, f: string[], sort = `-${TOTAL_TIME}`, per = 100) => spanTable(s, q, f, sort, per);
+  const validRows = (k: TraceKind, raw: Row[]) => raw.filter((r) => Boolean(itemKeyOf(k, r)?.[0]) && num(r, COUNT) > 0);
+  const keyPrefix = `ov|${org}|${project}|${env}|${range}|`;
+
+  const cached = await cachedQuery(db, `${keyPrefix}${prefKind ?? ""}`, ttl, now, force, async () => {
+    const [rt, wb, mcp, ag] = await Promise.all([
+      ask(kindQuery("routes"), ["transaction", OP, P75, ...TIME_COLS]),
+      ask(kindQuery("web"), ["transaction", OP, P75, ...TIME_COLS]),
+      ask(kindQuery("mcp"), [MCP_TOOL, ...TIME_COLS]),
+      ask(kindQuery("agents"), [AGENT, ...TIME_COLS, IN_TOK, OUT_TOK, COST_SUM]),
+    ]);
+    const rawByKind: Record<TraceKind, Row[]> = { routes: validRows("routes", rt), mcp: validRows("mcp", mcp), agents: validRows("agents", ag), web: validRows("web", wb) };
+    const detected = TRACE_KINDS.filter((k) => rawByKind[k].length > 0);
+    if (!detected.length) return { empty: true as const, activeKind: undefined };
+
+    const activeKind = prefKind && detected.includes(prefKind) ? prefKind : detected[0]!;
+    const [q, isMcp, isAg] = [kindQuery(activeKind), activeKind === "mcp", activeKind === "agents"];
+    const errCols = isMcp ? [MCP_TOOL, STATUS, COUNT] : isAg ? [AGENT, COUNT] : ["transaction", OP, COUNT];
+    const [sumRows, errSum, errRows, series, relRows, chatRows, chatSum] = await Promise.all([
+      ask(q, [...TIME_COLS, P75, ...(isAg ? [COST_SUM] : [])], `-${COUNT}`, 1),
+      ask(`${q} ${ERR_PRED}`, [COUNT], `-${COUNT}`, 1),
+      ask(`${q} ${ERR_PRED}`, errCols, `-${COUNT}`),
+      spanSeries(s, q, range === "24h" ? "1h" : "1d"),
+      ask(`${q} has:release`, ["release", "min(timestamp)", COUNT], `-${COUNT}`, 10),
+      isAg ? ask(`${OPERATION}:chat has:${AGENT}`, [AGENT, COUNT, IN_TOK, OUT_TOK, COST_SUM], `-${COUNT}`, 100) : NONE,
+      isAg ? ask(`${OPERATION}:chat has:${AGENT}`, [COUNT, IN_TOK, OUT_TOK, COST_SUM], `-${COUNT}`, 1) : NONE,
+    ]);
+
+    const errMap = collectErrors(errRows, (r) => { const id = itemKeyOf(activeKind, r); return id ? `${id[0]}\0${id[1]}` : undefined; });
+    const [errTrunc, chatTrunc] = [errRows.length >= 100, chatRows.length >= 100];
+    const chatMap = new Map(chatRows.flatMap((r) => (r[AGENT] ? ([[str(r[AGENT]), [num(r, COST_SUM), tokSum(r)]]] as const) : [])));
+    const rows = rawByKind[activeKind].map((r) => {
+      const [[item, op], m] = [itemKeyOf(activeKind, r)!, metricsOf(r)];
+      const e = errMap.get(`${item}\0${op}`);
+      const unk = errTrunc && (isMcp || !e);
+      const ch = isAg ? chatMap.get(item) : undefined;
+      const noChat = isAg && chatTrunc && !ch;
+      const totalCost = isAg ? exactPair(num(r, COST_SUM), ch?.[0] ?? 0, noChat) : 0;
+      const totalTok = isAg ? exactPair(tokSum(r), ch?.[1] ?? 0, noChat) : 0;
+      return {
+        item, op, ...m, p75: num(r, P75),
+        errorRate: unk ? null : e ? e.total / m.count : 0,
+        serverErrorRate: unk ? null : e ? e.server / m.count : 0,
+        clientErrorRate: unk ? null : e ? e.client / m.count : 0,
+        totalCost, avgCost: totalCost === null ? null : totalCost / m.count, avgTokens: totalTok === null ? null : totalTok / m.count,
+      };
+    }).sort((a, b) => b.totalTime - a.totalTime);
+
+    const [s0, errTotal] = [sumRows[0] ?? {}, num(errSum[0] ?? {}, COUNT)];
+    const m = metricsOf(s0);
+    const isPartial = rows.length >= 100 || m.count > sum(rows.map((r) => r.count)) || errTrunc;
+    const [invCost, chatCost] = [num(s0, COST_SUM), num(chatSum[0] ?? {}, COST_SUM)];
+    const totalCost = !isAg ? 0 : invCost === 0 ? chatCost : chatCost === 0 ? invCost : !isPartial && !chatTrunc && rows.every((r) => r.totalCost !== null) ? sum(rows.map((r) => r.totalCost!)) : null;
+    return {
+      empty: false as const, activeKind, rows, series, windowStartMs: s.start, windowEndMs: s.end,
+      kinds: detected.map((id) => ({ id, itemCount: rawByKind[id].length })),
+      summary: { ...m, p75: num(s0, P75), errorCount: errTotal, errorRate: m.count > 0 ? errTotal / m.count : 0, totalCost, isPartial },
+      releases: relRows.map((r) => ({ release: str(r["release"]), ts: toMs(r["min(timestamp)"]) })).filter((r) => r.release && r.ts >= s.start && r.ts <= s.end).sort((a, b) => a.ts - b.ts).slice(-5),
+    };
+  }, { saveKey: (v) => `${keyPrefix}${v.activeKind ?? ""}`, ...(clearOld ? { clearPrefix: keyPrefix } : {}) });
+
+  const staleNotice = cached.staleNotice ?? header.staleNotice;
+  const fullHeader: TracesHeader = { ...header, fetchedMs: cached.fetchedMs, ...(staleNotice ? { staleNotice } : {}) };
+  if (cached.value.empty) {
+    if (kv.get("kind")) await db.batch([kvSet("kind", "", now)]);
+    return emptyView("no_spans", `No spans in the last ${range}`, `No spans for ${org}/${projectSlug}.`, {
+      header: fullHeader, canTry30d: range !== "30d", try30dAt: { view: "overview", org, project, env, range: "30d" },
+    });
+  }
+  const { empty: _, ...rest } = cached.value;
+  if (kv.get("kind") !== rest.activeKind) await db.batch([kvSet("kind", rest.activeKind, now)]);
+  return { data: { mode: "overview" as const, header: fullHeader, ...rest }, text: `Traces · ${org}/${projectSlug} · ${range}` };
+};
+
+const loadDetail = async (
+  db: Database, s: Scope, header: TracesHeader, detail: DetailCtx, now: number, force: boolean,
+) => {
+  const { org, project, projectSlug, env, range } = header;
+  const { kind, item, op } = detail;
+  const detailAt: TracesAt = { view: "detail", org, project, env, range, kind, item, op };
+  const ask = (q: string, f: string[], sort = `-${COUNT}`, per = 50) => spanTable(s, q, f, sort, per);
+  const cached = await cachedQuery(db, `dt|${org}|${project}|${env}|${range}|${kind}|${item}|${op}`, (range === "24h" ? 5 : 15) * MINUTE, now, force, async () => {
+    const [iq, isMcp, isAg] = [itemQuery(kind, item, op), kind === "mcp", kind === "agents"];
+    const agScope = `(${AGENT}:${quoted(item)} OR transaction:${quoted(item)})`;
+    const childSpec: [string, string[], string] = isMcp ? [iq, ["mcp.client.name", ...TIME_COLS], `-${COUNT}`]
+      : isAg ? [`${agScope} !${OPERATION}:invoke_agent (${OPERATION}:execute_tool OR ${OPERATION}:chat OR has:${TOOL} OR has:${MODEL})`, [OPERATION, TOOL, MODEL, TURNS, ...TIME_COLS], `-${TOTAL_TIME}`]
+      : [`transaction:${quoted(item)} is_transaction:0`, [OP, "span.description", TURNS, ...TIME_COLS], `-${TOTAL_TIME}`];
+    const exCols = ["trace", "span.duration", STATUS, "release", "timestamp", "span.description", ...(isMcp ? ["mcp.client.name"] : []), ...(isAg ? ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.cost.total_tokens"] : [])];
+    const [sumRows, series, statusRows, childRows, relRows, recentRows, slowRows, chatSum] = await Promise.all([
+      ask(iq, [...TIME_COLS, P75, "p99(span.duration)", TURNS, ...(isAg ? [IN_TOK, OUT_TOK, COST_SUM] : [])], `-${COUNT}`, 1),
+      spanSeries(s, iq, range === "24h" ? "1h" : "1d"),
+      ask(iq, [STATUS, COUNT, TIME, P95], `-${COUNT}`, 20),
+      ask(...childSpec),
+      ask(`${iq} has:release`, ["release", COUNT, TIME, P95, "min(timestamp)", "max(timestamp)"]),
+      ask(iq, ["span.duration", "timestamp"], "-timestamp", 100),
+      ask(iq, exCols, "-span.duration", 10),
+      isAg ? ask(`${agScope} ${OPERATION}:chat`, [COUNT, IN_TOK, OUT_TOK, COST_SUM], `-${COUNT}`, 1) : NONE,
+    ]);
+
+    const [s0, sm] = [sumRows[0] ?? {}, metricsOf(sumRows[0] ?? {})];
+    let [stSum, srvErr, cliErr] = [0, 0, 0];
+    const statuses = statusRows.map((r) => {
+      const st = str(r[STATUS]) || "ok";
+      const row = { status: st, category: statusKind(st), ...metricsOf(r) };
+      stSum += row.count;
+      if (row.category === "server") srvErr += row.count;
+      else if (row.category === "client") cliErr += row.count;
+      return row;
+    }).filter((x) => x.count > 0).sort((a, b) => b.count - a.count);
+    const [stDenom, totalErr] = [Math.max(sm.count, stSum, 1), srvErr + cliErr];
+
+    const [failedRows, relErrRows, clientErrRows] = sm.count > 0 && totalErr > 0 ? await Promise.all([
+      ask(`${iq} ${ERR_PRED}`, exCols, "-timestamp", 10),
+      relRows.length ? ask(`${iq} has:release ${ERR_PRED}`, ["release", COUNT]) : NONE,
+      isMcp ? ask(`${iq} ${ERR_PRED}`, ["mcp.client.name", COUNT]) : NONE,
+    ]) : ([[], [], []] as [Row[], Row[], Row[]]);
+
+    const c0 = chatSum[0] ?? {};
+    const [detTok, detCost] = isAg ? [exactPair(tokSum(s0), tokSum(c0)), exactPair(num(s0, COST_SUM), num(c0, COST_SUM))] : [0, 0];
+    const stats = {
+      ...sm, uniqueTraces: Math.max(num(s0, TURNS), sm.count > 0 ? 1 : 0), p75: num(s0, P75), p99: num(s0, "p99(span.duration)"),
+      errorRate: totalErr / stDenom, errorCount: totalErr, serverErrorRate: srvErr / stDenom, serverErrorCount: srvErr,
+      clientErrorRate: cliErr / stDenom, clientErrorCount: cliErr,
+      avgTokens: sm.count > 0 ? (detTok === null ? null : detTok / sm.count) : 0,
+      avgCost: sm.count > 0 ? (detCost === null ? null : detCost / sm.count) : 0,
+    };
+    return { kind, item, op, itemQuery: iq, source: `${s.region}|${org}|${project}`, windowStartMs: s.start, windowEndMs: s.end, stats, series, statuses, childRows, relRows, relErrRows, clientErrRows, recentRows, slowRows, failedRows };
+  });
+
+  const staleNotice = cached.staleNotice ?? header.staleNotice;
+  const fullHeader: TracesHeader = { ...header, fetchedMs: cached.fetchedMs, ...(staleNotice ? { staleNotice } : {}) };
+  if (cached.value.stats.count === 0) {
+    return emptyView("no_spans", `No spans in the last ${range}`, `${item} has no spans in ${org}/${projectSlug}.`, {
+      header: fullHeader, detailContext: detail, canTry30d: range !== "30d", try30dAt: { ...detailAt, range: "30d" }, retryAt: detailAt,
+    });
+  }
+  return { data: { mode: "detail" as const, header: fullHeader, ...cached.value }, text: `${item} · ${org}/${projectSlug}` };
+};
+
+export type TracesData =
+  | ReturnType<typeof emptyView>["data"]
+  | Awaited<ReturnType<typeof loadOverview>>["data"]
+  | Awaited<ReturnType<typeof loadDetail>>["data"];
+
+const traces: Page<TracesAt, AccountPage> = {
+  async render({ account, get, db }, at) {
+    if (!account.signed_in) return ui.html(emptyView("signed_out", "Not signed in", "Sign in to Sentry under Settings > Extensions."));
+    const now = Date.now();
+    const kv = new Map((await db.query<SqlRow>("SELECT key,value FROM kv")).flatMap((r) => (typeof r["key"] === "string" && typeof r["value"] === "string" ? ([[r["key"], r["value"]]] as const) : [])));
+    const refTok = typeof at?.refresh === "number" ? String(at.refresh) : "";
+    const reMeta = at?.refresh === true || (refTok !== "" && refTok !== kv.get("last_refresh"));
+    const retTok = typeof at?.retry === "number" ? String(at.retry) : "";
+    const reMetrics = reMeta || (retTok !== "" && retTok !== kv.get("last_retry"));
+    const listOf = <T>(url: string) => asked(get<T[]>(url), Array.isArray);
+    const isKind = (v: unknown): v is TraceKind => TRACE_KINDS.includes(v as TraceKind);
+    const detail: DetailCtx | undefined = at?.view === "detail" && at.item && isKind(at.kind) ? { kind: at.kind, item: at.item, op: at.op ?? "" } : undefined;
+
+    let [metaNotice, metaMs, partHdr]: [string | undefined, number, TracesHeader | undefined] = [undefined, 0, undefined];
+    let metaStage: "organizations" | "projects" | "environments" | null = null;
+    let metaOk = false;
+    const retryAt: TracesAt = { ...(at ?? {}) };
+    delete retryAt.refresh;
+    delete retryAt.retry;
+
+    const loadMeta = async <T>(
+      key: string, ttl: number, table: string, where: string, wp: string[], cols: string,
+      mapRow: (r: SqlRow) => T, fetch: () => Promise<T[]>, toRow: (t: T) => (string | number)[], allow404 = false,
+    ) => {
+      const clause = where ? ` WHERE ${where}` : "";
+      const cached = await db.query<SqlRow>(`SELECT ${cols},fetched_ms FROM ${table}${clause} ORDER BY ${cols.split(",")[0]}`, wp);
+      const ms = Number(kv.get(key) ?? cached[0]?.["fetched_ms"] ?? 0);
+      if (!reMeta && ms > 0 && now - ms < ttl) { metaMs = Math.max(metaMs, ms); return cached.map(mapRow); }
+      try {
+        const fresh = await fetch();
+        const stmts = [
+          sql(`DELETE FROM ${table}${clause}`, wp),
+          ...chunkedInserts(table, `${cols},fetched_ms`, fresh.map((x) => [...toRow(x), now])),
+          kvSet(key, String(now), now),
+        ];
+        for (let i = 0; i < stmts.length; i += 64) await db.batch(stmts.slice(i, i + 64));
+        metaMs = Math.max(metaMs, now);
+        metaOk = true;
+        return fresh;
+      } catch (err) {
+        if (isRetryable(err) && ms > 0 && now - ms <= DAY) { metaMs = Math.max(metaMs, ms); metaNotice = staleNoticeOf(err); return cached.map(mapRow); }
+        if (allow404 && (err as Refused)?.status === 404) {
+          await db.batch([sql(`DELETE FROM ${table}${clause}`, wp), kvSet(key, String(now), now)]);
+          metaMs = Math.max(metaMs, now);
+          metaOk = true;
+          return [] as T[];
+        }
+        throw err;
+      }
+    };
+
+    try {
+      const toOrg = (slug: string, reg: unknown, orgUrl: unknown) => {
+        const regionUrl = validSentryUrl(reg, true);
+        return slug && regionUrl ? { slug, regionUrl, organizationUrl: validSentryUrl(orgUrl) ?? `${regionUrl}/organizations/${part(slug)}` } : undefined;
+      };
+      metaStage = "organizations";
+      const orgs = await loadMeta(
+        "orgs_ms", 30 * MINUTE, "orgs", "", [], "slug,region_url,organization_url",
+        (r) => toOrg(str(r["slug"]), r["region_url"] || "https://sentry.io", r["organization_url"])!,
+        async () => (await listOf<Organization>("https://sentry.io/api/0/organizations/")).flatMap((o) => {
+          const c = toOrg(str(o?.slug), o?.links?.regionUrl, o?.links?.organizationUrl);
+          return c ? [c] : [];
+        }),
+        (o) => [o.slug, o.regionUrl, o.organizationUrl],
+      );
+      if (!orgs.length) return ui.html(emptyView("no_orgs", "No Sentry organizations", "Your account doesn't belong to any organization."));
+
+      const prevOrg = kv.get("org");
+      const org = orgs.find((o) => o.slug === at?.org) ?? orgs.find((o) => o.slug === prevOrg) ?? orgs[0]!;
+      const orgChg = prevOrg !== undefined && prevOrg !== org.slug;
+      const range: TraceRange = at?.range && at.range in RANGE_DAYS ? at.range : ((kv.get("range") ?? "") in RANGE_DAYS ? (kv.get("range") as TraceRange) : "7d");
+      const makeHdr = (extra: Partial<TracesHeader>): TracesHeader => ({
+        orgs, org: org.slug, regionUrl: org.regionUrl, organizationUrl: org.organizationUrl,
+        projects: [], project: "", projectSlug: "", environments: [], env: "", range, fetchedMs: metaMs,
+        ...(metaNotice ? { staleNotice: metaNotice } : {}), ...extra,
+      });
+      partHdr = makeHdr({});
+
+      metaStage = "projects";
+      const projects = await loadMeta(
+        `proj_ms:${org.slug}`, 15 * MINUTE, "projects", "org_slug=?", [org.slug], "slug,org_slug,project_id",
+        (r) => ({ id: str(r["project_id"]), slug: str(r["slug"]) }),
+        async () => (await listOf<Project>(projectsOf({ slug: org.slug, links: { regionUrl: org.regionUrl } })))
+          .filter((p) => p?.id && p?.slug).map((p) => ({ id: p.id, slug: p.slug })),
+        (p) => [p.slug, org.slug, p.id],
+      );
+      if (!projects.length) return ui.html(emptyView("no_projects", `No projects in ${org.slug}`, "Create a project in Sentry to explore traces.", { header: makeHdr({}) }));
+
+      const prevProj = kv.get("project");
+      const proj = projects.find((p) => p.id === at?.project || p.slug === at?.project)
+        ?? (!orgChg ? projects.find((p) => p.id === prevProj) : undefined) ?? projects[0]!;
+      const projChg = orgChg || (prevProj !== undefined && prevProj !== proj.id);
+      const rawEnv = at?.env !== undefined ? at.env : projChg ? "" : (kv.get("env") ?? "");
+      partHdr = makeHdr({ projects, project: proj.id, projectSlug: proj.slug, env: detail ? rawEnv : "" });
+
+      metaStage = "environments";
+      const envs = detail ? [] : (await loadMeta<string>(
+        `env_ms:${org.slug}:${proj.id}`, 15 * MINUTE, "environments", "org_slug=? AND project_id=?", [org.slug, proj.id],
+        "name,org_slug,project_id", (r) => str(r["name"]),
+        async () => [...new Set((await listOf<{ name?: string }>(`${org.regionUrl}/api/0/projects/${part(org.slug)}/${part(proj.slug)}/environments/`)).map((e) => str(e?.name).trim()).filter(Boolean))].sort(),
+        (name) => [name, org.slug, proj.id], true,
+      )).filter(Boolean);
+      metaStage = null;
+
+      const env = !detail && rawEnv && !envs.includes(rawEnv) ? "" : rawEnv;
+      const prefKind: TraceKind | undefined = isKind(at?.kind) ? at.kind : !projChg && isKind(kv.get("kind")) ? (kv.get("kind") as TraceKind) : undefined;
+      const kvUpd = ([
+        ["org", org.slug], ["project", proj.id], ["env", env], ["range", range],
+        ...(prefKind ? [["kind", prefKind]] : projChg ? [["kind", ""]] : []),
+        ...(reMeta && refTok ? [["last_refresh", refTok]] : []),
+        ...(reMetrics && retTok ? [["last_retry", retTok]] : []),
+      ] as [string, string][]).filter(([k, v]) => kv.get(k) !== v);
+      if (kvUpd.length) {
+        await db.batch(kvUpd.map(([k, v]) => kvSet(k, v, now)));
+        for (const [k, v] of kvUpd) kv.set(k, v);
+      }
+
+      const scope: Scope = { get, region: org.regionUrl, org: org.slug, project: proj.id, env, start: now - RANGE_DAYS[range] * DAY, end: now };
+      const header = makeHdr({ projects, project: proj.id, projectSlug: proj.slug, environments: envs, env });
+      partHdr = header;
+      return detail
+        ? ui.html<TracesData>(await loadDetail(db, scope, header, detail, now, reMetrics))
+        : ui.html<TracesData>(await loadOverview(db, kv, scope, header, prefKind, now, reMetrics, reMeta));
+    } catch (err) {
+      const st = (err as Refused | undefined)?.status;
+      if (st === 401 || st === 403) {
+        return ui.html(emptyView("error", "Can't access Sentry", "Sign out and in under Settings > Extensions.", { header: partHdr, detailContext: detail }));
+      }
+      const noMetaRetry = isBudgetErr(err) && Boolean(metaStage) && !metaOk;
+      const [title, msg] =
+        err instanceof NothingToShow ? ["Nothing to show", err.message]
+        : noMetaRetry ? ["Too many pages in Sentry", `Listing Sentry ${metaStage} exceeded the 20-request limit before it could be cached.`]
+        : isBudgetErr(err) ? ["Too many pages at once", "Too many requests in one pass. Cached metadata was saved — click Retry to continue."]
+        : st === 429 ? ["Sentry rate limit", "Sentry rate limited requests. Wait a moment and click Retry."]
+        : ["Couldn't load traces", err instanceof Error ? err.message : "Couldn't load Sentry traces."];
+      return ui.html(emptyView("error", title, msg, { header: partHdr, detailContext: detail, ...(noMetaRetry ? {} : { retryAt }) }));
+    }
+  },
+};
+
+export default extension<AccountPage>({ page, pages: { traces }, settings });
