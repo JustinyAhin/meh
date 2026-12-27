@@ -187,6 +187,11 @@ pub fn follow(view: &mut View) {
     shows(view);
 }
 
+pub fn repository_ids(view: &View) -> impl Iterator<Item = u64> {
+    let sources = view.mine::<State>().sources.values();
+    sources.filter_map(|its| Some(its.at.as_ref()?.id))
+}
+
 pub fn github_changed(view: &mut View) {
     follow(view);
     looking::all_of_github_again(view);

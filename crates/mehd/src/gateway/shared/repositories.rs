@@ -96,24 +96,38 @@ impl Look {
 type LastLook = Arc<AsyncMutex<Option<Look>>>;
 
 #[derive(Default)]
-pub struct Looks(Mutex<BTreeMap<String, LastLook>>);
+pub struct Looks {
+    last: Mutex<BTreeMap<String, LastLook>>,
+    listed: Mutex<BTreeSet<String>>,
+}
 
 impl Looks {
     pub fn is_broken(&self) -> bool {
-        self.0.is_poisoned()
+        self.last.is_poisoned() || self.listed.is_poisoned()
     }
 
     fn of(&self, listed: &str) -> LastLook {
-        let mut all = self.0.lock().unwrap();
+        let mut all = self.last.lock().unwrap();
         all.entry(listed.to_owned()).or_default().clone()
     }
 
     fn forget(&self, listed: &str) {
-        self.0.lock().unwrap().remove(listed);
+        self.last.lock().unwrap().remove(listed);
     }
 
     fn forget_all(&self) {
-        self.0.lock().unwrap().clear();
+        self.last.lock().unwrap().clear();
+    }
+
+    fn lists(&self, listed: BTreeSet<String>) -> bool {
+        self.last
+            .lock()
+            .unwrap()
+            .retain(|its, _| listed.contains(its));
+        let mut before = self.listed.lock().unwrap();
+        let has_removed = !before.is_subset(&listed);
+        *before = listed;
+        has_removed
     }
 }
 
@@ -127,6 +141,19 @@ fn stored(db: &Connection, listed: &str) -> Stored<Option<KnownRepository>> {
     let kind = KeptKind::Repository.name();
     let held = db.query_row(one, [kind, listed], |row| text(row, 0));
     Ok(held.optional()?.and_then(|held| parse(&held).ok()))
+}
+
+pub fn has_removed(view: &View) -> bool {
+    let listed = all_listed(&view.index().state).into_iter().cloned();
+    view.github().looks().lists(listed.collect())
+}
+
+pub fn known_ids(view: &View) -> Result<BTreeSet<u64>> {
+    let listed = all_listed(&view.index().state);
+    let known = |listed: &String| view.read(|db| stored(db, listed));
+    let known = listed.into_iter().map(known);
+    let known: Vec<_> = known.collect::<Result<_>>()?;
+    Ok(known.into_iter().flatten().map(|its| its.id).collect())
 }
 
 fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {

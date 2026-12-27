@@ -19,6 +19,7 @@ use crate::gateway::{
         skills,
     },
     shared::{access::Asker, repositories},
+    together::tidying::tidies_clones,
 };
 use crate::git_credentials::CredentialHelper;
 use meh_link::api::{
@@ -756,6 +757,33 @@ async fn removing_a_repository_names_and_removes_whats_from_it() {
     let mut core = gateway.core();
     let its = core.view().mine::<State>().clone();
     assert!(its.catalogs.is_empty() && !its.packages.contains_key(&mark));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_clone_goes_with_a_repository_and_not_before() {
+    let home = Home::with(Folder::new().panel("toy", "1").skill("ship")).await;
+    home.tries_skills().await.unwrap();
+    let gateway = home.gateway();
+    let clones = gateway.folder().join("clones");
+    let is_there = || clones.join("7").exists();
+    assert!(is_there());
+    let removes = Change::RemoveSkills {
+        repository: ITS.to_owned(),
+    };
+    gateway.set(removes).unwrap();
+    tidies_clones(gateway.clone()).await.unwrap();
+    assert!(is_there(), "its extensions are still listed");
+
+    let working = tokio::spawn(gateway.clone().works());
+    home.removes_the_repository().await.1.unwrap();
+    meh_testing::until(async || is_there(), |is_there| !is_there).await;
+    working.abort();
+    home.adds_the_repository();
+    home.looks().await.unwrap();
+    assert!(is_there());
+    tidies_clones(gateway.clone()).await.unwrap();
+    assert!(is_there());
+    assert_eq!(names(&home.to_add().await), ["TOY"]);
 }
 
 #[tokio::test]

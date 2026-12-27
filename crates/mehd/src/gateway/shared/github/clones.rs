@@ -73,7 +73,7 @@ pub struct Clones {
 pub struct RepositoryClone {
     folder: PathBuf,
     remote: Remote,
-    _locked: OwnedMutexGuard<()>,
+    locked: Arc<OwnedMutexGuard<()>>,
 }
 
 #[derive(Clone)]
@@ -281,6 +281,10 @@ fn unfinished_beside(folder: &Path) -> PathBuf {
     folder.with_file_name(name)
 }
 
+fn id_of(folder: &Path) -> Option<u64> {
+    folder.file_name()?.to_str()?.parse().ok()
+}
+
 fn has_room(folder: &Path) -> bool {
     let (count, size) = packs(folder);
     count < MOST_PACKS && size <= LARGEST
@@ -303,6 +307,19 @@ fn prepare(folder: &Path) -> io::Result<()> {
 }
 
 impl RepositoryClone {
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Path) -> io::Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let (folder, locked) = (self.folder.clone(), self.locked.clone());
+        let work = move || {
+            let done = work(&folder);
+            drop(locked);
+            done
+        };
+        blocking(work).await
+    }
+
     async fn fetch(&self, filter: &str, options: &[&str], wanted: &[String]) -> Result<()> {
         if wanted.is_empty() {
             return Ok(());
@@ -338,16 +355,14 @@ impl RepositoryClone {
     }
 
     async fn start_over(&self) -> Result<()> {
-        let folder = self.folder.clone();
-        blocking(move || discard(&folder)).await
+        self.blocking(discard).await
     }
 
     async fn reads<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Path) -> git_command::Result<T> + Send + 'static,
     ) -> Result<T> {
-        let folder = self.folder.clone();
-        match blocking(move || Ok(work(&folder))).await? {
+        match self.blocking(move |folder| Ok(work(folder))).await? {
             Ok(read) => Ok(read),
             Err(error) => {
                 tracing::warn!("exception.message" = %error, "couldn't read a cloned repository");
@@ -358,8 +373,7 @@ impl RepositoryClone {
     }
 
     async fn descends(&self, older: &str, newer: &str) -> Result<bool> {
-        let folder = self.folder.clone();
-        blocking(move || prepare(&folder)).await?;
+        self.blocking(prepare).await?;
         for (options, commit) in [(&["fetch", "--depth=1"][..], older), (&["fetch"], newer)] {
             let wanted = [commit.to_owned()];
             match self.fetch(COMMITS_ONLY, options, &wanted).await {
@@ -386,18 +400,18 @@ impl RepositoryClone {
         if !is_full_id(commit) {
             return Err(CloneError::NoSuchCommit);
         }
-        let (folder, asked) = (self.folder.clone(), commit.to_owned());
-        let has_it = blocking(move || {
+        let asked = commit.to_owned();
+        let has_it = self.blocking(move |folder| {
             if folder.exists() {
                 let ask = ["cat-file", "-e", &format!("{asked}^{{tree}}")];
-                if run_within(READ_WITHIN, git(), &folder, ask).is_ok() {
+                if run_within(READ_WITHIN, git(), folder, ask).is_ok() {
                     return Ok(true);
                 }
-                if !has_room(&folder) {
-                    discard(&folder)?;
+                if !has_room(folder) {
+                    discard(folder)?;
                 }
             }
-            prepare(&folder).map(|()| false)
+            prepare(folder).map(|()| false)
         });
         if !has_it.await? {
             let newest = format!("+{commit}:{NEWEST}");
@@ -467,7 +481,7 @@ impl Clones {
         let clone = RepositoryClone {
             folder: folder.clone(),
             remote,
-            _locked: Arc::<Lock<()>>::default().lock_owned().await,
+            locked: Arc::new(Arc::<Lock<()>>::default().lock_owned().await),
         };
         let descends = clone.descends(older, newer).await;
         blocking(move || remove(&folder)).await?;
@@ -475,22 +489,20 @@ impl Clones {
     }
 
     async fn open(&self, remote: Remote, id: u64) -> Result<RepositoryClone> {
-        let locked = self.lock_of(id).lock_owned().await;
-        let folder = self.folder_of(id);
-        let used = folder.join(HEAD);
-        blocking(move || {
+        let clone = RepositoryClone {
+            folder: self.folder_of(id),
+            remote,
+            locked: Arc::new(self.lock_of(id).lock_owned().await),
+        };
+        let uses = clone.blocking(|folder| {
             let now = FileTimes::new().set_modified(SystemTime::now());
-            match File::options().append(true).open(used) {
+            match File::options().append(true).open(folder.join(HEAD)) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                 file => file?.set_times(now),
             }
-        })
-        .await?;
-        Ok(RepositoryClone {
-            folder,
-            remote,
-            _locked: locked,
-        })
+        });
+        uses.await?;
+        Ok(clone)
     }
 
     fn all(&self) -> io::Result<Vec<PathBuf>> {
@@ -500,16 +512,34 @@ impl Clones {
         }
     }
 
+    pub fn remove_unlisted(&self, is_listed: impl Fn(u64) -> bool) -> io::Result<bool> {
+        let (mut is_one_in_use, mut removed) = (false, Ok(()));
+        for folder in self.all()? {
+            let Some(id) = id_of(&folder) else {
+                continue;
+            };
+            let locked = self.lock_of(id).try_lock_owned();
+            if is_listed(id) {
+                continue;
+            }
+            match locked {
+                Ok(_locked) => removed = removed.and(discard(&folder)),
+                Err(_) => is_one_in_use = true,
+            }
+        }
+        removed.map(|()| is_one_in_use)
+    }
+
     pub fn tidy(&self, now: SystemTime) -> io::Result<()> {
         let mut all = self.all()?;
         all.sort_by_key(|folder| std::cmp::Reverse(last_used(folder)));
-        let mut room = LARGEST_OF_ALL;
+        let (mut room, mut tidied) = (LARGEST_OF_ALL, Ok(()));
         for folder in all {
-            let name = folder.file_name().and_then(|name| name.to_str());
-            let Some(id) = name.and_then(|name| name.parse().ok()) else {
+            let Some(id) = id_of(&folder) else {
+                let name = folder.file_name().and_then(|name| name.to_str());
                 let is_unfinished = name.is_some_and(|name| name.starts_with(UNFINISHED));
                 if is_unfinished && is_left_behind(&folder, now) {
-                    remove(&folder)?;
+                    tidied = tidied.and(remove(&folder));
                 }
                 continue;
             };
@@ -520,10 +550,10 @@ impl Clones {
             let left = room.checked_sub(packs(&folder).1);
             match left.filter(|_| unused <= KEPT_UNUSED) {
                 Some(left) => room = left,
-                None => discard(&folder)?,
+                None => tidied = tidied.and(discard(&folder)),
             }
         }
-        Ok(())
+        tidied
     }
 }
 

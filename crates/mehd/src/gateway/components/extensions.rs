@@ -112,6 +112,11 @@ pub fn follow(view: &mut View) {
     repositories::follow(view);
 }
 
+pub fn repository_ids(view: &View) -> impl Iterator<Item = u64> {
+    let catalogs = view.mine::<State>().catalogs.values();
+    catalogs.map(|catalog| catalog.id)
+}
+
 pub fn github_changed(view: &mut View) {
     repositories::look_again(view);
 }

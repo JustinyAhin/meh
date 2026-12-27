@@ -158,6 +158,63 @@ async fn only_what_was_used_lately_stays_and_never_one_in_use() {
     home.github.clones().tidy(later).unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_isnt_listed_goes_once_its_not_in_use() {
+    let home = Home::new().await;
+    let commit = home.commits(&FILES);
+    let clone = home.opens().await;
+    clone.tree(&commit).await.unwrap();
+    let clones = home.github.clones();
+    assert!(!clones.remove_unlisted(|_| true).unwrap());
+    assert!(clones.remove_unlisted(|_| false).unwrap());
+    assert!(home.clone().exists());
+    drop(clone);
+    assert!(!clones.remove_unlisted(|_| true).unwrap());
+    assert!(home.clone().exists());
+    assert!(!clones.remove_unlisted(|_| false).unwrap());
+    assert_eq!(home.left(), 0);
+    home.opens().await.tree(&commit).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_is_in_use_until_a_read_that_nobody_waits_for_is_done() {
+    let home = Home::new().await;
+    home.folder.write("clones/7/HEAD", "");
+    let clones = home.github.clones();
+    let clone = home.opens().await;
+    let (begins, begun) = tokio::sync::oneshot::channel();
+    let (ends, ended) = std::sync::mpsc::channel::<()>();
+    let reads = tokio::spawn(async move {
+        let read = clone.blocking(move |_| {
+            begins.send(()).unwrap();
+            ended.recv().map_err(io::Error::other)
+        });
+        read.await
+    });
+    begun.await.unwrap();
+    reads.abort();
+    assert!(reads.await.unwrap_err().is_cancelled());
+    assert!(clones.remove_unlisted(|_| false).unwrap());
+    assert!(home.clone().exists());
+    ends.send(()).unwrap();
+    drop(home.opens().await);
+    assert!(!clones.remove_unlisted(|_| false).unwrap());
+    assert!(!home.clone().exists());
+}
+
+#[tokio::test]
+async fn one_that_cant_be_removed_doesnt_keep_the_others() {
+    let home = Home::new().await;
+    let clones = home.github.clones();
+    for id in [5, 7, 9] {
+        home.folder.write(format!("clones/{id}"), "not a folder");
+        home.folder.write(format!("clones/{}/HEAD", id + 1), "");
+    }
+    assert!(clones.remove_unlisted(|_| false).is_err());
+    let left = [6, 8, 10].map(|id| home.clone().with_file_name(id.to_string()).exists());
+    assert_eq!(left, [false; 3]);
+}
+
 #[test]
 fn the_token_is_only_sent_to_github_and_never_in_an_argument() {
     let places = Places {
