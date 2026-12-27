@@ -81,7 +81,7 @@ impl Meh {
 }
 
 impl SessionSetup for Meh {
-    fn tools(&self) -> Value {
+    fn tools(&self, _: &dyn meh_harness::OnDevice) -> Value {
         json!([{"name": "user_notify", "description": "Leave a note",
             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
     }

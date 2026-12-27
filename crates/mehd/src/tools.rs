@@ -29,7 +29,7 @@ use crate::{
     traced,
     worker::{Said, WorkerError},
 };
-use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
+use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions_for};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
@@ -991,8 +991,8 @@ impl SessionSetup for Arc<Tools> {
         })
     }
 
-    fn tools(&self) -> Value {
-        definitions()
+    fn tools(&self, device: &dyn meh_harness::OnDevice) -> Value {
+        definitions_for(device)
     }
 
     fn instructions(&self, thread: ThreadId) -> &'static str {

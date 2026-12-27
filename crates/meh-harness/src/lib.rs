@@ -37,7 +37,7 @@ use meh_proto::{
 use model_service::GetsToItsModels;
 use processes::Environment;
 use reqwest::header::HeaderName;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use servers::OwnSettings;
 use sessions::{Files, Search};
 pub use spec::*;
@@ -222,6 +222,13 @@ pub fn shown(server: &str, tool: &str) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolLoading {
+    #[default]
+    Default,
+    Eager,
+}
+
 pub trait OnDevice: Send + Sync {
     fn source(&self) -> Source {
         Source::ItsExtension
@@ -233,6 +240,10 @@ pub trait OnDevice: Send + Sync {
 
     fn needs_sidecar(&self) -> bool {
         false
+    }
+
+    fn tool_meta(&self, _loading: ToolLoading) -> Option<Map<String, Value>> {
+        None
     }
 
     fn waits_for_its_first_use(&self) -> bool {

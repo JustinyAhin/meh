@@ -264,7 +264,8 @@ impl Agents {
         );
         let program = program?;
         let installer = &self.shop.programs.installer;
-        let sidecar = on_device(harness).needs_sidecar().then(|| SidecarSpec {
+        let device = on_device(harness);
+        let sidecar = device.needs_sidecar().then(|| SidecarSpec {
             node: installer.node().to_path_buf(),
             script: installer.sidecar(),
         });
@@ -286,7 +287,7 @@ impl Agents {
         if let Some(session) = &launch.resume {
             self.bring(harness, &sign_in, session).await?;
         }
-        let tools = self.setup.tools();
+        let tools = self.setup.tools(&*device);
         let instructions = self.setup.instructions(launch.thread).to_owned();
         let servers = self.setup.servers(launch.thread);
         let spec = StartSession {
@@ -637,7 +638,7 @@ mod tests {
     }
 
     impl SessionSetup for DummySetup {
-        fn tools(&self) -> Value {
+        fn tools(&self, _: &dyn meh_harness::OnDevice) -> Value {
             Value::Array(vec![])
         }
 

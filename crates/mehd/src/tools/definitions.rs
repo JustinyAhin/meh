@@ -1,3 +1,4 @@
+use meh_harness::{OnDevice, ToolLoading};
 use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub struct Tool {
     pub about: &'static str,
     pub arguments: &'static [Argument],
     pub before: &'static [Before],
+    pub loading: ToolLoading,
 }
 
 pub type Now = fn(Value) -> Result<Value, &'static str>;
@@ -101,13 +103,17 @@ impl Argument {
 }
 
 impl Tool {
-    fn schema(&self) -> Value {
+    fn schema(&self, meta: impl Fn(ToolLoading) -> Option<Map<String, Value>>) -> Value {
         let all = self.arguments.iter();
         let properties: Map<_, _> = all.map(|one| (one.name.to_owned(), one.schema())).collect();
         let required: Vec<_> = self.arguments.iter().filter(|one| one.required).collect();
         let required: Vec<_> = required.iter().map(|one| one.name).collect();
         let schema = json!({"type": "object", "properties": properties, "required": required});
-        json!({"name": self.name, "description": self.about, "inputSchema": schema})
+        let mut tool = json!({"name": self.name, "description": self.about, "inputSchema": schema});
+        if let Some(extra) = meta(self.loading).filter(|extra| !extra.is_empty()) {
+            tool["_meta"] = Value::Object(extra);
+        }
+        tool
     }
 }
 
@@ -229,6 +235,7 @@ pub const TOOLS: &[Tool] = &[
             argument("start", Kind::Number, "The step to begin, counting from 1"),
         ],
         before: &[renamed("update_plan")],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "thread_offer",
@@ -246,6 +253,7 @@ pub const TOOLS: &[Tool] = &[
             OTHER_PROJECT,
         ],
         before: &[],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "thread_suggest",
@@ -268,12 +276,14 @@ pub const TOOLS: &[Tool] = &[
             OTHER_PROJECT,
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_unsuggest",
         about: "Take back a suggestion that was done here after all or isn't needed anymore.",
         arguments: &[text("title", "The title you gave it").required()],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_start",
@@ -311,6 +321,7 @@ pub const TOOLS: &[Tool] = &[
             START_IN,
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "project_list",
@@ -318,6 +329,7 @@ pub const TOOLS: &[Tool] = &[
                 belong somewhere else, or to start, find, read or message a thread there.",
         arguments: &[],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "device_list",
@@ -326,6 +338,7 @@ pub const TOOLS: &[Tool] = &[
                 starting one, and avoid any that's low.",
         arguments: &[text("tag", "Only ones with this tag"), FOR_PROJECT],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "profile_list",
@@ -334,6 +347,7 @@ pub const TOOLS: &[Tool] = &[
                 or effort other than yours. Avoid one that's out.",
         arguments: &[FOR_PROJECT],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_send",
@@ -345,6 +359,7 @@ pub const TOOLS: &[Tool] = &[
             ITS_PROJECT,
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "wait",
@@ -370,6 +385,7 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "thread_read",
@@ -386,6 +402,7 @@ pub const TOOLS: &[Tool] = &[
             ITS_PROJECT,
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_search",
@@ -403,6 +420,7 @@ pub const TOOLS: &[Tool] = &[
             IN_PROJECT,
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_list",
@@ -417,6 +435,7 @@ pub const TOOLS: &[Tool] = &[
             IN_PROJECT,
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_adopt",
@@ -425,12 +444,14 @@ pub const TOOLS: &[Tool] = &[
                 that thread. To write to one, use thread_send.",
         arguments: &[THREAD, ITS_PROJECT],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_stop",
         about: "Stop one of your subthreads, and all it left running.",
         arguments: &[THREAD],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_answer",
@@ -443,6 +464,7 @@ pub const TOOLS: &[Tool] = &[
             text("answer", "One of its choices, or your own words").required(),
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "thread_update",
@@ -461,6 +483,7 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "user_ask",
@@ -482,6 +505,7 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[renamed("ask_user")],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "user_secret",
@@ -505,6 +529,7 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "user_reply",
@@ -513,12 +538,14 @@ pub const TOOLS: &[Tool] = &[
                 write those as usual. To ask something, use user_ask.",
         arguments: &[text("message", "What they should see, in Markdown").required()],
         before: &[renamed("reply")],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "user_notify",
         about: "Leave a one-line note in the conversation, without waiting for anything.",
         arguments: &[text("message", "One sentence").required()],
         before: &[renamed("notify")],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "stay_quiet",
@@ -526,6 +553,7 @@ pub const TOOLS: &[Tool] = &[
                 your turn: they won't be notified and the turn stays folded away.",
         arguments: &[],
         before: &[],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "goal_update",
@@ -549,6 +577,7 @@ pub const TOOLS: &[Tool] = &[
             .required(),
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "html_check",
@@ -566,6 +595,7 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "html_show",
@@ -589,6 +619,7 @@ pub const TOOLS: &[Tool] = &[
             name: "show",
             now: only_html,
         }],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "file_show",
@@ -609,6 +640,7 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[renamed("image_show")],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "page_open",
@@ -619,6 +651,7 @@ pub const TOOLS: &[Tool] = &[
             text("title", "What the page is, in a few words. The tab's name"),
         ],
         before: &[renamed("preview")],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "panel_list",
@@ -626,6 +659,7 @@ pub const TOOLS: &[Tool] = &[
                 extensions show",
         arguments: &[],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "panel_read",
@@ -633,6 +667,7 @@ pub const TOOLS: &[Tool] = &[
                 here and you can't tell what they mean.",
         arguments: &[text("panel", "Its name, from panel_list").required()],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "extension_try",
@@ -646,6 +681,7 @@ pub const TOOLS: &[Tool] = &[
         )
         .required()],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "skill_load",
@@ -659,6 +695,7 @@ pub const TOOLS: &[Tool] = &[
         )
         .required()],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "skill_list",
@@ -669,6 +706,7 @@ pub const TOOLS: &[Tool] = &[
             text("cursor", "From the answer before"),
         ],
         before: &[],
+        loading: ToolLoading::Default,
     },
     Tool {
         name: "pr_open",
@@ -685,6 +723,7 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "pr_status",
@@ -696,11 +735,19 @@ pub const TOOLS: &[Tool] = &[
             "Which of yours, if you have several. Defaults to the one from the branch you're on",
         )],
         before: &[],
+        loading: ToolLoading::Default,
     },
 ];
 
 pub fn definitions() -> Value {
-    TOOLS.iter().map(Tool::schema).collect()
+    TOOLS.iter().map(|tool| tool.schema(|_| None)).collect()
+}
+
+pub fn definitions_for(device: &dyn OnDevice) -> Value {
+    TOOLS
+        .iter()
+        .map(|tool| tool.schema(|loading| device.tool_meta(loading)))
+        .collect()
 }
 
 pub fn as_now(name: &str, arguments: Value) -> Result<(&str, Value), &'static str> {
@@ -874,5 +921,55 @@ mod tests {
         let wait = &named("wait")["inputSchema"]["properties"];
         assert_eq!(wait["on"]["type"], "array");
         assert_eq!(wait.as_object().unwrap().len(), 3);
+        assert!(
+            all.as_array()
+                .unwrap()
+                .iter()
+                .all(|tool| tool.get("_meta").is_none())
+        );
+    }
+
+    #[test]
+    fn eager_tool_metadata_is_only_applied_where_the_harness_wants_it() {
+        let claude = crate::harness::on_device(meh_proto::profile::Harness::ClaudeCode);
+        let listed = definitions_for(&*claude);
+        let eager: BTreeSet<_> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| {
+                let meta = tool.get("_meta")?;
+                assert_eq!(meta, &json!({"anthropic/alwaysLoad": true}));
+                tool["name"].as_str()
+            })
+            .collect();
+        let expected: BTreeSet<_> = [
+            "plan_update",
+            "thread_offer",
+            "wait",
+            "user_ask",
+            "user_reply",
+            "stay_quiet",
+            "pr_open",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(eager, expected);
+
+        for harness in [
+            meh_proto::profile::Harness::Codex,
+            meh_proto::profile::Harness::Antigravity,
+        ] {
+            let device = crate::harness::on_device(harness);
+            let listed = definitions_for(&*device);
+            assert!(
+                listed
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|tool| tool.get("_meta").is_none()),
+                "{harness:?}"
+            );
+        }
     }
 }

@@ -17,7 +17,8 @@ reading, not legal advice, of 17 December 2026.
 What isn't on a list is refused before the agent sees it: `RULES` and `SETTINGS` in `codex/native/src/terms.rs`, `RULES` in
 `antigravity/native/src/terms.rs`, and `MAY_SET` in `agents/claude.mjs`. **Before you add to one,** find the option in the
 maker's documentation and check it against the terms below. Never `developerInstructions`, `baseInstructions`,
-`dynamicTools` or `_meta`: they change the prompt or the tools.
+`dynamicTools` or session/request `_meta`: they change the prompt or the tools. Documented per-tool MCP `_meta`
+on meh's own tools, such as Anthropic's `anthropic/alwaysLoad`, is allowed.
 
 **Four of Claude Code's tools are off,** with the SDK's documented `disallowedTools`. `EnterWorktree`, because meh makes the
 worktrees. `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`, because they hold a turn open until a person answers, and
@@ -30,7 +31,7 @@ T3 Code signs people in as meh does, but also adds to Claude Code's prompt and r
 
 A maker keeps the start of each request ready: the tools, then the prompt, then the conversation. A change to one throws
 away all after it, which is slower and uses up a plan faster. So a thread starts with exactly what the program sends
-without meh, but for [skills](#skills), and that never changes on the way. Only a person's choice starts it over: another
+without meh, but for [skills](#skills) and meh's own eager MCP tools, and that never changes on the way. Only a person's choice starts it over: another
 model, or a yes to a program they're trying.
 
 **Every agent has to look tools up when it needs them,** by itself, since one connector can have 80. An agent that can't

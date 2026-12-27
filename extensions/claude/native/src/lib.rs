@@ -133,6 +133,19 @@ impl meh_harness::OnDevice for OnDevice {
         true
     }
 
+    fn tool_meta(
+        &self,
+        loading: meh_harness::ToolLoading,
+    ) -> Option<serde_json::Map<String, Value>> {
+        match loading {
+            meh_harness::ToolLoading::Eager => Some(serde_json::Map::from_iter([(
+                "anthropic/alwaysLoad".to_owned(),
+                Value::Bool(true),
+            )])),
+            meh_harness::ToolLoading::Default => None,
+        }
+    }
+
     fn gets_to_its_models(
         &self,
         account: &Account,

@@ -29,6 +29,7 @@ use crate::{
     tools::definitions::INSTRUCTIONS,
     worker::WorkerError,
 };
+use meh_harness::OnDevice;
 use meh_link::{
     api::{Drew, InTurn, Input, Open, Said, ScreenRef, Takes},
     habitat::WhyNot,
@@ -95,7 +96,7 @@ pub trait HostCall: Send + Sync {
 }
 
 pub trait SessionSetup: HostCall {
-    fn tools(&self) -> Value;
+    fn tools(&self, device: &dyn OnDevice) -> Value;
     fn instructions(&self, _thread: ThreadId) -> &'static str {
         INSTRUCTIONS
     }
