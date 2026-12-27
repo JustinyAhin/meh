@@ -585,6 +585,7 @@ impl Simulation {
             sender: None,
             content: vec![Block::text(format!("do {title}"))],
             notes: Default::default(),
+            not_fetched: None,
             device: Some(DeviceId::made_at(1)),
         };
         self.devices[on].worker().create(new).await.unwrap()

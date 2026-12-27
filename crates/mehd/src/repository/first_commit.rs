@@ -247,7 +247,7 @@ mod tests {
         folder.git("init --quiet");
         folder.has(&[("staged.txt", "one")]);
         folder.git("add staged.txt");
-        let start = start_point(&folder.0, None).unwrap();
+        let start = start_point(&folder.0, None).unwrap().commit;
         assert_eq!(start, folder.git("rev-parse HEAD"));
         assert_eq!(folder.committed(), [""; 0]);
         let status = folder.git("status --porcelain");

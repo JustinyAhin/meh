@@ -323,6 +323,7 @@ impl Bench {
             content: vec![Block::text(text)],
             device: None,
             notes: Default::default(),
+            not_fetched: None,
         }
     }
 

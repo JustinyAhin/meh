@@ -216,6 +216,7 @@ pub struct NewThread {
     pub device: Option<DeviceId>,
     pub setup: Setup,
     pub notes: Notes,
+    pub not_fetched: Option<String>,
 }
 
 pub struct OnlyStart(#[expect(dead_code, reason = "held")] tokio::sync::OwnedMutexGuard<()>);
@@ -1303,7 +1304,8 @@ impl Worker {
             queued: false,
             from: new.sender.filter(|_| new.device.is_none()),
         };
-        let first = [kind].into_iter().chain(noted(new.notes)).chain([said]);
+        let first = [kind].into_iter().chain(noted(new.notes));
+        let first = first.chain(new.not_fetched.map(didnt_fetch)).chain([said]);
         let (project, first) = (new.project, first.collect());
         let store = &self.shared.store;
         let written = store.with(|store| store.create(thread, project, now_ms(), first, &local))?;
@@ -1964,6 +1966,23 @@ impl Worker {
     async fn ask(&self, thread: ThreadId, command: Command) -> Result<()> {
         let wait = self.shared.order(thread, command)?;
         wait.await.map_err(|_| WorkerError::Gone)?
+    }
+}
+
+fn didnt_fetch(why: String) -> EventKind {
+    let sentences = why
+        .lines()
+        .map(|line| match line.ends_with(['.', '?', '!']) {
+            true => line.to_owned(),
+            false => format!("{line}."),
+        });
+    let why = sentences.collect::<Vec<_>>().join(" ");
+    EventKind::Note {
+        text: format!(
+            "meh couldn't fetch the newest commits, so this thread starts from what this computer \
+             has. It may be old. {why}"
+        ),
+        waits_for_you: false,
     }
 }
 

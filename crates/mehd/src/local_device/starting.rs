@@ -120,6 +120,7 @@ impl LocalDevice {
             _ => self.repo_for(start.project, start.parent, used).await?,
         };
         let at = repo.clone();
+        let mut not_fetched = None;
         let from = if is_folder {
             String::new()
         } else {
@@ -142,12 +143,14 @@ impl LocalDevice {
                 (Some(Err(error)), None) => return Err(error_string(error).into()),
                 (None, _) => {
                     let git_proxy = self.git_proxy(&at, Toward::Fetching, used).await;
-                    meh_telemetry::blocking(move || {
+                    let start = meh_telemetry::blocking(move || {
                         repository::start_point(&at, git_proxy.as_ref())
                     })
                     .await
                     .map_err(error_string)?
-                    .map_err(error_string)?
+                    .map_err(error_string)?;
+                    not_fetched = start.not_fetched;
+                    start.commit
                 }
             }
         };
@@ -191,6 +194,7 @@ impl LocalDevice {
             device,
             setup,
             notes: start.notes,
+            not_fetched,
         };
         let thread = self.0.worker.create_alone(new, &only).await?;
         self.knows_the_branch_of(thread);

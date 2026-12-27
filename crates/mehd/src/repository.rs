@@ -162,15 +162,29 @@ pub fn would_start_at(repo: &Path) -> Option<String> {
     main(repo).or_else(|| commit_at(repo, "HEAD"))
 }
 
-pub fn start_point(repo: &Path, git_proxy: Option<&GitProxy>) -> Result<String> {
+#[derive(Debug, PartialEq)]
+pub struct StartPoint {
+    pub commit: String,
+    pub not_fetched: Option<String>,
+}
+
+pub fn start_point(repo: &Path, git_proxy: Option<&GitProxy>) -> Result<StartPoint> {
     let fetched = fetch(repo, git_proxy);
-    if let Some(main) = main(repo) {
-        return Ok(main);
-    }
-    if fetched.is_ok() || remote(repo).is_none() {
-        one_at_a_time(repo, || make_the_first_commit(repo, false))?;
-    }
-    git(repo, ["rev-parse", "HEAD"])
+    let has_remote = remote(repo).is_some();
+    let commit = match main(repo) {
+        Some(main) => main,
+        None => {
+            if fetched.is_ok() || !has_remote {
+                one_at_a_time(repo, || make_the_first_commit(repo, false))?;
+            }
+            git(repo, ["rev-parse", "HEAD"])?
+        }
+    };
+    let not_fetched = fetched.err().filter(|_| has_remote);
+    Ok(StartPoint {
+        commit,
+        not_fetched: not_fetched.map(|error| error.to_string()),
+    })
 }
 
 pub fn pushed(dir: &Path, branch: &str) -> Option<String> {
@@ -388,7 +402,7 @@ mod tests {
         git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
         commit(&repo.repo(), "local.txt");
         assert_eq!(
-            head(&start_point(&repo.repo(), None).unwrap()),
+            head(&start_point(&repo.repo(), None).unwrap().commit),
             head("main")
         );
         let other = repo.dir.join("other");
@@ -398,7 +412,18 @@ mod tests {
         git(&other, ["push", "--quiet"]).unwrap();
         git(&repo.repo(), ["reset", "--hard", "--quiet", "origin/main"]).unwrap();
         let start = start_point(&repo.repo(), None).unwrap();
-        assert_eq!(head(&start), git(&other, ["rev-parse", "HEAD"]).unwrap());
+        let newest = git(&other, ["rev-parse", "HEAD"]).unwrap();
+        assert_eq!((head(&start.commit), start.not_fetched), (newest, None));
+
+        let gone = repo.dir.join("gone.git");
+        fs::rename(repo.dir.join("remote.git"), gone).unwrap();
+        let again = start_point(&repo.repo(), None).unwrap();
+        assert_eq!(again.commit, start.commit, "it starts from what's here");
+        let why = again.not_fetched.unwrap();
+        assert!(why.contains("does not appear to be a git repository"));
+        git(&repo.repo(), ["remote", "remove", "origin"]).unwrap();
+        let alone = start_point(&repo.repo(), None).unwrap();
+        assert_eq!(alone.not_fetched, None, "there's nothing to fetch");
     }
 
     #[test]

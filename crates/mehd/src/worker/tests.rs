@@ -883,6 +883,7 @@ impl Bench {
             content: vec![Block::text(text)],
             device: None,
             notes: Notes::new(),
+            not_fetched: None,
         }
     }
 
@@ -1266,6 +1267,30 @@ async fn only_an_agent_can_say_which_thread_gave_a_task() {
         });
         assert_eq!(from, Some(expected));
     }
+}
+
+#[tokio::test]
+async fn a_thread_says_that_its_commits_may_be_old() {
+    let bench = Bench::new();
+    let new = NewThread {
+        not_fetched: Some("fatal: no route\nGitHub can't be reached.".into()),
+        ..bench.new_thread("one")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    let said = bench.worker.after(thread, 0, 1000).unwrap();
+    let [_, noted, asked, ..] = &said[..] else {
+        panic!("{said:?}");
+    };
+    let EventKind::Note {
+        text,
+        waits_for_you: false,
+    } = &noted.kind
+    else {
+        panic!("{noted:?}");
+    };
+    let ends = "It may be old. fatal: no route. GitHub can't be reached.";
+    assert!(text.ends_with(ends), "{text}");
+    assert!(matches!(asked.kind, EventKind::UserMessage { .. }));
 }
 
 #[tokio::test]
@@ -4987,6 +5012,7 @@ async fn a_thread_starts_with_what_an_extension_knows_of_it() {
     let note = serde_json::json!({"number": 12});
     let new = NewThread {
         notes: [("own:issues".to_owned(), note.clone())].into(),
+        not_fetched: None,
         ..bench.new_thread("one")
     };
     let thread = bench.worker.create(new).await.unwrap();

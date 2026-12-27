@@ -370,6 +370,7 @@ mod tests {
             device: None,
             setup: Default::default(),
             notes: Default::default(),
+            not_fetched: None,
         };
         local_device.worker().hold_turns();
         local_device.worker().create(new).await.unwrap();

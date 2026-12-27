@@ -141,6 +141,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
         sender: None,
         content: vec![Block::text("go")],
         notes: Default::default(),
+        not_fetched: None,
         device: None,
     };
     let [parent, first, second, chatty] = [1, 2, 3, 4].map(ThreadId::made_at);

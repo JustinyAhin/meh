@@ -86,6 +86,7 @@ impl Apart {
             sender: None,
             content: vec![Block::text(title)],
             notes: Default::default(),
+            not_fetched: None,
             device: None,
         };
         on.worker().create(new).await.unwrap()

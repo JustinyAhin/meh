@@ -24,6 +24,7 @@ fn new(net: &Net, n: u64, text: &str, script: Option<&str>) -> NewThread {
         content: vec![Block::text(text)],
         device: None,
         notes: Default::default(),
+        not_fetched: None,
         setup: Setup {
             script: script.map(str::to_owned),
             ..Setup::default()

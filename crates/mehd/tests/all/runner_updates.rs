@@ -767,6 +767,7 @@ fn new_thread(
         device: None,
         setup,
         notes: Default::default(),
+        not_fetched: None,
     }
 }
 

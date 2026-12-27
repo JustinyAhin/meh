@@ -280,6 +280,7 @@ impl Device {
             content: vec![Block::text("Look around")],
             device: None,
             notes: Default::default(),
+            not_fetched: None,
         };
         self.local_device.worker().create(new).await.unwrap()
     }
