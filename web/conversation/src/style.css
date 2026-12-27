@@ -318,7 +318,9 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 code { font-family: var(--mono); font-size: var(--prose-code-size); line-height: 1; }
 :is(.line, table) code { font-size: 12px; }
 .line code { color: var(--code); }
-:is(.agent, .prose) .md { color: var(--prose-body); }
+:is(.agent, .theirs.task, .asks, .prose) .md { --md-text: var(--prose-body); color: var(--md-text); }
+.you .md { --md-text: var(--text); }
+.theirs:not(.task) .md { --md-text: var(--quiet); }
 :is(.words, .asks, .prose) :not(pre) > code { color: var(--text); }
 :is(.words, .asks, .prose) .link > code { color: inherit; }
 .words .md :is(p, h2, h3, h4, h5, h6, blockquote) { max-width: 650px; }
@@ -327,8 +329,8 @@ strong { font-weight: 600; color: var(--text); }
 .removed { color: var(--removed); }
 .link { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--underline); text-underline-offset: 3px; }
 .link:hover { text-decoration-color: currentColor; }
-:is(.agent, .asks, .prose) .md .link { color: var(--prose-link); text-decoration-color: var(--prose-link-line); }
-:is(.agent, .asks, .prose) .md .link:hover { text-decoration-color: currentColor; }
+.md .link { color: var(--prose-link); text-decoration-color: var(--prose-link-line); }
+.md .link:hover { text-decoration-color: currentColor; }
 
 .details > button { display: block; width: fit-content; max-width: 100%; color: var(--quiet); border-radius: 4px; }
 .details > button:hover { color: var(--text); }

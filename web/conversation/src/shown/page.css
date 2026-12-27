@@ -22,18 +22,19 @@
 :where(a) { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
 :where(a:hover) { text-decoration-color: currentColor; }
 :where(ul) { padding-inline-start: 20px; }
-:where(ol ol) { list-style-type: lower-alpha; }
-:where(ol ol ol) { list-style-type: lower-roman; }
+:where(ol ol:not([type])) { list-style-type: lower-alpha; }
+:where(ol ol ol:not([type])) { list-style-type: lower-roman; }
 :where(li + li) { margin-top: var(--prose-list-gap); }
 :where(li :is(ul, ol)) { margin: 6px 0 0; }
 :where(li :is(ul, ol) li + li) { margin-top: var(--prose-list-nested-gap); }
-:where(li::marker) { color: color-mix(in srgb, currentColor 50%, transparent); font-variant-numeric: tabular-nums; }
+:where(li)::marker { color: color-mix(in srgb, currentColor 65%, transparent); font-variant-numeric: tabular-nums; }
 :where(code, pre) { font-family: var(--mono); }
 :where(:not(pre) > code) { font-size: var(--prose-code-size); line-height: inherit; }
 :where(:is(strong, h1, h2, h3, h4, h5, h6) > code) { font-size: 0.93em; font-weight: 600; }
 :where(pre) { padding: 10px 12px; border-radius: var(--corner-card); background: color-mix(in srgb, currentColor 6%, transparent); font: var(--prose-code-block-size)/var(--prose-code-block-line) var(--mono); overflow: auto; tab-size: 4; }
 :where(pre > code) { font-size: inherit; line-height: inherit; padding: 0; background: none; }
 :where(blockquote) { padding-block: 3px; padding-inline: 14px 0; border-inline-start: 2.5px solid color-mix(in srgb, currentColor 24%, transparent); font-size: 0.933em; line-height: 1.57; color: color-mix(in srgb, currentColor 72%, transparent); }
+:where(blockquote blockquote) { font-size: 1em; }
 :where(blockquote > :last-child) { margin-bottom: 0; }
 :where(hr) { border: 0; height: 1px; background: color-mix(in srgb, currentColor 14%, transparent); margin: 14px 0; }
 :where(table) { border-collapse: collapse; font-size: 13.5px; line-height: 20px; font-variant-numeric: tabular-nums; }

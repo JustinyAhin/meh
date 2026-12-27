@@ -18,10 +18,10 @@
   --prose-h3: 1.13em;
   --prose-h4: 1.07em;
   --prose-h5: 0.97em;
-  --prose-body: color-mix(in srgb, var(--text) 83%, var(--ink));
-  --prose-quote: color-mix(in srgb, var(--text) 68%, var(--ink));
-  --prose-quote-bar: color-mix(in srgb, var(--text) 24%, var(--ink));
-  --prose-marker: color-mix(in srgb, var(--text) 44%, var(--ink));
+  --prose-body: color-mix(in srgb, var(--text) 68%, var(--quiet));
+  --prose-quote: var(--quiet);
+  --prose-quote-bar: color-mix(in srgb, var(--faint) 42%, var(--line));
+  --prose-marker: var(--faint);
   --prose-link: color-mix(in srgb, var(--news) 56%, var(--text));
   --prose-link-line: color-mix(in srgb, var(--news) 34%, transparent);
   --prose-rule: color-mix(in srgb, var(--line) 48%, transparent);

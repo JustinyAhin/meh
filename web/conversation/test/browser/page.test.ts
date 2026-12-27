@@ -539,7 +539,11 @@ test("a heading in a page an agent made has the page's own colour", async () => 
     pre.textContent = 'code';
     const ol = document.body.appendChild(document.createElement('ol'));
     ol.start = 1998;
-    ol.innerHTML = '<li>Label</li>';
+    ol.innerHTML = '<li>Label<ol type="1"><li>Explicit<ol type="A"><li>Alpha</li></ol></li></ol><ol><li>Auto</li></ol></li>';
+    const [typedOl, alphaOl, autoOl] = ol.querySelectorAll('ol');
+    const nestedQ = document.body.appendChild(document.createElement('blockquote'));
+    nestedQ.innerHTML = '<p>One</p><blockquote><p>Two</p><blockquote><p>Three</p></blockquote></blockquote>';
+    const [q1, q3] = [nestedQ, nestedQ.querySelector('blockquote blockquote')];
     const rtl = document.body.appendChild(document.createElement('div'));
     rtl.dir = 'rtl';
     rtl.innerHTML = '<blockquote><p>مرحبا</p></blockquote><table><thead><tr><th>عمود</th></tr></thead><tbody><tr><td>قيمة</td></tr></tbody></table>';
@@ -549,15 +553,39 @@ test("a heading in a page an agent made has the page's own colour", async () => 
       heading: getComputedStyle(heading).color,
       pre: getComputedStyle(pre).color,
       olIndent: parseFloat(getComputedStyle(ol).paddingInlineStart),
+      typedOlStyle: getComputedStyle(typedOl).listStyleType,
+      alphaOlStyle: getComputedStyle(alphaOl).listStyleType,
+      autoOlStyle: getComputedStyle(autoOl).listStyleType,
+      markerColor: getComputedStyle(ol.querySelector('li'), '::marker').color,
+      q1Size: parseFloat(getComputedStyle(q1).fontSize),
+      q3Size: parseFloat(getComputedStyle(q3).fontSize),
       rtlQuoteRightPad: parseFloat(q.paddingRight),
       rtlQuoteLeftPad: parseFloat(q.paddingLeft),
       rtlThAlign: th.textAlign,
     };
   `;
-  const result = await tab.inFrame<{ heading: string; pre: string; olIndent: number; rtlQuoteRightPad: number; rtlQuoteLeftPad: number; rtlThAlign: string }>(checked);
+  const result = await tab.inFrame<{
+    heading: string;
+    pre: string;
+    olIndent: number;
+    typedOlStyle: string;
+    alphaOlStyle: string;
+    autoOlStyle: string;
+    markerColor: string;
+    q1Size: number;
+    q3Size: number;
+    rtlQuoteRightPad: number;
+    rtlQuoteLeftPad: number;
+    rtlThAlign: string;
+  }>(checked);
   assert.equal(result.heading, "rgb(1, 2, 3)");
   assert.equal(result.pre, "rgb(1, 2, 3)");
   assert.ok(result.olIndent >= 36, `expected ol indent >= 36, got ${result.olIndent}`);
+  assert.equal(result.typedOlStyle, "decimal");
+  assert.equal(result.alphaOlStyle, "upper-alpha");
+  assert.equal(result.autoOlStyle, "lower-alpha");
+  assert.notEqual(result.markerColor, "rgb(1, 2, 3)");
+  assert.equal(result.q1Size, result.q3Size);
   assert.equal(result.rtlQuoteRightPad, 14);
   assert.equal(result.rtlQuoteLeftPad, 0);
   assert.equal(result.rtlThAlign, "start");

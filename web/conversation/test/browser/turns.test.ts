@@ -2042,10 +2042,12 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     "### Three",
     "#### Four `core`",
     "**Bold `core`** with `#[serde(default)]` and `#[serde(default, skip_serializing_if = \"Option::is_none\")]`.",
-    "- [x] Done item\n- [ ] Open item",
+    "- Outer bullet\n  - Inner bullet",
+    "- [x] Done item\n  - [ ] Nested open item\n- [ ] Open item",
     "```sh\nmise test\n```",
     "```rust\nlet a = 1;\nlet very_long_line_that_overflows_the_reading_column = \"01234567890123456789012345678901234567890123456789\";\n```",
     "```diff\n-old\n+new\n```",
+    "> Outer quote\n>\n> > Middle quote\n> >\n> > > Deep quote",
     "> مرحبا بالعالم",
   ].join("\n\n");
   const { tab } = await host.open("finished", { width: 1000, edit: says(md) });
@@ -2057,9 +2059,15 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     h5CodeWeight: string;
     strongCodeWeight: string;
     codeBg: string;
-    codeLineHeight: string;
-    pLineHeight: string;
-    doneDimmed: boolean;
+    codeFontSize: number;
+    codeLineHeight: number;
+    pLineHeight: number;
+    doneColor: string;
+    nestedOpenColor: string;
+    openColor: string;
+    bulletBorder: number;
+    quoteBorder: number;
+    quoteSizes: number[];
     shortNowrap: boolean;
     longNowrap: boolean;
     heads: number;
@@ -2079,14 +2087,21 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     const p = last.querySelector('p');
     const [shortCode, longCode] = [...p.querySelectorAll(':scope > code')];
     const codeStyle = getComputedStyle(shortCode);
-    const doneDimmed = last.querySelector('li.task').classList.contains('is-done');
+    const tasks = [...last.querySelectorAll('li.task')];
+    const doneColor = getComputedStyle(tasks[0]).color;
+    const nestedOpenColor = getComputedStyle(tasks[1]).color;
+    const openColor = getComputedStyle(tasks[2]).color;
+    const bulletBorder = parseFloat(getComputedStyle(last.querySelector('ul > li:not(.task)'), '::before').borderTopWidth);
+    const quotes = [...last.querySelectorAll('blockquote')];
+    const quoteBorder = parseFloat(getComputedStyle(quotes[0], '::before').borderInlineStartWidth);
+    const quoteSizes = [quotes[0], quotes[1], quotes[2]].map((el) => parseFloat(getComputedStyle(el).fontSize));
     const boxes = [...last.querySelectorAll('.codebox')];
     const scroll = boxes[1].querySelector('.code-scroll');
     const pre = boxes[1].querySelector('pre');
     const hasOverflowBefore = scroll.classList.contains('has-overflow');
     const headUserSelect = getComputedStyle(boxes[1].querySelector('.code-head')).userSelect;
     boxes[1].querySelector('.code-wrap').click();
-    const q = getComputedStyle(last.querySelector('blockquote'));
+    const q = getComputedStyle(quotes.at(-1));
     return {
       sizes,
       h5Color,
@@ -2094,9 +2109,15 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
       h5CodeWeight,
       strongCodeWeight,
       codeBg: codeStyle.backgroundColor,
-      codeLineHeight: codeStyle.lineHeight,
-      pLineHeight: getComputedStyle(p).lineHeight,
-      doneDimmed,
+      codeFontSize: parseFloat(codeStyle.fontSize),
+      codeLineHeight: parseFloat(codeStyle.lineHeight),
+      pLineHeight: parseFloat(getComputedStyle(p).lineHeight),
+      doneColor,
+      nestedOpenColor,
+      openColor,
+      bulletBorder,
+      quoteBorder,
+      quoteSizes,
       shortNowrap: shortCode.classList.contains('nowrap'),
       longNowrap: longCode.classList.contains('nowrap'),
       heads: boxes.filter((b) => b.classList.contains('has-head')).length,
@@ -2114,8 +2135,12 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
   assert.equal(info.h5CodeWeight, "600");
   assert.equal(info.strongCodeWeight, "600");
   assert.equal(info.codeBg, "rgba(0, 0, 0, 0)");
-  assert.ok(parseFloat(info.codeLineHeight) <= parseFloat(info.pLineHeight), `expected code line-height <= p line-height, got ${info.codeLineHeight} vs ${info.pLineHeight}`);
-  assert.equal(info.doneDimmed, true);
+  assert.ok(info.codeLineHeight > info.codeFontSize && info.codeLineHeight <= info.pLineHeight, `expected inherited code line-height between ${info.codeFontSize} and ${info.pLineHeight}, got ${info.codeLineHeight}`);
+  assert.notEqual(info.doneColor, info.openColor);
+  assert.equal(info.nestedOpenColor, info.openColor);
+  assert.ok(info.bulletBorder > 0, `expected border-based bullet for forced-colors, got ${info.bulletBorder}`);
+  assert.ok(info.quoteBorder > 0, `expected border-based quote bar for forced-colors, got ${info.quoteBorder}`);
+  assert.equal(info.quoteSizes[0], info.quoteSizes[2]);
   assert.equal(info.shortNowrap, true);
   assert.equal(info.longNowrap, false);
   assert.equal(info.heads, 2);

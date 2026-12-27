@@ -21,11 +21,11 @@
 
 .md ul { list-style: none; padding-inline-start: var(--indent); display: flex; flex-direction: column; gap: var(--prose-list-gap); }
 .md ul > li:not(.task) { position: relative; }
-.md ul > li:not(.task)::before { content: ""; position: absolute; inset-inline-start: -15px; top: 0.65em; width: 4.5px; height: 4.5px; border-radius: 50%; background: var(--prose-marker); }
-.md ul ul > li:not(.task)::before { background: transparent; box-shadow: inset 0 0 0 1.2px var(--prose-marker); }
+.md ul > li:not(.task)::before { content: ""; position: absolute; inset-inline-start: -15px; top: 0.65em; width: 0; height: 0; border: 2.25px solid var(--prose-marker); border-radius: 50%; }
+.md ul ul > li:not(.task)::before { width: 4.5px; height: 4.5px; box-sizing: border-box; border-width: 1.2px; }
 .md ol { padding-inline-start: var(--indent); display: flex; flex-direction: column; gap: var(--prose-list-gap); }
-.md ol ol { list-style-type: lower-alpha; }
-.md ol ol ol { list-style-type: lower-roman; }
+.md ol ol:not([type]) { list-style-type: lower-alpha; }
+.md ol ol ol:not([type]) { list-style-type: lower-roman; }
 .md li :is(ul, ol) { gap: var(--prose-list-nested-gap); }
 .md li > :is(h2, h3, h4, h5, h6) { margin: 0; padding-bottom: 0; border-bottom: 0; }
 .md li > :not(.mark) + * { margin-top: 8px; }
@@ -35,9 +35,11 @@
 .md li.task { list-style: none; margin-inline-start: calc(-1 * var(--indent)); padding-inline-start: var(--indent); position: relative; }
 .md li.task > .mark { position: absolute; inset-inline-start: 0; top: 5px; display: flex; }
 .md li.task.is-done { color: var(--quiet); }
+.md li.task:not(.is-done) { color: var(--md-text, var(--prose-body)); }
 
 .md blockquote { position: relative; margin-block: 4px; padding-block: 3px; padding-inline: 14px 0; font-size: 0.933em; line-height: 1.57; color: var(--prose-quote); display: flex; flex-direction: column; gap: 8px; }
-.md blockquote::before { content: ""; position: absolute; inset-block: 2px; inset-inline-start: 0; width: 2.5px; border-radius: 1.5px; background: var(--prose-quote-bar); }
+.md blockquote blockquote { font-size: 1em; }
+.md blockquote::before { content: ""; position: absolute; inset-block: 2px; inset-inline-start: 0; border-inline-start: 2.5px solid var(--prose-quote-bar); border-radius: 1.5px; }
 .md li > blockquote { margin-top: 8px; margin-bottom: 4px; }
 .md blockquote > :is(h5, h6) { margin-bottom: -4px; }
 .md blockquote :not(pre) > code { color: var(--prose-body); }
