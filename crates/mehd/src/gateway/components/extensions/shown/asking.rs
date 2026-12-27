@@ -22,10 +22,9 @@ use meh_proto::{
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeSet;
 
 const NOT_IN_A_PATH: AsciiSet = NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
-const WHAT_REPLACING_DOES: &str =
-    "The one you have goes, with its sign-in, notes and settings. This one starts fresh.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agreed {
@@ -46,6 +45,24 @@ pub fn agreed_to(settings: &State, id: &str, mark: &str) -> String {
     let namesakes: Vec<_> = namesakes.map(|(its, kept)| (its, &kept.mark)).collect();
     let all = json!((id, had, installation, mark, namesakes));
     hex(Sha256::new().chain_update(all.to_string()))
+}
+
+fn what_replacing_does(settings: &State, replaced: &[String]) -> String {
+    let from = replaced.iter().filter_map(|id| {
+        let kept = settings.extensions.get(id)?;
+        Some(match (kept.source.as_ref(), kept.origin()) {
+            (Some(source), _) => source.repository.clone(),
+            (None, Origin::Meh) => "meh".to_owned(),
+            (None, _) => "your own files".to_owned(),
+        })
+    });
+    let from: BTreeSet<_> = from.collect();
+    let from = words::all(&from.into_iter().collect::<Vec<String>>());
+    let goes = match replaced.len() {
+        1 => format!("The one you have is from {from}. It goes, with its sign-in"),
+        _ => format!("Those you have are from {from}. They go, with their sign-ins"),
+    };
+    format!("{goes}, notes and settings. This one starts fresh.")
 }
 
 fn asked(settings: &State, (id, kept): (&str, &Kept), wants: &Wants, is_since: bool) -> Asked {
@@ -122,7 +139,7 @@ impl Shown {
             ),
             false => (
                 format!("Replace {name}?"),
-                WHAT_REPLACING_DOES.to_owned(),
+                what_replacing_does(settings, &replaces),
                 "Replace",
             ),
         };
@@ -389,7 +406,11 @@ pub fn asks_of_a_trial(
     };
     let text = match is_new {
         true => to_agree_to(kept),
-        false => format!("{WHAT_REPLACING_DOES} {}", to_agree_to(kept)),
+        false => format!(
+            "{} {}",
+            what_replacing_does(settings, &from_elsewhere),
+            to_agree_to(kept)
+        ),
     };
     let agrees_to = Some(agreed_to(settings, id, &mark));
     let keep = |extensions| Button {

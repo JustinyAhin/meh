@@ -9,12 +9,16 @@ use crate::gateway::{
     },
     bench::remote_repository::RemoteRepository,
     components::{
-        extensions::requests::{
-            add_from_repository, add_repository, get_extension, get_extensions, remove_repository,
+        extensions::{
+            asks_of_a_trial,
+            requests::{
+                add_from_repository, add_repository, get_extension, get_extensions,
+                remove_repository,
+            },
         },
         skills,
     },
-    shared::repositories,
+    shared::{access::Asker, repositories},
 };
 use crate::git_credentials::CredentialHelper;
 use meh_link::api::{
@@ -28,7 +32,7 @@ use meh_link::api::{
 use meh_link::shared::SkillsFrom;
 use meh_proto::{
     extension::{Origin, SERVERS},
-    id::DeviceId,
+    id::{DeviceId, ThreadId},
 };
 use meh_testing::Committed;
 use std::time::Duration;
@@ -710,8 +714,22 @@ async fn one_of_your_own_with_that_name_is_replaced_only_after_a_question() {
     home.pushes(Folder::new().panel("toy", "2")).await;
     assert_eq!(home.mark(TOY), mine.mark());
     let button = home.button("TOY").await;
-    assert_eq!(button.asks.as_ref().unwrap().title, "Replace TOY?");
+    let asks = button.asks.as_ref().unwrap();
+    assert_eq!(asks.title, "Replace TOY?");
+    let says = "The one you have is from your own files. It goes, with its sign-in, notes and settings. \
+                This one starts fresh.";
+    assert_eq!(asks.text, says);
     assert_eq!(home.presses(&button).await.unwrap(), None);
+    let thread = ThreadId::made_at(1);
+    let another = Kept::without_files(&mine);
+    let caller = Asker::Client(home.caller());
+    let of = (TOY, &another);
+    let its = (home.gateway()).with(|core| asks_of_a_trial(&core.view(), &caller, thread, of));
+    let text = its.keep.unwrap().asks.unwrap().text;
+    assert!(
+        text.starts_with("The one you have is from Acme/tools. It goes"),
+        "{text}"
+    );
     assert_ne!((home.mark(TOY), installation()), (mine.mark(), before));
     assert_eq!(home.kept(TOY).unwrap().origin(), Origin::Repository(7));
 }
