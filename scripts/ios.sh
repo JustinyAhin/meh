@@ -177,8 +177,8 @@ compile_rust() {
 
 rust_for() {
   mkdir -p "$built"
-  compile_rust "$1" "$built"
-  library=$crates/debug
+  compile_rust "$1" "$built" --profile ios-dev
+  library=$crates/ios-dev
 }
 
 make_project() {

@@ -68,6 +68,14 @@ opt-level = 3
 [profile.debug]
 debug = true
 
+[profile.ios-dev]
+inherits = "dev"
+opt-level = 1
+
+[profile.ios-dev.package."*"]
+debug = false
+opt-level = 1
+
 [workspace.dependencies]
 meh-bundle = { path = "crates/meh-bundle" }
 meh-cards = { path = "crates/meh-cards" }
