@@ -89,9 +89,12 @@ fun Shell(gateway: Gateway) {
     }
     LaunchedEffect(trail.place) {
         val id = trail.thread
-        when {
-            id != null -> if (!gateway.isTranscript(id)) gateway.ask("open", "thread" to id)
-            trail.place != Place.Empty -> gateway.ask("close")
+        val previous = gateway.openThread
+        gateway.openThread = id
+        if (id != null) {
+            if (previous != id || !gateway.isTranscript(id)) gateway.ask("open", "thread" to id)
+        } else if (trail.place != Place.Empty) {
+            gateway.ask("close")
         }
         choosing.close()
         card.close()

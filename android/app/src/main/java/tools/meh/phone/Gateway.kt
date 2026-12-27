@@ -136,6 +136,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     val saves = mutableStateListOf<File>()
     var invited by mutableStateOf(extras?.getString("MehPair"))
+    var openThread: String? = null
     var goTo by mutableStateOf<String?>(null)
     var typesIn by mutableStateOf<String?>(null)
     var wentOn by mutableStateOf<JSONObject?>(null)

@@ -1269,6 +1269,10 @@ fn restoring_the_mobile_shell_keeps_the_open_transcript() {
     assert_eq!(bench.last_told("load")["summary"]["read_only"], true);
     bench.ask(json!({"ask": "open", "thread": thread}));
     assert!(bench.actor.page.is_transcript_for(thread));
+    bench.ask(json!({"ask": "close"}));
+    bench.ask(json!({"ask": "open", "thread": thread}));
+    assert_eq!(bench.actor.page.thread(), Some(thread));
+    assert!(!bench.actor.page.is_transcript());
 }
 
 #[test]
