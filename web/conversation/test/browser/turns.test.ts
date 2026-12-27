@@ -2694,8 +2694,11 @@ test("live thoughts stay across tool gaps above the active status line and clear
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);
   const now = () => tab.run<string | undefined>("return document.querySelector('.now-line')?.innerText.replace(/\\s+/g, ' ').trim()");
-  const thoughtText = () => tab.run<string | undefined>("const node = document.querySelector('.now-thought'); return node && !node.hidden ? node.innerText.trim() : undefined");
-  const statusText = () => tab.run<string | undefined>("const node = document.querySelector('.now-status'); return node && !node.hidden ? node.innerText.trim() : undefined");
+  const thoughtText = () => tab.run<string | undefined>("const node = document.querySelector('.now-thought'); return node && !node.hidden ? node.innerText.trim() || undefined : undefined");
+  const statusText = () => tab.run<string | undefined>("const node = document.querySelector('.now-status'); return node && !node.hidden ? node.innerText.trim() || undefined : undefined");
+  const layout = () => tab.run<{ lineHeight: number; thoughtHeight: number; clampedHeight: number; statusTop: number }>(
+    "const line = document.querySelector('.now-line'); const thought = document.querySelector('.now-thought'); const text = document.querySelector('.now-thought-text'); const status = document.querySelector('.now-status'); return { lineHeight: Math.round(line.getBoundingClientRect().height), thoughtHeight: Math.round(thought.getBoundingClientRect().height), clampedHeight: Math.round(text.getBoundingClientRect().height), statusTop: Math.round(status.getBoundingClientRect().top) };",
+  );
   await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
   assert.equal(await thoughtText(), undefined);
   assert.equal(await statusText(), "Thinking.");
@@ -2703,6 +2706,8 @@ test("live thoughts stay across tool gaps above the active status line and clear
   assert.equal(await thoughtText(), "Checking the retry handler");
   assert.equal(await statusText(), undefined);
   assert.equal(await now(), "Checking the retry handler");
+  const idleBox = await layout();
+  assert.equal(idleBox.thoughtHeight, 63);
   await tab.run(`meh.hear({ tell: "live", live: { live: "thinking" } }); ${frame}`);
   assert.equal(await thoughtText(), "Checking the retry handler");
   assert.equal(await statusText(), undefined);
@@ -2712,18 +2717,19 @@ test("live thoughts stay across tool gaps above the active status line and clear
   await tell({ kind: "step", id: "e1", action: "edit", subject: "web/detail-v4.html", status: "running" });
   assert.equal(await thoughtText(), "Comparing the two layouts");
   assert.equal(await statusText(), "Editing detail-v4.html.");
-  const thoughtBox = () => tab.run<{ height: number; statusTop: number }>(
-    "const thought = document.querySelector('.now-thought'); const status = document.querySelector('.now-status'); return { height: Math.round(thought.getBoundingClientRect().height), statusTop: Math.round(status.getBoundingClientRect().top) };",
-  );
-  const shortBox = await thoughtBox();
-  assert.equal(shortBox.height, 63);
+  const shortBox = await layout();
+  assert.equal(shortBox.thoughtHeight, 63);
+  assert.equal(shortBox.lineHeight, idleBox.lineHeight);
+  assert.equal(shortBox.statusTop, idleBox.statusTop);
   const longThought = "Axis tick formatting needs contextual adaptation where short durations display timestamps while extended periods switch to dates, and hover tooltips require combined date-time formatting for intermediate bucket resolutions. Chart rendering requires replacing text-stamped release markers with crisp symbols across every series.";
   await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: ${JSON.stringify(longThought)} } }); ${frame}`);
-  const longBox = await thoughtBox();
-  assert.equal(longBox.height, 63);
+  const longBox = await layout();
+  assert.equal(longBox.thoughtHeight, 63);
+  assert.ok(longBox.clampedHeight <= 63, `clamped thought height ${longBox.clampedHeight} exceeded 3 rows`);
+  assert.equal(longBox.lineHeight, shortBox.lineHeight);
   assert.equal(longBox.statusTop, shortBox.statusTop);
   await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Comparing the two layouts" } }); ${frame}`);
-  assert.deepEqual(await thoughtBox(), shortBox);
+  assert.deepEqual(await layout(), shortBox);
   await tell({ kind: "step", id: "e2", action: "edit", subject: "web/style.css", status: "running" });
   assert.equal(await thoughtText(), "Comparing the two layouts");
   assert.equal(await statusText(), "Editing a file.");
@@ -2731,9 +2737,11 @@ test("live thoughts stay across tool gaps above the active status line and clear
   await tell({ kind: "step", id: "e2", action: "edit", subject: "web/style.css", status: "done" });
   assert.equal(await thoughtText(), "Comparing the two layouts");
   assert.equal(await statusText(), undefined);
+  assert.equal((await layout()).lineHeight, shortBox.lineHeight);
   await tell({ kind: "step", id: "r1", action: "read", subject: "crates/mehd/src/session.rs", status: "running" });
   assert.equal(await thoughtText(), "Comparing the two layouts");
   assert.equal(await statusText(), "Reading session.rs.");
+  assert.equal((await layout()).lineHeight, shortBox.lineHeight);
   await tell({ kind: "step", id: "r1", action: "read", subject: "crates/mehd/src/session.rs", status: "done" });
   await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Drafting the answer" } }); ${frame}`);
   assert.equal(await thoughtText(), "Drafting the answer");

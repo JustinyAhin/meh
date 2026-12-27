@@ -409,7 +409,8 @@ class Fold {
 class NowLine {
   readonly el: HTMLElement;
   #context: ViewContext;
-  #thought = el("div", { class: "now-thought" });
+  #thoughtText = el("div", { class: "now-thought-text" });
+  #thought = el("div", { class: "now-thought" }, this.#thoughtText);
   #mark = el("span", { class: "mark" });
   #said = el("span", { class: "says" });
   #status = el("div", { class: "now-status" }, this.#mark, this.#said);
@@ -436,16 +437,16 @@ class NowLine {
     const step = now?.steps[0];
     const thought = this.#isOpen ? "" : words.liveThought(this.#turn, this.#context.mood);
     if (thought) {
-      if (this.#thought.textContent !== thought) {
-        this.#thought.textContent = thought;
+      if (this.#thoughtText.textContent !== thought) {
+        this.#thoughtText.textContent = thought;
         this.#thought.title = thought;
       }
       if (this.#thought.parentElement !== this.el) this.el.prepend(this.#thought);
     } else this.#thought.remove();
     const parts = words.statusParts(this.#turn, this.#context.mood, step, now?.isHelper, now?.steps.length ?? 0);
     const hideStatus = !!thought && !step && parts.length === 1 && parts[0] === "Thinking.";
-    if (hideStatus) this.#status.remove();
-    else if (this.#status.parentElement !== this.el) this.el.append(this.#status);
+    this.#status.classList.toggle("is-blank", hideStatus);
+    this.#status.setAttribute("aria-hidden", String(hideStatus));
     const key = JSON.stringify(parts);
     if (this.#shown !== key) {
       this.#shown = key;
