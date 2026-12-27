@@ -16,7 +16,7 @@ use std::{
 pub const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 1000;
 const CONNECTS_WITHIN: Duration = Duration::from_millis(200);
 pub const BLOCK: &str = "MEH_PORTS";
-const HANDED_ON: &str = "MEH_SOCKETS";
+pub(crate) const HANDED_ON: &str = "MEH_SOCKETS";
 
 #[cfg(target_os = "linux")]
 const KEPT_TO_ITSELF: FdFlags = FdFlags::CLOEXEC;
@@ -190,7 +190,7 @@ pub fn listen(address: SocketAddr) -> io::Result<tokio::net::TcpListener> {
     tokio::net::TcpListener::from_std(socket)
 }
 
-pub fn hand_on(command: &mut Command, reserved: &[TcpListener]) -> io::Result<()> {
+pub(crate) fn hand_on(reserved: &[TcpListener]) -> io::Result<String> {
     let open = OPEN.lock().unwrap();
     let mut handed = vec![];
     for socket in open.iter().map(|open| &open.socket).chain(reserved) {
@@ -198,8 +198,7 @@ pub fn hand_on(command: &mut Command, reserved: &[TcpListener]) -> io::Result<()
         handed.push(socket.as_raw_fd().to_string());
     }
     let to = std::process::id();
-    command.env(HANDED_ON, format!("{to}:{}", handed.join(",")));
-    Ok(())
+    Ok(format!("{to}:{}", handed.join(",")))
 }
 
 pub fn not_handed_on(command: &mut Command) {

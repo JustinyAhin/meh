@@ -23,9 +23,11 @@ use meh_link::{
 use meh_proto::system::System;
 use rollback::{Failed, LastFailure, Trial};
 use std::{
+    convert::Infallible,
+    ffi::CString,
     io,
     net::TcpListener,
-    os::unix::process::CommandExt,
+    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -657,18 +659,37 @@ pub fn restart_to_roll_back(own: &Path, did: &str) -> io::Error {
 }
 
 pub fn restart_with(own: &Path, goes_back: Option<&str>, reserved: &[TcpListener]) -> io::Error {
-    let mut command = std::process::Command::new(own);
-    match goes_back {
-        Some(did) => command.env(GOES_BACK, format!("{}:{did}", std::process::id())),
-        None => command.env_remove(GOES_BACK),
-    };
-    match ports::hand_on(&mut command, reserved) {
-        Ok(()) => {
-            tracing::info!("replacing itself");
-            command.exec()
-        }
-        Err(error) => error,
+    exec_mehd(own, goes_back, reserved).unwrap_err()
+}
+
+fn exec_mehd(
+    own: &Path,
+    goes_back: Option<&str>,
+    reserved: &[TcpListener],
+) -> io::Result<Infallible> {
+    let path = CString::new(own.as_os_str().as_bytes())?;
+    let inherited = std::env::vars_os()
+        .filter(|(name, _)| name != GOES_BACK && name != ports::HANDED_ON)
+        .map(|(mut name, value)| {
+            name.push("=");
+            name.push(value);
+            CString::new(name.into_vec())
+        });
+    let mut variables = inherited.collect::<Result<Vec<_>, _>>()?;
+    if let Some(did) = goes_back {
+        variables.push(CString::new(format!(
+            "{GOES_BACK}={}:{did}",
+            std::process::id()
+        ))?);
     }
+    let sockets = ports::hand_on(reserved)?;
+    variables.push(CString::new(format!("{}={sockets}", ports::HANDED_ON))?);
+    let mut envp: Vec<_> = variables.iter().map(|var| var.as_ptr()).collect();
+    envp.push(std::ptr::null());
+    let argv = [path.as_ptr(), std::ptr::null()];
+    tracing::info!("replacing itself");
+    unsafe { libc::execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr()) };
+    Err(io::Error::last_os_error())
 }
 
 pub fn rollback_reason() -> Option<String> {
@@ -690,6 +711,35 @@ mod tests {
     use meh_link::{build::Proof, pairing::Bytes};
     use meh_testing::Signer;
     use tokio::time::Instant;
+
+    #[test]
+    fn restarting_keeps_broken_pipes_from_killing_mehd() {
+        use std::{io::Write, process::Command};
+
+        const CHILD: &str = "MEH_TEST_RESTART";
+        if std::env::var_os(CHILD).is_none() {
+            let test = "update::tests::restarting_keeps_broken_pipes_from_killing_mehd";
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test])
+                .env(CHILD, "yes")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{output:?}"
+            );
+            return;
+        }
+
+        let home = meh_testing::Folder::new();
+        let (reader, mut writer) = io::pipe().unwrap();
+        drop(reader);
+        let error = restart(&home.join("missing"));
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let error = writer.write_all(b"closing").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
 
     fn version(text: &str) -> Version {
         text.parse().unwrap()
