@@ -55,7 +55,7 @@ impl Widths {
         }
     }
 
-    fn is_narrow(self) -> bool {
+    pub fn is_narrow(self) -> bool {
         self.window < ROOM_FOR_A_SIDEBAR
     }
 

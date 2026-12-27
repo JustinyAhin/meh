@@ -19,15 +19,6 @@ impl Shell {
                 shell.side.wide = !shell.side.wide;
                 cx.notify();
             }));
-        let hide = ui::icon_button(
-            "side",
-            "panel-right",
-            "Hide the side panel",
-            &self.holes,
-            cx,
-        )
-        .occlude()
-        .on_click(cx.listener(|shell, _, window, cx| shell.close_side(window, cx)));
         let why_old = self
             .side
             .why_old()
@@ -51,7 +42,6 @@ impl Shell {
                 )
                 .children(why_old)
                 .child(wide)
-                .child(hide)
                 .into_any_element();
         }
         let open = self.side.tabs.at.as_ref();
@@ -122,7 +112,6 @@ impl Shell {
             )
             .children(why_old)
             .child(wide)
-            .child(hide)
             .into_any_element()
     }
 

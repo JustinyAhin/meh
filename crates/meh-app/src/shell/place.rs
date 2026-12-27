@@ -157,7 +157,11 @@ impl Shell {
             At::Extension(project, _) => project,
             At::PageOfAccount(id) => {
                 let pages = self.pages(cx);
-                return Some(line.children(pages.of_account(id).map(|page| page.by.clone())));
+                let by = pages
+                    .of_account(id)
+                    .map(|page| page.by.clone())
+                    .filter(|by| !by.is_empty())?;
+                return Some(line.child(by));
             }
             _ => return None,
         };

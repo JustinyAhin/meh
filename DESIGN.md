@@ -147,8 +147,7 @@ the same screen size.
   further in. A card starts on it too, and ends where your messages do. Only the message box, and a question or queue on
   it, hangs outside it. On mobile, what you type is 8 further in, clear of the round corner.
 - **What shows when you point has room kept for it.** Nothing moves or gets covered.
-- **There's no title bar.** The top row is what you drag, and [`titlebar.rs`](crates/meh-app/src/titlebar.rs) keeps room for
-  the window's buttons.
+- **The top row is the title bar.** It sits above the panes, holds the open tab and the window's controls, and is what you drag.
 - **A page in settings goes from urgent to rarely read:** what needs you, how it's doing, what you can change, details.
   Versions, commands and addresses are in the details, never in a list. There are two exceptions: an update's row names the
   version, since that's what's new, and a connector's its host, since a name alone could pass for another.
@@ -249,7 +248,7 @@ and `npm ci` in `web/site`.
 | --- | --- |
 | `logo-on-dark.svg`, `logo-on-light.svg` | The face and the name together |
 | `wordmark-on-dark.svg`, `wordmark-on-light.svg` | The name alone |
-| `face.svg` | One colour or small: a menu bar, a stamp, beside the name in the app's sidebar |
+| `face.svg` | One colour or small: a menu bar, a stamp, beside the name in the app |
 | `moon.svg`, `sun.svg` | Pictures, from about 100 pixels. Smaller, their lines run together |
 | `banner.png` | The top of a profile. `android/play-icon.png` is its picture |
 | `ios/icon.png` | The app by day, and the App Store: the sun. iOS rounds it |

@@ -7,10 +7,8 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::needs_you,
-    shell::{At, Shell, logo_with_face},
-    titlebar,
+    shell::{At, Shell},
     ui::{self, Lit as _, Ring as _, RingGroup, shortcut},
-    zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -109,7 +107,6 @@ impl Shell {
             .h_full()
             .bg(look.rail)
             .text_size(ui::CONTROL)
-            .child(self.render_sidebar_head(window, cx))
             .child(
                 div().px(px(8.)).pb(px(10.)).child(
                     line(
@@ -227,7 +224,6 @@ impl Shell {
             .h_full()
             .bg(look.rail)
             .text_size(ui::CONTROL)
-            .child(self.render_sidebar_head(window, cx))
             .child(
                 div().px(px(8.)).child(
                     line("new", "plus", "New thread", &shortcut("N"), new, cx)
@@ -257,48 +253,16 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_sidebar_head(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let jump = format!("Jump to anything, {}", shortcut("K"));
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .h(px(titlebar::HEADER))
-            .pl(zoom::room_for_lights(window, px(14.), cx))
-            .pr(px(10.))
-            .child(logo_with_face(self.hub.read(cx).trouble_line().is_some(), cx).flex_1())
-            .child(
-                ui::icon_button("jump", "search", jump, &self.holes, cx)
-                    .occlude()
-                    .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
-            )
-            .child(self.render_sidebar_toggle(window, cx))
-    }
-
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hub = self.hub.read(cx);
-        let trouble = hub.trouble_line()?;
-        if self.at == At::Nothing && !matches!(hub.status, Status::TooOld) {
-            return None;
-        }
-        let waiting = hub.board.waiting();
-        let right = if waiting > 0 {
-            format!("{waiting} unsent")
-        } else {
-            self.trouble_since(cx).unwrap_or_default()
-        };
+        let status = self.connection_status(cx)?;
+        let right = status.unsent.or(status.since).unwrap_or_default();
         let look = look(cx);
-        let icon_color = if trouble.is_warning {
+        let icon_color = if status.is_warning {
             look.needs_you
         } else {
             look.failed
         };
-        let words = SharedString::from(trouble.words);
+        let words = SharedString::from(status.words);
         let line = div()
             .id("trouble")
             .role(Role::Button)
@@ -313,7 +277,7 @@ impl Shell {
             .cursor_pointer()
             .lit(self.shows_trouble.then_some(look.pick), look.hover)
             .ring(look.focus)
-            .child(ui::icon(trouble.icon).text_color(icon_color))
+            .child(ui::icon(status.icon).text_color(icon_color))
             .child(
                 div()
                     .flex_1()

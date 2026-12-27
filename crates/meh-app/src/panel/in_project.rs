@@ -72,13 +72,21 @@ impl Shell {
         Pages::of(index, here)
     }
 
-    pub fn name_of_page(&self, cx: &App) -> Option<String> {
+    pub fn page_tab(&self, cx: &App) -> Option<(&'static str, String)> {
         let pages = self.pages(cx);
         match self.at {
-            At::Extension(_, id) => pages.get(id).map(|page| page.name.clone()),
-            At::PageOfAccount(id) => pages.of_account(id).map(|page| page.name.clone()),
+            At::Extension(_, id) => pages
+                .get(id)
+                .map(|page| (ui::known_icon(&page.icon), page.name.clone())),
+            At::PageOfAccount(id) => pages
+                .of_account(id)
+                .map(|page| (ui::known_icon(&page.icon), page.name.clone())),
             _ => None,
         }
+    }
+
+    pub fn name_of_page(&self, cx: &App) -> Option<String> {
+        self.page_tab(cx).map(|(_, name)| name)
     }
 
     pub(super) fn leaves_a_page_thats_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -7,7 +7,7 @@ use crate::{
     names::{self, Named as _},
     over::Line,
     setup::{Pick, Setup, Step, Whose, let_in::place_name, like_ssh::Place, online, stage::Stage},
-    shell::{GAP, Shell, logo},
+    shell::{Shell, logo},
     titlebar,
     ui::{self, Hangs as _, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
     zoom,
@@ -200,8 +200,7 @@ impl Shell {
             .child(
                 logo(cx)
                     .flex_none()
-                    .h(px(GAP + titlebar::HEADER))
-                    .pt(px(GAP))
+                    .h(px(titlebar::HEADER))
                     .pl(zoom::room_for_lights(window, px(17.), cx)),
             )
             .child(questions);

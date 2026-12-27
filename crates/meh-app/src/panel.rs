@@ -36,11 +36,7 @@ use self::{
     surface::Seen,
     things::AllThings,
 };
-pub use self::{
-    in_project::{InProjects, WIDEST_TEXT},
-    its_view::ItsView,
-    surface::InputsInView,
-};
+pub use self::{in_project::InProjects, its_view::ItsView, surface::InputsInView};
 use crate::{
     edge::Edge,
     hub::Status,
@@ -55,7 +51,6 @@ use crate::{
     titlebar,
     ui::{self, Hangs as _, Weight},
     web::Web,
-    zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -66,8 +61,6 @@ use meh_client::{
     query::{LiveQueries, LiveQuery, Shows},
     tabs::{Key, Tabs},
     things::ThingsIn,
-    views::CHANGE,
-    words,
 };
 use meh_link::api::{
     OnScreen,
@@ -413,50 +406,47 @@ impl Shell {
         self.is_side_open() && self.side.is_brief
     }
 
-    pub fn render_side_news(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.side.thread.is_none() || self.kept.panel_open {
-            return vec![];
+    pub fn render_side_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.side.thread?;
+        if self.is_side_open() {
+            let hide = ui::icon_button(
+                "side",
+                "panel-right",
+                "Hide the side panel",
+                &self.holes,
+                cx,
+            )
+            .occlude()
+            .on_click(cx.listener(|shell, _, window, cx| shell.close_side(window, cx)));
+            return Some(hide.into_any_element());
         }
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
+        let news = self.side_news(cx).pop();
+        let label = match &news {
+            Some(tab) => format!("Open {}", tab.name),
+            None => "Show the side panel".to_owned(),
+        };
         let look = look(cx);
-        let news = self.side_news(cx).pop().map(|tab| {
-            ui::button("shown", tab.name.clone(), Weight::Quiet, cx)
-                .occlude()
-                .flex_row_reverse()
-                .max_w(px(180.))
-                .text_color(look.quiet)
-                .child(ui::dot(look.news).flex_none())
-                .tooltip(ui::tip(tab.name.clone(), &self.holes))
-                .on_click(cx.listener(move |shell, _, window, cx| match &tab.key {
+        let open = ui::icon_button("side", "panel-right", label, &self.holes, cx)
+            .occlude()
+            .relative()
+            .when(news.is_some(), |button| {
+                button.child(
+                    ui::dot(look.news)
+                        .size(px(7.))
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.)),
+                )
+            })
+            .on_click(cx.listener(move |shell, _, window, cx| match &news {
+                Some(tab) => match &tab.key {
                     Key::Tool(id) => shell.open_tool(id, Value::Null, window, cx),
                     _ => shell.open_tab(tab.clone(), window, cx),
-                }))
-                .into_any_element()
-        });
-        let changed = self.that_opens(CHANGE, cx);
-        let changed = changed.and_then(|it| self.side.plugin(&it)?.badge);
-        let files = changed.filter(|count| *count > 0).map(|count| {
-            let files = words::count(u64::from(count), "file");
-            ui::button("changed", files, Weight::Quiet, cx)
-                .occlude()
-                .text_color(look.quiet)
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.open_changes("", window, cx);
-                }))
-                .into_any_element()
-        });
-        news.into_iter().chain(files).collect()
-    }
-
-    pub fn render_side_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.side.thread.is_none() || self.kept.panel_open {
-            return None;
-        }
-        let name = "Show the side panel";
-        let open = ui::icon_button("side", "panel-right", name, &self.holes, cx)
-            .occlude()
-            .on_click(cx.listener(|shell, _, window, cx| shell.show_side(window, cx)));
+                },
+                None => shell.show_side(window, cx),
+            }));
         Some(open.into_any_element())
     }
 
@@ -491,16 +481,8 @@ impl Shell {
             false => width,
         };
         self.marks_whats_chosen(window, cx);
-        let lone = wide && self.is_sidebar_hidden(window);
         let at_home = self.side.tabs.at.is_none() && !self.side.subthreads.open;
-        let start = if lone {
-            zoom::room_for_lights(window, px(10.), cx)
-        } else if at_home {
-            px(16.)
-        } else {
-            px(8.)
-        };
-        let end = titlebar::room_for_buttons(window, px(10.));
+        let start = if at_home { px(16.) } else { px(8.) };
         let head = div()
             .flex()
             .flex_none()
@@ -508,8 +490,7 @@ impl Shell {
             .gap(px(4.))
             .h(px(titlebar::HEADER))
             .pl(start)
-            .pr(end)
-            .children(lone.then(|| self.render_sidebar_toggle(window, cx)))
+            .pr(px(10.))
             .child(self.render_panel_header(cx));
         let up = self.side.around.up.clone();
         let in_html = self.html_back(up.as_ref(), cx);

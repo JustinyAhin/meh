@@ -1,6 +1,7 @@
 mod bounds;
 mod coming;
 mod place;
+mod top_row;
 
 use crate::{
     CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen, GoIn, GoOut, Jump,
@@ -19,7 +20,7 @@ use crate::{
     names::{self, PageAt},
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
-    panel::{InProjects, Region, Side, WIDEST_TEXT},
+    panel::{InProjects, Region, Side},
     peek::Peek,
     places::Places,
     saving::Saving,
@@ -65,7 +66,6 @@ use meh_proto::{
     content::Block,
     extension::ExtensionId,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId},
-    thread::State,
 };
 use std::{
     cell::Cell,
@@ -1454,10 +1454,8 @@ impl Shell {
             .items_center()
             .gap(px(12.))
             .h(px(titlebar::HEADER))
-            .mt(titlebar::above_setup(window))
-            .mr(px(GAP))
             .pl(zoom::room_for_lights(window, px(16.), cx))
-            .pr(titlebar::room_for_buttons(window, px(8.)))
+            .pr(titlebar::room_for_buttons(window, px(16.)))
             .child(wordmark())
             .child(div().flex_1())
             .children(worker.map(|name| {
@@ -1473,131 +1471,34 @@ impl Shell {
             )
     }
 
-    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = look(cx);
-        let hidden = self.is_sidebar_hidden(window);
-        let thread = match self.at {
-            At::Thread(thread) if !self.shows_trouble => Some(thread),
-            _ => None,
-        };
-        let page = self.name_of_page(cx).filter(|_| !self.shows_trouble);
-        let picks = match page {
-            Some(_) => self.render_picks_on_top(self.at, cx),
-            None => vec![],
-        };
-        if thread.is_none() && page.is_none() && !hidden && !titlebar::is_ours(window) {
+    fn render_pane_info(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.shows_trouble
+            || matches!(
+                self.hub.read(cx).status,
+                Status::Refused(_) | Status::Suspended | Status::TooOld
+            )
+        {
             return None;
         }
-        let index = &self.hub.read(cx).index;
-        let title = thread.and_then(|thread| index.threads.get(&thread));
-        let title = title.map(|listed| listed.summary.title.clone());
-        let whose_page = page.is_some().then_some(self.at);
-        let why_old = whose_page.and_then(|_| self.why_page_is_old());
-        let why_old = why_old.map(|why| ui::why_old(why, &self.holes, cx));
-        let title = title.or(page);
-        let unread = || {
-            let unread = sidebar::unread(index);
-            let others = unread.iter().filter(|it| Some(**it) != thread).count();
-            (others > 0).then(|| (State::Unread, format!("{others} unread")))
-        };
-        let waits = sidebar::need_you(index, thread).map(|words| (State::NeedsYou, words));
-        let waits = waits.or_else(unread).filter(|_| hidden);
-        let waits = waits.map(|(state, words)| {
-            ui::button("waiting", words, Weight::Quiet, cx)
-                .occlude()
-                .flex_row_reverse()
-                .child(ui::mark(state, false, &look, cx))
-                .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
-        });
-        let more = thread.map(|thread| {
-            ui::more("open-thread", &self.spots, &self.holes, cx)
-                .occlude()
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    let at = shell.spots.menu("open-thread");
-                    shell.show_thread_menu(thread, at, window, cx);
-                }))
-        });
-        let left = if hidden { px(10.) } else { px(20.) };
-        let right = if self.is_side_open() {
-            px(10.)
-        } else {
-            titlebar::room_for_buttons(window, px(10.))
-        };
+        let line = match self.at {
+            At::Thread(thread) => self
+                .render_place(thread, cx)
+                .map(IntoElement::into_any_element),
+            At::Extension(..) | At::PageOfAccount(_) => self
+                .render_whose_page(self.at, cx)
+                .map(IntoElement::into_any_element),
+            _ => None,
+        }?;
         Some(
             div()
-                .id("thread-header")
+                .id("pane-info")
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(10.))
-                .h(px(titlebar::HEADER))
-                .pl(if hidden {
-                    zoom::room_for_lights(window, left, cx)
-                } else {
-                    left
-                })
-                .pr(right)
-                .children(hidden.then(|| self.render_sidebar_toggle(window, cx)))
-                .children(self.at.page().filter(|_| hidden).map(|_| {
-                    ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
-                        .occlude()
-                        .text_color(look.quiet)
-                        .on_click(
-                            cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)),
-                        )
-                }))
-                .child(
-                    div().flex_1().min_w_0().child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .when(!picks.is_empty(), |line| line.max_w(WIDEST_TEXT))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(10.))
-                                            .line_height(px(20.))
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(px(15.))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .children(title),
-                                            )
-                                            .children(why_old),
-                                    )
-                                    .children(
-                                        thread.and_then(|thread| self.render_place(thread, cx)),
-                                    )
-                                    .children(
-                                        whose_page.and_then(|at| self.render_whose_page(at, cx)),
-                                    ),
-                            )
-                            .children(picks),
-                    ),
-                )
-                .children(self.trouble(cx).filter(|_| hidden).map(|words| {
-                    let since = self.trouble_since(cx);
-                    let since = since.map(|since| div().text_color(look.faint).child(since));
-                    ui::button("trouble", words, Weight::Quiet, cx)
-                        .occlude()
-                        .text_color(look.quiet)
-                        .children(since)
-                        .on_click(
-                            cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)),
-                        )
-                }))
-                .children(waits)
-                .children(self.render_side_news(cx))
-                .children(more)
-                .children(self.render_side_toggle(cx))
+                .h(px(32.))
+                .px(px(20.))
+                .pt(px(4.))
+                .child(div().flex_1().min_w_0().child(line))
                 .into_any_element(),
         )
     }
@@ -2003,7 +1904,7 @@ impl Shell {
             .bg(look(cx).ink)
             .rounded(px(10.))
             .overflow_hidden()
-            .children(self.render_header(window, cx))
+            .children(self.render_pane_info(cx))
             .children(self.render_note(cx))
             .child(
                 div()
@@ -2159,7 +2060,7 @@ impl Render for Shell {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .py(px(GAP))
+                .pb(px(GAP))
                 .pr(px(GAP))
                 .on_drag_move(
                     cx.listener(|shell, event, window, cx| shell.drag_edge(event, window, cx)),
@@ -2323,6 +2224,9 @@ impl Render for Shell {
             .children(titlebar::drag_strip(&self.grip, window))
             .when(self.is_covered(cx) && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))
+            })
+            .when(!self.is_covered(cx), |shell| {
+                shell.child(self.render_top_row(window, cx))
             })
             .child(body)
             .children(self.render_setup_dialog(window, cx))

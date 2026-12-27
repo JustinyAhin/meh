@@ -1,16 +1,16 @@
 mod platform;
 mod window;
 
-use crate::{ActualSize, ZoomIn, ZoomOut, hub::hub};
+use crate::{ActualSize, ZoomIn, ZoomOut, hub::hub, titlebar};
 use gpui_kit::*;
 use std::{cell::Cell, rc::Rc};
 
 const USUAL: u16 = 100;
 const LEVELS: [u16; 9] = [70, 80, 90, USUAL, 110, 125, 150, 175, 200];
 const LIGHTS_LEFT: f32 = 17.;
-const LIGHTS_MIDDLE: f32 = 32.;
+const LIGHTS_MIDDLE: f32 = titlebar::HEADER / 2.;
 const LIGHTS_RADIUS: f32 = 7.;
-const ROOM_FOR_LIGHTS: Pixels = px(84.);
+const ROOM_FOR_LIGHTS: f32 = 84.;
 
 macro_rules! passed_on {
     ($($(#[$when:meta])* fn $name:ident($($own:tt)*) $(-> $gives:ty)?;)*) => {
@@ -134,16 +134,29 @@ pub fn zoom(cx: &App) -> f32 {
 }
 
 pub fn lights(cx: &App) -> Point<Pixels> {
-    let top = LIGHTS_MIDDLE * zoom(cx) - LIGHTS_RADIUS;
+    lights_at(zoom(cx))
+}
+
+pub fn lights_at(scale: f32) -> Point<Pixels> {
+    let top = LIGHTS_MIDDLE * scale - LIGHTS_RADIUS;
     point(px(LIGHTS_LEFT), px(top))
 }
 
-pub fn room_for_lights(window: &Window, usual: Pixels, cx: &App) -> Pixels {
-    if cfg!(target_os = "macos") && !window.is_fullscreen() {
-        ROOM_FOR_LIGHTS / zoom(cx)
+pub fn room_for_lights_width(has_lights: bool, usual: f32, scale: f32) -> f32 {
+    if has_lights {
+        ROOM_FOR_LIGHTS / scale
     } else {
         usual
     }
+}
+
+pub fn room_for_lights(window: &Window, usual: Pixels, cx: &App) -> Pixels {
+    let has_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
+    px(room_for_lights_width(
+        has_lights,
+        f32::from(usual),
+        zoom(cx),
+    ))
 }
 
 fn change(to: impl FnOnce(u16) -> u16, cx: &mut App) {
@@ -248,5 +261,19 @@ mod tests {
             panic!("it became pixels");
         };
         assert_eq!(by, point(0., 3.), "a line grows with the text");
+    }
+
+    #[test]
+    fn mac_lights_stay_centered_in_the_top_row_at_every_zoom_level() {
+        for level in LEVELS {
+            let scale = share(Some(level));
+            let pos = lights_at(scale);
+            let center = f32::from(pos.y) + LIGHTS_RADIUS;
+            assert!((center - titlebar::HEADER * scale / 2.).abs() < 0.01);
+            assert_eq!(pos.x, px(LIGHTS_LEFT));
+            let room = room_for_lights_width(true, 14., scale);
+            assert!((room * scale - ROOM_FOR_LIGHTS).abs() < 0.01);
+        }
+        assert_eq!(room_for_lights_width(false, 14., 2.), 14.);
     }
 }

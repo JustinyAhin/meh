@@ -1,32 +1,28 @@
-use crate::{engraving::Sky, look::look, names::Named as _, shell::GAP, ui};
+use crate::{engraving::Sky, look::look, names::Named as _, ui};
 use gpui_kit::component::GlobalState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_desktop::wsl;
 use std::{cell::Cell, rc::Rc};
 
-pub const HEADER: f32 = 48.;
+pub const HEADER: f32 = 44.;
 const GROUND: f32 = 28.;
 const EACH: f32 = 34.;
-const TO_THE_CORNER: f32 = 15.;
+const TO_THE_CORNER: f32 = 5.;
 const BEFORE_THEM: f32 = 8.;
-const ROOM: Pixels = px(BEFORE_THEM + EACH * 3. + TO_THE_CORNER - GAP);
+const ROOM: f32 = BEFORE_THEM + EACH * 3. + TO_THE_CORNER;
 const POINTED_AT: f32 = 0.14;
 
 pub fn is_ours(window: &Window) -> bool {
     wsl::is_here() && !window.is_fullscreen()
 }
 
-pub fn room_for_buttons(window: &Window, usual: Pixels) -> Pixels {
-    if is_ours(window) { ROOM } else { usual }
+pub fn room_width(has_buttons: bool, usual: f32) -> f32 {
+    if has_buttons { ROOM } else { usual }
 }
 
-pub fn above_setup(window: &Window) -> Pixels {
-    if cfg!(target_os = "macos") || is_ours(window) {
-        px(GAP)
-    } else {
-        px(0.)
-    }
+pub fn room_for_buttons(window: &Window, usual: Pixels) -> Pixels {
+    px(room_width(is_ours(window), f32::from(usual)))
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -109,7 +105,7 @@ pub fn drag_strip(grip: &Grip, window: &Window) -> Option<Div> {
             .top_0()
             .left_0()
             .right_0()
-            .h(px(GAP + HEADER))
+            .h(px(HEADER))
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 GlobalState::suppress_text_selection(cx);
             })
@@ -196,8 +192,7 @@ fn button(
         .flex_none()
         .items_center()
         .justify_center()
-        .h(px(GAP + HEADER))
-        .pt(px(GAP))
+        .h(px(HEADER))
         .w(px(EACH))
         .when(is_last, |last| {
             last.w(px(EACH + TO_THE_CORNER)).pr(px(TO_THE_CORNER))
@@ -280,5 +275,16 @@ mod tests {
         assert_eq!(grip.pulled(None), Does::Nothing);
         click(&grip, 1, false);
         assert_eq!(grip.pulled(left), Does::Nothing);
+    }
+
+    #[test]
+    fn windows_buttons_clear_the_top_row_and_align_with_the_corner() {
+        let buttons_width = EACH * 3. + TO_THE_CORNER;
+        assert_eq!(room_width(true, 8.), BEFORE_THEM + buttons_width);
+        assert_eq!(room_width(false, 8.), 8.);
+        let close_inset = (EACH - GROUND) / 2. + TO_THE_CORNER;
+        let vertical_inset = (HEADER - GROUND) / 2.;
+        assert_eq!(close_inset, 8.);
+        assert_eq!(vertical_inset, 8.);
     }
 }
