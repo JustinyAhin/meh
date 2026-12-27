@@ -1,0 +1,347 @@
+use super::{CardEvent, HEAVY_BYTES, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
+use crate::{
+    hub::Hub,
+    large::{Large, LargeEvent},
+    page::Page,
+    shell::Shell,
+    ui::{self, sentence},
+};
+use gpui_kit::*;
+use meh_client::{
+    blocks,
+    files::{self, Linked},
+    frames,
+    said::BlockRef,
+    tabs::Key,
+};
+use meh_proto::{cards::Kind, id::ThreadId};
+use serde_json::{Value, json};
+
+struct MediaView {
+    thread: ThreadId,
+    key: Key,
+    title: String,
+    hub: Entity<Hub>,
+    main_page: Entity<Page>,
+    file_meta: Option<(String, u64)>,
+    mime_hint: Option<String>,
+    large: Option<Entity<Large>>,
+    trouble: Option<String>,
+    gallery_at: usize,
+    _watching: Vec<Subscription>,
+}
+
+impl EventEmitter<CardEvent> for MediaView {}
+
+impl MediaView {
+    fn new(
+        thread: ThreadId,
+        key: Key,
+        args: OpenCardArgs<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let saved_at = args
+            .saved
+            .as_ref()
+            .and_then(|v| v.get("at"))
+            .and_then(Value::as_u64)
+            .map(|at| at as usize);
+        let initial_at = args
+            .initial_at
+            .as_ref()
+            .and_then(Value::as_u64)
+            .map(|at| at as usize);
+        let gallery_at = initial_at.or(saved_at).unwrap_or(0);
+        let title = args.tab.map(|tab| tab.name.clone()).unwrap_or_default();
+        let mime_hint = args.tab.and_then(|tab| tab.mime.clone());
+        let mut view = Self {
+            thread,
+            key,
+            title,
+            hub: args.hub,
+            main_page: args.main_page,
+            file_meta: args.file_meta,
+            mime_hint,
+            large: None,
+            trouble: None,
+            gallery_at,
+            _watching: vec![],
+        };
+        view.ensure_loaded(window, cx);
+        view
+    }
+
+    fn ensure_loaded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(large) = &self.large
+            && !large.read(cx).is_retryable(cx)
+        {
+            return;
+        }
+        let Some(link) = self.hub.read(cx).link.clone() else {
+            return;
+        };
+        let large = match &self.key {
+            Key::File(path) | Key::Picture(path) => {
+                let (mime, size) = self.file_meta.clone().unwrap_or_else(|| {
+                    let mime = self
+                        .mime_hint
+                        .clone()
+                        .or_else(|| files::viewed_kind(path).map(|(_, mime)| mime))
+                        .unwrap_or_else(|| "application/octet-stream".to_owned());
+                    (mime, 0)
+                });
+                Large::new_file(
+                    path.clone(),
+                    mime,
+                    size,
+                    (&link, self.thread),
+                    &self.hub,
+                    window,
+                    cx,
+                )
+            }
+            Key::Gallery(items) => Large::new_gallery(
+                items.clone(),
+                self.gallery_at,
+                (&link, self.thread),
+                &self.hub,
+                &self.main_page,
+                window,
+                cx,
+            ),
+            Key::Block { seq, index } => {
+                let block = BlockRef {
+                    seq: *seq,
+                    index: *index,
+                };
+                Large::new(
+                    block,
+                    (&link, self.thread),
+                    &self.hub,
+                    &self.main_page,
+                    window,
+                    cx,
+                )
+            }
+            _ => return,
+        };
+        let events = cx.subscribe_in(&large, window, |this, _, event, _, cx| match event {
+            LargeEvent::Wants {
+                page,
+                thread,
+                wants,
+            } => cx.emit(CardEvent::PageWants {
+                page: page.clone(),
+                thread: *thread,
+                wants: wants.clone(),
+            }),
+            LargeEvent::Failed(why) => {
+                this.large = None;
+                this.trouble = Some(sentence(why));
+                cx.notify();
+            }
+        });
+        let changed = cx.observe(&large, |_, _, cx| cx.notify());
+        self.trouble = None;
+        self.large = Some(large);
+        self._watching = vec![events, changed];
+        cx.notify();
+    }
+
+    fn show_at(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.gallery_at = at;
+        if let Some(large) = &self.large {
+            large.update(cx, |large, cx| large.show_at(at, cx));
+        }
+    }
+
+    fn current_gallery_at(&self, cx: &App) -> usize {
+        self.large
+            .as_ref()
+            .and_then(|large| large.read(cx).page.read(cx).gallery_at())
+            .unwrap_or(self.gallery_at)
+    }
+
+    fn can_reopen(&self, cx: &App) -> bool {
+        let Some(large) = &self.large else {
+            return true;
+        };
+        let page = large.read(cx).page.read(cx);
+        let is_html = page
+            .only()
+            .is_some_and(|block| matches!(Kind::of(block), Kind::Html | Kind::App));
+        !is_html
+    }
+
+    fn save_button(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.trouble.is_some() || ctx.gateway_trouble.is_some() {
+            return None;
+        }
+        let large = self.large.as_ref()?;
+        match &self.key {
+            Key::File(path) | Key::Picture(path) => {
+                let is_picture =
+                    large.read(cx).page.read(cx).only().map(Kind::of) == Some(Kind::Picture);
+                if is_picture {
+                    return None;
+                }
+                let linked = Linked {
+                    thread: self.thread,
+                    path: path.clone(),
+                };
+                let name = format!("Save {}", linked.name());
+                Some(
+                    ui::icon_button("save-file", "download", name, ctx.holes, cx)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(CardEvent::SaveFile(linked.clone()));
+                        }))
+                        .into_any_element(),
+                )
+            }
+            Key::Block { seq, index } => {
+                let page_entity = large.read(cx).page.clone();
+                let page = page_entity.read(cx);
+                let block = page.only()?;
+                let can_save = !page.went_with_its_thread()
+                    && Kind::of(block) != Kind::Picture
+                    && blocks::saved(block).is_some();
+                if !can_save {
+                    return None;
+                }
+                let at = BlockRef {
+                    seq: *seq,
+                    index: *index,
+                };
+                let name = format!("Save {}", frames::file_name(block));
+                Some(
+                    ui::icon_button("save-file", "download", name, ctx.holes, cx)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(CardEvent::SaveBlock {
+                                at,
+                                page: page_entity.clone(),
+                            });
+                        }))
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn render_body(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(trouble) = ctx.gateway_trouble.or(self.trouble.as_deref()) {
+            return div()
+                .px(px(16.))
+                .child(ui::quiet(trouble.to_owned(), cx))
+                .into_any_element();
+        }
+        let save = self.save_button(ctx, cx).map(|button| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .px(px(16.))
+                .pb(px(6.))
+                .child(div().flex_1())
+                .child(button)
+        });
+        let body = self.large.as_ref().map_or_else(
+            || div().into_any_element(),
+            |large| large.read(cx).render(cx),
+        );
+        match save {
+            Some(save) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(save)
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element(),
+            None => body,
+        }
+    }
+}
+
+pub(crate) struct MediaCard {
+    entity: Entity<MediaView>,
+    _watching: [Subscription; 2],
+}
+
+impl MediaCard {
+    pub(crate) fn open(
+        thread: ThreadId,
+        key: Key,
+        args: OpenCardArgs<'_>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Option<Self> {
+        args.hub.read(cx).link.as_ref()?;
+        let entity = cx.new(|cx| MediaView::new(thread, key, args, window, cx));
+        let _watching = watch(&entity, window, cx);
+        Some(Self { entity, _watching })
+    }
+}
+
+impl OpenCard for MediaCard {
+    fn state(&self, cx: &App) -> Value {
+        let view = self.entity.read(cx);
+        if matches!(view.key, Key::Gallery(_)) {
+            json!({ "at": view.current_gallery_at(cx) })
+        } else {
+            Value::Null
+        }
+    }
+
+    fn can_reopen(&self, cx: &App) -> bool {
+        self.entity.read(cx).can_reopen(cx)
+    }
+
+    fn memory_bytes(&self, cx: &App) -> usize {
+        if self.entity.read(cx).large.is_some() {
+            HEAVY_BYTES
+        } else {
+            0
+        }
+    }
+
+    fn shown(&mut self, window: &mut Window, cx: &mut App) {
+        self.entity
+            .update(cx, |view, cx| view.ensure_loaded(window, cx));
+    }
+
+    fn render(
+        &mut self,
+        ctx: &RenderCardCtx<'_>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
+    }
+
+    fn surface(&self, cx: &App) -> Option<WebSurface> {
+        let view = self.entity.read(cx);
+        let large = view.large.as_ref()?.read(cx);
+        let names = large.page.read(cx).names();
+        Some(WebSurface {
+            web: large.web(cx),
+            bounds: large.bounds.clone(),
+            names: Some((names, Some(view.title.clone()))),
+        })
+    }
+
+    fn block_page(&self, cx: &App) -> Option<Entity<Page>> {
+        self.entity
+            .read(cx)
+            .large
+            .as_ref()
+            .map(|large| large.read(cx).page.clone())
+    }
+
+    fn open_at(&mut self, at: Value, _window: &mut Window, cx: &mut App) {
+        if let Some(index) = at.as_u64() {
+            self.entity
+                .update(cx, |view, cx| view.show_at(index as usize, cx));
+        }
+    }
+}

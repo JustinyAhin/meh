@@ -25,8 +25,8 @@ use std::{
 
 const CANT_SHOW: &str = "Can't show this one. It may be a binary file.";
 const NO_CHANGES: &str = "No changes to show.";
-pub(super) const INITIAL_LINES: usize = 400;
-pub(super) const LINE_CHUNK: usize = 1000;
+pub(crate) const INITIAL_LINES: usize = 400;
+pub(crate) const LINE_CHUNK: usize = 1000;
 const DIFF_LINE_HEIGHT: f32 = 21.;
 const DIFF_CACHE_LIMIT: usize = 64;
 
@@ -69,9 +69,9 @@ fn parsed_diff(path: &str, text: &str) -> Arc<ParsedDiff> {
     })
 }
 
-pub(super) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-pub(super) struct FileHeader<'a> {
+pub(crate) struct FileHeader<'a> {
     pub id: SharedString,
     pub path: &'a str,
     pub counts: Option<(u32, u32)>,
@@ -82,7 +82,7 @@ pub(super) struct FileHeader<'a> {
     pub holes: &'a Holes,
 }
 
-pub(super) struct DiffBody<'a> {
+pub(crate) struct DiffBody<'a> {
     pub path: &'a str,
     pub text: &'a str,
     pub key: &'a str,
@@ -92,7 +92,7 @@ pub(super) struct DiffBody<'a> {
     pub holes: &'a Holes,
 }
 
-pub(super) struct StandaloneDiff<'a> {
+pub(crate) struct StandaloneDiff<'a> {
     pub path: &'a str,
     pub text: &'a str,
     pub key: &'a str,
@@ -104,7 +104,7 @@ pub(super) struct StandaloneDiff<'a> {
     pub holes: &'a Holes,
 }
 
-pub(super) fn tool_pill(
+pub(crate) fn tool_pill(
     id: SharedString,
     label: &'static str,
     name: impl Into<SharedString>,
@@ -136,7 +136,7 @@ pub(super) fn tool_pill(
         .child(label)
 }
 
-pub(super) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<Div> {
+pub(crate) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<Div> {
     let FileHeader {
         id,
         path,
@@ -253,7 +253,7 @@ pub(super) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<
     }
 }
 
-pub(super) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
+pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
     let StandaloneDiff {
         path,
         text,
@@ -305,7 +305,7 @@ pub(super) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn diff_body(body: DiffBody<'_>, look: &Look) -> AnyElement {
+pub(crate) fn diff_body(body: DiffBody<'_>, look: &Look) -> AnyElement {
     let parsed = parsed_diff(body.path, body.text);
     render_parsed_diff(&parsed, body, look)
 }

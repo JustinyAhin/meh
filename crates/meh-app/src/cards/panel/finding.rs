@@ -1,9 +1,9 @@
-use super::Side;
+use super::PanelView;
 use crate::{
     Confirm, Dismiss, Down, Up,
+    cards::CardEvent,
     look::look,
     names::{self, Named as _},
-    shell::Shell,
     ui::{self, Ring as _, mono},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,8 +11,8 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::views::FILE;
 use meh_proto::ui::{Search, Step, View};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
@@ -23,13 +23,20 @@ const MORE: &str = "…";
 
 #[derive(Default)]
 pub(super) struct Finding {
-    field: Option<Entity<InputState>>,
-    wants_cursor: bool,
-    is_typing: bool,
-    opens_what_comes: bool,
-    chosen: usize,
-    marked: Option<Value>,
-    has_moved: Rc<Cell<bool>>,
+    pub field: Option<Entity<InputState>>,
+    pub wants_cursor: bool,
+    pub is_typing: bool,
+    pub opens_what_comes: bool,
+    pub chosen: usize,
+    pub marked: Option<Value>,
+    pub has_moved: Rc<Cell<bool>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct SavedPlace {
+    pub at: Value,
+    pub x: f32,
+    pub y: f32,
 }
 
 #[derive(Default)]
@@ -47,10 +54,23 @@ impl Places {
         all.find(|(of, _)| of == at).map(|(_, scrolled)| *scrolled)
     }
 
-    pub(super) fn has_scroll(&self) -> bool {
+    pub(super) fn to_saved(&self) -> Vec<SavedPlace> {
         self.0
             .iter()
-            .any(|(_, scrolled)| scrolled.x != px(0.) || scrolled.y != px(0.))
+            .map(|(at, scrolled)| SavedPlace {
+                at: at.clone(),
+                x: scrolled.x.as_f32(),
+                y: scrolled.y.as_f32(),
+            })
+            .collect()
+    }
+
+    pub(super) fn from_saved(saved: Vec<SavedPlace>) -> Self {
+        let mut places = Self::default();
+        for item in saved.into_iter().take(MOST_PLACES) {
+            places.0.push_back((item.at, point(px(item.x), px(item.y))));
+        }
+        places
     }
 }
 
@@ -62,12 +82,35 @@ fn opens(view: &View) -> Vec<&Value> {
     }
 }
 
-impl Side {
+fn way_to(row: Bounds<Pixels>, panel: Bounds<Pixels>) -> Pixels {
+    let (above, below) = (row.top() - panel.top(), row.bottom() - panel.bottom());
+    match (above < px(0.), below > px(0.)) {
+        (true, _) => above,
+        (false, true) => below,
+        (false, false) => px(0.),
+    }
+}
+
+fn first_that_fits(labels: &[usize], room: f32) -> usize {
+    let wide = |letters: usize| letters as f32 * LETTER + BETWEEN;
+    let all: f32 = labels.iter().copied().map(wide).sum();
+    if all <= room {
+        return 0;
+    }
+    let mut left = room - wide(1);
+    let fits = labels.iter().rev().take_while(|letters| {
+        left -= wide(**letters);
+        left >= 0.
+    });
+    labels.len() - fits.count().clamp(1, labels.len().max(1))
+}
+
+impl PanelView {
     pub(super) fn is_typing(&self) -> bool {
         self.finding.is_typing
     }
 
-    fn may_have_a_search(&self) -> bool {
+    pub(super) fn may_have_a_search(&self) -> bool {
         self.view.is_none() || self.around.search.is_some()
     }
 
@@ -122,7 +165,7 @@ impl Side {
         open.is_some() && self.finding.marked.as_ref() == open
     }
 
-    pub(super) fn brings_marked_into_view(&self) -> Option<impl IntoElement> {
+    pub(super) fn brings_marked_into_view(&self) -> Option<AnyElement> {
         let has_moved = self.finding.has_moved.clone();
         let panel = self.scroll.clone();
         has_moved.get().then(|| {
@@ -133,84 +176,48 @@ impl Side {
                     window.on_next_frame(|window, _| window.refresh());
                 }
             };
-            canvas(look, |_, (), _, _| {}).absolute().inset_0()
+            canvas(look, |_, (), _, _| {})
+                .absolute()
+                .inset_0()
+                .into_any_element()
         })
     }
-}
 
-fn way_to(row: Bounds<Pixels>, panel: Bounds<Pixels>) -> Pixels {
-    let (above, below) = (row.top() - panel.top(), row.bottom() - panel.bottom());
-    match (above < px(0.), below > px(0.)) {
-        (true, _) => above,
-        (false, true) => below,
-        (false, false) => px(0.),
-    }
-}
-
-fn first_that_fits(labels: &[usize], room: f32) -> usize {
-    let wide = |letters: usize| letters as f32 * LETTER + BETWEEN;
-    let all: f32 = labels.iter().copied().map(wide).sum();
-    if all <= room {
-        return 0;
-    }
-    let mut left = room - wide(1);
-    let fits = labels.iter().rev().take_while(|letters| {
-        left -= wide(**letters);
-        left >= 0.
-    });
-    labels.len() - fits.count().clamp(1, labels.len().max(1))
-}
-
-impl Shell {
-    pub fn find_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_covered = self.setup.is_some() || self.over.is_some();
-        let thread = self.side.thread.filter(|_| !is_covered);
-        let Some(id) = thread.and_then(|_| self.that_opens(FILE, cx)) else {
-            return;
-        };
-        let is_here = self.side.tool().as_deref() == Some(id.as_str());
-        self.hub.update(cx, |hub, cx| hub.note_opened(&id, cx));
-        if is_here {
-            if !self.is_side_open() {
-                self.show_side(window, cx);
-            }
-        } else {
-            self.open_tool(&id, Value::Null, window, cx);
+    pub(super) fn focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_have_a_search() {
+            return false;
         }
-        if !self.side.may_have_a_search() {
-            return;
-        }
-        self.side.finding.wants_cursor = self.side.view.is_none();
+        self.finding.wants_cursor = self.view.is_none();
         let field = self.field_to_find(window, cx);
-        self.let_go_of_page(cx);
         field.update(cx, |field, cx| {
             field.focus(window, cx);
             field.select_all(window, cx);
         });
         cx.notify();
+        true
     }
 
     fn field_to_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(field) = &self.side.finding.field {
+        if let Some(field) = &self.finding.field {
             return field.clone();
         }
         let field = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe_in(&field, window, |shell, _, event, window, cx| {
+        cx.subscribe_in(&field, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Change) {
-                shell.side.waits_no_more();
-                shell.typed_to_find(window, cx);
+                this.waits_no_more();
+                this.typed_to_find(window, cx);
             }
         })
         .detach();
-        self.side.finding.field = Some(field.clone());
+        self.finding.field = Some(field.clone());
         field
     }
 
     fn typed_to_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = self.side.finding.field.as_ref();
+        let field = self.finding.field.as_ref();
         let typed = field.map(|field| field.read(cx).value());
-        if let (Some(typed), Some(search)) = (typed, self.side.around.search.clone())
-            && self.side.types(&search, &typed)
+        if let (Some(typed), Some(search)) = (typed, self.around.search.clone())
+            && self.types(&search, &typed)
         {
             self.follow_look(window, cx);
         }
@@ -218,11 +225,11 @@ impl Shell {
     }
 
     pub(super) fn search_came(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted_cursor = std::mem::take(&mut self.side.finding.wants_cursor);
-        let Some(search) = self.side.around.search.clone() else {
-            self.side.finding = Finding::default();
+        let wanted_cursor = std::mem::take(&mut self.finding.wants_cursor);
+        let Some(search) = self.around.search.clone() else {
+            self.finding = Finding::default();
             if wanted_cursor {
-                self.focus_main(window, cx);
+                cx.emit(CardEvent::FocusMain);
             }
             return;
         };
@@ -231,12 +238,12 @@ impl Shell {
         field.update(cx, |field, cx| {
             field.set_placeholder(search.label.clone(), window, cx);
         });
-        if wanted_cursor && !typed.is_empty() && !self.side.is_typing() {
+        if wanted_cursor && !typed.is_empty() && !self.is_typing() {
             return self.typed_to_find(window, cx);
         }
-        if self.side.is_typing() {
-            let wants_first = std::mem::take(&mut self.side.finding.opens_what_comes);
-            if wants_first && self.side.trouble.is_none() {
+        if self.is_typing() {
+            let wants_first = std::mem::take(&mut self.finding.opens_what_comes);
+            if wants_first && self.trouble.is_none() {
                 self.open_chosen(window, cx);
             }
             return;
@@ -249,23 +256,23 @@ impl Shell {
     }
 
     fn open_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side.finding.wants_cursor {
-            self.side.finding.opens_what_comes = true;
-        } else if let Some(open) = self.side.opens_now() {
+        if self.finding.wants_cursor {
+            self.finding.opens_what_comes = true;
+        } else if let Some(open) = self.opens_now() {
             self.show_tool(open, window, cx);
         }
     }
 
     pub(super) fn marks_whats_chosen(&mut self, window: &Window, cx: &App) {
-        let field = self.side.finding.field.as_ref();
+        let field = self.finding.field.as_ref();
         let has_cursor = field.is_some_and(|it| it.focus_handle(cx).is_focused(window));
-        self.side.finding.marked = self.side.chosen().filter(|_| has_cursor);
+        self.finding.marked = self.chosen().filter(|_| has_cursor);
     }
 
     pub(super) fn render_find(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let is_awaited = self.side.finding.wants_cursor;
-        let search = self.side.around.search.as_ref();
-        let field = self.side.finding.field.as_ref();
+        let is_awaited = self.finding.wants_cursor;
+        let search = self.around.search.as_ref();
+        let field = self.finding.field.as_ref();
         let field = field.filter(|_| is_awaited || search.is_some())?;
         let label = search.map_or_else(String::new, |its| its.label.clone());
         let input = ui::input(field).cleanable().aria_label(label.clone());
@@ -274,18 +281,18 @@ impl Shell {
             .flex_none()
             .px(px(16.))
             .pb(px(8.))
-            .on_action(cx.listener(|shell, _: &Up, _, cx| {
-                shell.side.moves(-1);
+            .on_action(cx.listener(|this, _: &Up, _, cx| {
+                this.moves(-1);
                 cx.notify();
             }))
-            .on_action(cx.listener(|shell, _: &Down, _, cx| {
-                shell.side.moves(1);
+            .on_action(cx.listener(|this, _: &Down, _, cx| {
+                this.moves(1);
                 cx.notify();
             }))
-            .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.open_chosen(window, cx)))
-            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| {
-                shell.side.waits_no_more();
-                shell.focus_main(window, cx);
+            .on_action(cx.listener(|this, _: &Confirm, window, cx| this.open_chosen(window, cx)))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
+                this.waits_no_more();
+                cx.emit(CardEvent::FocusMain);
             }))
             .child(names::field(label, input));
         Some(its)
@@ -354,8 +361,8 @@ impl Shell {
                 .text_color(look.quiet)
                 .hover(|style| style.text_color(look.text))
                 .ring(look.focus)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.show_tool(open.clone(), window, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_tool(open.clone(), window, cx);
                 }))
                 .into_any_element(),
         };
@@ -374,91 +381,8 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::ui::Row;
     use serde_json::json;
     use std::prelude::v1::test;
-
-    fn search() -> Search {
-        Search {
-            label: "Find".to_owned(),
-            typed: String::new(),
-            open: Some(json!({"file": "src"})),
-        }
-    }
-
-    fn shows(side: &mut Side, typed: &str, found: &[&str]) {
-        let rows = found.iter().map(|its| Row {
-            open: Some(json!(its)),
-            ..Row::default()
-        });
-        side.around.search = Some(Search {
-            typed: typed.to_owned(),
-            ..search()
-        });
-        side.shown_at = side.looking.clone();
-        let children = vec![View::rows(rows.collect())];
-        side.view = Some(super::super::looks::tests::drawn_as(View::Column {
-            children,
-        }));
-    }
-
-    #[test]
-    fn enter_opens_what_was_found_for_the_words_you_typed_and_waits_for_it() {
-        let mut side = Side::default();
-        shows(&mut side, "", &["folder"]);
-        assert_eq!(side.opens_now(), None, "nobody typed anything");
-        assert!(!side.finding.opens_what_comes);
-        assert!(side.types(&search(), "a"));
-        shows(&mut side, "a", &["one", "two"]);
-        assert_eq!(side.opens_now(), Some(json!("one")));
-        side.moves(1);
-        side.moves(1);
-        assert_eq!(side.opens_now(), Some(json!("two")));
-        side.moves(-9);
-        assert_eq!(side.opens_now(), Some(json!("one")));
-
-        side.moves(1);
-        assert!(side.types(&search(), "ab"));
-        assert_eq!(side.opens_now(), None, "that's for what was typed before");
-        assert!(side.finding.opens_what_comes);
-        shows(&mut side, "ab", &["three", "four"]);
-        assert_eq!(side.opens_now(), Some(json!("three")));
-        assert!(!side.types(&search(), " ab "), "it's the same");
-        assert!(side.types(&search(), ""));
-        assert_eq!(side.looking, json!({"file": "src"}));
-    }
-
-    #[test]
-    fn the_key_puts_the_cursor_in_a_search_and_leaves_a_panel_without_one_alone() {
-        let mut side = Side::default();
-        assert!(side.may_have_a_search(), "nothing has come yet");
-        shows(&mut side, "", &["folder"]);
-        assert!(side.may_have_a_search());
-        side.around.search = None;
-        assert!(!side.may_have_a_search());
-    }
-
-    #[test]
-    fn back_is_there_wherever_a_way_and_what_you_typed_dont_lead_back() {
-        let mut side = Side::default();
-        shows(&mut side, "", &["folder"]);
-        assert!(!side.leads_back(), "it's the start");
-        side.looking = json!({"file": "/tmp/x.log"});
-        assert!(side.leads_back(), "a file that isn't in the worktree");
-        assert!(side.types(&search(), "a"));
-        shows(&mut side, "a", &["one"]);
-        assert!(!side.leads_back(), "you clear what you typed");
-        side.trouble = Some("It took too long".to_owned());
-        assert!(side.leads_back());
-        side.trouble = None;
-        side.around.search = None;
-        assert!(side.leads_back());
-        side.around.trail = vec![Step {
-            label: "calc".to_owned(),
-            open: Some(Value::Null),
-        }];
-        assert!(!side.leads_back());
-    }
 
     #[test]
     fn a_long_way_leaves_out_its_start_and_never_its_end() {

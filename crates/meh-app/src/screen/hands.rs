@@ -45,7 +45,7 @@ impl Screen {
         cx.notify();
     }
 
-    fn releases_the_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn releases_the_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_pressed = |holds: &mut Holds| matches!(holds, Holds::Button(_));
         let Some(Holds::Button(which)) = self.holds.take_if(is_pressed) else {
             return;
@@ -265,6 +265,9 @@ impl Screen {
     }
 
     fn asks_about(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
+        if self.awaits_fresh_frame {
+            return;
+        }
         let annotates = self.mode == Mode::Annotate;
         if !annotates && !self.its.looks {
             return;
@@ -286,6 +289,9 @@ impl Screen {
     }
 
     pub(super) fn hovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.awaits_fresh_frame {
+            return self.is_over_nothing(cx);
+        }
         let at = self.rests_at.and_then(|at| self.sight.finds_at(at));
         let Some((x, y)) = at.filter(|_| self.mode == Mode::Annotate) else {
             return self.is_over_nothing(cx);

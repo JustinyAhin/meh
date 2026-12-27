@@ -139,7 +139,7 @@ pub enum Waiting {
     Crashed,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Wants {
     Unsent(Changed),
     Answers {
@@ -1278,6 +1278,10 @@ impl<V: View> Conversation<V> {
             *current = at;
             self.tell(&Tells::ShowAt { at });
         }
+    }
+
+    pub fn gallery_at(&self) -> Option<usize> {
+        self.gallery.as_ref().map(|(_, at)| *at)
     }
 
     pub fn look_at_file(&self, path: String, mime: String, size: u64) {

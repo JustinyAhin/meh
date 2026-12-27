@@ -20,8 +20,7 @@ impl Shell {
                 cx.notify();
             }));
         let why_old = self
-            .side
-            .why_old()
+            .side_why_old(cx)
             .map(|why| ui::why_old(why, &self.holes, cx).pl(px(6.)));
         if at_home {
             return div()

@@ -190,6 +190,9 @@ pub fn spot(name: impl Into<SharedString>) -> Option<impl IntoElement> {
 #[cfg(test)]
 thread_local!(pub static ROOM: RefCell<Vec<(SharedString, [Bounds<Pixels>; 2])>> = RefCell::default());
 
+#[cfg(all(test, target_os = "linux"))]
+thread_local!(pub static LAST_DRAWN_VIEW: RefCell<Option<meh_proto::ui::View>> = RefCell::default());
+
 #[cfg(test)]
 pub fn room(name: SharedString) -> Option<impl IntoElement> {
     let placed = move |whole, window: &mut Window, _: &mut App| {

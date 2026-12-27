@@ -627,3 +627,120 @@ fn two_pages_in_one_extension_have_distinct_keys_and_saved_states() {
     );
     assert_eq!(saved_state(&named_page.key), Some(json!({"tab": "traces"})));
 }
+
+#[test]
+fn two_hosts_issue_distinct_document_numbers_for_requests() {
+    let mut first = Harness::with(in_a_panel("one"));
+    let mut second = Harness::with(in_a_panel("two"));
+    assert_ne!(first.document(), second.document());
+
+    let Some(PageAction::RunAction { request: r1, .. }) = first.request(json!({
+        "type": "run_action",
+        "id": 1,
+        "name": "ping",
+        "user_activation": true
+    })) else {
+        panic!("expected action on first host");
+    };
+    let Some(PageAction::RunAction { request: r2, .. }) = second.request(json!({
+        "type": "run_action",
+        "id": 1,
+        "name": "ping",
+        "user_activation": true
+    })) else {
+        panic!("expected action on second host");
+    };
+    assert_ne!(r1, r2);
+    assert!(!first.host.settle(r2, Ok(json!({"ok": true}))));
+    assert!(first.host.settle(r1, Ok(json!({"ok": true}))));
+    assert!(second.host.settle(r2, Ok(json!({"ok": true}))));
+}
+
+#[test]
+fn paused_host_coalesces_look_and_render_and_delivers_answers_in_order() {
+    let mut harness = Harness::with(in_a_panel("one"));
+    let _ = harness.commands();
+
+    let Some(PageAction::RunAction { request: r1, .. }) = harness.request(json!({
+        "type": "run_action",
+        "id": 1,
+        "name": "first",
+        "user_activation": true
+    })) else {
+        panic!("expected first action");
+    };
+    let Some(PageAction::RunAction { request: r2, .. }) = harness.request(json!({
+        "type": "run_action",
+        "id": 2,
+        "name": "second",
+        "user_activation": true
+    })) else {
+        panic!("expected second action");
+    };
+
+    harness.host.pause();
+    harness.host.set_look(&Look::of(Choice::System, false));
+    harness.host.set_look(&Look::of(Choice::System, true));
+    let mut page = in_a_panel("one");
+    page.data = json!({"step": 1});
+    harness.host.show_fresh(page.clone(), true);
+    page.data = json!({"step": 2});
+    harness.host.show_fresh(page, true);
+    assert!(harness.host.settle(r1, Ok(json!({"n": 1}))));
+    assert!(harness.host.settle(r2, Err("failed".into())));
+    assert!(harness.commands().is_empty(), "nothing sent while paused");
+
+    harness.host.resume();
+    let events = harness.events();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0]["type"], "theme_changed");
+    assert_eq!(events[1]["type"], "render");
+    assert_eq!(events[1]["data"], json!({"step": 2}));
+    assert_eq!(
+        events[2],
+        json!({"type": "resolved", "id": 1, "result": {"n": 1}})
+    );
+    assert_eq!(
+        events[3],
+        json!({"type": "rejected", "id": 2, "reason": "failed"})
+    );
+}
+
+#[test]
+fn paused_host_recovers_after_crash_or_navigation_on_resume() {
+    let mut harness = Harness::with(in_a_panel("one"));
+    let first_doc = harness.document();
+    let _ = harness.commands();
+
+    harness.host.pause();
+    harness.host.crashed();
+    harness.host.handle_message(&json!({"type": "ready"}));
+    assert!(
+        harness.commands().iter().all(|cmd| cmd["type"] != "load"),
+        "does not reload while paused"
+    );
+
+    harness.host.resume();
+    let cmds = harness.commands();
+    assert!(
+        cmds.iter().any(|cmd| cmd["type"] == "load"),
+        "reloads once resumed after crash"
+    );
+    assert_ne!(harness.document(), first_doc);
+    harness.finish_loading();
+
+    let second_doc = harness.document();
+    harness.host.pause();
+    harness.receive(json!({"type": "navigated_away", "document": second_doc}));
+    assert!(
+        harness.commands().iter().all(|cmd| cmd["type"] != "load"),
+        "defers navigation recovery while paused"
+    );
+
+    harness.host.resume();
+    assert!(
+        harness.commands().iter().any(|cmd| cmd["type"] == "load"),
+        "recovers from navigated_away on resume"
+    );
+    assert_ne!(harness.document(), second_doc);
+}

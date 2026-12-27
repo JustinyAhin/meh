@@ -2,6 +2,7 @@ use super::Side;
 use crate::shell::{At, Shell};
 use gpui_kit::*;
 use meh_client::{
+    cards::CardId,
     files::Opened,
     said::{BlockRef, GalleryItem, Opens},
     tabs::{Key, Tab},
@@ -53,14 +54,10 @@ impl Shell {
         let Some(id) = self.that_opens(what, cx) else {
             return self.cant_open(what, cx);
         };
-        let is_here = self.kept.panel_open && self.side.tool().as_ref() == Some(&id);
-        match is_here && !at.is_null() {
-            true => self.show_tool(at, window, cx),
-            false => self.open_tool(&id, at, window, cx),
-        }
+        self.open_tool(&id, at, window, cx);
     }
 
-    pub(super) fn open_changes(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_changes(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let at = match path {
             "" => Value::Null,
             path => json!({"change": path}),
@@ -127,10 +124,13 @@ impl Shell {
             return;
         }
         let key = Key::Gallery(items.clone());
-        if let Some(large) = self.side.larges.get(&key) {
-            large.show_at(at, cx);
-        } else {
-            self.side.gallery_at.insert(key, at);
+        if let Some(thread) = self.side.thread {
+            let id = CardId::new(thread, key.clone());
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.open_at(json!(at), window, cx);
+            } else {
+                self.cards.put_saved(id, json!({ "at": at }));
+            }
         }
         self.open_tab(Tab::gallery(items), window, cx);
     }

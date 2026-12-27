@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod activity;
+mod cards;
 mod chips;
 mod code_boxes;
 mod composer;
@@ -39,7 +40,6 @@ mod peek;
 mod picker;
 mod pickers;
 mod places;
-mod preview;
 mod relief;
 mod rows;
 mod saving;

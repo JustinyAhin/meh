@@ -11,6 +11,7 @@ pub mod asks;
 pub mod attached;
 pub mod blocks;
 pub mod board;
+pub mod cards;
 pub mod changes;
 pub mod column;
 mod coming;

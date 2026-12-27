@@ -1,30 +1,19 @@
-use super::{Side, TERMINAL, things::AllThings};
-use crate::{
-    hub::Status,
-    large::Large,
-    page::Page,
-    preview::Preview,
-    screen::{Did, Screen},
-    shell::Shell,
-    ui::sentence,
-    web::Web,
-};
+use super::{Side, TERMINAL};
+use crate::{hub::Status, panel::subthreads::AllSubthreads, shell::Shell, ui::sentence};
 use gpui_kit::*;
 use meh_client::{
-    drafts::Of,
-    files,
+    cards::CardId,
     overview::icon_or_puzzle,
-    query::Fresh,
+    query::{Fresh, LiveQuery, Shows},
     said::BlockRef,
-    tabs::{Key, Tab, Tabs, is_same_key, local_port, news, read_url},
+    tabs::{Key, Tab, Tabs, local_port, news, read_url},
+    things::ThingsIn,
     views::{needs_a_newer_gateway, place},
 };
-use meh_link::{
-    api::{
-        Index, OnScreen, ScreenRef,
-        views::{Inside, Panels},
-    },
-    habitat::HabitatKind,
+use meh_link::api::{
+    Index, ScreenRef,
+    threads::ThingPage,
+    views::{Inside, Panels},
 };
 use meh_proto::{
     extension::is_own,
@@ -33,7 +22,7 @@ use meh_proto::{
     ui::Tab as Plugin,
 };
 use serde_json::{Value, json};
-use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 impl Side {
     pub(super) fn tab_for(&self, url: &str) -> Tab {
@@ -59,9 +48,14 @@ impl Shell {
     }
 
     pub(super) fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        self.side.leave();
+        self.side.clicked = None;
+        self.side.subthreads = AllSubthreads::default();
         self.side.is_brief = !self.kept.panel_open;
+        let key = tab.key.clone();
         self.side.tabs.open(tab);
+        if let Some(thread) = self.side.thread {
+            self.ensure_card(&CardId::new(thread, key), None, false, window, cx);
+        }
         self.show_side(window, cx);
     }
 
@@ -84,25 +78,38 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.side.thread.is_none() {
+        let already_open = self.is_side_open() && self.side.tool().as_deref() == Some(id);
+        let initial_at = (already_open || !action.is_null()).then_some(action);
+        self.open_tool_inner(id, initial_at, window, cx);
+    }
+
+    fn open_tool_inner(
+        &mut self,
+        id: &str,
+        initial_at: Option<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.side.thread else {
             return;
-        }
+        };
         self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
         let known = self.side.plugin(id).cloned();
         let plugin = known.unwrap_or_else(|| self.not_heard_of_yet(id, cx));
         if let Some(url) = &plugin.url {
             return self.open_page(url, window, cx);
         }
+        let key = Key::Tool(plugin.id.clone());
+        let tab = Tab::new(key.clone(), &plugin.name, icon_or_puzzle(&plugin.icon));
+        self.side.clicked = None;
+        self.side.subthreads = AllSubthreads::default();
         if self.is_side_open() && self.side.tool().as_deref() == Some(&plugin.id) {
             self.side.is_brief = false;
-            return self.show_tool(action, window, cx);
+        } else {
+            self.side.is_brief = !self.kept.panel_open;
+            self.side.tabs.open(tab);
         }
-        let key = Key::Tool(plugin.id.clone());
-        let tab = Tab::new(key, &plugin.name, icon_or_puzzle(&plugin.icon));
-        self.side.leave();
-        self.side.is_brief = !self.kept.panel_open;
-        self.side.tabs.open(tab);
-        self.side.looking = action;
+        self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
         self.show_side(window, cx);
     }
 
@@ -112,10 +119,7 @@ impl Shell {
         let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
         match pr.filter(|_| index.state.github_is_off()) {
             Some(pr) => self.open_link(&pr.url.clone(), window, cx),
-            None => {
-                self.side.left.remove(PULL_REQUEST_PANEL);
-                self.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx);
-            }
+            None => self.open_tool_inner(PULL_REQUEST_PANEL, Some(Value::Null), window, cx),
         }
     }
 
@@ -140,13 +144,6 @@ impl Shell {
         let listed = self.side.thread.and_then(|it| index.threads.get(&it));
         let worker = listed.and_then(|listed| index.workers.get(&listed.worker));
         !index.state.github_is_off() && worker.is_some_and(|it| it.threads.follows_several_prs)
-    }
-
-    pub(super) fn how_many_pull_requests(&self, cx: &App) -> Option<usize> {
-        let is_here = self.side.tool().as_deref() == Some(PULL_REQUEST_PANEL);
-        let index = &self.hub.read(cx).index;
-        let listed = index.threads.get(&self.side.thread.filter(|_| is_here)?)?;
-        Some(listed.summary.pull_requests().count())
     }
 
     fn not_heard_of_yet(&self, id: &str, cx: &App) -> Plugin {
@@ -191,44 +188,45 @@ impl Shell {
         }
     }
 
-    pub fn go_to_page(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(url), Some(from)) = (read_url(typed), self.side.tabs.at.clone()) else {
+    pub(super) fn go_to_page_from(
+        &mut self,
+        from: &Key,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(url), Some(thread)) = (read_url(typed), self.side.thread) else {
             return;
         };
         let to = self.side.tab_for(&url);
-        if to.key != from
-            && let Some(page) = self.side.pages.remove(&from)
-        {
-            self.side.loaded_order.retain(|had| had != &from);
+        let from_id = self
+            .cards
+            .find_same(&CardId::new(thread, from.clone()))
+            .unwrap_or_else(|| CardId::new(thread, from.clone()));
+        let to_id = CardId::new(thread, to.key.clone());
+        if to_id != from_id {
             let port = |key: &Key| match key {
                 Key::Page(url) => local_port(url),
                 _ => None,
             };
-            if port(&from) == port(&to.key) {
-                let to_key = to.key.clone();
-                self.side.pages.entry(to_key.clone()).or_insert(page);
-                self.side.touch_loaded(&to_key);
+            if port(&from_id.key) == port(&to.key) {
+                self.cards.rekey(&from_id, to_id.clone());
+            } else {
+                self.cards.forget(&from_id);
             }
-            self.side.tabs.went(&from, to);
+            self.side.tabs.went(&from_id.key, to);
         }
-        if let Some(page) = self
-            .side
-            .tabs
-            .at
-            .as_ref()
-            .and_then(|at| self.side.pages.get(at))
-        {
-            page.go(&url, window, cx);
+        if let Some(card) = self.cards.get_mut(&to_id) {
+            card.open_at(json!(url), window, cx);
         }
         self.show_side(window, cx);
     }
 
     pub(super) fn open_block(&mut self, at: BlockRef, window: &mut Window, cx: &mut Context<Self>) {
         let block = self.page.read(cx).block(at).or_else(|| {
-            self.side
-                .larges
-                .values()
-                .find_map(|large| large.page.read(cx).block(at))
+            self.card_blocks(cx)
+                .into_iter()
+                .find_map(|page| page.read(cx).block(at))
         });
         if let Some(block) = block {
             let tab = Tab::block(at.seq, at.index, &block);
@@ -236,21 +234,22 @@ impl Shell {
         }
     }
 
+    pub(super) fn open_all_things(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = Tab::new(Key::Things, self.shown_by(cx), "list");
+        self.open_tab(tab, window, cx);
+    }
+
     pub(super) fn leave_closed(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        self.side.drop_loaded(key);
+        if let Some(thread) = self.side.thread {
+            self.cards.forget(&CardId::new(thread, key.clone()));
+        }
         if let Key::File(path) | Key::Picture(path) = key {
             self.side.file_meta.remove(path);
-        }
-        if *key == Key::Things {
-            self.side.all = AllThings::default();
-        }
-        if let Key::Tool(id) = key {
-            self.side.left.remove(id);
         }
         if self.side.tabs.at.as_ref() != Some(key) {
             return;
         }
-        self.side.leave();
+        self.side.clicked = None;
         self.side.tabs.go_home();
         self.keep_tabs(cx);
         self.show_tab(window, cx);
@@ -259,10 +258,9 @@ impl Shell {
     }
 
     pub(super) fn open_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side.tabs.at.is_some() || self.side.subthreads.open {
-            self.side.leave();
-            self.side.tabs.go_home();
-        }
+        self.side.clicked = None;
+        self.side.subthreads = AllSubthreads::default();
+        self.side.tabs.go_home();
         self.show_side(window, cx);
     }
 
@@ -275,21 +273,48 @@ impl Shell {
     }
 
     pub(super) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tool) = self.side.tool().filter(|_| self.side.view.is_none())
-            && let Some(saved) = self.side.left.remove(&tool)
-        {
-            self.side.places = saved.places;
-            if self.side.looking.is_null() {
-                self.side.looking = saved.looking;
-            }
-        }
-        self.fill_tab(window, cx);
-        if self.is_terminal_shown() && self.side.view.is_none() {
-            self.start_terminal(window, cx);
-        }
-        self.follow_look(window, cx);
+        self.sync_visible_cards(window, cx);
+        self.follow_info(cx);
         self.see_panel(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.side.thread else {
+            return;
+        };
+        let newest = ThingsIn::newest(thread);
+        let board = &self.hub.read(cx).board;
+        let has_started = self.has_started(cx);
+        let its = has_started.then(|| newest.clone());
+        self.side.newest.are(board, its);
+        let is_new = |page: &&Arc<ThingPage>| !Arc::ptr_eq(page, &self.side.things);
+        let seen = self.side.newest.without_drawing(&newest);
+        let Some(things) = seen.here().filter(is_new).cloned() else {
+            return;
+        };
+        self.side.things = things;
+        for shown_again in self.side.tabs.arrive(&self.side.things.items) {
+            let id = CardId::new(thread, shown_again.clone());
+            if matches!(shown_again, Key::Page(_)) {
+                if let Some(existing) = self.cards.find_same(&id)
+                    && let Some(card) = self.cards.get_mut(&existing)
+                {
+                    card.open_at(Value::Null, window, cx);
+                }
+            } else {
+                self.cards.forget(&id);
+            }
+        }
+        self.keep_tabs(cx);
+        self.sync_visible_cards(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn newest_things(&self) -> Shows<ThingPage> {
+        let mut all = self.side.newest.all();
+        all.next()
+            .map_or(Shows::NotYet { is_slow: false }, LiveQuery::now)
     }
 
     pub(super) fn side_news(&self, cx: &App) -> Vec<Tab> {
@@ -320,202 +345,46 @@ impl Shell {
         }
     }
 
-    pub(super) fn fill_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.kept.panel_open {
-            return;
-        }
-        let (Some(at), Some(thread)) = (self.side.tabs.at.clone(), self.side.thread) else {
-            return;
-        };
-        let (Some(link), Some(live)) = (self.link(cx), self.live(cx)) else {
-            return;
-        };
-        match &at {
-            Key::Tool(_) | Key::PullRequest(_) => return,
-            Key::Things => return self.fill_all_things(window, cx),
-            Key::Screen { .. } if self.side.screen.is_some() => return,
-            Key::Screen { by, id } => {
-                let (by, id) = (by.clone(), id.clone());
-                let title = self.side.tabs.current().map(|tab| tab.name.clone());
-                let its = OnScreen {
-                    by,
-                    id,
-                    title: title.unwrap_or_default(),
-                    ..OnScreen::default()
-                };
-                let of = Of::note(thread);
-                let unsaid = self.hub.read(cx).board.drafts().text(&of).to_owned();
-                let holes = self.holes.clone();
-                let screen = cx.new(|cx| Screen::new(live, thread, its, unsaid, holes, cx));
-                let hears = move |shell: &mut Self,
-                                  screen: &Entity<Screen>,
-                                  did: &Did,
-                                  window: &mut Window,
-                                  cx: &mut Context<Self>| match did {
-                    Did::Noted(things, text) => {
-                        if shell.says_from_a_screen(thread, things, text, window, cx) {
-                            screen.update(cx, |screen, cx| screen.was_sent(window, cx));
-                            if shell.is_side_alone(window) {
-                                shell.done_unseen("Sent", cx);
-                            }
-                        }
-                    }
-                    Did::Wrote(text) => shell.hub.update(cx, |hub, cx| {
-                        hub.types(&of, text, cx);
-                    }),
-                    Did::Pictured(picture) => {
-                        shell.side.wide = false;
-                        shell.attach_picture(picture, window, cx);
-                    }
-                };
-                cx.subscribe_in(&screen, window, hears).detach();
-                self.side.screen = Some(screen);
-                self.sync_screen(window, cx);
-            }
-            Key::Page(_) if self.side.pages.contains_key(&at) => {
-                self.side.touch_loaded(&at);
-                return;
-            }
-            Key::Page(_) => {
-                if let Some(existing) = self
-                    .side
-                    .pages
-                    .keys()
-                    .find(|key| is_same_key(key, &at))
-                    .cloned()
-                {
-                    if let Some(page) = self.side.pages.remove(&existing) {
-                        self.side.loaded_order.retain(|had| had != &existing);
-                        self.side.pages.insert(at.clone(), page);
-                        self.side.touch_loaded(&at);
-                    }
-                    return;
-                }
-                let Key::Page(url) = &at else { return };
-                let lives_in = self.hub.read(cx).index.lives_in(thread);
-                let only_leads_out = lives_in != Some(HabitatKind::Worktree);
-                let page = Preview::new(live, thread, url, only_leads_out, window, cx);
-                self.side.pages.insert(at.clone(), page);
-                self.side.touch_loaded(&at);
-            }
-            Key::Block { .. } | Key::File(_) | Key::Picture(_) | Key::Gallery(_)
-                if self.is_shown_large(&at, cx) =>
-            {
-                self.side.touch_loaded(&at);
-                return;
-            }
-            Key::File(path) | Key::Picture(path) => {
-                let (mime, size) = self.side.file_meta.get(path).cloned().unwrap_or_else(|| {
-                    let mime = self
-                        .side
-                        .tabs
-                        .current()
-                        .and_then(|tab| tab.mime.clone())
-                        .or_else(|| files::viewed_kind(path).map(|(_, mime)| mime))
-                        .unwrap_or_else(|| "application/octet-stream".to_owned());
-                    (mime, 0)
-                });
-                let large =
-                    Large::new_file(path.clone(), mime, size, (&link, thread), self, window, cx);
-                self.side.larges.insert(at.clone(), large);
-                self.side.touch_loaded(&at);
-            }
-            Key::Gallery(items) => {
-                let index = self.side.gallery_at.remove(&at).unwrap_or(0);
-                let large =
-                    Large::new_gallery(items.clone(), index, (&link, thread), self, window, cx);
-                self.side.larges.insert(at.clone(), large);
-                self.side.touch_loaded(&at);
-            }
-            Key::Block { seq, index } => {
-                let block = BlockRef {
-                    seq: *seq,
-                    index: *index,
-                };
-                let large = Large::new(block, (&link, thread), self, window, cx);
-                self.side.larges.insert(at.clone(), large);
-                self.side.touch_loaded(&at);
-            }
-        }
-        self.tell_pages_whats_around(cx);
-    }
-
-    fn is_shown_large(&self, at: &Key, cx: &App) -> bool {
-        let large = self.side.larges.get(at);
-        large.is_some_and(|large| !large.is_retryable(cx))
-    }
-
-    pub fn has_waited_for(&mut self, page: &Entity<Page>) {
-        let mut larges = self
-            .side
-            .larges
-            .values_mut()
-            .chain(self.side.file_view.as_mut().map(|(_, large)| large));
-        if let Some(large) = larges.find(|large| large.page == *page) {
-            large.has_waited();
-        }
-    }
-
-    pub fn web_failed(&mut self, failed: &Weak<Web>, why: &str, cx: &mut Context<Self>) {
-        let is_it = |web: &Rc<Web>| std::ptr::eq(Rc::as_ptr(web), failed.as_ptr());
-        if self
-            .side
-            .file_view
-            .as_ref()
-            .is_some_and(|(_, large)| is_it(&large.web(cx)))
-        {
-            self.side.file_view = None;
-            self.side.trouble = Some(sentence(why));
-            cx.notify();
-            return;
-        }
-        let mut pages = self.side.pages.iter();
-        let mut larges = self.side.larges.iter();
-        let key = pages
-            .find_map(|(key, page)| is_it(page.web()).then(|| key.clone()))
-            .or_else(|| larges.find_map(|(key, large)| is_it(&large.web(cx)).then(|| key.clone())));
-        let Some(key) = key else { return };
-        self.side.drop_loaded(&key);
-        if self.side.tabs.at == Some(key) {
-            self.side.trouble = Some(sentence(why));
-        }
-        cx.notify();
-    }
-
     pub(super) fn shut_whats_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let hub = self.hub.read(cx);
-        if hub.status != Status::Online || needs_a_newer_gateway(&hub.index) {
-            return;
-        }
-        let tried = match (self.trying(cx), self.tried(cx)) {
-            (Some(_), None) => Tried::NotKnownYet,
-            (_, tried) => Tried::Is(tried.map(|its| its.extension.as_str())),
+        let gone_tools: Vec<Key> = {
+            let hub = self.hub.read(cx);
+            if hub.status != Status::Online || needs_a_newer_gateway(&hub.index) {
+                return;
+            }
+            let tried = match (self.trying(cx), self.tried(cx)) {
+                (Some(_), None) => Tried::NotKnownYet,
+                (_, tried) => Tried::Is(tried.map(|its| its.extension.as_str())),
+            };
+            let now = self.side.panels();
+            let tabs = now.here().filter(|there| {
+                let is_all = self.side.panels.all().all(|its| its.of().only.is_none());
+                is_all && now.is() == Fresh::Now && !there.is_away
+            });
+            let Some(thread) = self.side.thread else {
+                return;
+            };
+            let mut gone: Vec<Key> = self
+                .cards
+                .iter()
+                .filter(|(id, _)| id.thread == thread)
+                .filter_map(|(id, _)| {
+                    let tool = id.key.tool()?;
+                    is_gone(&hub.index, &tried, tabs.map(|it| &**it), tool).then(|| id.key.clone())
+                })
+                .collect();
+            if let Some(key) = self.side.tabs.at.clone()
+                && key
+                    .tool()
+                    .is_some_and(|id| is_gone(&hub.index, &tried, tabs.map(|it| &**it), id))
+                && !gone.contains(&key)
+            {
+                gone.push(key);
+            }
+            gone
         };
-        let now = self.side.panels();
-        let tabs = now.here().filter(|there| {
-            let is_all = self.side.panels.all().all(|its| its.of().only.is_none());
-            is_all && now.is() == Fresh::Now && !there.is_away
-        });
-        let Some(key) = self.side.tabs.at.clone() else {
-            return;
-        };
-        if key
-            .tool()
-            .is_some_and(|id| is_gone(&hub.index, &tried, tabs.map(|it| &**it), id))
-        {
+        for key in gone_tools {
             self.leave_closed(&key, window, cx);
         }
-    }
-
-    pub(super) fn render_page(&self, url: &str, cx: &mut Context<Self>) -> AnyElement {
-        let hub = self.hub.read(cx);
-        let is_here = self.worker(cx).is_some_and(|worker| hub.is_here(worker));
-        let opens_elsewhere = is_here || local_port(url).is_none();
-        let page = self.side.pages.get(&Key::Page(url.to_owned()));
-        page.map_or_else(
-            || div().into_any_element(),
-            |page| page.render(url, opens_elsewhere, &self.holes, cx),
-        )
     }
 }
 

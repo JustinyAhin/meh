@@ -165,7 +165,7 @@ impl Shell {
         let coming = self.coming.as_ref().map(|coming| coming.thread);
         let last = self.back.iter().rev().find_map(|at| at.thread());
         let open = [self.at.thread(), coming, last];
-        let drawn = self.side.shows_threads();
+        let drawn = self.card_threads(cx);
         let open: BTreeSet<_> = open.into_iter().flatten().chain(drawn).collect();
         let window = window.window_handle().window_id();
         self.hub

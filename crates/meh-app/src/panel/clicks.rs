@@ -1,13 +1,19 @@
-use super::{Side, surface::Clicked};
-use crate::shell::{At, Shell};
+use super::Side;
+use crate::{
+    html_page::Frame,
+    shell::{At, Shell},
+};
 use gpui_kit::*;
 use meh_client::{
     acts::{Ended, NotDone},
+    cards::CardId,
     drafts::Posted,
+    html_page::RequestRef,
     query::Fresh,
+    tabs::Key,
     views::Clicks,
 };
-use meh_link::api::views::{self, ClickInPanel, Did, LookAtPanel};
+use meh_link::api::views::{self, Did, LookAtPanel};
 use meh_proto::{
     id::ThreadId,
     ui::{Button, Does},
@@ -33,59 +39,67 @@ impl Side {
 }
 
 impl Shell {
-    pub(super) fn is_clicking_beside(&self, cx: &App) -> bool {
-        let (thread, panel) = (self.side.thread, self.side.tool());
-        let is_it = |its: &Clicks<ClickInPanel>| {
-            Some(its.asked.thread) == thread && Some(&its.asked.panel) == panel.as_ref()
-        };
-        self.is_doing(is_it, cx)
-    }
-
-    fn is_beside(&self, thread: ThreadId, panel: &str) -> bool {
-        let is_it = self.side.thread == Some(thread) && self.is_side_open();
-        is_it && self.side.tool().as_deref() == Some(panel)
-    }
-
-    pub(super) fn click_beside(
+    #[expect(clippy::too_many_arguments, reason = "panel action dispatch")]
+    pub(crate) fn run_panel_action(
         &mut self,
+        thread: ThreadId,
+        panel: String,
+        at: Option<Value>,
+        from: String,
         action: Value,
         said: Option<Posted>,
-        clicked: &Clicked,
+        html_reply: Option<(WeakEntity<Frame>, RequestRef, bool)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(thread), Some(panel)) = (self.side.thread, self.side.tool()) else {
-            return;
-        };
-        let Some(clicked) = clicked.clone() else {
-            return;
-        };
         let seen = LookAtPanel {
             thread,
             panel: panel.clone(),
-            at: clicked.at,
+            at,
             page_hash: None,
         };
-        let clicks = Clicks::in_panel(seen, clicked.from, action).saying(said);
-        self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
-            shell.looks_again_after(thread, &panel, ended.as_ref());
-            shell.shows_what_it_did(thread, ended, window, cx)
-        });
+        let mut clicks = Clicks::in_panel(seen, from, action).saying(said);
+        if let Some((frame, request, user_activation)) = html_reply {
+            clicks = clicks.activated(user_activation);
+            let told = clicks.told();
+            self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
+                let is_told = frame
+                    .update(cx, |frame, _| {
+                        frame.finish_action(request, &told, ended.as_ref())
+                    })
+                    .unwrap_or(false);
+                shell.looks_again_after(thread, &panel, ended.as_ref(), window, cx);
+                match told.get().filter(|_| is_told) {
+                    Some(did) => shell.goes_to_what_started(thread, did, window, cx),
+                    None if is_told => {}
+                    None => return shell.shows_what_it_did(thread, ended, window, cx),
+                }
+                Ok(())
+            });
+        } else {
+            self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
+                shell.looks_again_after(thread, &panel, ended.as_ref(), window, cx);
+                shell.shows_what_it_did(thread, ended, window, cx)
+            });
+        }
         cx.notify();
     }
 
-    pub(super) fn looks_again_after(
-        &self,
+    fn looks_again_after(
+        &mut self,
         thread: ThreadId,
         panel: &str,
         ended: Option<&Ended<views::Clicked>>,
+        window: &mut Window,
+        cx: &mut App,
     ) {
         let has_come = matches!(ended, Some(Ok(clicked)) if clicked.now.is_some());
-        if let Some(look) = self.side.look.as_ref().filter(|_| !has_come)
-            && self.is_beside(thread, panel)
-        {
-            look.asks_again();
-            self.side.unfolded_views.asks_again();
+        if has_come {
+            return;
+        }
+        let id = CardId::new(thread, Key::Tool(panel.to_owned()));
+        if let Some(card) = self.cards.get_mut(&id) {
+            card.reconnected(window, cx);
         }
     }
 

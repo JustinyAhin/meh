@@ -511,12 +511,21 @@ impl Link {
     }
 
     pub fn follow_terminal(&self, device: DeviceId, terminal: String) -> Following<TerminalNews> {
+        self.follow_terminal_from(device, terminal, 0)
+    }
+
+    pub fn follow_terminal_from(
+        &self,
+        device: DeviceId,
+        terminal: String,
+        start_after: u64,
+    ) -> Following<TerminalNews> {
         let client = match &self.peer {
             Peer::Remote(client) => client.clone(),
             Peer::Fake(fake) => return self.hands_on(fake.follow_terminal(device, &terminal)),
         };
         self.following(move |out| async move {
-            let (mut after, mut patience) = (0, Patience::of_an_app());
+            let (mut after, mut patience) = (start_after, Patience::of_an_app());
             loop {
                 let asked = FollowTerminal {
                     device,

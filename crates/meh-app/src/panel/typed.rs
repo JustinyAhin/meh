@@ -1,15 +1,12 @@
-use super::surface::{Clicked, Seen};
+use super::surface::{Clicked, Seen, TypedSubscription, ViewHost};
 use crate::{
     names,
     over::then,
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    component::input::{InputEvent, InputState},
-    *,
-};
+use gpui_kit::{component::input::InputState, *};
 use meh_client::drafts::Of;
 use meh_proto::{
     id::ThreadId,
@@ -18,23 +15,23 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::rc::Rc;
 
-pub(super) struct Typed {
-    label: String,
-    initial: String,
-    button: String,
+pub(crate) struct Typed {
+    pub(crate) label: String,
+    pub(crate) initial: String,
+    pub(crate) button: String,
     is_main: bool,
     is_sent_from_inside: bool,
-    confirm: Option<String>,
-    sends: Sends,
+    pub(crate) confirm: Option<String>,
+    pub(crate) sends: Sends,
 }
 
-enum Sends {
+pub(crate) enum Sends {
     ItsText(Value),
     TextAnd(Value),
 }
 
 impl Sends {
-    fn takes(&self, typed: &str) -> Result<Value, String> {
+    pub(crate) fn takes(&self, typed: &str) -> Result<Value, String> {
         let text = typed.trim();
         match self {
             Self::ItsText(action) => {
@@ -60,7 +57,7 @@ impl Sends {
 }
 
 impl Typed {
-    pub(super) fn comment(placeholder: &str, button: &str, action: &Value) -> Self {
+    pub(crate) fn comment(placeholder: &str, button: &str, action: &Value) -> Self {
         Self {
             label: placeholder.to_owned(),
             initial: String::new(),
@@ -72,14 +69,14 @@ impl Typed {
         }
     }
 
-    pub(super) fn sent_from_inside(label: &str, action: &Value) -> Self {
+    pub(crate) fn sent_from_inside(label: &str, action: &Value) -> Self {
         Self {
             is_sent_from_inside: true,
             ..Self::comment(label, "Comment", action)
         }
     }
 
-    pub(super) fn asked_by(button: &Button) -> Option<Self> {
+    pub(crate) fn asked_by(button: &Button) -> Option<Self> {
         let (Some(Asks { label, initial }), Does::Action(action)) = (&button.ask, &button.does)
         else {
             return None;
@@ -95,7 +92,7 @@ impl Typed {
         })
     }
 
-    fn draft_in(&self, thread: Option<ThreadId>, panel: Option<String>) -> Option<Of> {
+    pub(crate) fn draft_in(&self, thread: Option<ThreadId>, panel: Option<&str>) -> Option<Of> {
         let (Sends::ItsText(action), Some(panel)) = (&self.sends, panel) else {
             return None;
         };
@@ -112,88 +109,85 @@ impl Typed {
     }
 }
 
-impl Shell {
-    pub(super) fn render_typed(
-        &mut self,
-        typed: Typed,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let typed = Rc::new(typed);
-        let clicked = self.view_now();
-        let place = format!("typed-{key}/");
-        let its = typed.key(&place, clicked.as_ref());
-        let draft = self.draft_of_typed(&typed);
-        let field = match self.inputs_in_view().get(&its) {
-            Some(field) => field.clone(),
-            None => {
-                let (label, initial) = (typed.label.clone(), typed.initial.clone());
-                let state = |window: &mut Window, cx: &mut Context<InputState>| {
-                    InputState::new(window, cx)
-                        .placeholder(label)
-                        .default_value(initial)
-                };
-                let field = cx.new(|cx| state(window, cx));
-                let (its, typed, clicked) = (its.clone(), typed.clone(), clicked.clone());
-                let drawn = draft.clone();
-                cx.subscribe_in(&field, window, move |shell, field, event, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        shell.send_typed(&its, &typed, &clicked, window, cx);
-                    }
-                    if let Some(draft) = drawn
-                        .as_ref()
-                        .filter(|_| matches!(event, InputEvent::Change))
-                    {
-                        shell.hub_types(draft, field, cx);
-                    }
-                })
-                .detach();
-                field
+pub(crate) fn render_typed<H: ViewHost>(
+    host: &mut H,
+    typed: Typed,
+    key: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let typed = Rc::new(typed);
+    let clicked = host.view_now();
+    let place = format!("typed-{key}/");
+    let its = typed.key(&place, clicked.as_ref());
+    let draft = host.draft_of_typed(&typed);
+    let field = match host.inputs_in_view().get(&its) {
+        Some(field) => field.clone(),
+        None => {
+            let (label, initial) = (typed.label.clone(), typed.initial.clone());
+            let field = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(label)
+                    .default_value(initial)
+            });
+            host.subscribe_typed(
+                TypedSubscription {
+                    field: &field,
+                    its: its.clone(),
+                    typed: typed.clone(),
+                    clicked: clicked.clone(),
+                    draft: draft.clone(),
+                },
+                window,
+                cx,
+            );
+            field
+        }
+    };
+    if let Some(draft) = &draft {
+        let hub = host.hub();
+        let text = hub.read(cx).drafts().text(draft).to_owned();
+        field.update(cx, |field, cx| {
+            if !field.is_composing() && *field.value() != *text {
+                field.set_value(text, window, cx);
             }
-        };
-        if let Some(draft) = &draft {
-            self.shows_draft(draft, &field, window, cx);
-        }
-        let fields = self.inputs_in_view();
-        fields.retain(|key, _| !key.starts_with(&place));
-        fields.insert(its.clone(), field.clone());
-        let weight = match typed.is_main {
-            true => Weight::Main,
-            false => Weight::Plain,
-        };
-        let id = SharedString::from(format!("send-{key}"));
-        let input = ui::input(&field).aria_label(typed.label.clone());
-        let (label, is_inside) = (typed.label.clone(), typed.is_sent_from_inside);
-        let send = match is_inside {
-            true => ui::icon_button(id, "arrow-up", typed.button.clone(), &self.holes, cx),
-            false => ui::button(id, typed.button.clone(), weight, cx),
-        };
-        let send = send
-            .when(self.waits_in_view(cx), |button| button.opacity(0.6))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.send_typed(&its, &typed, &clicked, window, cx);
-            }));
-        if is_inside {
-            return names::field(label, input.ends_with(send));
-        }
-        let input = names::field(label, input);
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(div().flex_1().min_w_0().child(input))
-            .child(send)
+        });
     }
-
-    fn draft_of_typed(&self, typed: &Typed) -> Option<Of> {
-        let is_a_panel = matches!(self.at, At::Thread(_));
-        let thread = self.side.thread.filter(|_| is_a_panel);
-        typed.draft_in(thread, self.side.tool())
+    let fields = host.inputs_in_view();
+    fields.retain(|key, _| !key.starts_with(&place));
+    fields.insert(its.clone(), field.clone());
+    let weight = match typed.is_main {
+        true => Weight::Main,
+        false => Weight::Plain,
+    };
+    let id = SharedString::from(format!("send-{key}"));
+    let input = ui::input(&field).aria_label(typed.label.clone());
+    let (label, is_inside) = (typed.label.clone(), typed.is_sent_from_inside);
+    let holes = host.holes();
+    let send = match is_inside {
+        true => ui::icon_button(id, "arrow-up", typed.button.clone(), &holes, cx),
+        false => ui::button(id, typed.button.clone(), weight, cx),
+    };
+    let waits = host.waits_in_view(cx);
+    let on_send = host.on_send_typed(its, typed, clicked);
+    let send = send
+        .when(waits, |button| button.opacity(0.6))
+        .on_click(move |_, window, cx| on_send(window, cx));
+    if is_inside {
+        return names::field(label, input.ends_with(send));
     }
+    let input = names::field(label, input);
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(div().flex_1().min_w_0().child(input))
+        .child(send)
+}
 
-    fn hub_types(&self, of: &Of, field: &Entity<InputState>, cx: &mut Context<Self>) {
+impl Shell {
+    pub(super) fn hub_types(&self, of: &Of, field: &Entity<InputState>, cx: &mut Context<Self>) {
         let field = field.read(cx);
         if !field.is_composing() {
             let text = field.value();
@@ -201,22 +195,7 @@ impl Shell {
         }
     }
 
-    fn shows_draft(
-        &self,
-        of: &Of,
-        field: &Entity<InputState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = self.hub.read(cx).drafts().text(of).to_owned();
-        field.update(cx, |field, cx| {
-            if !field.is_composing() && *field.value() != *text {
-                field.set_value(text, window, cx);
-            }
-        });
-    }
-
-    fn send_typed(
+    pub(super) fn send_typed(
         &mut self,
         its: &str,
         typed: &Typed,
@@ -229,9 +208,6 @@ impl Shell {
             return;
         };
         let text = field.read(cx).value();
-        let draft = self.draft_of_typed(typed);
-        let drafts = self.hub.read(cx).drafts();
-        let said = draft.as_ref().and_then(|of| drafts.says(of, &text));
         let action = match typed.sends.takes(&text) {
             Ok(action) => action,
             Err(why) if why.is_empty() => return,
@@ -239,12 +215,12 @@ impl Shell {
         };
         let (initial, clicked) = (typed.initial.clone(), clicked.clone());
         let sends = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            if draft.is_none() && !shell.at.draws_in_an_account() {
+            if !shell.at.draws_in_an_account() {
                 field.update(cx, |field, cx| {
                     field.set_value(initial.clone(), window, cx);
                 });
             }
-            shell.acts(action.clone(), said.clone(), &clicked, window, cx);
+            shell.acts(action.clone(), None, &clicked, window, cx);
         };
         self.once_sure(typed.confirm.as_deref(), &typed.button, sends, window, cx);
     }

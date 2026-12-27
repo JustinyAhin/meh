@@ -261,7 +261,7 @@ impl Tabs {
     }
 
     pub fn went(&mut self, from: &Key, to: Tab) {
-        if self.at.as_ref() == Some(from) {
+        if self.at.as_ref().is_some_and(|at| is_same_key(at, from)) {
             self.open(to);
         }
     }

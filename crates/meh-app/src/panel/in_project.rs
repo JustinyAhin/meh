@@ -1,4 +1,5 @@
-use super::{html_page::why_not, its_view::Rendered, looks::seen};
+use super::{html_page::why_not, its_view::Rendered};
+use crate::cards::panel::seen_view as seen;
 use crate::{
     hub::Status,
     look::look,
@@ -149,10 +150,10 @@ impl Shell {
         let why = sentence(&why);
         self.html_refresh_failed(&why, cx);
         if self.html_step_failed(&at, &why, cx) {
-            let before = self.html.at().cloned().unwrap_or_default();
-            let history = self.html.history.take();
+            let before = self.html.read(cx).at().cloned().unwrap_or_default();
+            let history = self.html.update(cx, |html, _| html.history.take());
             self.look_in_page(before, window, cx);
-            self.html.history = history;
+            self.html.update(cx, |html, _| html.history = history);
         }
     }
 
@@ -166,7 +167,7 @@ impl Shell {
             return;
         };
         self.fields.in_view.clear();
-        self.html.history = None;
+        self.html.update(cx, |html, _| html.history = None);
         let looking = Left {
             looking: open,
             scroll: ScrollHandle::new(),

@@ -101,15 +101,17 @@ async fn opens_each(cx: &mut AsyncApp) {
         };
         for at in [Value::Null, json!({"part": page.name})] {
             names::ROOM.with_borrow_mut(Vec::clear);
+            names::LAST_DRAWN_VIEW.with_borrow_mut(|last| *last = None);
             let is_the_list = at.is_null();
             let opens = window.update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| shell.open_tool(EVERY_PART, at, window, cx));
             });
             opens.unwrap();
-            let is_there = |cx: &mut App| {
-                let view = shell.read(cx).side.view();
-                let is_its = view == Some(&*its);
-                (view.is_some() && is_its != is_the_list).then_some(())
+            let is_there = |_: &mut App| {
+                names::LAST_DRAWN_VIEW.with_borrow(|view| {
+                    let is_its = view.as_ref() == Some(&*its);
+                    (view.is_some() && is_its != is_the_list).then_some(())
+                })
             };
             until(cx, &page.name, is_there).await;
             draws(if is_the_list { 2 } else { 1 }, window, cx).await;

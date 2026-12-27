@@ -8,11 +8,12 @@ use crate::{
     Minimize, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread,
     ShowKeys, Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up,
     ZoomWindow,
+    cards::OpenCard,
     composer::{Composer, PromptEnterGuard, is_plain_enter},
     door::LettingIn,
     edge::Held,
     escape::Escape,
-    html_page::HtmlView,
+    html_page::{HtmlView, HtmlViewEvent},
     hub::{Hub, HubEvent, Status, hub},
     launching::Launching,
     look::{SLAB, look},
@@ -44,6 +45,7 @@ use meh_client::{
     asks::how_to_resume,
     blocks::{self, Clip},
     board::Problem,
+    cards::Cards,
     compose, connectors,
     conversation::{Around, Waiting, Wants},
     link::{Asked, Link},
@@ -195,6 +197,7 @@ pub struct Shell {
     pub spots: Spots,
     pub room: Rc<Cell<Pixels>>,
     away: Rc<Cell<bool>>,
+    pub(crate) is_minimized: bool,
     pub grip: titlebar::Grip,
     pub at: At,
     was_there: bool,
@@ -210,8 +213,9 @@ pub struct Shell {
     pub savings: Vec<Saving>,
     pub letting_in: Option<LettingIn>,
     pub side: Side,
+    pub cards: Cards<Box<dyn OpenCard>>,
     pub in_projects: InProjects,
-    pub html: HtmlView,
+    pub html: Entity<HtmlView>,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
     pub pairing_from_shut_out: bool,
@@ -399,13 +403,30 @@ impl Shell {
             cx.observe_window_activation(window, |shell, window, cx| {
                 if !window.is_window_active() {
                     shell.talk_key_lifted(cx);
-                } else if let Some(link) = &shell.hub.read(cx).link {
-                    link.look_again();
+                } else {
+                    shell.is_minimized = false;
+                    if let Some(link) = &shell.hub.read(cx).link {
+                        link.look_again();
+                    }
+                    shell.sync_visible_cards(window, cx);
+                    cx.notify();
                 }
                 shell.see_if_its_front(window, cx);
                 shell.read_open(window, cx);
                 shell.see_panel(window, cx);
             }),
+            {
+                let shell = cx.weak_entity();
+                window.observe_window_visibility(move |visibility, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        if visibility.is_visible() {
+                            shell.is_minimized = false;
+                        }
+                        shell.sync_visible_cards(window, cx);
+                        cx.notify();
+                    });
+                })
+            },
             cx.observe_window_appearance(window, |shell, _, cx| {
                 crate::look::apply(shell.hub.read(cx).theme(), cx);
             }),
@@ -457,6 +478,15 @@ impl Shell {
                 }
             }
         });
+        let html = HtmlView::new(cx);
+        watching.push(cx.observe(&html, |_, _, cx| cx.notify()));
+        watching.push(
+            cx.subscribe_in(&html, window, |shell, _, event, window, cx| match event {
+                HtmlViewEvent::Action { frame, action } => {
+                    shell.handle_page_action(frame.clone(), action, window, cx);
+                }
+            }),
+        );
         let composer = Composer::new(window, cx);
         let mut shell = Self {
             hub,
@@ -466,6 +496,7 @@ impl Shell {
             spots: Spots::default(),
             room: Rc::default(),
             away: Rc::default(),
+            is_minimized: false,
             at: At::Nothing,
             was_there: false,
             back: vec![],
@@ -480,8 +511,9 @@ impl Shell {
             savings: vec![],
             letting_in: None,
             side: Side::default(),
+            cards: Cards::new(),
             in_projects: InProjects::default(),
-            html: HtmlView::default(),
+            html,
             held: None,
             setup: None,
             pairing_from_shut_out: false,
@@ -831,7 +863,8 @@ impl Shell {
             pace: pace(cx),
             workers_here: devices.filter(|device| hub.is_here(*device)).collect(),
         };
-        for page in std::iter::once(&self.page).chain(self.side.blocks()) {
+        let card_blocks = self.card_blocks(cx);
+        for page in std::iter::once(&self.page).chain(card_blocks.iter()) {
             page.update(cx, |page, cx| page.set_up(around.clone(), cx));
         }
         self.page.update(cx, |page, cx| page.shows(cx));
@@ -1091,8 +1124,8 @@ impl Shell {
 
     pub fn let_go_of_page(&self, cx: &App) {
         self.page.read(cx).web().let_go();
-        self.side.let_go(cx);
-        if let Some((web, _)) = self.html.webs(cx) {
+        self.let_go_of_cards(cx);
+        if let Some((web, _)) = self.html.read(cx).webs(cx) {
             web.let_go();
         }
     }
@@ -1979,8 +2012,13 @@ impl Render for Shell {
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
         self.places.next();
+        self.sync_visible_cards(window, cx);
         self.sync_html_page(window, cx);
-        for (_, bounds) in self.side.webs(cx).into_iter().chain(self.html.webs(cx)) {
+        for (_, bounds) in self
+            .card_webs(cx)
+            .into_iter()
+            .chain(self.html.read(cx).webs(cx))
+        {
             bounds.set(None);
         }
         self.hide_sidebar_when_narrow_again(window);
@@ -1997,7 +2035,10 @@ impl Render for Shell {
                 let (region, holes) = (self.region.clone(), self.holes.clone());
                 let (page, under) = (self.page.clone(), self.under.clone());
                 let can_join = self.can_join;
-                let webs = self.side.webs(cx).into_iter().chain(self.html.webs(cx));
+                let webs = self
+                    .card_webs(cx)
+                    .into_iter()
+                    .chain(self.html.read(cx).webs(cx));
                 let webs: Vec<_> = webs.collect();
                 move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                     window.defer(cx, move |window, cx| {
@@ -2043,7 +2084,11 @@ impl Render for Shell {
                     }
                 }))
                 .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
-                .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+                .on_action(cx.listener(|shell, _: &Minimize, window, cx| {
+                    shell.is_minimized = true;
+                    shell.pause_all_cards(window, cx);
+                    window.minimize_window();
+                }))
                 .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
                 .on_action(cx.listener(|_, _: &FullScreen, window, _| window.toggle_fullscreen()))
                 .children(titlebar::drag_strip(&self.grip, window))
@@ -2095,7 +2140,10 @@ impl Render for Shell {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let can_join = self.can_join;
-            let webs = self.side.webs(cx).into_iter().chain(self.html.webs(cx));
+            let webs = self
+                .card_webs(cx)
+                .into_iter()
+                .chain(self.html.read(cx).webs(cx));
             let webs: Vec<_> = webs.collect();
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
@@ -2115,8 +2163,8 @@ impl Render for Shell {
         let watch = {
             let (away, shell) = (self.away.clone(), cx.entity_id());
             let mut pages = vec![(self.page.read(cx).names(), self.region.clone(), None)];
-            pages.extend(self.side.names(cx));
-            pages.extend(self.html.names(cx));
+            pages.extend(self.card_names(cx));
+            pages.extend(self.html.read(cx).names(cx));
             move |_: Bounds<Pixels>, (): (), window: &mut Window, cx: &mut App| {
                 let pages = pages.into_iter().map(|(names, region, tab)| {
                     let bounds = region.get();
@@ -2198,7 +2246,11 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
-            .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+            .on_action(cx.listener(|shell, _: &Minimize, window, cx| {
+                shell.is_minimized = true;
+                shell.pause_all_cards(window, cx);
+                window.minimize_window();
+            }))
             .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
             .on_action(cx.listener(|_, _: &FullScreen, window, _| window.toggle_fullscreen()))
             .on_action(

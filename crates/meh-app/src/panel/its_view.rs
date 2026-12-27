@@ -1,4 +1,5 @@
-use super::{looks::seen, surface::Seen};
+use super::surface::Seen;
+use crate::cards::panel::seen_view as seen;
 use crate::{
     look::look,
     rows::{Row, group},

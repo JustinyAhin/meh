@@ -1,4 +1,4 @@
-use super::surface::Clicked;
+use super::surface::{Clicked, ViewHost};
 use crate::{
     look::look,
     over::{Line, Sits},
@@ -11,12 +11,40 @@ use gpui_kit::*;
 use meh_client::views::{Pick, Then};
 use serde_json::Value;
 
-impl Shell {
-    pub fn render_pick(&self, its: Pick, key: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        let row = Row::new(its.label.clone()).detail(its.detail.clone().unwrap_or_default());
-        row.control(self.render_select(its, key, cx)).render(cx)
-    }
+pub(crate) fn render_pick<H: ViewHost>(
+    host: &H,
+    its: Pick,
+    key: String,
+    cx: &App,
+) -> Stateful<Div> {
+    let row = Row::new(its.label.clone()).detail(its.detail.clone().unwrap_or_default());
+    row.control(render_select(host, its, key, cx)).render(cx)
+}
 
+pub(crate) fn render_select<H: ViewHost>(
+    host: &H,
+    its: Pick,
+    key: String,
+    cx: &App,
+) -> Stateful<Div> {
+    let picked = host.picked_in_view(&key);
+    let is_slow = picked.is_some() && host.is_slow_in_view();
+    let chosen = picked.unwrap_or(its.chosen.as_ref()).cloned();
+    let words = its.says(chosen.as_ref());
+    let id = SharedString::from(format!("pick-{key}"));
+    let label = its.label.clone();
+    let clicked = host.view_now();
+    let waiting = is_slow.then(|| ui::spinner(&look(cx)));
+    let spots = host.spots();
+    let waits = host.waits_in_view(cx);
+    let open = host.on_pick_menu(id.clone(), its, key, chosen, clicked);
+    ui::select(id, waiting, words.clone(), &spots, cx)
+        .aria_label(format!("{label}: {words}"))
+        .when(waits, |select| select.opacity(0.6))
+        .on_click(move |event, window, cx| open(event, window, cx))
+}
+
+impl Shell {
     pub fn render_select(&self, its: Pick, key: String, cx: &mut Context<Self>) -> Stateful<Div> {
         let picked = self.picked_in_view(&key);
         let is_slow = picked.is_some() && self.is_slow_in_view();
@@ -54,7 +82,7 @@ impl Shell {
             }))
     }
 
-    fn picks(
+    pub(super) fn picks(
         &mut self,
         value: Option<Value>,
         then: Then,

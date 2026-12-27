@@ -229,7 +229,7 @@ pub struct FilledIn {
     pub text: String,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Changed {
     Stays,
     NeverStarted(ProjectId),

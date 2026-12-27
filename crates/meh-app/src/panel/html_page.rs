@@ -1,4 +1,5 @@
 use crate::{
+    html_page::Frame,
     over::then,
     page::InWindow,
     shell::{At, Shell},
@@ -9,20 +10,18 @@ use meh_client::{
     board::Board,
     drafts::Of,
     html_page::{
-        CONTINUE, GATEWAY_IS_AWAY, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey, PageLocation,
+        GATEWAY_IS_AWAY, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey, PageLocation,
         RequestRef,
     },
     query::{Fresh, Shows},
-    views::Clicks,
 };
-use meh_link::api::views::{ClickInPanel, LookAtPanel, Looked, ReadThreadDetails, Saw};
+use meh_link::api::views::{Looked, ReadThreadDetails, Saw};
 use meh_proto::{
     extension::{ExtensionId, PageId},
     id::ProjectId,
 };
 use serde_json::Value;
 use std::{cell::RefCell, sync::Arc, time::Instant};
-use tokio::sync::oneshot;
 
 enum Visible {
     Nothing,
@@ -60,27 +59,6 @@ impl Shell {
         let title = || self.name_of_page(cx).unwrap_or_default();
         let its = match self.at {
             _ if self.is_covered(cx) => None,
-            At::Thread(thread) if self.is_side_open() => {
-                let looked = self.side.view.clone();
-                let looked = looked.filter(|_| self.side_trouble(cx).is_none());
-                let is_fresh = self
-                    .side
-                    .look
-                    .as_ref()
-                    .is_some_and(|look| matches!(look.without_drawing().is(), Fresh::Now));
-                let tab = self.side.tabs.current().map(|tab| tab.name.clone());
-                looked
-                    .zip(self.side.tool())
-                    .map(|(looked, extension)| Source {
-                        extension,
-                        page: None,
-                        location: PageLocation::Thread(thread),
-                        title: tab.unwrap_or_default(),
-                        at: self.side.shown_at.clone(),
-                        looked,
-                        is_fresh,
-                    })
-            }
             At::Extension(project, _, _) => match self.in_projects.shown() {
                 Shows::Before { .. } => return Visible::Loading,
                 now => {
@@ -119,8 +97,11 @@ impl Shell {
     pub fn sync_html_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let its = match self.visible_page(cx) {
             Visible::Page(its) if its.looked.page.is_some() => *its,
-            Visible::Loading if self.html.is_visible(cx) => return,
-            _ => return self.html.unload(cx),
+            Visible::Loading if self.html.read(cx).is_visible(cx) => return,
+            _ => {
+                self.html.update(cx, |html, cx| html.unload(cx));
+                return;
+            }
         };
         let Source {
             extension,
@@ -134,12 +115,14 @@ impl Shell {
         if self.link(cx).is_none() || self.hub.read(cx).board.has_lost_its_gateway() {
             self.html_refresh_failed(GATEWAY_IS_AWAY, cx);
         }
-        if self.html.is_the_same(&looked, page, location, &at) {
-            let key = self.html.key(cx);
+        if self.html.read(cx).is_the_same(&looked, page, location, &at) {
+            let key = self.html.read(cx).key(cx);
             if is_gone(key.as_ref(), &self.hub.read(cx).board) {
-                return self.html.unload(cx);
+                self.html.update(cx, |html, cx| html.unload(cx));
+                return;
             }
-            return self.html.update_look(cx);
+            self.html.update(cx, |html, cx| html.update_look(cx));
+            return;
         }
         let board = &self.hub.read(cx).board;
         let gateway = board.link.as_ref().map(|link| link.paired().gateway);
@@ -155,10 +138,11 @@ impl Shell {
             });
         match built.filter(|built| built.key.is_available(board)) {
             Some(built) => {
-                self.html
-                    .show(built, (looked, page, location, at), is_fresh, window, cx)
+                self.html.update(cx, |html, cx| {
+                    html.show(built, (looked, page, location, at), is_fresh, window, cx);
+                });
             }
-            None => self.html.unload(cx),
+            None => self.html.update(cx, |html, cx| html.unload(cx)),
         }
     }
 
@@ -167,9 +151,10 @@ impl Shell {
     }
 
     pub(super) fn render_html_page(&self, cx: &App) -> AnyElement {
-        match self.html.problem(cx) {
+        let html = self.html.read(cx);
+        match html.problem(cx) {
             Some(why) => ui::quiet(sentence(why), cx).px(px(16.)).into_any_element(),
-            None => self.html.render(),
+            None => html.render(),
         }
     }
 
@@ -181,20 +166,26 @@ impl Shell {
     ) -> bool {
         let at = Some(at).filter(|at| !at.is_null());
         let fail = |host: &mut PageHost<InWindow>| host.open_failed(at, why);
-        let has_failed = self.html.with_host(cx, fail).unwrap_or_default();
+        let has_failed = self
+            .html
+            .update(cx, |html, cx| html.with_host(cx, fail))
+            .unwrap_or_default();
         if has_failed {
-            self.html.history = self.html.previous.take();
+            self.html
+                .update(cx, |html, _| html.history = html.previous.take());
         }
         has_failed
     }
 
     pub(super) fn html_refresh_failed(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
         let fail = |host: &mut PageHost<InWindow>| host.refresh_failed(why);
-        self.html.with_host(cx, fail).unwrap_or_default()
+        self.html
+            .update(cx, |html, cx| html.with_host(cx, fail))
+            .unwrap_or_default()
     }
 
     pub(super) fn html_back(&self, up: Option<&Value>, cx: &App) -> Option<Option<Value>> {
-        self.html.back(up, cx).map(|(to, _)| to)
+        self.html.read(cx).back(up, cx).map(|(to, _)| to)
     }
 
     pub(super) fn go_back_in_html(
@@ -203,15 +194,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((Some(to), history)) = self.html.back(up, cx) {
+        if let Some((Some(to), history)) = self.html.read(cx).back(up, cx) {
             let clicked = self.view_now();
             self.look_at(to, &clicked, window, cx);
-            self.html.history = history;
+            self.html.update(cx, |html, _| html.history = history);
         }
     }
 
     pub fn handle_page_action(
         &mut self,
+        frame: WeakEntity<Frame>,
         action: &PageAction,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -219,21 +211,23 @@ impl Shell {
         match action {
             PageAction::OpenStep { at, replace } => {
                 let clicked = self.view_now();
-                let from = self.html.at().cloned().unwrap_or_default();
-                let history = self.html.history_after((&from, at), *replace, cx);
-                let previous = self.html.history.take();
+                let from = self.html.read(cx).at().cloned().unwrap_or_default();
+                let history = self.html.read(cx).history_after((&from, at), *replace, cx);
+                let previous = self.html.update(cx, |html, _| html.history.take());
                 let moved = if *replace && let At::PageOfAccount(..) = self.at {
                     self.replaces_in_its_view(at.clone(), clicked.as_ref(), window, cx)
                 } else {
                     self.look_at(at.clone(), &clicked, window, cx)
                 };
                 if moved {
-                    (self.html.history, self.html.previous) = (history, previous);
+                    self.html.update(cx, |html, _| {
+                        (html.history, html.previous) = (history, previous)
+                    });
                 } else {
-                    self.html.history = previous;
+                    self.html.update(cx, |html, _| html.history = previous);
                 }
             }
-            PageAction::Loaded => self.html.focus_once_loaded(cx),
+            PageAction::Loaded => self.html.update(cx, |html, cx| html.focus_once_loaded(cx)),
             PageAction::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
             PageAction::OpenLink(url) => self.open_link(url, window, cx),
             PageAction::Copy(text) => {
@@ -246,17 +240,12 @@ impl Shell {
                 project,
                 source,
             } => self.open_prompt_from_page(text.clone(), *project, source.clone(), window, cx),
-            PageAction::RunAction {
-                request,
-                action,
-                confirm,
-                user_activation,
-            } => {
-                let action = (action.clone(), *user_activation);
-                self.run_page_action(*request, action, confirm.as_deref(), window, cx);
+            PageAction::RunAction { request, .. } => {
+                let gone = Err(PAGE_IS_GONE.to_owned());
+                let _ = frame.update(cx, |frame, _| frame.settle(*request, gone));
             }
             PageAction::ReadThreadDetails { request, read } => {
-                self.read_page_details(*request, read.clone(), window, cx)
+                self.read_page_details_for(frame, *request, read.clone(), window, cx)
             }
             PageAction::KeyDown {
                 key,
@@ -289,13 +278,6 @@ impl Shell {
             return;
         }
         match self.at {
-            At::Thread(_) if self.is_side_open() => {
-                if let Some(look) = &self.side.look {
-                    look.asks_again();
-                } else {
-                    self.html_refresh_failed(PAGE_IS_GONE, cx);
-                }
-            }
             At::Extension(..) => {
                 if !self.in_projects.asks_again() {
                     self.html_refresh_failed(PAGE_IS_GONE, cx);
@@ -308,7 +290,7 @@ impl Shell {
         }
     }
 
-    fn open_prompt_from_page(
+    pub(crate) fn open_prompt_from_page(
         &mut self,
         text: String,
         project: Option<ProjectId>,
@@ -363,8 +345,9 @@ impl Shell {
         self.has_to_be_read_first();
     }
 
-    fn read_page_details(
+    pub(crate) fn read_page_details_for(
         &self,
+        frame: WeakEntity<Frame>,
         request: RequestRef,
         read: ReadThreadDetails,
         window: &Window,
@@ -372,81 +355,12 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else {
             let why = Err(GATEWAY_IS_AWAY.to_owned());
-            self.html.with_host(cx, |host| host.settle(request, why));
+            let _ = frame.update(cx, |frame, _| frame.settle(request, why));
             return;
         };
-        self.ask_either(link.ask(read), window, cx, move |shell, answer, _, cx| {
-            shell
-                .html
-                .with_host(cx, |host| host.settle(request, answer));
+        self.ask_either(link.ask(read), window, cx, move |_, answer, _, cx| {
+            let _ = frame.update(cx, |frame, _| frame.settle(request, answer));
         });
-    }
-
-    fn run_page_action(
-        &mut self,
-        request: RequestRef,
-        (action, user_activation): (Value, bool),
-        confirm: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(thread), Some(panel), Some(clicked)) =
-            (self.side.thread, self.side.tool(), self.view_now())
-        else {
-            let gone = Err(PAGE_IS_GONE.to_owned());
-            self.html.with_host(cx, |host| host.settle(request, gone));
-            return;
-        };
-        let seen = LookAtPanel {
-            thread,
-            panel,
-            at: clicked.at,
-            page_hash: None,
-        };
-        let clicks = Clicks::in_panel(seen, clicked.from, action).activated(user_activation);
-        let Some(question) = confirm else {
-            return self.click_from_page(request, clicks, window, cx);
-        };
-        let (sure, is_sure) = oneshot::channel();
-        let sure = RefCell::new(Some(sure));
-        let run = then(move |_, _, _| {
-            if let Some(sure) = sure.take() {
-                let _ = sure.send(());
-            }
-        });
-        self.confirm(question, "", CONTINUE, run, window, cx);
-        cx.spawn_in(window, async move |shell, cx| {
-            let is_sure = is_sure.await.is_ok();
-            let _ = shell.update_in(cx, |shell, window, cx| match is_sure {
-                true => shell.click_from_page(request, clicks, window, cx),
-                false => drop(shell.html.with_host(cx, |host| host.cancel(request))),
-            });
-        })
-        .detach();
-    }
-
-    fn click_from_page(
-        &mut self,
-        request: RequestRef,
-        clicks: Clicks<ClickInPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let told = clicks.told();
-        let (thread, panel) = (clicks.asked.thread, clicks.asked.panel.clone());
-        self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
-            let finish =
-                |host: &mut PageHost<InWindow>| host.finish_action(request, &told, ended.as_ref());
-            let is_told = shell.html.with_host(cx, finish).unwrap_or_default();
-            shell.looks_again_after(thread, &panel, ended.as_ref());
-            match told.get().filter(|_| is_told) {
-                Some(did) => shell.goes_to_what_started(thread, did, window, cx),
-                None if is_told => {}
-                None => return shell.shows_what_it_did(thread, ended, window, cx),
-            }
-            Ok(())
-        });
-        cx.notify();
     }
 }
 

@@ -1,0 +1,283 @@
+pub(crate) mod media;
+pub(crate) mod page;
+pub(crate) mod panel;
+pub(crate) mod screen;
+pub(crate) mod terminal;
+pub(crate) mod things;
+
+use crate::{
+    html_page::Frame, hub::Hub, names::InPage, page::Page, panel::Region, screen::Screen,
+    shell::Shell, ui, web::Web,
+};
+use gpui_kit::*;
+use meh_client::{
+    cards::{Card, CardId},
+    conversation::Wants,
+    drafts::Posted,
+    files::Linked,
+    html_page::RequestRef,
+    said::BlockRef,
+    tabs::{Key, Tab},
+};
+use meh_link::api::{OnScreen, views::ReadThreadDetails};
+use meh_proto::{extension::ExtensionId, id::ThreadId, pr::PULL_REQUEST_PANEL, ui::TERMINAL_PANEL};
+use serde_json::{Value, json};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+use tokio::sync::oneshot;
+
+pub(crate) const HEAVY_BYTES: usize = 64 * 1024 * 1024;
+
+pub struct WebSurface {
+    pub web: Rc<Web>,
+    pub bounds: Region,
+    pub names: Option<(InPage, Option<String>)>,
+}
+
+pub struct CardCtx<'w, 'a> {
+    pub window: &'w mut Window,
+    pub cx: &'a mut App,
+}
+
+pub struct RenderCardCtx<'a> {
+    pub width: f32,
+    pub holes: &'a ui::Holes,
+    pub spots: &'a ui::Spots,
+    pub title: &'a str,
+    pub has_trial_trouble: bool,
+    pub gateway_trouble: Option<&'a str>,
+    pub news: &'a [Tab],
+    pub on_screen: &'a [OnScreen],
+    pub total_things: usize,
+    pub icon_of_screens: &'a dyn Fn(&str, &App) -> String,
+}
+
+pub struct OpenCardArgs<'a> {
+    pub hub: Entity<Hub>,
+    pub main_page: Entity<Page>,
+    pub holes: ui::Holes,
+    pub tab: Option<&'a Tab>,
+    pub file_meta: Option<(String, u64)>,
+    pub on_screen: &'a [OnScreen],
+    pub total_things: usize,
+    pub saved: Option<Value>,
+    pub initial_at: Option<Value>,
+    pub quiet: bool,
+}
+
+pub type MenuRun = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub struct CardMenuLine {
+    pub label: String,
+    pub icon: Option<&'static str>,
+    pub on: bool,
+    pub run: MenuRun,
+}
+
+pub struct PanelAction {
+    pub thread: ThreadId,
+    pub panel: String,
+    pub at: Option<Value>,
+    pub from: String,
+    pub action: Value,
+    pub said: Option<Posted>,
+    pub html_reply: Option<(WeakEntity<Frame>, RequestRef, bool)>,
+}
+
+pub enum CardEvent {
+    OpenTab(Tab),
+    OpenPage(String),
+    OpenFile(String),
+    OpenChanges(String),
+    OpenThread(ThreadId),
+    OpenLink(String),
+    OpenExtensionSettings(ExtensionId),
+    OpenPrompt {
+        text: String,
+        project: Option<meh_proto::id::ProjectId>,
+        source: Option<(ExtensionId, String)>,
+    },
+    PageNavigated {
+        from: Key,
+        to: String,
+    },
+    AttachPicture(Arc<Image>),
+    SayFromScreen {
+        thread: ThreadId,
+        things: Vec<String>,
+        text: String,
+        screen: Entity<Screen>,
+    },
+    SayBelow(String),
+    DraftNote {
+        thread: ThreadId,
+        text: String,
+    },
+    SaveFile(Linked),
+    SaveBlock {
+        at: BlockRef,
+        page: Entity<Page>,
+    },
+    Copy(String),
+    Toast {
+        title: String,
+        body: String,
+    },
+    Cant(String),
+    ShowMenu {
+        title: &'static str,
+        at: Point<Pixels>,
+        lines: Vec<CardMenuLine>,
+    },
+    Confirm {
+        question: String,
+        button: String,
+        reply: RefCell<Option<oneshot::Sender<()>>>,
+    },
+    FocusMain,
+    #[cfg(target_os = "linux")]
+    ReleasePage,
+    #[cfg(target_os = "linux")]
+    WebShortcut(Box<dyn Action>),
+    PageWants {
+        page: Entity<Page>,
+        thread: ThreadId,
+        wants: Wants,
+    },
+    KeyFromPage {
+        key: String,
+        modifiers: Modifiers,
+    },
+    KeyUpFromPage(String),
+    PointerDownInPage,
+    PageUsed,
+    RunPanelAction(Box<PanelAction>),
+    ReadThreadDetails {
+        frame: WeakEntity<Frame>,
+        request: RequestRef,
+        read: ReadThreadDetails,
+    },
+}
+
+pub trait OpenCard {
+    fn state(&self, _cx: &App) -> Value {
+        Value::Null
+    }
+
+    fn can_reopen(&self, _cx: &App) -> bool {
+        true
+    }
+
+    fn memory_bytes(&self, _cx: &App) -> usize {
+        0
+    }
+
+    fn shown(&mut self, _window: &mut Window, _cx: &mut App) {}
+
+    fn hidden(&mut self, _window: &mut Window, _cx: &mut App) {}
+
+    fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement;
+
+    fn surface(&self, _cx: &App) -> Option<WebSurface> {
+        None
+    }
+
+    fn why_old(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
+    fn block_page(&self, _cx: &App) -> Option<Entity<Page>> {
+        None
+    }
+
+    fn shows_threads(&self, _cx: &App) -> Vec<ThreadId> {
+        vec![]
+    }
+
+    fn open_at(&mut self, _at: Value, _window: &mut Window, _cx: &mut App) {}
+
+    fn focus_find(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
+
+    fn reconnected(&mut self, _window: &mut Window, _cx: &mut App) {}
+}
+
+impl<'w, 'a> Card<CardCtx<'w, 'a>> for Box<dyn OpenCard> {
+    fn state(&self, ctx: &CardCtx<'w, 'a>) -> Value {
+        (**self).state(ctx.cx)
+    }
+
+    fn can_reopen(&self, ctx: &CardCtx<'w, 'a>) -> bool {
+        (**self).can_reopen(ctx.cx)
+    }
+
+    fn memory_bytes(&self, ctx: &CardCtx<'w, 'a>) -> usize {
+        (**self).memory_bytes(ctx.cx)
+    }
+
+    fn shown(&mut self, ctx: &mut CardCtx<'w, 'a>) {
+        (**self).shown(ctx.window, ctx.cx);
+    }
+
+    fn hidden(&mut self, ctx: &mut CardCtx<'w, 'a>) {
+        (**self).hidden(ctx.window, ctx.cx);
+    }
+}
+
+pub fn open(
+    id: &CardId,
+    args: OpenCardArgs<'_>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<Box<dyn OpenCard>> {
+    match &id.key {
+        Key::Tool(name) if name == TERMINAL_PANEL => Some(Box::new(terminal::TerminalCard::open(
+            id.thread, args, window, cx,
+        ))),
+        Key::Tool(name) => Some(Box::new(panel::PanelCard::open(
+            id.thread,
+            name.clone(),
+            args,
+            window,
+            cx,
+        ))),
+        Key::PullRequest(pr) => {
+            let mut args = args;
+            if args.initial_at.is_none() {
+                args.initial_at = Some(json!({ "pr": pr }));
+            }
+            Some(Box::new(panel::PanelCard::open(
+                id.thread,
+                PULL_REQUEST_PANEL.to_owned(),
+                args,
+                window,
+                cx,
+            )))
+        }
+        Key::Screen { by, id: screen_id } => {
+            screen::ScreenCard::open(id.thread, by.clone(), screen_id.clone(), args, window, cx)
+                .map(|card| Box::new(card) as Box<dyn OpenCard>)
+        }
+        Key::Page(url) => page::PageCard::open(id.thread, url.clone(), args, window, cx)
+            .map(|card| Box::new(card) as Box<dyn OpenCard>),
+        Key::Block { .. } | Key::File(_) | Key::Picture(_) | Key::Gallery(_) => {
+            media::MediaCard::open(id.thread, id.key.clone(), args, window, cx)
+                .map(|card| Box::new(card) as Box<dyn OpenCard>)
+        }
+        Key::Things => Some(Box::new(things::ThingsCard::open(
+            id.thread, args, window, cx,
+        ))),
+    }
+}
+
+pub(crate) fn watch<T: EventEmitter<CardEvent> + 'static>(
+    entity: &Entity<T>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> [Subscription; 2] {
+    let events = cx.subscribe_in(entity, window, |shell, _, event, window, cx| {
+        shell.handle_card_event(event, window, cx);
+    });
+    let changed = cx.observe(entity, |_, _, cx| cx.notify());
+    [events, changed]
+}

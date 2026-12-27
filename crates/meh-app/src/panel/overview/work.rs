@@ -334,7 +334,7 @@ impl Shell {
                 cx,
             ),
             _ => {
-                let row = self.render_pull_request_row(pr, cx);
+                let row = render_pull_request_row(pr, &self.holes, cx);
                 let url = pr.url.clone();
                 let open = cx.listener(move |shell, _, window, cx| {
                     shell.open_pull_request(&url, window, cx);
@@ -420,38 +420,6 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(in crate::panel) fn render_pull_request_row(
-        &self,
-        pr: &Drawn,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let look = look(cx);
-        let id = |of: &str| SharedString::from(format!("{of}-{}", pr.url));
-        line(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)
-            .items_center()
-            .h(px(32.))
-            .child(
-                div()
-                    .id(id("how-it-is"))
-                    .flex_none()
-                    .tooltip(ui::tip(pr.says.clone(), &self.holes))
-                    .child(ui::pr(pr.icon, pr.tone, &look)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(pr.title.clone()),
-            )
-            .child(
-                note(format!("#{}", pr.number), &look)
-                    .text_color(look.quiet)
-                    .font_features(ui::even_digits()),
-            )
-    }
-
     fn render_does(
         &self,
         tool: &'static str,
@@ -488,4 +456,32 @@ impl Shell {
         }))
         .into_any_element()
     }
+}
+
+pub(crate) fn render_pull_request_row(pr: &Drawn, holes: &ui::Holes, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
+    let id = |of: &str| SharedString::from(format!("{of}-{}", pr.url));
+    line(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)
+        .items_center()
+        .h(px(32.))
+        .child(
+            div()
+                .id(id("how-it-is"))
+                .flex_none()
+                .tooltip(ui::tip(pr.says.clone(), holes))
+                .child(ui::pr(pr.icon, pr.tone, &look)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(pr.title.clone()),
+        )
+        .child(
+            note(format!("#{}", pr.number), &look)
+                .text_color(look.quiet)
+                .font_features(ui::even_digits()),
+        )
 }

@@ -1,8 +1,9 @@
-use super::{Side, code, surface::Seen};
+use super::{PanelView, PanelViewHost};
 use crate::{
+    cards::CardEvent,
     look::{MONO, look},
     names::{self, Named as _},
-    shell::Shell,
+    panel::{code, surface::Seen, view},
     ui::{self, Ring as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -10,7 +11,7 @@ use gpui_kit::*;
 use meh_client::{
     find::is_many,
     query::Shows,
-    views::{FILE, unfolding_rows},
+    views::{FILE, unfolding_rows, what_opens},
     words,
 };
 use meh_link::{
@@ -46,14 +47,16 @@ fn looked_in(now: &Shows<Looked>) -> Option<&Arc<Looked>> {
     }
 }
 
-impl Side {
-    pub(super) fn reset_unfolded(&mut self) {
-        self.unfolded.clear();
-        self.unfolded_initialized = false;
-        self.unfolded_views = Default::default();
-        self.diff_limit.clear();
-    }
+pub(super) struct UnfoldingSpec<'a> {
+    pub entity: Entity<PanelView>,
+    pub holes: &'a ui::Holes,
+    pub spots: &'a ui::Spots,
+    pub rows: &'a [Row],
+    pub find: Option<&'a str>,
+    pub key: &'a str,
+}
 
+impl PanelView {
     pub(super) fn toggle_unfolded(&mut self, open: Value) {
         if let Some(at) = self.unfolded.iter().position(|it| it == &open) {
             self.unfolded.remove(at);
@@ -76,24 +79,14 @@ impl Side {
         let next = self.diff_limit_for(&key).saturating_add(code::LINE_CHUNK);
         self.diff_limit.insert(key, next);
     }
-}
 
-impl Shell {
-    pub(super) fn follow_unfolded(&mut self, cx: &mut Context<Self>) {
-        let Some((thread, panel)) = self.side.thread.zip(self.side.tool()) else {
-            self.side
-                .unfolded_views
-                .are(&self.hub.read(cx).board, None::<LookAtPanel>);
-            return;
-        };
-        if !self.is_side_open() || !self.side.looking.is_null() || self.side.around.search.is_some()
-        {
-            self.side
-                .unfolded_views
+    pub(super) fn follow_unfolded(&mut self, cx: &App) {
+        if !self.is_shown || !self.looking.is_null() || self.around.search.is_some() {
+            self.unfolded_views
                 .are(&self.hub.read(cx).board, None::<LookAtPanel>);
             return;
         }
-        let opens: Vec<Value> = match self.side.view() {
+        let opens: Vec<Value> = match self.view() {
             Some(view) => {
                 let mut rows = Vec::new();
                 collect_unfolding(view, &mut rows);
@@ -104,20 +97,20 @@ impl Shell {
             None => Vec::new(),
         };
         if opens.is_empty() {
-            self.side
-                .unfolded_views
+            self.unfolded_views
                 .are(&self.hub.read(cx).board, None::<LookAtPanel>);
             return;
         }
-        self.side.unfolded.retain(|it| opens.contains(it));
-        if !self.side.unfolded_initialized {
+        self.unfolded.retain(|it| opens.contains(it));
+        if !self.unfolded_initialized {
             if let Some(first) = opens.first() {
-                self.side.unfolded.push(first.clone());
+                self.unfolded.push(first.clone());
             }
-            self.side.unfolded_initialized = true;
+            self.unfolded_initialized = true;
         }
+        let thread = self.thread;
+        let panel = self.panel.clone();
         let queries = self
-            .side
             .unfolded
             .iter()
             .take(MOST_UNFOLDED)
@@ -127,26 +120,31 @@ impl Shell {
                 at: Some(open.clone()),
                 page_hash: None,
             });
-        self.side
-            .unfolded_views
-            .are(&self.hub.read(cx).board, queries);
+        self.unfolded_views.are(&self.hub.read(cx).board, queries);
     }
 
     pub(super) fn render_unfolding_files(
         &mut self,
-        rows: &[Row],
-        find: Option<&str>,
-        key: &str,
+        spec: UnfoldingSpec<'_>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> AnyElement {
+        let UnfoldingSpec {
+            entity,
+            holes,
+            spots,
+            rows,
+            find,
+            key,
+        } = spec;
         let look = look(cx);
         let filter_label = find
             .map(str::to_owned)
             .or_else(|| is_many(rows.len()).then(|| FILTER_LABEL.to_owned()));
-        let field = filter_label
-            .as_deref()
-            .map(|label| self.find_field(key, label, window, cx));
+        let field = filter_label.as_deref().map(|label| {
+            let mut host = PanelViewHost::new(self, entity.clone(), holes.clone(), spots.clone());
+            view::find_field(&mut host, key, label, window, cx)
+        });
         let words = field
             .as_ref()
             .map(|field| field.read(cx).value())
@@ -168,14 +166,13 @@ impl Shell {
             .filter_map(|row| row.open.clone())
             .take(MOST_UNFOLDED)
             .collect();
-        let all_open = !all_opens.is_empty()
-            && all_opens
-                .iter()
-                .all(|open| self.side.unfolded.contains(open));
+        let all_open =
+            !all_opens.is_empty() && all_opens.iter().all(|open| self.unfolded.contains(open));
 
-        let wrap = !self.side.diff_nowrap;
-        let can_open_file = self.that_opens(FILE, cx).is_some();
+        let wrap = !self.diff_nowrap;
+        let can_open_file = what_opens(&self.hub.read(cx).index, FILE).is_some();
 
+        let wrap_entity = entity.clone();
         let summary = div()
             .flex()
             .items_center()
@@ -211,10 +208,12 @@ impl Shell {
                 "Wrap",
                 wrap,
                 &look,
-                cx.listener(|shell, _, _, cx| {
-                    shell.side.diff_nowrap = !shell.side.diff_nowrap;
-                    cx.notify();
-                }),
+                move |_, _, cx| {
+                    wrap_entity.update(cx, |this, cx| {
+                        this.diff_nowrap = !this.diff_nowrap;
+                        cx.notify();
+                    });
+                },
             ))
             .when(all_opens.len() > 1, |bar| {
                 let label = if all_open {
@@ -223,33 +222,35 @@ impl Shell {
                     "Expand all"
                 };
                 let targets = all_opens.clone();
+                let toggle_entity = entity.clone();
                 bar.child(code::tool_pill(
                     SharedString::from(format!("toggle-all-{key}")),
                     label,
                     label,
                     false,
                     &look,
-                    cx.listener(move |shell, _, _, cx| {
-                        if all_open {
-                            shell.side.unfolded.retain(|it| !targets.contains(it));
-                        } else {
-                            for target in &targets {
-                                if !shell.side.unfolded.contains(target) {
-                                    shell.side.unfolded.push(target.clone());
+                    move |_, _, cx| {
+                        toggle_entity.update(cx, |this, cx| {
+                            if all_open {
+                                this.unfolded.retain(|it| !targets.contains(it));
+                            } else {
+                                for target in &targets {
+                                    if !this.unfolded.contains(target) {
+                                        this.unfolded.push(target.clone());
+                                    }
+                                }
+                                if this.unfolded.len() > MOST_UNFOLDED {
+                                    let drop_count = this.unfolded.len() - MOST_UNFOLDED;
+                                    this.unfolded.drain(0..drop_count);
                                 }
                             }
-                            if shell.side.unfolded.len() > MOST_UNFOLDED {
-                                let drop_count = shell.side.unfolded.len() - MOST_UNFOLDED;
-                                shell.side.unfolded.drain(0..drop_count);
-                            }
-                        }
-                        shell.follow_unfolded(cx);
-                        cx.notify();
-                    }),
+                            this.follow_unfolded(cx);
+                            cx.notify();
+                        });
+                    },
                 ))
             });
 
-        let (thread, panel) = (self.side.thread, self.side.tool());
         let cards: Vec<AnyElement> = matching
             .iter()
             .map(|(at, row)| {
@@ -257,24 +258,27 @@ impl Shell {
                 let open = row.open.clone();
                 let is_open = open
                     .as_ref()
-                    .is_some_and(|open| self.side.unfolded.contains(open));
+                    .is_some_and(|open| self.unfolded.contains(open));
                 let open_for_toggle = open.clone();
-                let on_toggle: code::ClickHandler =
-                    Box::new(cx.listener(move |shell, _, _, cx| {
-                        if let Some(open) = open_for_toggle.clone() {
-                            shell.side.toggle_unfolded(open);
-                            shell.follow_unfolded(cx);
+                let toggle_entity = entity.clone();
+                let on_toggle: code::ClickHandler = Box::new(move |_, _, cx| {
+                    if let Some(open) = open_for_toggle.clone() {
+                        toggle_entity.update(cx, |this, cx| {
+                            this.toggle_unfolded(open);
+                            this.follow_unfolded(cx);
                             cx.notify();
-                        }
-                    }));
+                        });
+                    }
+                });
                 let open_file_path = row.title.clone();
+                let open_file_entity = entity.clone();
                 let on_open_file = (is_open && can_open_file).then(|| -> code::ClickHandler {
-                    Box::new(cx.listener(move |shell, _, window, cx| {
+                    Box::new(move |_, _, cx| {
                         cx.stop_propagation();
-                        if let Some(thread) = shell.side.thread {
-                            shell.open_file(thread, open_file_path.clone(), window, cx);
-                        }
-                    }))
+                        open_file_entity.update(cx, |_, cx| {
+                            cx.emit(CardEvent::OpenFile(open_file_path.clone()));
+                        });
+                    })
                 });
                 let head = code::file_card_header(
                     code::FileHeader {
@@ -285,19 +289,21 @@ impl Shell {
                         wrap: None,
                         on_open_file,
                         on_toggle: Some(on_toggle),
-                        holes: &self.holes,
+                        holes,
                     },
                     &look,
                 );
                 let body = is_open.then(|| {
-                    let target = UnfoldedTarget {
-                        thread,
-                        panel: panel.as_deref(),
-                        open: open.as_ref(),
-                        fallback_path: &row.title,
-                        card_key: &card_key,
-                    };
-                    self.render_unfolded_body(target, window, cx)
+                    self.render_unfolded_body(
+                        entity.clone(),
+                        holes,
+                        spots,
+                        open.as_ref(),
+                        &row.title,
+                        &card_key,
+                        window,
+                        cx,
+                    )
                 });
                 div()
                     .flex()
@@ -326,42 +332,43 @@ impl Shell {
             .into_any_element()
     }
 
+    #[expect(clippy::too_many_arguments, reason = "internal render helper")]
     fn render_unfolded_body(
         &mut self,
-        target: UnfoldedTarget<'_>,
+        entity: Entity<PanelView>,
+        holes: &ui::Holes,
+        spots: &ui::Spots,
+        open: Option<&Value>,
+        fallback_path: &str,
+        card_key: &str,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> AnyElement {
-        let UnfoldedTarget {
-            thread,
-            panel,
-            open,
-            fallback_path,
-            card_key,
-        } = target;
         let look = look(cx);
-        let (Some(thread), Some(panel), Some(open)) = (thread, panel, open) else {
+        let Some(open) = open else {
             return div().into_any_element();
         };
         let query = LookAtPanel {
-            thread,
-            panel: panel.to_owned(),
+            thread: self.thread,
+            panel: self.panel.clone(),
             at: Some(open.clone()),
             page_hash: None,
         };
-        let now = self.side.unfolded_views.now(&query);
+        let now = self.unfolded_views.now(&query);
         if let Some(looked) = looked_in(&now) {
             match &looked.is {
                 Saw::View(view) => match view.as_ref() {
                     View::Diff { path, text } => {
                         let expand_key = card_key.to_owned();
-                        let limit = self.side.diff_limit_for(&expand_key);
-                        let wrap = !self.side.diff_nowrap;
-                        let on_show_more: code::ClickHandler =
-                            Box::new(cx.listener(move |shell, _, _, cx| {
-                                shell.side.show_more_diff_lines(expand_key.clone());
+                        let limit = self.diff_limit_for(&expand_key);
+                        let wrap = !self.diff_nowrap;
+                        let expand_entity = entity.clone();
+                        let on_show_more: code::ClickHandler = Box::new(move |_, _, cx| {
+                            expand_entity.update(cx, |this, cx| {
+                                this.show_more_diff_lines(expand_key.clone());
                                 cx.notify();
-                            }));
+                            });
+                        });
                         return code::diff_body(
                             code::DiffBody {
                                 path: if path.is_empty() { fallback_path } else { path },
@@ -370,7 +377,7 @@ impl Shell {
                                 wrap,
                                 limit,
                                 on_show_more,
-                                holes: &self.holes,
+                                holes,
                             },
                             &look,
                         );
@@ -381,20 +388,29 @@ impl Shell {
                             from: looked.from.clone(),
                             at: Some(open.clone()),
                         };
-                        let previous = self.side.unfolded_seen.replace(nested);
-                        let rendered =
-                            self.render_view(&other, format!("{card_key}.view"), window, cx);
-                        self.side.unfolded_seen = previous;
+                        let previous = self.unfolded_seen.replace(nested);
+                        let rendered = {
+                            let mut host =
+                                PanelViewHost::new(self, entity, holes.clone(), spots.clone());
+                            view::render_view(
+                                &mut host,
+                                &other,
+                                format!("{card_key}.view"),
+                                window,
+                                cx,
+                            )
+                        };
+                        self.unfolded_seen = previous;
                         return div().p(px(12.)).child(rendered).into_any_element();
                     }
                 },
                 Saw::Failed(why) => {
-                    return self.render_unfolded_error(card_key, why, cx);
+                    return render_unfolded_error(entity, card_key, why, cx);
                 }
             }
         }
         match now {
-            Shows::Not { why } => self.render_unfolded_error(card_key, &why, cx),
+            Shows::Not { why } => render_unfolded_error(entity, card_key, &why, cx),
             Shows::NotYet { is_slow: true } => div()
                 .px(px(12.))
                 .py(px(10.))
@@ -405,57 +421,51 @@ impl Shell {
             _ => div().h(px(36.)).into_any_element(),
         }
     }
-
-    fn render_unfolded_error(
-        &self,
-        card_key: &str,
-        why: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = look(cx);
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(12.))
-            .py(px(10.))
-            .text_size(ui::CONTROL)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(look.quiet)
-                    .child(ui::sentence(why)),
-            )
-            .child(
-                div()
-                    .id(SharedString::from(format!("retry-{card_key}")))
-                    .role(Role::Button)
-                    .named("Try again")
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .text_size(px(12.))
-                    .text_color(look.text)
-                    .bg(look.raise)
-                    .hover(|s| s.bg(look.raise_2))
-                    .ring(look.focus)
-                    .child("Try again")
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.side.unfolded_views.asks_again();
-                        cx.notify();
-                    })),
-            )
-            .into_any_element()
-    }
 }
 
-struct UnfoldedTarget<'a> {
-    thread: Option<meh_proto::id::ThreadId>,
-    panel: Option<&'a str>,
-    open: Option<&'a Value>,
-    fallback_path: &'a str,
-    card_key: &'a str,
+fn render_unfolded_error(
+    entity: Entity<PanelView>,
+    card_key: &str,
+    why: &str,
+    cx: &App,
+) -> AnyElement {
+    let look = look(cx);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(10.))
+        .text_size(ui::CONTROL)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(look.quiet)
+                .child(ui::sentence(why)),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("retry-{card_key}")))
+                .role(Role::Button)
+                .named("Try again")
+                .tab_index(0)
+                .cursor_pointer()
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .text_color(look.text)
+                .bg(look.raise)
+                .hover(|s| s.bg(look.raise_2))
+                .ring(look.focus)
+                .child("Try again")
+                .on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.unfolded_views.asks_again();
+                        cx.notify();
+                    });
+                }),
+        )
+        .into_any_element()
 }

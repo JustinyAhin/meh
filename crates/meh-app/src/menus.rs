@@ -34,7 +34,15 @@ pub fn start(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &NewThread, cx| come_back(Some(At::New(None)), cx));
     cx.on_action(|_: &OpenSettings, cx| come_back(Some(At::Settings(Page::General)), cx));
-    cx.on_action(|_: &MinimizeAll, cx| in_every_window(cx, |window| window.minimize_window()));
+    cx.on_action(|_: &MinimizeAll, cx| {
+        cx.defer(|cx| {
+            for window in cx.windows() {
+                let _ = window.update(cx, |_, window, cx| {
+                    window.dispatch_action(Box::new(Minimize), cx);
+                });
+            }
+        });
+    });
     cx.on_action(|_: &CloseAll, cx| in_every_window(cx, Window::remove_window));
     #[cfg(target_os = "macos")]
     {

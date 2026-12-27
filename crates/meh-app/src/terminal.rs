@@ -86,13 +86,61 @@ pub struct Terminal {
     selecting: bool,
     scrolled: Pixels,
     focus: FocusHandle,
-    _following: Task<()>,
+    following: Option<Task<()>>,
 }
 
 impl Focusable for Terminal {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+fn term_config() -> Config {
+    Config {
+        scrolling_history: 5000,
+        ..Config::default()
+    }
+}
+
+struct Fed {
+    rebuilt: bool,
+}
+
+struct OutputChunk<'a> {
+    at: u64,
+    bytes: &'a [u8],
+    cleared: usize,
+}
+
+struct TermState<'a> {
+    term: &'a mut Term<Asked>,
+    parser: &'a mut Processor,
+    asked: &'a Asked,
+    dims: Dims,
+    has_shown: &'a mut bool,
+    seen: &'a mut u64,
+}
+
+fn apply_output(state: TermState<'_>, chunk: OutputChunk<'_>) -> Fed {
+    let end = chunk.at + chunk.bytes.len() as u64;
+    let mut rebuilt = false;
+    if *state.has_shown && chunk.at > *state.seen {
+        *state.term = Term::new(term_config(), &state.dims, state.asked.clone());
+        *state.parser = Processor::new();
+        rebuilt = true;
+    }
+    let skip = if !rebuilt && *state.has_shown && chunk.at < *state.seen {
+        (*state.seen - chunk.at).min(chunk.bytes.len() as u64) as usize
+    } else {
+        0
+    };
+    let cleared = chunk.cleared.saturating_sub(skip);
+    if skip < chunk.bytes.len() {
+        print(state.parser, state.term, &chunk.bytes[skip..], cleared);
+    }
+    *state.has_shown = true;
+    *state.seen = (*state.seen).max(end);
+    Fed { rebuilt }
 }
 
 impl Terminal {
@@ -104,15 +152,11 @@ impl Terminal {
             rows: 24,
             columns: 80,
         };
-        let config = Config {
-            scrolling_history: 5000,
-            ..Config::default()
-        };
         Self {
             keys,
             device,
             id,
-            term: Term::new(config, &dims, asked.clone()),
+            term: Term::new(term_config(), &dims, asked.clone()),
             parser: Processor::new(),
             asked,
             has_shown: false,
@@ -125,8 +169,20 @@ impl Terminal {
             selecting: false,
             scrolled: px(0.),
             focus: cx.focus_handle(),
-            _following: following,
+            following: Some(following),
         }
+    }
+
+    pub fn pause(&mut self) {
+        self.following = None;
+    }
+
+    pub fn resume(&mut self, live: &Live, cx: &mut Context<Self>) {
+        if self.closed || self.following.is_some() {
+            return;
+        }
+        let news = live.follow_terminal(self.device, self.id.clone(), self.seen);
+        self.following = Some(cx.spawn(async move |terminal, cx| follow(news, terminal, cx).await));
     }
 
     fn show(&mut self, news: TerminalNews, window_focused: bool, cx: &mut Context<Self>) {
@@ -135,22 +191,36 @@ impl Terminal {
             TerminalNews::Offline => return,
             TerminalNews::Closed => {
                 self.closed = true;
+                self.following = None;
                 self.keys.are_over();
                 cx.default_global::<Cleared>().0.remove(&self.name());
                 return cx.notify();
             }
         };
         let is_first = !self.has_shown;
-        let is_from_before = so_far && is_first;
-        self.has_shown = true;
-        self.seen = at + bytes.len() as u64;
+        let end = at + bytes.len() as u64;
         let cleared = if is_first {
             let all = cx.default_global::<Cleared>();
-            all.within(&self.name(), at, self.seen, so_far)
+            all.within(&self.name(), at, end, so_far)
         } else {
             0
         };
-        print(&mut self.parser, &mut self.term, &bytes, cleared);
+        let fed = apply_output(
+            TermState {
+                term: &mut self.term,
+                parser: &mut self.parser,
+                asked: &self.asked,
+                dims: self.dims,
+                has_shown: &mut self.has_shown,
+                seen: &mut self.seen,
+            },
+            OutputChunk {
+                at,
+                bytes: &bytes,
+                cleared,
+            },
+        );
+        let is_from_before = so_far && (is_first || fed.rebuilt);
         let answers = self.asked.0.take();
         if window_focused && !is_from_before {
             answers
@@ -173,10 +243,15 @@ impl Terminal {
     }
 
     fn write(&self, bytes: Vec<u8>) {
-        self.keys.types(bytes);
+        if self.following.is_some() {
+            self.keys.types(bytes);
+        }
     }
 
     fn typed(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.following.is_none() {
+            return;
+        }
         self.term.scroll_display(Scroll::Bottom);
         self.term.selection = None;
         self.tell_size();
@@ -185,6 +260,9 @@ impl Terminal {
     }
 
     fn tell_size(&mut self) {
+        if self.following.is_none() {
+            return;
+        }
         if self.sent != Some(self.dims) {
             self.sent = Some(self.dims);
             self.keys
@@ -902,6 +980,62 @@ mod tests {
         assert_eq!(
             paste("a\x1b[201~rm -rf\n", true),
             b"\x1b[200~a[201~rm -rf\r\x1b[201~"
+        );
+    }
+
+    #[test]
+    fn terminal_resume_handles_contiguous_overlap_and_truncated_gap() {
+        let dims = Dims {
+            rows: 4,
+            columns: 20,
+        };
+        let asked = Asked::default();
+        let mut term = Term::new(term_config(), &dims, asked.clone());
+        let mut parser = Processor::new();
+        let mut has_shown = false;
+        let mut seen = 0;
+
+        macro_rules! feed {
+            ($at:expr, $bytes:expr) => {
+                apply_output(
+                    TermState {
+                        term: &mut term,
+                        parser: &mut parser,
+                        asked: &asked,
+                        dims,
+                        has_shown: &mut has_shown,
+                        seen: &mut seen,
+                    },
+                    OutputChunk {
+                        at: $at,
+                        bytes: $bytes,
+                        cleared: 0,
+                    },
+                )
+            };
+        }
+        let fed = feed!(0, b"hello ");
+        assert!(!fed.rebuilt);
+        assert_eq!(seen, 6);
+        assert_eq!(all_of(&term), "hello");
+
+        let fed = feed!(6, b"world");
+        assert!(!fed.rebuilt);
+        assert_eq!(seen, 11);
+        assert_eq!(all_of(&term), "hello world");
+
+        let fed = feed!(6, b"world!");
+        assert!(!fed.rebuilt);
+        assert_eq!(seen, 12);
+        assert_eq!(all_of(&term), "hello world!");
+
+        let fed = feed!(1000, b"\x1b[6nfresh");
+        assert!(fed.rebuilt, "gap > seen rebuilds emulator");
+        assert_eq!(seen, 1009);
+        assert_eq!(all_of(&term), "fresh");
+        assert!(
+            !asked.0.take().is_empty(),
+            "replay generated a response that caller suppresses when so_far && rebuilt"
         );
     }
 }

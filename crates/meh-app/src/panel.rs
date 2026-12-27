@@ -1,79 +1,61 @@
 mod clicks;
-mod code;
-mod files;
-mod finding;
+pub(crate) mod code;
 mod header;
 mod html_page;
 mod in_project;
 mod its_view;
-mod line;
-mod live;
-mod looks;
+pub(crate) mod line;
 mod numbers;
 mod opens;
-mod overview;
+pub(crate) mod overview;
 #[cfg(all(test, target_os = "linux"))]
 mod parts;
 mod pick;
-mod pull_request;
-mod remembered;
 mod subthreads;
-mod surface;
+pub(crate) mod surface;
 mod tabs;
-mod terminal;
-mod things;
 mod trial;
-mod typed;
-mod unfolding;
-mod view;
+pub(crate) mod typed;
+pub(crate) mod view;
 
-pub(crate) use self::{files::image_format, numbers::meter};
-use self::{
-    finding::{Finding, Places},
-    line::Line,
-    remembered::{Left, Remembered, ToolLeft},
-    subthreads::AllSubthreads,
-    surface::Seen,
-    things::AllThings,
-};
+pub(crate) use self::numbers::meter;
+use self::subthreads::AllSubthreads;
 pub use self::{in_project::InProjects, its_view::ItsView, surface::InputsInView};
 use crate::{
+    cards::{self, CardCtx, CardEvent, OpenCardArgs, RenderCardCtx},
     edge::Edge,
     hub::Status,
-    large::Large,
     look::look,
     names::InPage,
+    over::{Line as MenuLine, Sits, then},
     page::Page,
-    preview::Preview,
-    screen::Screen,
     shell::{At, Shell},
-    terminal::Terminal,
     titlebar,
-    ui::{self, Hangs as _, Weight},
+    ui::{self, sentence},
     web::Web,
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    opening::Opening,
+    cards::{CardId, MOST_LOADED, MOST_OPEN},
+    link::needs_a_newer_mehd,
     outbox::is_starting,
     query::{LiveQueries, LiveQuery, Shows},
-    tabs::{Key, Tabs},
+    tabs::{Key, Tabs, is_same_key},
     things::ThingsIn,
+    views::{CHANGE, needs_a_newer_gateway, what_opens},
 };
 use meh_link::api::{
-    OnScreen,
+    ICON_OF_SCREENS, OnScreen,
     threads::ThingPage,
     usage::GetThreadUsage,
-    views::{GetPanels, LookAtPanel, Looked, Panels},
+    views::{GetPanels, LookAtPanel, Looked, Panels, Saw},
 };
 use meh_proto::{
-    id::ThreadId,
+    id::{DeviceId, ThreadId},
     pr::{PULL_REQUEST_PANEL, PrId},
-    ui::{Around, Step, TERMINAL_PANEL as TERMINAL, View},
+    ui::{TERMINAL_PANEL as TERMINAL, Tab as Plugin, View},
 };
-use serde::Deserialize as _;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -82,10 +64,17 @@ use std::{
     sync::Arc,
 };
 
-const AROUND: f32 = 16.;
-pub(super) const MOST_LOADED: usize = 4;
+pub(crate) const AROUND: f32 = 16.;
+const MOST_OVERVIEWS: usize = 20;
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+#[derive(Default)]
+struct OverviewState {
+    overview_scroll: ScrollHandle,
+    details_scroll: ScrollHandle,
+    prints: BTreeSet<String>,
+}
 
 #[derive(Default)]
 pub struct Side {
@@ -96,189 +85,363 @@ pub struct Side {
     things: Arc<ThingPage>,
     newest: LiveQueries<ThingsIn>,
     used: LiveQueries<GetThreadUsage>,
-    all: AllThings,
+    info_look: Option<LiveQuery<LookAtPanel>>,
+    info_view: Option<Arc<Looked>>,
     subthreads: AllSubthreads,
-    look: Option<LiveQuery<LookAtPanel>>,
-    view: Option<Arc<Looked>>,
-    around: Around,
-    finding: Finding,
-    places: Places,
-    opening: Option<Opening>,
-    left: Left,
-    remembered: Remembered,
-    trouble: Option<String>,
-    looking: Value,
-    shown_at: Value,
     clicked: Option<String>,
-    line: Line,
     is_there: Option<bool>,
-    quiet: bool,
-    starting: Option<Task<()>>,
-    fields: InputsInView,
+    lost_gateway: bool,
     prints: BTreeSet<String>,
-    turned: BTreeSet<String>,
     details_scroll: ScrollHandle,
     doing: Option<clicks::Doing>,
-    terminal: Option<Entity<Terminal>>,
-    has_an_old_terminal: bool,
-    screen: Option<Entity<Screen>>,
     on_screen: Vec<OnScreen>,
     following: Option<Task<()>>,
-    pub pages: BTreeMap<Key, Preview>,
-    larges: BTreeMap<Key, Large>,
-    loaded_order: VecDeque<Key>,
-    file_view: Option<(String, Large)>,
     file_meta: BTreeMap<String, (String, u64)>,
-    gallery_at: BTreeMap<Key, usize>,
-    files: files::InView,
-    files_to_come: VecDeque<String>,
     tries: Option<u64>,
     pub wide: bool,
     is_brief: bool,
     overview_scroll: ScrollHandle,
-    scroll: ScrollHandle,
-    unfolded: Vec<Value>,
-    unfolded_initialized: bool,
-    unfolded_views: LiveQueries<LookAtPanel>,
-    unfolded_seen: Option<Seen>,
-    diff_nowrap: bool,
-    diff_limit: BTreeMap<String, usize>,
+    overviews: VecDeque<(ThreadId, OverviewState)>,
 }
 
 impl Side {
-    pub fn webs(&self, cx: &App) -> Vec<(Rc<Web>, Region)> {
-        let pages = self.pages.values();
-        let pages = pages.map(|page| (page.web().clone(), page.bounds.clone()));
-        let larges = self
-            .larges
-            .values()
-            .chain(self.file_view.as_ref().map(|(_, large)| large));
-        let larges = larges.map(|large| (large.web(cx), large.bounds.clone()));
-        pages.chain(larges).collect()
-    }
-
-    pub fn names(&self, cx: &App) -> Vec<(InPage, Region, Option<String>)> {
-        let tabs = self.tabs.open.iter();
-        let shown = tabs.filter_map(|tab| Some((tab, self.larges.get(&tab.key)?)));
-        let names = shown.map(|(tab, large)| {
-            let names = large.page.read(cx).names();
-            (names, large.bounds.clone(), Some(tab.name.clone()))
-        });
-        let file = self.file_view.as_ref().map(|(path, large)| {
-            let names = large.page.read(cx).names();
-            (
-                names,
-                large.bounds.clone(),
-                Some(meh_client::files::name_of(path)),
-            )
-        });
-        names.chain(file).collect()
-    }
-
-    pub fn blocks(&self) -> impl Iterator<Item = &Entity<Page>> {
-        self.larges
-            .values()
-            .chain(self.file_view.as_ref().map(|(_, large)| large))
-            .map(|large| &large.page)
-    }
-
     pub fn has_a_thread(&self) -> bool {
         self.thread.is_some()
     }
 
-    pub fn let_go(&self, cx: &App) {
-        self.webs(cx).iter().for_each(|(web, _)| web.let_go());
+    pub(super) fn plugin(&self, id: &str) -> Option<&Plugin> {
+        self.there.tabs.iter().find(|plugin| plugin.id == id)
     }
 
-    pub fn shows_threads(&self) -> Vec<ThreadId> {
-        self.view().map(View::threads).unwrap_or_default()
+    pub(super) fn tool(&self) -> Option<String> {
+        self.tabs.at.as_ref().and_then(Key::tool).map(str::to_owned)
     }
 
-    fn seen(&self) -> Option<Seen> {
-        if let Some(seen) = &self.unfolded_seen {
-            return Some(seen.clone());
-        }
-        let shown = self.view.as_ref()?;
-        Some(Seen {
-            from: shown.from.clone(),
-            at: looks::place_in(&self.tool()?, &self.shown_at),
+    fn below_tool(&self) -> Option<String> {
+        self.there
+            .tabs
+            .iter()
+            .find(|plugin| plugin.below)
+            .map(|plugin| plugin.id.clone())
+    }
+
+    pub(super) fn info_view(&self) -> Option<&View> {
+        self.info_view.as_deref().and_then(cards::panel::seen_view)
+    }
+
+    pub(super) fn panels(&self) -> Shows<Panels> {
+        let mut all = self.panels.all();
+        all.next().map_or(Shows::NotYet { is_slow: false }, |its| {
+            its.without_drawing()
         })
     }
 
-    fn is_coming(&self) -> bool {
-        let now = self.look.as_ref().map(LiveQuery::without_drawing);
-        matches!(now, Some(Shows::Before { .. }))
+    fn begins_another_trial(&mut self, tries: Option<u64>) -> bool {
+        std::mem::replace(&mut self.tries, tries) != tries && tries.is_some()
     }
 
-    fn leads_back(&self) -> bool {
-        let search = self.around.search.as_ref();
-        let is_found = search.is_some_and(|its| !its.typed.is_empty()) && self.around.up.is_none();
-        let is_lost = self.trouble.is_some() || !is_found;
-        !self.looking.is_null() && self.around.trail.is_empty() && is_lost
-    }
-
-    pub(super) fn touch_loaded(&mut self, key: &Key) {
-        touch_order(&mut self.loaded_order, key);
-        self.trim_loaded();
-    }
-
-    pub(super) fn drop_loaded(&mut self, key: &Key) {
-        self.loaded_order.retain(|had| had != key);
-        self.pages.remove(key);
-        self.larges.remove(key);
-        self.gallery_at.remove(key);
-    }
-
-    fn trim_loaded(&mut self) {
-        while self.pages.len() + self.larges.len() > MOST_LOADED {
-            let Some(evict) = next_eviction(&mut self.loaded_order, self.tabs.at.as_ref()) else {
-                break;
+    fn switch_thread(&mut self, thread: Option<ThreadId>, tabs: Tabs) {
+        if let Some(before) = self.thread {
+            let state = OverviewState {
+                overview_scroll: std::mem::take(&mut self.overview_scroll),
+                details_scroll: std::mem::take(&mut self.details_scroll),
+                prints: std::mem::take(&mut self.prints),
             };
-            self.pages.remove(&evict);
-            self.larges.remove(&evict);
-            self.gallery_at.remove(&evict);
+            self.overviews.retain(|(of, _)| *of != before);
+            self.overviews.push_front((before, state));
+            self.overviews.truncate(MOST_OVERVIEWS);
         }
+        let restored = thread
+            .and_then(|thread| {
+                let pos = self.overviews.iter().position(|(of, _)| *of == thread)?;
+                self.overviews.remove(pos).map(|(_, state)| state)
+            })
+            .unwrap_or_default();
+        self.thread = thread;
+        self.tabs = tabs;
+        self.panels = LiveQueries::default();
+        self.there = Arc::default();
+        self.things = Arc::default();
+        self.newest = LiveQueries::default();
+        self.used = LiveQueries::default();
+        self.info_look = None;
+        self.info_view = None;
+        self.subthreads = AllSubthreads::default();
+        self.clicked = None;
+        self.is_there = None;
+        self.doing = None;
+        self.on_screen.clear();
+        self.following = None;
+        self.tries = None;
+        self.wide = false;
+        self.is_brief = false;
+        self.overview_scroll = restored.overview_scroll;
+        self.details_scroll = restored.details_scroll;
+        self.prints = restored.prints;
     }
 
-    fn leave(&mut self) {
-        let looking = std::mem::take(&mut self.looking);
-        let mut places = std::mem::take(&mut self.places);
-        if self.tabs.at.is_some()
-            && let Some(tool) = self.tool()
-            && (self.view.is_some() || !looking.is_null() || places.has_scroll())
-        {
-            if self.view.is_some() && self.shown_at == looking {
-                places.keep(self.shown_at.clone(), self.scroll.offset());
-            }
-            if !looking.is_null() || places.has_scroll() {
-                self.left.insert(tool, ToolLeft { looking, places });
-            } else {
-                self.left.remove(&tool);
-            }
-        }
-        self.look = None;
-        self.view = None;
-        self.around = Around::default();
-        self.finding = Finding::default();
-        self.opening = None;
-        self.starting = None;
-        self.shown_at = Value::Null;
-        self.clicked = None;
-        self.line = Line::default();
-        self.file_view = None;
-        self.files.clear();
-        self.files_to_come.clear();
-        self.screen = None;
-        self.trouble = None;
-        self.quiet = false;
-        self.is_brief = false;
-        self.subthreads = AllSubthreads::default();
-        self.scroll = ScrollHandle::new();
-        self.reset_unfolded();
+    pub(crate) fn forget_thread(&mut self, thread: ThreadId) {
+        self.overviews.retain(|(of, _)| *of != thread);
+    }
+
+    pub(crate) fn clear_all(&mut self) {
+        self.overviews.clear();
+        self.file_meta.clear();
+        self.lost_gateway = false;
+        self.switch_thread(None, Tabs::default());
     }
 }
 
 impl Shell {
+    pub fn card_webs(&self, cx: &App) -> Vec<(Rc<Web>, Region)> {
+        self.cards
+            .iter()
+            .filter_map(|(_, card)| {
+                let surface = card.surface(cx)?;
+                Some((surface.web, surface.bounds))
+            })
+            .collect()
+    }
+
+    pub fn card_names(&self, cx: &App) -> Vec<(InPage, Region, Option<String>)> {
+        self.cards
+            .iter()
+            .filter_map(|(_, card)| {
+                let surface = card.surface(cx)?;
+                let (names, label) = surface.names?;
+                Some((names, surface.bounds, label))
+            })
+            .collect()
+    }
+
+    pub fn card_blocks(&self, cx: &App) -> Vec<Entity<Page>> {
+        self.cards
+            .iter()
+            .filter_map(|(_, card)| card.block_page(cx))
+            .collect()
+    }
+
+    pub fn card_threads(&self, cx: &App) -> Vec<ThreadId> {
+        if let Some(id) = self.active_card_id()
+            && let Some(card) = self.cards.get(&id)
+        {
+            return card.shows_threads(cx);
+        }
+        self.side.info_view().map(View::threads).unwrap_or_default()
+    }
+
+    pub fn let_go_of_cards(&self, cx: &App) {
+        for (web, _) in self.card_webs(cx) {
+            web.let_go();
+        }
+    }
+
+    fn active_card_id(&self) -> Option<CardId> {
+        if self.side.subthreads.open {
+            return None;
+        }
+        let thread = self.side.thread?;
+        let key = self.side.tabs.at.clone()?;
+        Some(CardId::new(thread, key))
+    }
+
+    fn visible_card_ids(&self, window: &Window, cx: &App) -> Vec<CardId> {
+        if !window.is_visible()
+            || self.is_minimized
+            || self.hub.read(cx).shut_out().is_some()
+            || self.is_covered(cx)
+            || !self.is_side_open()
+        {
+            return vec![];
+        }
+        self.active_card_id().into_iter().collect()
+    }
+
+    pub fn sync_visible_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible_card_ids(window, cx);
+        for id in &visible {
+            self.ensure_card(id, None, true, window, cx);
+        }
+        let mut ctx = CardCtx { window, cx };
+        self.cards.sync_visible(&visible, &mut ctx);
+        self.cards.trim(MOST_LOADED, MOST_OPEN, &ctx);
+    }
+
+    pub fn pause_all_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut ctx = CardCtx { window, cx };
+        self.cards.sync_visible(&[], &mut ctx);
+    }
+
+    pub(super) fn ensure_card(
+        &mut self,
+        id: &CardId,
+        initial_at: Option<Value>,
+        quiet: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(card) = self.cards.get_mut(id) {
+            if let Some(at) = initial_at {
+                card.open_at(at, window, cx);
+            }
+            return true;
+        }
+        if let Some(existing) = self.cards.find_same(id) {
+            self.cards.rekey(&existing, id.clone());
+            if let Some(at) = initial_at
+                && let Some(card) = self.cards.get_mut(id)
+            {
+                card.open_at(at, window, cx);
+            }
+            return true;
+        }
+        let saved = self.cards.take_saved(id);
+        let file_meta = match &id.key {
+            Key::File(path) | Key::Picture(path) => self.side.file_meta.get(path).cloned(),
+            _ => None,
+        };
+        let tab = self
+            .side
+            .tabs
+            .open
+            .iter()
+            .find(|tab| is_same_key(&tab.key, &id.key))
+            .cloned();
+        let args = OpenCardArgs {
+            hub: self.hub.clone(),
+            main_page: self.page.clone(),
+            holes: self.holes.clone(),
+            tab: tab.as_ref(),
+            file_meta,
+            on_screen: &self.side.on_screen,
+            total_things: self.side.things.total,
+            saved,
+            initial_at,
+            quiet,
+        };
+        let Some(card) = cards::open(id, args, window, cx) else {
+            return false;
+        };
+        let has_block_page = card.block_page(cx).is_some();
+        self.cards.insert(id.clone(), card);
+        if has_block_page {
+            self.tell_pages_whats_around(cx);
+        }
+        true
+    }
+
+    pub(crate) fn handle_card_event(
+        &mut self,
+        event: &CardEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CardEvent::OpenTab(tab) => self.open_tab(tab.clone(), window, cx),
+            CardEvent::OpenPage(url) => self.open_page(url, window, cx),
+            CardEvent::OpenFile(path) => {
+                if let Some(thread) = self.side.thread {
+                    self.open_file(thread, path.clone(), window, cx);
+                }
+            }
+            CardEvent::OpenChanges(path) => self.open_changes(path, window, cx),
+            CardEvent::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
+            CardEvent::OpenLink(url) => self.open_link(url, window, cx),
+            CardEvent::OpenExtensionSettings(id) => {
+                self.go(At::ExtensionSettings(*id), window, cx);
+            }
+            CardEvent::OpenPrompt {
+                text,
+                project,
+                source,
+            } => {
+                self.open_prompt_from_page(text.clone(), *project, source.clone(), window, cx);
+            }
+            CardEvent::PageNavigated { from, to } => self.go_to_page_from(from, to, window, cx),
+            CardEvent::AttachPicture(picture) => {
+                self.side.wide = false;
+                self.attach_picture(picture, window, cx);
+            }
+            CardEvent::SayFromScreen {
+                thread,
+                things,
+                text,
+                screen,
+            } => {
+                if self.says_from_a_screen(*thread, things, text, window, cx) {
+                    screen.update(cx, |screen, cx| screen.was_sent(window, cx));
+                    if self.is_side_alone(window) {
+                        self.done_unseen("Sent", cx);
+                    }
+                }
+            }
+            CardEvent::SayBelow(say) => {
+                self.side.wide = false;
+                self.say_below(say, window, cx);
+            }
+            CardEvent::DraftNote { thread, text } => {
+                let of = meh_client::drafts::Of::note(*thread);
+                self.hub.update(cx, |hub, cx| hub.types(&of, text, cx));
+            }
+            CardEvent::SaveFile(linked) => self.save_file(linked.clone(), window, cx),
+            CardEvent::SaveBlock { at, page } => {
+                let asked = page.read(cx).saves_block(*at);
+                self.gets_block(asked, window, cx, Self::save_block);
+            }
+            CardEvent::Copy(text) => {
+                #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            }
+            CardEvent::Toast { title, body } => self.failed(title.clone(), body, cx),
+            CardEvent::Cant(message) => self.cant(message.clone(), cx),
+            CardEvent::ShowMenu { title, at, lines } => {
+                let menu_lines = menu_lines_from(lines);
+                self.show_menu_of(title, *at, menu_lines, window, cx);
+            }
+            CardEvent::Confirm {
+                question,
+                button,
+                reply,
+            } => {
+                if let Some(reply) = reply.take() {
+                    confirm_card(self, question.clone(), button.clone(), reply, window, cx);
+                }
+            }
+            CardEvent::FocusMain => self.focus_main(window, cx),
+            #[cfg(target_os = "linux")]
+            CardEvent::ReleasePage => self.let_go_of_page(cx),
+            #[cfg(target_os = "linux")]
+            CardEvent::WebShortcut(action) => window.dispatch_action(action.boxed_clone(), cx),
+            CardEvent::PageWants {
+                page,
+                thread,
+                wants,
+            } => self.page_wants(page, *thread, wants, window, cx),
+            CardEvent::KeyFromPage { key, modifiers } => {
+                self.key_from_page(key, *modifiers, window, cx);
+            }
+            CardEvent::KeyUpFromPage(key) => self.a_key_was_released(key, cx),
+            CardEvent::PointerDownInPage => self.a_page_was_pressed(window, cx),
+            CardEvent::PageUsed => self.is_used_in_a_page(cx),
+            CardEvent::RunPanelAction(action) => self.run_panel_action(
+                action.thread,
+                action.panel.clone(),
+                action.at.clone(),
+                action.from.clone(),
+                action.action.clone(),
+                action.said.clone(),
+                action.html_reply.clone(),
+                window,
+                cx,
+            ),
+            CardEvent::ReadThreadDetails {
+                frame,
+                request,
+                read,
+            } => self.read_page_details_for(frame.clone(), *request, read.clone(), window, cx),
+        }
+    }
+
     pub fn side_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let thread = match self.at {
             At::Thread(thread) => Some(thread),
@@ -305,9 +468,12 @@ impl Shell {
                 })
             })
         });
-        self.side.go_to(thread, tabs);
-        if let Some(id) = restored_pr {
-            self.side.looking = json!({ "pr": id });
+        self.side.switch_thread(thread, tabs);
+        if let (Some(thread), Some(id)) = (thread, restored_pr) {
+            self.cards.put_saved(
+                CardId::new(thread, Key::Tool(PULL_REQUEST_PANEL.to_owned())),
+                json!({ "looking": { "pr": id } }),
+            );
         }
         if thread.is_some() {
             self.follow_screens(window, cx);
@@ -317,6 +483,8 @@ impl Shell {
         }
         if self.has_started(cx) {
             self.show_tab(window, cx);
+        } else {
+            self.sync_visible_cards(window, cx);
         }
     }
 
@@ -335,31 +503,62 @@ impl Shell {
     }
 
     pub fn side_left(&mut self) {
-        self.side.go_to(None, Tabs::default());
+        self.cards.clear();
+        self.side.clear_all();
     }
 
     pub fn side_lost(&mut self) {
         self.side.is_there = Some(false);
+        self.side.lost_gateway = true;
     }
 
-    fn side_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.side.terminal.as_ref();
-        let has_one = open.is_some();
-        self.side.quiet = !open.is_some_and(|open| open.focus_handle(cx).is_focused(window));
-        self.side.has_an_old_terminal = has_one;
+    fn side_back(&mut self, worker: Option<DeviceId>, window: &mut Window, cx: &mut Context<Self>) {
+        let all_workers = std::mem::take(&mut self.side.lost_gateway);
         self.side.panels.asks_again();
-        if let Some(look) = &self.side.look {
+        if let Some(look) = &self.side.info_look {
             look.asks_again();
         }
-        self.side.unfolded_views.asks_again();
         self.side.following = None;
         self.follow_screens(window, cx);
-        if self.is_terminal_shown() {
-            self.start_terminal(window, cx);
+        let ids: Vec<CardId> = {
+            let threads = &self.hub.read(cx).index.threads;
+            self.cards
+                .iter()
+                .filter(|(id, _)| {
+                    all_workers
+                        || worker.is_some_and(|worker| {
+                            threads
+                                .get(&id.thread)
+                                .is_some_and(|listed| listed.worker == worker)
+                        })
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for id in ids {
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.reconnected(window, cx);
+            }
         }
     }
 
     pub fn side_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hub_threads: BTreeSet<ThreadId> =
+            self.hub.read(cx).index.threads.keys().copied().collect();
+        if self.hub.read(cx).status == Status::Online && !hub_threads.is_empty() {
+            let gone: Vec<ThreadId> = self
+                .cards
+                .iter()
+                .map(|(id, _)| id.thread)
+                .filter(|thread| !hub_threads.contains(thread))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            for thread in gone {
+                self.cards.forget_thread(thread);
+                self.side.forget_thread(thread);
+            }
+        }
         let Some(thread) = self.side.thread else {
             return;
         };
@@ -370,13 +569,125 @@ impl Shell {
         let is_online = worker.is_some_and(|id| hub.index.device(id).is_online());
         let is_there = hub.status == Status::Online && is_online;
         if self.side.is_there.replace(is_there) == Some(false) && is_there {
-            self.side_back(window, cx);
+            self.side_back(worker, window, cx);
         }
         self.follow_screens(window, cx);
         self.follow_panels(window, cx);
-        self.follow_look(window, cx);
-        self.follow_unfolded(cx);
+        self.follow_info(cx);
         self.see_panel(window, cx);
+    }
+
+    pub(super) fn why_no_views(&self, cx: &App) -> Option<String> {
+        let hub = self.hub.read(cx);
+        match hub.status {
+            _ if !needs_a_newer_gateway(&hub.index) => None,
+            _ if hub.board.cant_ask_for_views() => Some(needs_a_newer_mehd(&hub.gateway_name())),
+            Status::Offline(_) => Some(hub.board.nothing_new()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_heard_of_panels(&self, cx: &App) -> bool {
+        self.why_no_views(cx).is_some()
+            || match self.side.panels() {
+                Shows::NotYet { is_slow } => is_slow,
+                Shows::Here { .. } | Shows::Before { .. } | Shows::Not { .. } => true,
+            }
+    }
+
+    fn panels_asked_for(&self, cx: &App) -> Option<GetPanels> {
+        let index = &self.hub.read(cx).index;
+        let has_started = self.has_started(cx) && !needs_a_newer_gateway(index);
+        let thread = self.side.thread.filter(|_| has_started)?;
+        let only = match self.is_side_open() || self.trying(cx).is_some() {
+            true => None,
+            false => Some(what_opens(index, CHANGE)?.to_owned()),
+        };
+        Some(GetPanels { thread, only })
+    }
+
+    pub(super) fn follow_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.panels_asked_for(cx);
+        self.side.panels.are(&self.hub.read(cx).board, asked);
+        let tries = self.trying(cx).map(|its| its.since);
+        if self.side.begins_another_trial(tries) {
+            self.side.panels.asks_again();
+        }
+        let now = self.side.panels();
+        if let Some(there) = now.here()
+            && !Arc::ptr_eq(there, &self.side.there)
+        {
+            self.side.there = there.clone();
+            cx.notify();
+        }
+        self.side.has_seen_what_it_did(&now.is());
+        self.follow_info(cx);
+        self.follow_trial(cx);
+        self.shut_whats_gone(window, cx);
+    }
+
+    fn follow_info(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .is_side_open()
+            .then(|| {
+                if self.side.tabs.at.is_some() || !self.has_started(cx) {
+                    return None;
+                }
+                if needs_a_newer_gateway(&self.hub.read(cx).index) {
+                    return None;
+                }
+                let panel = self.side.below_tool()?;
+                Some(LookAtPanel {
+                    thread: self.side.thread?,
+                    panel,
+                    at: None,
+                    page_hash: None,
+                })
+            })
+            .flatten();
+        let is_new = next.as_ref() != self.side.info_look.as_ref().map(|look| look.of());
+        match (&mut self.side.info_look, next) {
+            _ if !is_new => {}
+            (look, None) => {
+                *look = None;
+                if self.side.info_view.take().is_some() {
+                    cx.notify();
+                }
+            }
+            (Some(look), Some(next)) if look.of().panel == next.panel => look.turns_to(next),
+            (look, Some(next)) => {
+                *look = Some(self.hub.read(cx).board.shows(next));
+                if self.side.info_view.take().is_some() {
+                    cx.notify();
+                }
+            }
+        }
+        if let Some(look) = &self.side.info_look
+            && apply_info_answer(&mut self.side.info_view, look.without_drawing())
+        {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn side_trouble(&self, cx: &App) -> Option<String> {
+        let is_here = match &self.side.tabs.at {
+            Some(key) => key.tool().is_some_and(|id| id != TERMINAL),
+            None => true,
+        };
+        let is_here = is_here && self.is_side_open() && self.has_started(cx);
+        let why = self.why_no_views(cx).filter(|_| is_here);
+        why.map(|why| sentence(&why))
+    }
+
+    pub(super) fn side_why_old(&self, cx: &App) -> Option<String> {
+        if let Some(id) = self.active_card_id()
+            && let Some(card) = self.cards.get(&id)
+        {
+            return card.why_old(cx);
+        }
+        self.side.info_view.as_ref()?;
+        let now = self.side.info_look.as_ref()?.without_drawing();
+        now.here().and_then(|_| now.why_not())
     }
 
     fn follow_usage(&mut self, cx: &App) {
@@ -385,13 +696,120 @@ impl Shell {
         self.side.used.are(&self.hub.read(cx).board, its);
     }
 
+    pub(super) fn follow_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_started(cx) {
+            self.side.following = None;
+            return self.see_screens(&[], window, cx);
+        }
+        let (Some(thread), Some(live)) = (self.side.thread, self.live(cx)) else {
+            return;
+        };
+        if self.side.following.is_some() {
+            return;
+        }
+        self.side.following = Some(cx.spawn_in(window, async move |shell, cx| {
+            let mut screens = live.screens(thread);
+            while let Some(heard) = screens.news.recv().await {
+                let Ok(all) = heard else { continue };
+                let seen = shell.update_in(cx, |shell, window, cx| {
+                    shell.see_screens(&all, window, cx);
+                });
+                if seen.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    pub(super) fn icon_of_screens(&self, by: &str, cx: &App) -> String {
+        match self.tried(cx).filter(|its| its.extension == by) {
+            Some(tried) if tried.icon_of_screens.is_empty() => ICON_OF_SCREENS.to_owned(),
+            Some(tried) => tried.icon_of_screens.clone(),
+            None => self.hub.read(cx).index.state.icon_of_screens(by),
+        }
+    }
+
+    fn see_screens(&mut self, all: &[OnScreen], window: &mut Window, cx: &mut Context<Self>) {
+        let all = all.iter().map(|it| {
+            let icon = Some(it.icon.clone()).filter(|icon| ui::has_icon(icon));
+            OnScreen {
+                icon: icon.unwrap_or_else(|| self.icon_of_screens(&it.by, cx)),
+                ..it.clone()
+            }
+        });
+        self.side.on_screen = all.collect();
+        if let Some(thread) = self.side.thread {
+            let open = self.side.on_screen.iter().map(OnScreen::which).collect();
+            self.page.update(cx, |page, _| page.has_open(thread, open));
+            if let Some(closed) = self.side.tabs.shows(&self.side.on_screen) {
+                self.leave_closed(&closed, window, cx);
+            }
+            let closed_screens: Vec<CardId> = self
+                .cards
+                .iter()
+                .filter(|(id, _)| {
+                    id.thread == thread
+                        && matches!(
+                            &id.key,
+                            Key::Screen { by, id: screen_id }
+                                if !self
+                                    .side
+                                    .on_screen
+                                    .iter()
+                                    .any(|screen| screen.by == *by && screen.id == *screen_id)
+                        )
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in closed_screens {
+                self.cards.forget(&id);
+            }
+        }
+        self.keep_tabs(cx);
+        cx.notify();
+    }
+
     pub fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.side.leave();
+        self.side.clicked = None;
+        self.side.subthreads = AllSubthreads::default();
         self.side.wide = false;
+        self.side.is_brief = false;
         self.keep(cx, |kept| kept.panel_open = false);
+        self.sync_visible_cards(window, cx);
         self.follow_usage(cx);
         self.follow_panels(window, cx);
         self.focus_main(window, cx);
+    }
+
+    pub fn find_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_covered = self.setup.is_some() || self.over.is_some();
+        let Some(thread) = self.side.thread.filter(|_| !is_covered) else {
+            return;
+        };
+        let Some(id) = self.that_opens(meh_client::views::FILE, cx) else {
+            return;
+        };
+        self.hub.update(cx, |hub, cx| hub.note_opened(&id, cx));
+        self.open_tool(&id, Value::Null, window, cx);
+        let card_id = CardId::new(thread, Key::Tool(id));
+        self.let_go_of_page(cx);
+        if let Some(card) = self.cards.get_mut(&card_id) {
+            card.focus_find(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_skills(cx);
+        if self.side.thread.is_none() || self.over.is_some() || self.setup.is_some() {
+            return;
+        }
+        let terminal = Key::Tool(TERMINAL.to_owned());
+        if self.kept.panel_open && self.side.tabs.at == Some(terminal) {
+            self.close_side(window, cx);
+        } else {
+            self.open_tool(TERMINAL, Value::Null, window, cx);
+        }
     }
 
     pub fn is_side_open(&self) -> bool {
@@ -470,7 +888,7 @@ impl Shell {
     fn render_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
-        if let Some(look) = &self.side.look {
+        if let Some(look) = &self.side.info_look {
             look.now();
         }
         let look = look(cx);
@@ -480,7 +898,6 @@ impl Shell {
             true => self.room_beside(window),
             false => width,
         };
-        self.marks_whats_chosen(window, cx);
         let at_home = self.side.tabs.at.is_none() && !self.side.subthreads.open;
         let start = if at_home { px(16.) } else { px(8.) };
         let head = div()
@@ -492,104 +909,58 @@ impl Shell {
             .pl(start)
             .pr(px(10.))
             .child(self.render_panel_header(cx));
-        let up = self.side.around.up.clone();
-        let in_html = self.html_back(up.as_ref(), cx);
-        let pr_trail = (self.side.around.trail.is_empty() && in_html.is_none())
-            .then(|| self.pull_request_trail(cx))
-            .flatten();
-        let save = self.save_on_screen(cx);
-        let mut save = save.map(|action| self.render_save_action(action, cx));
-        let find = self.render_find(cx);
-        let way = if !self.side.around.trail.is_empty() {
-            Some(self.render_way(&self.side.around.trail, save.take(), across, cx))
+        let trial = self.render_trial(cx);
+        let body = if at_home {
+            self.render_overview(window, cx)
+        } else if self.side.subthreads.open {
+            self.render_all_subthreads(window, cx)
+        } else if let Some(id) = self.active_card_id() {
+            let title = self
+                .side
+                .tabs
+                .current()
+                .map(|tab| tab.name.clone())
+                .unwrap_or_default();
+            let has_trial_trouble = self.has_trial_trouble(cx);
+            let gateway_trouble = self.side_trouble(cx);
+            let news = self.side_news(cx);
+            let on_screen = self.side.on_screen.clone();
+            let holes = self.holes.clone();
+            let spots = self.spots.clone();
+            let tried_icon = self
+                .tried(cx)
+                .map(|tried| (tried.extension.clone(), tried.icon_of_screens.clone()));
+            let hub = self.hub.clone();
+            let icon_of_screens = |by: &str, cx: &App| {
+                if let Some((ext, icon)) = &tried_icon
+                    && ext == by
+                {
+                    return if icon.is_empty() {
+                        ICON_OF_SCREENS.to_owned()
+                    } else {
+                        icon.clone()
+                    };
+                }
+                hub.read(cx).index.state.icon_of_screens(by)
+            };
+            let ctx = RenderCardCtx {
+                width: across,
+                holes: &holes,
+                spots: &spots,
+                title: &title,
+                has_trial_trouble,
+                gateway_trouble: gateway_trouble.as_deref(),
+                news: &news,
+                on_screen: &on_screen,
+                total_things: self.side.things.total,
+                icon_of_screens: &icon_of_screens,
+            };
+            self.cards.get_mut(&id).map_or_else(
+                || div().into_any_element(),
+                |card| card.render(&ctx, window, cx),
+            )
         } else {
-            pr_trail
-                .as_deref()
-                .map(|trail| self.render_way(trail, save.take(), across, cx))
-        };
-        let leads_back = match &in_html {
-            Some(to) => to.is_some(),
-            None => {
-                way.is_none()
-                    && self.side.leads_back()
-                    && self.side.tool().as_deref() != Some(PULL_REQUEST_PANEL)
-            }
-        };
-        let back = leads_back.then(|| {
-            ui::button("tool-back", "Back", Weight::Quiet, cx)
-                .flex_row_reverse()
-                .justify_end()
-                .hangs_left()
-                .text_color(look.quiet)
-                .child(ui::icon("arrow-left").text_color(look.quiet))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    if in_html.is_some() {
-                        return shell.go_back_in_html(up.as_ref(), window, cx);
-                    }
-                    let up = shell.side.up();
-                    shell.show_tool(up, window, cx);
-                }))
-        });
-        let up = (back.is_some() || save.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .px(px(16.))
-                .pb(px(6.))
-                .children(back)
-                .child(div().flex_1())
-                .children(save)
-        });
-        let shown = self.side.view.clone();
-        let view = shown.as_deref().and_then(looks::seen);
-        let at = self.side.tabs.at.clone();
-        let key = self.side.tool().unwrap_or_default();
-        let is_said_above = self.has_trial_trouble(cx);
-        let body = match (view, self.side_trouble(cx)) {
-            _ if at.is_none() && self.side.subthreads.open => {
-                self.render_all_subthreads(window, cx)
-            }
-            _ if at.is_none() => self.render_overview(window, cx),
-            _ if at == Some(Key::Things) => self.render_all_things(cx),
-            (None, Some(_)) if is_said_above => div().into_any_element(),
-            (_, Some(trouble)) if !is_said_above => div()
-                .px(px(16.))
-                .child(ui::quiet(trouble, cx))
-                .into_any_element(),
-            _ if let Some(Key::Page(url)) = &at => self.render_page(url, cx),
-            _ if matches!(
-                &at,
-                Some(Key::Block { .. } | Key::File(_) | Key::Picture(_) | Key::Gallery(_))
-            ) =>
-            {
-                let large = at.as_ref().and_then(|at| self.side.larges.get(at));
-                large.map_or_else(|| div().into_any_element(), |large| large.render(cx))
-            }
-            _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
-            _ if Self::is_html_page(shown.as_ref()) => self.render_html_page(cx),
-            (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
-            (Some(View::PullRequest(its)), _) => self.render_pull_request_view(its, window, cx),
-            (Some(View::PullRequests { groups }), _) => {
-                self.render_pull_requests_view(groups, window, cx)
-            }
-            (Some(View::File { path }), _) => self.render_file_alone(path, cx),
-            (Some(view), _) => div()
-                .id("tool")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.side.scroll)
-                .vertical_scrollbar(&self.side.scroll)
-                .px(px(AROUND))
-                .pb(px(20.))
-                .child(self.render_view(view, key, window, cx))
-                .into_any_element(),
-            (None, _) => div()
-                .px(px(16.))
-                .text_color(look.quiet)
-                .text_size(ui::CONTROL)
-                .children(self.side.is_slow().then(|| ui::busy("Loading", cx)))
-                .into_any_element(),
+            div().into_any_element()
         };
         div()
             .relative()
@@ -606,49 +977,95 @@ impl Shell {
             .bg(look.ink)
             .rounded(px(10.))
             .child(head)
-            .children(find)
-            .children(way)
-            .children(up)
-            .children(self.render_trial(cx))
+            .children(trial)
             .child(div().flex_1().min_h_0().child(body))
             .when(!wide, |panel| {
                 panel.child(self.render_edge(Edge::Panel, cx))
             })
             .into_any_element()
     }
+}
 
-    fn pull_request_trail(&self, cx: &App) -> Option<Vec<Step>> {
-        if !self.side.leads_back() || self.side.tool().as_deref() != Some(PULL_REQUEST_PANEL) {
-            return None;
-        }
-        let all = self.how_many_pull_requests(cx).filter(|all| *all > 1)?;
-        let number = match self.side.view() {
-            Some(View::PullRequest(its)) => its.is.number,
-            _ => PrId::deserialize(self.side.looking.get("pr")?)
-                .ok()?
-                .number(),
-        };
-        Some(vec![
-            Step {
-                label: format!("All {all}"),
-                open: Some(self.side.up()),
-            },
-            Step {
-                label: format!("#{number}"),
-                open: None,
-            },
-        ])
+fn apply_info_answer(info_view: &mut Option<Arc<Looked>>, now: Shows<Looked>) -> bool {
+    match now {
+        Shows::Here { answer, .. } => match answer.is {
+            Saw::View(_) => {
+                if info_view
+                    .as_ref()
+                    .is_some_and(|shown| Arc::ptr_eq(shown, &answer))
+                {
+                    false
+                } else {
+                    *info_view = Some(answer);
+                    true
+                }
+            }
+            Saw::Failed(_) => info_view.take().is_some(),
+        },
+        Shows::Not { .. } => info_view.take().is_some(),
+        Shows::NotYet { .. } | Shows::Before { .. } => false,
     }
 }
 
-fn touch_order(order: &mut VecDeque<Key>, key: &Key) {
-    order.retain(|had| had != key);
-    order.push_front(key.clone());
+pub(crate) fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
+        [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
+        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some(ImageFormat::Webp),
+        _ => None,
+    }
 }
 
-fn next_eviction(order: &mut VecDeque<Key>, open: Option<&Key>) -> Option<Key> {
-    let pos = order.iter().rposition(|key| open != Some(key))?;
-    order.remove(pos)
+fn menu_lines_from(lines: &[crate::cards::CardMenuLine]) -> Vec<MenuLine> {
+    lines
+        .iter()
+        .map(|line| {
+            let run = line.run.clone();
+            MenuLine {
+                on: line.on,
+                icon: line.icon,
+                sits: match line.icon {
+                    Some(_) => Sits::First,
+                    None => Sits::default(),
+                },
+                ..MenuLine::new(line.label.clone(), move |_, window, cx| {
+                    run(window, cx);
+                })
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn confirm_card(
+    shell: &mut Shell,
+    question: String,
+    button: String,
+    reply: tokio::sync::oneshot::Sender<()>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let reply = std::cell::RefCell::new(Some(reply));
+    let run = then(move |_, _, _| {
+        if let Some(reply) = reply.take() {
+            let _ = reply.send(());
+        }
+    });
+    shell.confirm(question, "", &button, run, window, cx);
 }
 
 #[cfg(test)]
@@ -657,20 +1074,107 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
-    fn only_the_last_few_loaded_views_stay_and_the_open_one_is_never_dropped() {
-        let mut order = VecDeque::new();
-        let key = |seq| Key::Block { seq, index: 0 };
-        for seq in 1..=(MOST_LOADED as u64 + 2) {
-            touch_order(&mut order, &key(seq));
+    fn switching_threads_keeps_overview_scroll_per_thread() {
+        let [first, second] = [1, 2].map(ThreadId::made_at);
+        let mut side = Side::default();
+        side.switch_thread(Some(first), Tabs::default());
+        side.overview_scroll.set_offset(point(px(0.), px(-140.)));
+        side.prints.insert("task-1".into());
+
+        side.switch_thread(Some(second), Tabs::default());
+        assert_eq!(side.overview_scroll.offset().y, px(0.));
+        assert!(side.prints.is_empty());
+
+        side.switch_thread(Some(first), Tabs::default());
+        assert_eq!(side.overview_scroll.offset().y, px(-140.));
+        assert!(side.prints.contains("task-1"));
+    }
+
+    #[test]
+    fn only_the_latest_overviews_are_remembered() {
+        let all: Vec<_> = (0..=MOST_OVERVIEWS as u64).map(ThreadId::made_at).collect();
+        let mut side = Side::default();
+        for thread in &all {
+            side.switch_thread(Some(*thread), Tabs::default());
+            side.prints.insert(format!("t-{thread}"));
         }
-        touch_order(&mut order, &key(1));
-        let mut evicted = vec![];
-        while order.len() > MOST_LOADED {
-            evicted.push(next_eviction(&mut order, Some(&key(2))).unwrap());
+        side.switch_thread(None, Tabs::default());
+        assert_eq!(side.overviews.len(), MOST_OVERVIEWS);
+        side.switch_thread(Some(all[0]), Tabs::default());
+        assert!(side.prints.is_empty(), "oldest overview was evicted");
+        side.switch_thread(Some(all[MOST_OVERVIEWS]), Tabs::default());
+        assert!(side.prints.contains(&format!("t-{}", all[MOST_OVERVIEWS])));
+    }
+
+    #[test]
+    fn the_tabs_are_asked_for_again_once_for_each_trial() {
+        let mut side = Side::default();
+        for (tries, begins) in [
+            (None, false),
+            (Some(1), true),
+            (Some(1), false),
+            (Some(2), true),
+            (None, false),
+            (Some(2), true),
+        ] {
+            assert_eq!(side.begins_another_trial(tries), begins, "{tries:?}");
         }
-        assert_eq!(evicted, [key(3), key(4)]);
-        assert!(order.contains(&key(1)), "reopened one stayed");
-        assert!(order.contains(&key(2)), "open one was never dropped");
-        assert_eq!(order.len(), MOST_LOADED);
+    }
+
+    #[test]
+    fn overview_info_clears_on_failure_and_keeps_during_refresh() {
+        let ok = Arc::new(Looked {
+            is: Saw::View(Box::new(View::Text {
+                text: "facts".into(),
+            })),
+            around: Default::default(),
+            from: "a".into(),
+            as_of: "1".into(),
+            page: None,
+        });
+        let failed = Arc::new(Looked {
+            is: Saw::Failed("gone".into()),
+            around: Default::default(),
+            from: "a".into(),
+            as_of: "2".into(),
+            page: None,
+        });
+        let mut info_view = None;
+        assert!(apply_info_answer(
+            &mut info_view,
+            Shows::Here {
+                answer: ok.clone(),
+                is: meh_client::query::Fresh::Now,
+            },
+        ));
+        assert!(info_view.is_some());
+        assert!(!apply_info_answer(
+            &mut info_view,
+            Shows::NotYet { is_slow: false },
+        ));
+        assert!(info_view.is_some());
+        assert!(apply_info_answer(
+            &mut info_view,
+            Shows::Here {
+                answer: failed,
+                is: meh_client::query::Fresh::Now,
+            },
+        ));
+        assert!(info_view.is_none());
+
+        assert!(apply_info_answer(
+            &mut info_view,
+            Shows::Here {
+                answer: ok,
+                is: meh_client::query::Fresh::Now,
+            },
+        ));
+        assert!(apply_info_answer(
+            &mut info_view,
+            Shows::Not {
+                why: "offline".into(),
+            },
+        ));
+        assert!(info_view.is_none());
     }
 }

@@ -3,7 +3,6 @@ use crate::{
     names::InPage,
     page::{Closed, InWindow, Serve, WebMessage, its_frame, its_page, missing, origin},
     panel::Region,
-    shell::Shell,
     web::Web,
 };
 use gpui_kit::*;
@@ -129,6 +128,15 @@ impl Frame {
     }
 }
 
+pub enum HtmlViewEvent {
+    Action {
+        frame: WeakEntity<Frame>,
+        action: PageAction,
+    },
+}
+
+impl EventEmitter<HtmlViewEvent> for HtmlView {}
+
 type Source = (Arc<Looked>, Option<PageId>, PageLocation, Value);
 
 #[derive(Clone)]
@@ -153,10 +161,15 @@ pub struct HtmlView {
     pub history: Option<History>,
     pub previous: Option<History>,
     takes_focus: bool,
+    paused: bool,
     unloading: Option<Task<()>>,
 }
 
 impl HtmlView {
+    pub fn new(cx: &mut App) -> Entity<Self> {
+        cx.new(|_| Self::default())
+    }
+
     pub fn webs(&self, cx: &App) -> Option<(Rc<Web>, Region)> {
         let there = self.there.as_ref()?;
         Some((there.frame.read(cx).web(), self.region.clone()))
@@ -169,13 +182,17 @@ impl HtmlView {
             .then(|| (frame.names.clone(), self.region.clone(), None))
     }
 
+    pub fn has_host(&self) -> bool {
+        self.there.is_some()
+    }
+
     fn frame(&self) -> Option<&Entity<Frame>> {
         self.there.as_ref().map(|its| &its.frame)
     }
 
     pub fn with_host<T>(
         &self,
-        cx: &mut Context<Shell>,
+        cx: &mut Context<Self>,
         run: impl FnOnce(&mut PageHost<InWindow>) -> T,
     ) -> Option<T> {
         let frame = self.frame()?;
@@ -260,7 +277,7 @@ impl HtmlView {
         self.back_for(&self.key(cx)?, up)
     }
 
-    pub fn focus_once_loaded(&mut self, cx: &mut Context<Shell>) {
+    pub fn focus_once_loaded(&mut self, cx: &mut App) {
         if std::mem::take(&mut self.takes_focus)
             && let Some(frame) = self.frame()
         {
@@ -282,12 +299,26 @@ impl HtmlView {
         self.frame()?.read(cx).key().cloned()
     }
 
-    pub fn update_look(&self, cx: &mut Context<Shell>) {
+    pub fn update_look(&self, cx: &mut Context<Self>) {
         let look = crate::look::look(cx).its;
         self.with_host(cx, |host| host.set_look(&look));
     }
 
-    pub fn unload(&mut self, cx: &mut Context<Shell>) {
+    pub fn pause(&mut self, cx: &mut Context<Self>) {
+        self.paused = true;
+        if let Some(frame) = self.frame().cloned() {
+            frame.update(cx, |frame, _| frame.pause());
+        }
+    }
+
+    pub fn resume(&mut self, cx: &mut Context<Self>) {
+        self.paused = false;
+        if let Some(frame) = self.frame().cloned() {
+            frame.update(cx, |frame, _| frame.resume());
+        }
+    }
+
+    pub fn unload(&mut self, cx: &mut Context<Self>) {
         (self.source, self.failed, self.takes_focus) = (None, None, false);
         let Some(frame) = self.frame().cloned() else {
             return;
@@ -296,9 +327,9 @@ impl HtmlView {
             return;
         }
         frame.update(cx, |frame, _| frame.unload());
-        self.unloading = Some(cx.spawn(async move |shell, cx| {
+        self.unloading = Some(cx.spawn(async move |html, cx| {
             cx.background_executor().timer(KEEPS_HOST_FOR).await;
-            let _ = shell.update(cx, |shell, _| shell.html.there = None);
+            let _ = html.update(cx, |html, _| html.there = None);
         }));
     }
 
@@ -308,7 +339,7 @@ impl HtmlView {
         source: Source,
         is_fresh: bool,
         window: &mut Window,
-        cx: &mut Context<Shell>,
+        cx: &mut Context<Self>,
     ) {
         self.unloading = None;
         let is_full = !matches!(source.2, PageLocation::Thread(_));
@@ -317,14 +348,18 @@ impl HtmlView {
         if self.failed.is_some() {
             return;
         }
+        let paused = self.paused;
         let there = self.there.get_or_insert_with(|| {
             let frame = Frame::new(window, cx);
             let receiver =
-                cx.subscribe_in(&frame, window, |shell, _, event, window, cx| match event {
-                    HostEvent::Action(action) => shell.handle_page_action(action, window, cx),
+                cx.subscribe_in(&frame, window, |html, frame, event, _, cx| match event {
+                    HostEvent::Action(action) => cx.emit(HtmlViewEvent::Action {
+                        frame: frame.downgrade(),
+                        action: action.clone(),
+                    }),
                     HostEvent::Failed(why) => {
-                        shell.html.there = None;
-                        shell.html.failed = Some(why.clone());
+                        html.there = None;
+                        html.failed = Some(why.clone());
                         cx.notify();
                     }
                 });
@@ -336,6 +371,9 @@ impl HtmlView {
         });
         let look = crate::look::look(cx).its;
         there.frame.update(cx, |frame, _| {
+            if paused {
+                frame.pause();
+            }
             frame.set_look(&look);
             frame.show_fresh(page, is_fresh);
         });

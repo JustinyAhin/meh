@@ -1,8 +1,21 @@
-use crate::shell::{At, Shell};
-use gpui_kit::{component::input::InputState, *};
-use meh_client::drafts::Posted;
+use super::{line::Line, typed::Typed};
+use crate::{
+    hub::Hub,
+    over::{Line as MenuLine, Sits},
+    shell::{At, Shell},
+    ui,
+};
+use gpui_kit::{
+    component::input::{InputEvent, InputState},
+    *,
+};
+use meh_client::{
+    drafts::{Of, Posted},
+    views::{Pick, To},
+};
+use meh_proto::ui::Row;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
@@ -12,6 +25,304 @@ pub struct Seen {
 
 pub type Clicked = Option<Seen>;
 pub type InputsInView = BTreeMap<String, Entity<InputState>>;
+pub(crate) type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub(crate) type RunFn = Box<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type LinkFn = Box<dyn Fn(&str, &mut Window, &mut App) + Send + Sync>;
+
+pub(crate) struct TypedSubscription<'a> {
+    pub field: &'a Entity<InputState>,
+    pub its: String,
+    pub typed: Rc<Typed>,
+    pub clicked: Clicked,
+    pub draft: Option<Of>,
+}
+
+pub(crate) trait ViewHost {
+    fn hub(&self) -> Entity<Hub>;
+    fn holes(&self) -> ui::Holes;
+    fn spots(&self) -> ui::Spots;
+    fn meter_scope(&self) -> String;
+    fn view_now(&self) -> Clicked;
+    fn waits_in_view(&self, cx: &App) -> bool;
+    fn picked_in_view(&self, _key: &str) -> Option<Option<&Value>> {
+        None
+    }
+    fn is_slow_in_view(&self) -> bool {
+        false
+    }
+    fn inputs_in_view(&mut self) -> &mut InputsInView;
+    fn draft_of_typed(&self, _typed: &Typed) -> Option<Of> {
+        None
+    }
+
+    fn on_open(&self, to: To, clicked: Clicked) -> ClickFn;
+    fn on_open_link(&self, url: String) -> ClickFn;
+    fn on_open_link_url(&self) -> LinkFn;
+    fn on_act(
+        &self,
+        action: Value,
+        confirm: Option<String>,
+        label: String,
+        clicked: Clicked,
+    ) -> ClickFn;
+    fn on_pick_menu(
+        &self,
+        id: SharedString,
+        its: Pick,
+        key: String,
+        chosen: Option<Value>,
+        clicked: Clicked,
+    ) -> ClickFn;
+    fn on_send_typed(&self, its: String, typed: Rc<Typed>, clicked: Clicked) -> RunFn;
+    fn subscribe_input_change(&self, field: &Entity<InputState>, window: &mut Window, cx: &mut App);
+    fn subscribe_typed(&self, sub: TypedSubscription<'_>, window: &mut Window, cx: &mut App);
+
+    fn render_panel_rows(
+        &mut self,
+        _rows: &[Row],
+        _find: Option<&str>,
+        _key: &str,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    fn render_panel_diff(
+        &mut self,
+        _path: &str,
+        _text: &str,
+        _key: &str,
+        _cx: &App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    fn code_highlight(&self, _path: &str, _line: u32) -> Option<(&Line, &ScrollHandle)> {
+        None
+    }
+
+    fn trail_last_label(&self) -> Option<&str> {
+        None
+    }
+
+    fn is_marked(&self, _open: Option<&Value>) -> bool {
+        false
+    }
+
+    fn brings_marked_into_view(&self) -> Option<AnyElement> {
+        None
+    }
+
+    fn render_file(&self, _path: &str, _cx: &App) -> AnyElement {
+        div().into_any_element()
+    }
+}
+
+pub(crate) struct ShellViewHost<'a> {
+    shell: &'a mut Shell,
+    entity: Entity<Shell>,
+}
+
+impl<'a> ShellViewHost<'a> {
+    pub(crate) fn new(shell: &'a mut Shell, entity: Entity<Shell>) -> Self {
+        Self { shell, entity }
+    }
+}
+
+impl ViewHost for ShellViewHost<'_> {
+    fn hub(&self) -> Entity<Hub> {
+        self.shell.hub.clone()
+    }
+
+    fn holes(&self) -> ui::Holes {
+        self.shell.holes.clone()
+    }
+
+    fn spots(&self) -> ui::Spots {
+        self.shell.spots.clone()
+    }
+
+    fn meter_scope(&self) -> String {
+        format!("{:?}", self.shell.at)
+    }
+
+    fn view_now(&self) -> Clicked {
+        self.shell.view_now()
+    }
+
+    fn waits_in_view(&self, cx: &App) -> bool {
+        self.shell.waits_in_view(cx)
+    }
+
+    fn picked_in_view(&self, key: &str) -> Option<Option<&Value>> {
+        self.shell.picked_in_view(key)
+    }
+
+    fn is_slow_in_view(&self) -> bool {
+        self.shell.is_slow_in_view()
+    }
+
+    fn inputs_in_view(&mut self) -> &mut InputsInView {
+        self.shell.inputs_in_view()
+    }
+
+    fn on_open(&self, to: To, clicked: Clicked) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, window, cx| {
+            let to = to.clone();
+            let clicked = clicked.clone();
+            entity.update(cx, |shell, cx| match to {
+                To::Thread(thread) => shell.go(At::Thread(thread), window, cx),
+                To::View(open) => drop(shell.look_at(open, &clicked, window, cx)),
+            });
+        })
+    }
+
+    fn on_open_link(&self, url: String) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, window, cx| {
+            cx.stop_propagation();
+            entity.update(cx, |shell, cx| shell.open_link(&url, window, cx));
+        })
+    }
+
+    fn on_open_link_url(&self) -> LinkFn {
+        let entity = self.entity.downgrade();
+        Box::new(move |url, window, cx| {
+            let _ = entity.update(cx, |shell, cx| shell.open_link(url, window, cx));
+        })
+    }
+
+    fn on_act(
+        &self,
+        action: Value,
+        confirm: Option<String>,
+        label: String,
+        clicked: Clicked,
+    ) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, window, cx| {
+            cx.stop_propagation();
+            entity.update(cx, |shell, cx| {
+                if !shell.waits_in_view(cx) {
+                    shell.acts_once_sure(
+                        action.clone(),
+                        confirm.as_deref(),
+                        &label,
+                        &clicked,
+                        window,
+                        cx,
+                    );
+                }
+            });
+        })
+    }
+
+    fn on_pick_menu(
+        &self,
+        id: SharedString,
+        its: Pick,
+        key: String,
+        chosen: Option<Value>,
+        clicked: Clicked,
+    ) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, window, cx| {
+            let (id, its, key, chosen, clicked) = (
+                id.clone(),
+                its.clone(),
+                key.clone(),
+                chosen.clone(),
+                clicked.clone(),
+            );
+            entity.update(cx, |shell, cx| {
+                if shell.waits_in_view(cx) {
+                    return;
+                }
+                let lines = its
+                    .lines(chosen.as_ref())
+                    .into_iter()
+                    .map(|line| {
+                        let (key, clicked) = (key.clone(), clicked.clone());
+                        let (value, then) = (line.value, line.then);
+                        MenuLine {
+                            on: line.is_on,
+                            icon: line.icon,
+                            sits: match line.icon {
+                                Some(_) => Sits::First,
+                                None => Sits::default(),
+                            },
+                            ..MenuLine::new(line.label, move |shell, window, cx| {
+                                shell.picks(
+                                    value.clone(),
+                                    then.clone(),
+                                    &key,
+                                    &clicked,
+                                    window,
+                                    cx,
+                                );
+                            })
+                        }
+                    })
+                    .collect();
+                let at = shell.spots.menu(id);
+                shell.show_menu_of("", at, lines, window, cx);
+            });
+        })
+    }
+
+    fn on_send_typed(&self, its: String, typed: Rc<Typed>, clicked: Clicked) -> RunFn {
+        let entity = self.entity.clone();
+        Box::new(move |window, cx| {
+            entity.update(cx, |shell, cx| {
+                shell.send_typed(&its, &typed, &clicked, window, cx);
+            });
+        })
+    }
+
+    fn subscribe_input_change(
+        &self,
+        field: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let entity = self.entity.downgrade();
+        window
+            .subscribe(field, cx, move |_, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+    }
+
+    fn subscribe_typed(&self, sub: TypedSubscription<'_>, window: &mut Window, cx: &mut App) {
+        let entity = self.entity.downgrade();
+        let TypedSubscription {
+            field,
+            its,
+            typed,
+            clicked,
+            draft,
+        } = sub;
+        window
+            .subscribe(field, cx, move |field, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let _ = entity.update(cx, |shell, cx| {
+                        shell.send_typed(&its, &typed, &clicked, window, cx);
+                    });
+                }
+                if let Some(draft) = draft
+                    .as_ref()
+                    .filter(|_| matches!(event, InputEvent::Change))
+                {
+                    let _ = entity.update(cx, |shell, cx| shell.hub_types(draft, &field, cx));
+                }
+            })
+            .detach();
+    }
+}
 
 impl Shell {
     pub(super) fn look_at(
@@ -30,27 +341,20 @@ impl Shell {
             at if at.draws_in_an_account() => {
                 self.looks_in_its_view(open, clicked.as_ref(), window, cx)
             }
-            _ => {
-                self.show_tool(open.unwrap_or_default(), window, cx);
-                true
-            }
+            _ => false,
         }
     }
 
     pub(super) fn acts(
         &mut self,
         action: Value,
-        said: Option<Posted>,
+        _said: Option<Posted>,
         clicked: &Clicked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.at {
-            At::Extension(..) => {}
-            at if at.draws_in_an_account() => {
-                self.act_in_its_settings(action, clicked.as_ref(), window, cx)
-            }
-            _ => self.click_beside(action, said, clicked, window, cx),
+        if self.at.draws_in_an_account() {
+            self.act_in_its_settings(action, clicked.as_ref(), window, cx);
         }
     }
 
@@ -58,15 +362,15 @@ impl Shell {
         match self.at {
             At::Extension(..) => None,
             at if at.draws_in_an_account() => self.fields.its_view.seen(),
-            _ => self.side.seen(),
+            _ => None,
         }
     }
 
-    pub(super) fn waits_in_view(&self, cx: &App) -> bool {
+    pub(super) fn waits_in_view(&self, _cx: &App) -> bool {
         match self.at {
             At::Extension(..) => false,
             at if at.draws_in_an_account() => self.fields.its_view.waits(),
-            _ => self.side.is_coming() || self.is_clicking_beside(cx),
+            _ => false,
         }
     }
 
@@ -82,10 +386,6 @@ impl Shell {
     }
 
     pub(super) fn inputs_in_view(&mut self) -> &mut InputsInView {
-        match self.at {
-            At::Extension(..) => &mut self.fields.in_view,
-            at if at.draws_in_an_account() => &mut self.fields.in_view,
-            _ => &mut self.side.fields,
-        }
+        &mut self.fields.in_view
     }
 }

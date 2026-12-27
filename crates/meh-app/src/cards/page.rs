@@ -1,4 +1,5 @@
-use crate::{fence, panel::Region, shell::Shell, ui, web::Web};
+use super::{CardEvent, HEAVY_BYTES, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
+use crate::{fence, hub::Hub, panel::Region, shell::Shell, ui, web::Web};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
@@ -10,10 +11,13 @@ use meh_client::{
 };
 use meh_link::{
     api::{Fetch, threads::FetchFromPort},
+    habitat::HabitatKind,
     listen::leads_near,
     pairing::Bytes,
+    words::sentence,
 };
 use meh_proto::id::ThreadId;
+use serde_json::{Value, json};
 use std::{
     rc::Rc,
     sync::{Arc, Mutex},
@@ -28,43 +32,54 @@ const BY_HTTP: bool = cfg!(windows);
 
 type Loading = Arc<Mutex<Option<Opening>>>;
 
-pub struct Preview {
+struct PageView {
+    thread: ThreadId,
+    hub: Entity<Hub>,
+    url: String,
     web: Rc<Web>,
-    pub bounds: Region,
-    pub field: Entity<InputState>,
+    bounds: Region,
+    field: Entity<InputState>,
+    trouble: Option<String>,
 }
 
+impl EventEmitter<CardEvent> for PageView {}
+
 #[cfg(target_os = "linux")]
-fn take_shortcut(pressed: &Keystroke, shell: &WeakEntity<Shell>, cx: &AsyncWindowContext) -> bool {
+fn take_shortcut(
+    pressed: &Keystroke,
+    view: &WeakEntity<PageView>,
+    cx: &AsyncWindowContext,
+) -> bool {
     let Some(action) = crate::keys::pressed_outside(pressed) else {
         return false;
     };
-    let shell = shell.clone();
+    let view = view.clone();
     cx.spawn(async move |cx| {
-        let _ = shell.update_in(cx, |shell, window, cx| {
-            shell.let_go_of_page(cx);
-            window.dispatch_action(action, cx);
+        let _ = view.update(cx, |_, cx| {
+            cx.emit(CardEvent::ReleasePage);
+            cx.emit(CardEvent::WebShortcut(action));
         });
     })
     .detach();
     true
 }
 
-impl Preview {
-    pub fn new(
+impl PageView {
+    fn new(
         live: Live,
+        hub: Entity<Hub>,
         thread: ThreadId,
-        url: &str,
+        url: String,
         only_leads_out: bool,
         window: &mut Window,
-        cx: &mut Context<Shell>,
+        cx: &mut Context<Self>,
     ) -> Self {
         let web = Rc::<Web>::default();
-        let (making, first) = (Rc::downgrade(&web), inside(url));
-        let port = local_port(url);
+        let (making, first) = (Rc::downgrade(&web), inside(&url));
+        let port = local_port(&url);
         let loading: Loading = Arc::new(Mutex::new(Some(Opening::of(Screen::Page))));
         let serves = loading.clone();
-        cx.spawn_in(window, async move |shell, cx| {
+        cx.spawn_in(window, async move |view, cx| {
             let mut context = None;
             let builder = fence::outside(&mut context)
                 .with_incognito(true)
@@ -90,72 +105,77 @@ impl Preview {
             let made = Web::make(&making, cx, builder, || {});
             #[cfg(target_os = "linux")]
             if let Some(web) = making.upgrade() {
-                let (shell, cx) = (shell.clone(), cx.clone());
-                web.on_unused_key(move |pressed| take_shortcut(pressed, &shell, &cx));
+                let (view, cx) = (view.clone(), cx.clone());
+                web.on_unused_key(move |pressed| take_shortcut(pressed, &view, &cx));
             }
-            let _ = shell.update(cx, |shell, cx| match made {
+            let _ = view.update(cx, |view, cx| match made {
                 Ok(()) => cx.notify(),
-                Err(error) => shell.web_failed(&making, &error.to_string(), cx),
+                Err(error) => {
+                    view.trouble = Some(sentence(&error.to_string()));
+                    cx.notify();
+                }
             });
         })
         .detach();
-        let text = address(url).to_owned();
+        let text = address(&url).to_owned();
         let field = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("A port or a URL")
                 .default_value(text)
         });
-        cx.subscribe_in(&field, window, |shell, field, event, window, cx| {
+        cx.subscribe_in(&field, window, |view, field, event, _, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 let typed = field.read(cx).value().to_string();
-                shell.go_to_page(&typed, window, cx);
+                cx.emit(CardEvent::PageNavigated {
+                    from: Key::Page(view.url.clone()),
+                    to: typed,
+                });
             }
         })
         .detach();
         Self {
+            thread,
+            hub,
+            url,
             web,
             bounds: Rc::default(),
             field,
+            trouble: None,
         }
     }
 
-    pub fn web(&self) -> &Rc<Web> {
-        &self.web
-    }
-
-    pub fn go(&self, url: &str, window: &mut Window, cx: &mut Context<Shell>) {
-        self.web.go(&inside(url));
-        let text = address(url).to_owned();
+    fn go(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.url = url.clone();
+        self.web.go(&inside(&url));
+        let text = address(&url).to_owned();
         self.field
             .update(cx, |field, cx| field.set_value(text, window, cx));
+        cx.notify();
     }
 
-    pub fn render(
-        &self,
-        url: &str,
-        opens_elsewhere: bool,
-        holes: &ui::Holes,
-        cx: &mut Context<Shell>,
-    ) -> AnyElement {
-        let at = Key::Page(url.to_owned());
-        let does = |id, icon, name, act: fn(&Self)| {
-            let at = at.clone();
-            ui::icon_button(id, icon, name, holes, cx).on_click(cx.listener(
-                move |shell, _, _, _| {
-                    if let Some(page) = shell.side.pages.get(&at) {
-                        act(page);
-                    }
-                },
-            ))
-        };
-        let back = does("page-back", "arrow-left", "Back", |page| {
-            page.web.run("history.back()");
-        });
-        let reload = does("reload", "rotate-cw", "Reload", |page| page.web.reload());
+    fn render_body(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(trouble) = ctx.gateway_trouble.or(self.trouble.as_deref()) {
+            return div()
+                .px(px(16.))
+                .child(ui::quiet(trouble.to_owned(), cx))
+                .into_any_element();
+        }
+        let hub = self.hub.read(cx);
+        let worker = hub
+            .index
+            .threads
+            .get(&self.thread)
+            .map(|listed| listed.worker);
+        let is_here = worker.is_some_and(|worker| hub.is_here(worker));
+        let opens_elsewhere = is_here || local_port(&self.url).is_none();
+        let back = ui::icon_button("page-back", "arrow-left", "Back", ctx.holes, cx)
+            .on_click(cx.listener(|view, _, _, _| view.web.run("history.back()")));
+        let reload = ui::icon_button("reload", "rotate-cw", "Reload", ctx.holes, cx)
+            .on_click(cx.listener(|view, _, _, _| view.web.reload()));
         let out = opens_elsewhere.then(|| {
-            let url = url.to_owned();
+            let url = self.url.clone();
             let name = "Open in your browser";
-            ui::icon_button("page-out", "external-link", name, holes, cx)
+            ui::icon_button("page-out", "external-link", name, ctx.holes, cx)
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
         });
         let bar = div()
@@ -186,6 +206,72 @@ impl Preview {
                     .mb(px(8.)),
             )
             .into_any_element()
+    }
+}
+
+pub(crate) struct PageCard {
+    entity: Entity<PageView>,
+    _watching: [Subscription; 2],
+}
+
+impl PageCard {
+    pub(crate) fn open(
+        thread: ThreadId,
+        url: String,
+        args: OpenCardArgs<'_>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Option<Self> {
+        let live = args.hub.read(cx).live()?;
+        let lives_in = args.hub.read(cx).index.lives_in(thread);
+        let only_leads_out = lives_in != Some(HabitatKind::Worktree);
+        let entity =
+            cx.new(|cx| PageView::new(live, args.hub, thread, url, only_leads_out, window, cx));
+        let _watching = watch(&entity, window, cx);
+        Some(Self { entity, _watching })
+    }
+}
+
+impl OpenCard for PageCard {
+    fn state(&self, cx: &App) -> Value {
+        json!({ "url": self.entity.read(cx).url })
+    }
+
+    fn can_reopen(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn memory_bytes(&self, _cx: &App) -> usize {
+        HEAVY_BYTES
+    }
+
+    fn render(
+        &mut self,
+        ctx: &RenderCardCtx<'_>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
+    }
+
+    fn surface(&self, cx: &App) -> Option<WebSurface> {
+        let view = self.entity.read(cx);
+        view.trouble.is_none().then(|| WebSurface {
+            web: view.web.clone(),
+            bounds: view.bounds.clone(),
+            names: None,
+        })
+    }
+
+    fn open_at(&mut self, at: Value, window: &mut Window, cx: &mut App) {
+        match at.as_str() {
+            Some(url) => {
+                let url = url.to_owned();
+                self.entity.update(cx, |view, cx| view.go(url, window, cx));
+            }
+            None if at.is_null() => self.entity.read(cx).web.reload(),
+            None => {}
+        }
     }
 }
 

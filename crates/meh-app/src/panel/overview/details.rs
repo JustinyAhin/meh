@@ -40,7 +40,7 @@ impl Shell {
         let now = hub.board.cut_off_since_ms().unwrap_or_else(now_ms);
         let used = used.and_then(|used| of_thread(&hub.index, used, now));
         let is_open = self.kept.details_open;
-        if used.is_none() && self.side.view.is_none() {
+        if used.is_none() && self.side.info_view.is_none() {
             return None;
         }
         let words = match &used {
@@ -210,7 +210,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (rows, code) = match self.side.view().cloned()? {
+        let (rows, code) = match self.side.info_view().cloned()? {
             View::Facts { rows, code } => (rows, code),
             other => return Some(self.render_view(&other, "info".to_owned(), window, cx)),
         };

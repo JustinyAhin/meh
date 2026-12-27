@@ -35,7 +35,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LOOKS_IF_ITS_DRAWN: Duration = Duration::from_secs(5);
 const SAYS_IT_STARTS_AFTER: Duration = Duration::from_millis(500);
 
 pub enum Did {
@@ -97,9 +96,10 @@ pub struct Screen {
     note: Option<Note>,
     unsaid: String,
     field: Option<Entity<InputState>>,
-    was_drawn: bool,
+    is_shown: bool,
+    awaits_fresh_frame: bool,
     focus: FocusHandle,
-    following: Option<[Task<()>; 3]>,
+    following: Option<[Task<()>; 2]>,
     takes_video: bool,
     is_slow: bool,
     address: String,
@@ -153,7 +153,8 @@ impl Screen {
             note: None,
             unsaid,
             field: None,
-            was_drawn: true,
+            is_shown: true,
+            awaits_fresh_frame: true,
             focus: cx.focus_handle(),
             following: None,
             takes_video: meh_video::is_here(),
@@ -185,6 +186,10 @@ impl Screen {
         let png = frames::as_png(image);
         let png = png.inspect_err(|why| tracing::warn!("couldn't keep a screen: {why}"));
         Some(Arc::new(Image::from_bytes(ImageFormat::Png, png.ok()?)))
+    }
+
+    pub fn has_unsent_note(&self) -> bool {
+        self.note.is_some()
     }
 
     pub fn is_now(&mut self, its: &OnScreen, window: &mut Window, cx: &mut Context<Self>) {
@@ -230,6 +235,32 @@ impl Screen {
         }
     }
 
+    pub fn pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_shown = false;
+        self.releases_the_button(window, cx);
+        self.holds = None;
+        self.is_over_nothing(cx);
+        self.takes_a_breath = None;
+        self.following = None;
+        if !self.is_still() {
+            self.awaits_fresh_frame = true;
+        }
+    }
+
+    pub fn resume(&mut self, live: Option<Live>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(live) = live {
+            self.live = live;
+        }
+        self.is_shown = true;
+        if !self.is_still() {
+            self.awaits_fresh_frame = true;
+            if self.following.is_none() {
+                self.follow(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut frames = self.live.screen(FollowScreen {
             thread: self.thread,
@@ -240,7 +271,6 @@ impl Screen {
             watch: None,
         });
         let mut agent = frames.agent();
-        self.was_drawn = true;
         let shows = cx.spawn_in(window, async move |screen, cx| {
             let decodes = Decodes::default();
             while let Some((frame, drawing)) = frames.next().await {
@@ -285,30 +315,14 @@ impl Screen {
                 }
             }
         });
-        let until_its_hidden = cx.spawn(async move |screen, cx| {
-            loop {
-                cx.background_executor().timer(LOOKS_IF_ITS_DRAWN).await;
-                let was_drawn = screen.update(cx, |screen, cx| {
-                    let was_drawn = std::mem::take(&mut screen.was_drawn);
-                    if was_drawn {
-                        cx.notify();
-                    } else {
-                        screen.following = None;
-                    }
-                    was_drawn
-                });
-                if !was_drawn.unwrap_or(false) {
-                    return;
-                }
-            }
-        });
-        self.following = Some([shows, sees_the_agent, until_its_hidden]);
+        self.following = Some([shows, sees_the_agent]);
     }
 
     fn show(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_still() {
             return;
         }
+        self.awaits_fresh_frame = false;
         let size = shown.size;
         if let Some(before) = self.shown.replace(shown) {
             let _ = window.drop_image(before.image);
@@ -328,6 +342,9 @@ impl Screen {
     fn goes_live(&mut self, cx: &mut Context<Self>) {
         if let Some(note) = self.note.as_mut().filter(|note| note.is_still) {
             note.is_still = false;
+            if self.is_shown && self.following.is_none() {
+                self.awaits_fresh_frame = true;
+            }
             cx.notify();
         }
     }
@@ -366,6 +383,9 @@ impl Screen {
     }
 
     fn does(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {
+        if !can_send_input(self.awaits_fresh_frame, &input) {
+            return;
+        }
         self.viewer.does(input);
         self.send(window, cx);
     }
@@ -509,8 +529,7 @@ impl Screen {
 
 impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.was_drawn = true;
-        if self.is_still() {
+        if self.is_still() || !self.is_shown {
             self.following = None;
         } else if self.following.is_none() {
             self.follow(window, cx);
@@ -542,5 +561,43 @@ impl Render for Screen {
         screen
             .child(self.render_stage(window, cx))
             .child(self.render_dock(cx))
+    }
+}
+
+fn can_send_input(awaits_fresh_frame: bool, input: &Input) -> bool {
+    !awaits_fresh_frame || matches!(input, Input::Go { .. } | Input::Press { .. })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::api::MouseIs;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn resumed_screen_rejects_remote_inputs_until_fresh_frame() {
+        let click = Input::Mouse {
+            is: MouseIs::Down,
+            x: 0.5,
+            y: 0.5,
+            button: None,
+            clicks: 1,
+            held: Default::default(),
+            on: None,
+        };
+        let text = Input::Text { text: "a".into() };
+        let go = Input::Go {
+            to: "https://example.com".into(),
+        };
+        let press = Input::Press {
+            button: "back".into(),
+            choice: None,
+        };
+        assert!(!can_send_input(true, &click));
+        assert!(!can_send_input(true, &text));
+        assert!(can_send_input(true, &go));
+        assert!(can_send_input(true, &press));
+        assert!(can_send_input(false, &click));
+        assert!(can_send_input(false, &text));
     }
 }

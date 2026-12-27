@@ -33,7 +33,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 pub const CONTINUE: &str = "Continue";
@@ -100,7 +103,7 @@ pub struct RequestRef {
     id: u64,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PageAction {
     OpenStep {
         at: Value,
@@ -195,6 +198,7 @@ pub fn runs_an_action(message: &Value) -> bool {
 }
 
 static SAVED_STATES: Mutex<Vec<(PageKey, Value)>> = Mutex::new(vec![]);
+static NEXT_DOCUMENT: AtomicU64 = AtomicU64::new(1);
 
 fn saved_state(key: &PageKey) -> Option<Value> {
     let all = SAVED_STATES.lock().unwrap_or_else(PoisonError::into_inner);
@@ -302,7 +306,11 @@ pub struct PageHost<V> {
     loaded: Option<LoadedPage>,
     closed: Option<(PageKey, &'static str)>,
     crashes: Crashes,
-    last_document: u64,
+    paused: bool,
+    reload_pending: bool,
+    look_dirty: bool,
+    render_dirty: bool,
+    queued_posts: Vec<(u64, String)>,
 }
 
 impl<V: View> PageHost<V> {
@@ -319,7 +327,11 @@ impl<V: View> PageHost<V> {
             loaded: None,
             closed: None,
             crashes: Crashes::default(),
-            last_document: 0,
+            paused: false,
+            reload_pending: false,
+            look_dirty: false,
+            render_dirty: false,
+            queued_posts: vec![],
         }
     }
 
@@ -351,7 +363,46 @@ impl<V: View> PageHost<V> {
         }
     }
 
-    fn post(&self, event: &PageEvent) {
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        if std::mem::take(&mut self.look_dirty) {
+            self.send_theme();
+            if let Some(look) = self.look {
+                self.post_now(&PageEvent::ThemeChanged {
+                    theme: look.page_theme(),
+                    style: look.page_style(),
+                });
+            }
+        }
+        if std::mem::take(&mut self.reload_pending)
+            || self.loaded.as_ref().is_some_and(|its| its.document == 0)
+        {
+            self.load();
+        }
+        if std::mem::take(&mut self.render_dirty)
+            && let Some(loaded) = &self.loaded
+        {
+            let render = loaded.page.render_event();
+            self.post_now(&render);
+        }
+        let queued = std::mem::take(&mut self.queued_posts);
+        if let Some(loaded) = self.loaded.as_ref().filter(|its| its.has_loaded) {
+            for (document, message) in queued {
+                if document == loaded.document {
+                    self.send(&FrameCommand::Post { document, message });
+                }
+            }
+        }
+    }
+
+    fn post_now(&self, event: &PageEvent) {
         if let Some(loaded) = self.loaded.as_ref().filter(|its| its.has_loaded) {
             self.send(&FrameCommand::Post {
                 document: loaded.document,
@@ -360,17 +411,40 @@ impl<V: View> PageHost<V> {
         }
     }
 
+    fn post(&mut self, event: &PageEvent) {
+        if self.paused {
+            match event {
+                PageEvent::Render { .. } => self.render_dirty = true,
+                PageEvent::ThemeChanged { .. } => self.look_dirty = true,
+                _ => {
+                    if let Some(loaded) = self.loaded.as_ref().filter(|its| its.has_loaded) {
+                        self.queued_posts
+                            .push((loaded.document, json!(event).to_string()));
+                    }
+                }
+            }
+            return;
+        }
+        self.post_now(event);
+    }
+
     pub fn set_look(&mut self, look: &Look) {
         if self.look.as_ref() == Some(look) {
             return;
         }
         self.look = Some(*look);
+        if self.paused {
+            self.look_dirty = true;
+            return;
+        }
         self.send_theme();
-        self.post(&PageEvent::ThemeChanged {
+        self.post_now(&PageEvent::ThemeChanged {
             theme: look.page_theme(),
             style: look.page_style(),
         });
-        if self.loaded.as_ref().is_some_and(|its| its.document == 0) {
+        if std::mem::take(&mut self.reload_pending)
+            || self.loaded.as_ref().is_some_and(|its| its.document == 0)
+        {
             self.load();
         }
     }
@@ -427,16 +501,24 @@ impl<V: View> PageHost<V> {
     }
 
     fn load(&mut self) {
+        if self.paused {
+            if self.loaded.is_some() {
+                self.reload_pending = true;
+            }
+            return;
+        }
         let (Some(loaded), Some(look), true) = (&mut self.loaded, &self.look, self.is_ready) else {
             return;
         };
-        self.last_document += 1;
-        loaded.document = self.last_document;
+        self.reload_pending = false;
+        loaded.document = NEXT_DOCUMENT.fetch_add(1, Ordering::Relaxed);
         loaded.loads += 1;
         loaded.has_loaded = false;
         loaded.opening = None;
         loaded.refreshing = None;
         loaded.pending.clear();
+        self.render_dirty = false;
+        self.queued_posts.clear();
         let document = loaded.page.files.document(&DocumentOptions {
             head: self.head,
             theme: look.page_theme(),
@@ -477,6 +559,9 @@ impl<V: View> PageHost<V> {
     pub fn unload(&mut self) {
         self.closed = None;
         self.crashes.clear();
+        self.reload_pending = false;
+        self.render_dirty = false;
+        self.queued_posts.clear();
         if self.loaded.take().is_some() {
             let mut addresses = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
             addresses.clear();

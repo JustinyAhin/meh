@@ -2,6 +2,7 @@ mod details;
 mod work;
 
 use self::work::Up;
+pub(crate) use self::work::render_pull_request_row;
 use crate::{
     look::{Look, MONO, look},
     names::Named as _,
@@ -26,7 +27,7 @@ use meh_proto::{
 use serde_json::Value;
 use std::fmt::Display;
 
-pub(super) const BESIDE_A_ROW: f32 = 8.;
+pub(crate) const BESIDE_A_ROW: f32 = 8.;
 const ALL_PANELS: &str = "all-panels";
 
 impl Shell {
@@ -258,7 +259,7 @@ impl Shell {
     }
 }
 
-pub(super) fn has_new_key(new_items: &[Tab], key: &Key) -> bool {
+pub(crate) fn has_new_key(new_items: &[Tab], key: &Key) -> bool {
     new_items.iter().any(|item| is_same_key(&item.key, key))
 }
 
@@ -357,7 +358,7 @@ fn list(rows: Vec<AnyElement>) -> Div {
     div().flex().flex_col().mx(px(-BESIDE_A_ROW)).children(rows)
 }
 
-fn name(name: String) -> Div {
+pub(crate) fn name(name: String) -> Div {
     div()
         .flex_none()
         .max_w(relative(0.6))
@@ -366,12 +367,12 @@ fn name(name: String) -> Div {
         .child(name)
 }
 
-pub(super) fn quietly(words: String, look: &Look) -> Div {
+pub(crate) fn quietly(words: String, look: &Look) -> Div {
     let words = div().truncate().text_color(look.quiet).child(words);
     div().flex_1().min_w_0().child(words)
 }
 
-pub(super) fn note(words: String, look: &Look) -> Div {
+pub(crate) fn note(words: String, look: &Look) -> Div {
     div()
         .flex_none()
         .text_size(px(12.))
@@ -401,7 +402,7 @@ fn row(id: impl Into<ElementId>) -> Stateful<Div> {
         .line_height(px(20.))
 }
 
-pub(super) fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
+pub(crate) fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
     let look = look(cx);
     row(id)
         .role(Role::Button)

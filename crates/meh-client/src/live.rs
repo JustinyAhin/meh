@@ -129,6 +129,15 @@ impl Live {
         Terminal { news, keys }
     }
 
+    pub fn follow_terminal(
+        &self,
+        device: DeviceId,
+        terminal: String,
+        after: u64,
+    ) -> Following<TerminalNews> {
+        self.link.follow_terminal_from(device, terminal, after)
+    }
+
     pub fn screens(&self, thread: ThreadId) -> Following<Result<Vec<OnScreen>, ClientError>> {
         self.link.follow_screens(thread)
     }

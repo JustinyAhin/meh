@@ -62,6 +62,7 @@ impl Default for AllSubthreads {
 
 impl Shell {
     pub(super) fn open_all_subthreads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.clicked = None;
         self.side.subthreads = AllSubthreads {
             open: true,
             ..AllSubthreads::default()
