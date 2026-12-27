@@ -115,3 +115,51 @@ test("an answer that begins like the command is shown as it was given", async ()
   assert.equal(await tab.run(`return document.querySelector(".sets-goal")`), null);
   assert.match(await tab.run<string>(`return document.querySelector("main").innerText`), /\/goal All tests pass/);
 });
+
+test("the goal bar, sheet and edit field follow the design system tokens", async () => {
+  const mobile = await host.open("goal", { platform: "mobile", width: 360, height: 700 });
+  const bar = await mobile.tab.run<{ height: number; radius: string; cardRadius: string }>(
+    `const card = document.querySelector(".tray-card");
+     return { height: Math.round(card.getBoundingClientRect().height), radius: getComputedStyle(card).borderTopLeftRadius, cardRadius: getComputedStyle(document.documentElement).getPropertyValue("--corner-card").trim() };`,
+  );
+  assert.equal(bar.height, 44);
+  assert.equal(bar.radius, bar.cardRadius);
+
+  await mobile.tab.run(`document.querySelector("button.goal").click()`);
+  const sheet = await mobile.tab.run<{ radius: string; popupRadius: string; bg: string; pop: string }>(
+    `const sheet = document.querySelector(".tray-sheet");
+     const probe = document.createElement("div");
+     probe.style.background = "var(--pop)";
+     document.body.append(probe);
+     const pop = getComputedStyle(probe).backgroundColor;
+     probe.remove();
+     return { radius: getComputedStyle(sheet).borderTopLeftRadius, popupRadius: getComputedStyle(document.documentElement).getPropertyValue("--corner-popup").trim(), bg: getComputedStyle(sheet).backgroundColor, pop };`,
+  );
+  assert.equal(sheet.radius, sheet.popupRadius);
+  assert.equal(sheet.bg, sheet.pop);
+
+  await press(mobile.tab, "Edit");
+  const mobileField = await mobile.tab.run<{ bg: string; raise2: string }>(
+    `const words = document.querySelector(".goal-words");
+     const probe = document.createElement("div");
+     probe.style.background = "var(--raise-2)";
+     document.body.append(probe);
+     const raise2 = getComputedStyle(probe).backgroundColor;
+     probe.remove();
+     return { bg: getComputedStyle(words).backgroundColor, raise2 };`,
+  );
+  assert.equal(mobileField.bg, mobileField.raise2);
+
+  const desktop = await host.open("goal", { platform: "desktop", width: 1000, height: 700 });
+  await press(desktop.tab, "Edit the goal");
+  const desktopField = await desktop.tab.run<{ bg: string; raise2: string }>(
+    `const goal = document.querySelector(".goal.open");
+     const probe = document.createElement("div");
+     probe.style.background = "var(--raise-2)";
+     document.body.append(probe);
+     const raise2 = getComputedStyle(probe).backgroundColor;
+     probe.remove();
+     return { bg: getComputedStyle(goal).backgroundColor, raise2 };`,
+  );
+  assert.equal(desktopField.bg, desktopField.raise2);
+});
