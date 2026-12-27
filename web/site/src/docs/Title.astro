@@ -9,12 +9,21 @@ const header = plate ? headers[plate] : undefined;
 if (plate && !header) throw new Error(`There's no header engraving “${plate}”`);
 const [x, y, w, h] = header?.crop ?? [0, 0, 1, 1];
 const ratio = (w / h).toFixed(3);
+const narrow = /[ijlftI1|!.,:;'()\- ]/;
+const wide = /[mwMW]/;
+const caps = /[A-Z]/;
+const measure = (text, scale) =>
+  (
+    [...text].reduce((sum, ch) => sum + (narrow.test(ch) ? 0.36 : wide.test(ch) ? 0.86 : caps.test(ch) ? 0.72 : 0.6), 0) * scale
+  ).toFixed(2);
+const titleEm = Math.max(Number(measure(entry.data.title, 1.06)), 4).toFixed(2);
+const leadEm = Math.max(Number(measure(entry.data.description ?? "", 0.95)), 16).toFixed(2);
 ---
 
 <div class:list={["band-head", isBig && "big", !isBig && !header && "bare"]}>
   <div class="band-said">
-    <h1 id="_top" data-size={isBig ? "big" : "small"} data-alone={entry.data.alone ?? entry.data.title} data-pagefind-meta="title[data-alone]">{entry.data.title}</h1>
-    <p class="lead">{entry.data.description}</p>
+    <h1 id="_top" style={`--title-em:${titleEm}`} data-size={isBig ? "big" : "small"} data-alone={entry.data.alone ?? entry.data.title} data-pagefind-meta="title[data-alone]">{entry.data.title}</h1>
+    <p class="lead" style={`--lead-em:${leadEm}`}>{entry.data.description}</p>
   </div>
   {header && (
     <div class:list={["band-art", header.stands && "stands"]} style={`--r:${ratio}`} aria-hidden="true">

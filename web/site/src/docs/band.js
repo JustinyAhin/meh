@@ -4,8 +4,8 @@ const UP_TO_THE_NOSE = 0.32;
 const AIR = 8;
 
 const LOOKS = {
-  light: { kind: "sun", reach: 1.5, big: 0.43, bigAt: 0.84, narrow: 92 },
-  dark: { kind: "moon", reach: 1.02, big: 0.52, bigAt: 0.77, narrow: 116 },
+  light: { kind: "sun", reach: 1.5, big: 0.34, bigAt: 0.84, narrow: 64 },
+  dark: { kind: "moon", reach: 1.02, big: 0.43, bigAt: 0.8, narrow: 82 },
 };
 const STARS = [[0.05, 0.62, 6], [0.13, 0.42, 4], [0.56, 0.36, 4], [0.64, 0.5, 7], [0.7, 0.78, 5], [0.975, 0.4, 7]];
 const NARROW_STARS = [[0.08, 0.72, 6], [0.2, 0.88, 4], [0.9, 0.66, 7], [0.82, 0.9, 5]];
@@ -13,11 +13,16 @@ const NARROW_STARS = [[0.08, 0.72, 6], [0.2, 0.88, 4], [0.9, 0.66, 7], [0.82, 0.
 const canvas = document.querySelector("canvas.face");
 const contents = document.querySelector(".right-sidebar-container");
 const column = () => contents.getBoundingClientRect();
+const isPhone = () => window.innerWidth < 800;
 const isNarrow = () => getComputedStyle(contents).display === "contents";
 
 function place({ reach, big, bigAt, narrow }) {
   return (w, h) => {
-    if (isNarrow()) return [w / 2, h - narrow * UP_TO_THE_NOSE, narrow];
+    if (isPhone()) return [w / 2, h - narrow * UP_TO_THE_NOSE, narrow];
+    if (isNarrow()) {
+      const r = Math.min(h * big, w * 0.14);
+      return [w - r * reach - AIR - 16, h * bigAt, r];
+    }
     const { left, width } = column();
     const r = Math.min(h * big, width * 0.46 * (reach > 1.2 ? 1 : 1.2));
     const x = Math.min(left + width / 2, w - r * reach - AIR);
@@ -36,7 +41,7 @@ function show() {
     ground: style.getPropertyValue("--band"),
     ink: style.getPropertyValue("--on-band"),
     place: place(look),
-    stars: look.kind === "moon" ? () => (isNarrow() ? NARROW_STARS : STARS) : undefined,
+    stars: look.kind === "moon" ? () => (isPhone() ? NARROW_STARS : STARS) : undefined,
   });
 }
 

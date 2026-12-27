@@ -121,6 +121,15 @@ test("every page is in the sidebar once", () => {
   assert.deepEqual(files.filter((name) => named.filter((one) => one === name).length !== 1), []);
 });
 
+test("every page description fits on one line in the header", () => {
+  const allPages = [...pages.map((name) => `docs/${name}`), "privacy.mdx", "support.mdx", "terms.mdx"];
+  const tooLong = allPages.filter((name) => {
+    const desc = (read(`content/docs/${name}`).match(/^description:\s*(.*)$/m)?.[1] ?? "").replace(/^"|"$/g, "");
+    return desc.length > 65;
+  });
+  assert.deepEqual(tooLong, []);
+});
+
 test("the splash pages link to the pages the App Store asks for", () => {
   const footer = read("Splash.astro").match(/<footer>.*<\/footer>/)[0];
   const linked = [...footer.matchAll(/href="\/([a-z]+)\/"/g)].map(([, name]) => name);
