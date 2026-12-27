@@ -345,7 +345,7 @@ struct Goes {
     to: DeviceId,
     has_to_wait: bool,
     is_starting: bool,
-    seen_by_now: u64,
+    latest_seq: u64,
 }
 
 fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>) -> Result<Goes> {
@@ -360,7 +360,7 @@ fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>)
                 to: its.on.unwrap_or(view.own()),
                 has_to_wait: true,
                 is_starting: true,
-                seen_by_now: 0,
+                latest_seq: 0,
             }),
         };
     }
@@ -379,20 +379,20 @@ fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>)
         Some(_) => MessageAuthor::Agent,
         None => MessageAuthor::User,
     };
-    let may_be_held = parcel.is_none();
-    let has_to_wait = may_be_held && (is_away || threads::has_queued_ahead(&view, thread, author));
+    let can_queue = parcel.is_none();
+    let has_to_wait = can_queue && (is_away || threads::has_queued_ahead(&view, thread, author));
     comes_back_for(core, thread, sent.seen, has_to_wait)?;
     let view = core.view();
-    let has_to_change_first = threads::has_blocking_changes(&view, thread);
+    let has_blocking_changes = threads::has_blocking_changes(&view, thread);
     Ok(Goes {
         to,
-        has_to_wait: has_to_wait || (may_be_held && has_to_change_first),
+        has_to_wait: has_to_wait || (can_queue && has_blocking_changes),
         is_starting: false,
-        seen_by_now: threads::latest_seq(view.index(), thread),
+        latest_seq: threads::latest_seq(view.index(), thread),
     })
 }
 
-fn is_held() -> Option<PutAway> {
+fn queued_result() -> Option<PutAway> {
     Some(PutAway {
         is_held: true,
         ..PutAway::default()
@@ -400,8 +400,8 @@ fn is_held() -> Option<PutAway> {
 }
 
 fn is_known(view: &View, thread: ThreadId, message: MessageId) -> Option<Option<PutAway>> {
-    let is_held = threads::queued_message(view, thread, message).map(|_| is_held());
-    is_held.or_else(|| threads::is_taken_back(view, thread, message).then_some(None))
+    let queued = threads::queued_message(view, thread, message).map(|_| queued_result());
+    queued.or_else(|| threads::is_taken_back(view, thread, message).then_some(None))
 }
 
 pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) -> Result<()> {
@@ -412,18 +412,18 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         asked_by: None,
         seen: asked.seen,
     };
-    let answer = sends_or_holds(&gateway, Some(&caller), asked.thread, sent, None);
+    let answer = send_or_queue(&gateway, Some(&caller), asked.thread, sent, None);
     answer.await.map(drop)
 }
 
-pub async fn sends_or_holds(
+pub async fn send_or_queue(
     gateway: &Gateway,
     by: Option<&Caller>,
     thread: ThreadId,
     sent: Sent,
     parcel: Option<Parcel>,
 ) -> Result<Option<PutAway>> {
-    let may_be_held = parcel.is_none();
+    let can_queue = parcel.is_none();
     let goes = gateway.with(|core| match is_known(&core.view(), thread, sent.id) {
         Some(answer) => Ok(Err(answer)),
         None => goes(core, thread, &sent, parcel.as_ref()).map(Ok),
@@ -434,7 +434,7 @@ pub async fn sends_or_holds(
     };
     if !goes.has_to_wait {
         let error = match sends(gateway, by, thread, sent.command(), parcel).await {
-            Err(error) if may_be_held && error.is_off() => error,
+            Err(error) if can_queue && error.is_off() => error,
             answer => return answer,
         };
         let may_be_there = !matches!(error, GatewayError::Offline(_));
@@ -462,20 +462,20 @@ pub async fn sends_or_holds(
             asked_by: sent.asked_by,
             content: sent.content,
             files,
-            seen: by.map(|_| sent.seen.unwrap_or(goes.seen_by_now)),
+            seen: by.map(|_| sent.seen.unwrap_or(goes.latest_seq)),
             saw_earlier: by.is_some() && (sent.seen.is_none() || goes.is_starting),
         };
-        let holds = |step: &mut Step| threads::enqueue_message(step, thread, sent.id, written);
+        let enqueue = |step: &mut Step| threads::enqueue_message(step, thread, sent.id, written);
         match by {
             Some(by) => core.act(by, Keep::ForSure, |step| {
-                holds(step)?;
+                enqueue(step)?;
                 words.into_iter().for_each(|it| step.log_anyway(it.did));
                 Ok(())
             }),
-            None => core.save(While::ItsTheGateway, Keep::ForSure, holds),
+            None => core.save(While::ItsTheGateway, Keep::ForSure, enqueue),
         }?;
         delivering::delivers(&mut core.view(), thread);
-        Ok(is_held())
+        Ok(queued_result())
     })
 }
 
@@ -536,7 +536,7 @@ fn can_pause(gateway: &Gateway, thread: ThreadId) -> Result<()> {
     })
 }
 
-fn changes_held<R, T: Default>(
+fn update_if_queued<R, T: Default>(
     gateway: &Gateway,
     caller: &Caller,
     asked: &R,
@@ -590,7 +590,7 @@ pub async fn begin_edit(gateway: Gateway, caller: Caller, asked: BeginEdit) -> R
         edit,
     } = asked;
     let change = |step: &mut Step| threads::begin_message_edit(step, thread, message, edit);
-    if changes_held(&gateway, &caller, &asked, message, false, change)?.is_some() {
+    if update_if_queued(&gateway, &caller, &asked, message, false, change)?.is_some() {
         return Ok(());
     }
     can_pause(&gateway, thread)?;
@@ -604,7 +604,7 @@ pub async fn leave_edit(gateway: Gateway, caller: Caller, asked: LeaveEdit) -> R
         edit,
     } = asked;
     let change = |step: &mut Step| threads::leave_message_edit(step, thread, message, edit);
-    if changes_held(&gateway, &caller, &asked, message, false, change)?.is_some() {
+    if update_if_queued(&gateway, &caller, &asked, message, false, change)?.is_some() {
         return Ok(());
     }
     can_pause(&gateway, thread)?;
@@ -625,7 +625,7 @@ pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) ->
         }
     })?;
     let change = |step: &mut Step| threads::requeue_for_delivery(step, thread, message, by);
-    if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
+    if update_if_queued(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());
     }
     can_pause(&gateway, thread)?;
@@ -647,7 +647,7 @@ pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) 
         })
     })?;
     let change = |step: &mut Step| threads::edit_queued_message(step, thread, message, content, by);
-    if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
+    if update_if_queued(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());
     }
     changes_it(gateway, caller, asked, message).await
@@ -656,7 +656,7 @@ pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) 
 pub async fn remove_message(gateway: Gateway, caller: Caller, asked: RemoveMessage) -> Result<()> {
     let RemoveMessage { thread, message } = asked;
     let change = |step: &mut Step| threads::remove_queued_message(step, thread, message);
-    if let Some(devices) = changes_held(&gateway, &caller, &asked, message, false, change)? {
+    if let Some(devices) = update_if_queued(&gateway, &caller, &asked, message, false, change)? {
         gateway.with(|core| {
             let mut view = core.view();
             for device in devices {

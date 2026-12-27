@@ -51,7 +51,7 @@ pub struct State {
     said: BTreeMap<SkillsFrom, Says>,
     lacked: BTreeMap<SkillsFrom, Vec<fetching::Lacks>>,
     held_up: fetching::HeldUp,
-    told: BTreeMap<DeviceId, Vec<GivenSkill>>,
+    last_sent_skills: BTreeMap<DeviceId, Vec<GivenSkill>>,
     device_skills: device_skills::DeviceSkillCache,
     brought: brought::Brought,
 }
@@ -201,14 +201,16 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
     brought::forget_devices(step, gone)?;
     let gone = gone.to_vec();
     step.change(move |state: &mut State| {
-        state.told.retain(|device, _| !gone.contains(device));
+        state
+            .last_sent_skills
+            .retain(|device, _| !gone.contains(device));
         state.device_skills.forget(&gone);
     });
     Ok(())
 }
 
 pub fn connected(view: &mut View, worker: DeviceId) {
-    view.mine_mut::<State>().told.remove(&worker);
+    view.mine_mut::<State>().last_sent_skills.remove(&worker);
     distribution::sync_device(view, worker);
 }
 

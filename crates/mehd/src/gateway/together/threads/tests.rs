@@ -18,7 +18,7 @@ mod whats_new;
 
 use super::{
     Sent, begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread,
-    remove_message, send_message, sending::sends, sends_or_holds, starts,
+    remove_message, send_message, send_or_queue, sending::sends, starts,
 };
 use crate::gateway::{
     Gateway, GatewayError, Result,
@@ -358,7 +358,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
         asked_by: None,
         seen: None,
     };
-    let told = sends_or_holds(&home.gateway, None, its, said, parcel());
+    let told = send_or_queue(&home.gateway, None, its, said, parcel());
     assert_eq!(kind(told.await), FailureKind::TooOld);
     assert!(
         home.near

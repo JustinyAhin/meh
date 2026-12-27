@@ -78,9 +78,9 @@ pub(super) fn sync_all_devices(view: &mut View) {
 
 pub(super) fn sync_device(view: &mut View, worker: DeviceId) {
     let skills = skills_for_device(view, worker);
-    let told = &mut view.mine_mut::<State>().told;
-    if told.get(&worker) != Some(&skills) {
-        told.insert(worker, skills.clone());
+    let last_sent_skills = &mut view.mine_mut::<State>().last_sent_skills;
+    if last_sent_skills.get(&worker) != Some(&skills) {
+        last_sent_skills.insert(worker, skills.clone());
         view.send(worker, order::Skills { skills });
     }
 }

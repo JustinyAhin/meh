@@ -5,7 +5,7 @@ use super::{
     reports,
     threads::{
         GIVES_UP_AFTER, Sent, adopt_thread, is_below_another_project, passes, searches,
-        sends_or_holds, starts, starts_in_others, stays_open_at_the_gateway, streams_files,
+        send_or_queue, starts, starts_in_others, stays_open_at_the_gateway, streams_files,
         waits_for_a_check,
     },
     views::{reads_panel, tries_extension},
@@ -125,7 +125,7 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                         asked_by: Some(device),
                         seen: None,
                     };
-                    sends_or_holds(gateway, None, thread, sent, parcel).await
+                    send_or_queue(gateway, None, thread, sent, parcel).await
                 }
                 ThreadCommand::AnswerAsThread { question, .. } => {
                     let is_answered = |view: &View| {

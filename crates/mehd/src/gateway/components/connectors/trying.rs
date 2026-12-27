@@ -82,11 +82,11 @@ pub(super) fn whats_unknown(view: &mut View) {
         looks_later(view, whose);
     }
     for whose in without_sign_in::all_lacking_sign_in(view) {
-        asks_if_its_open(view, whose);
+        schedule_sign_in_probe(view, whose);
     }
 }
 
-pub(super) fn asks_if_its_open(view: &mut View, whose: Whose) {
+pub(super) fn schedule_sign_in_probe(view: &mut View, whose: Whose) {
     if without_sign_in::lacks_sign_in(view, whose) {
         let own = view.own();
         let key = wanted(view, own, whose);

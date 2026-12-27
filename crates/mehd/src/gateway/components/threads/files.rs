@@ -78,7 +78,7 @@ pub(super) async fn get_version(
         mark,
     } = asked;
     let had = Had { bytes: from, mark };
-    if let Some(its) = version_of_held(&gateway, thread, blob, version).await? {
+    if let Some(its) = queued_attachment_version(&gateway, thread, blob, version).await? {
         let (mut about, body) = in_memory(blob, its.mime, its.bytes, &had);
         about.is_original = its.is_original;
         return Ok(for_good((about, body)));
@@ -105,7 +105,7 @@ pub(super) async fn get_version(
     Ok(for_good((about, body)))
 }
 
-async fn version_of_held(
+async fn queued_attachment_version(
     gateway: &Gateway,
     thread: ThreadId,
     blob: BlobId,

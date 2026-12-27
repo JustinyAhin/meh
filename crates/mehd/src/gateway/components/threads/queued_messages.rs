@@ -122,17 +122,17 @@ fn update_queue(
     let is_removed = |prev: &&HeldMessage| after.iter().all(|msg| msg.id != prev.id);
     let is_added = |msg: &&HeldMessage| before.iter().all(|prev| prev.id != msg.id);
     for msg in after.iter().filter(|msg| !before.contains(msg)) {
-        store::put_held(step.tx(), msg)?;
+        store::put_queued_message(step.tx(), msg)?;
     }
     let renamed = before
         .iter()
         .filter(is_removed)
         .zip(after.iter().filter(is_added));
     for (prev, msg) in renamed {
-        store::held_files_go_to(step.tx(), msg.id, prev.id)?;
+        store::reassign_queued_attachments(step.tx(), msg.id, prev.id)?;
     }
     for removed in before.iter().filter(is_removed) {
-        store::forget_held(step.tx(), removed.id)?;
+        store::delete_queued_message(step.tx(), removed.id)?;
     }
     let messages = after;
     step.show(News::HeldMessages { thread, messages });
@@ -253,7 +253,8 @@ fn check_queue_capacity(
         return Ok(());
     }
     let added_bytes: u64 = files.iter().map(|file| file.bytes.len() as u64).sum();
-    if store::bytes_of_held_files(step.tx())? + added_bytes > MAX_ATTACHMENT_BYTES / divisor as u64
+    if store::queued_attachment_bytes(step.tx())? + added_bytes
+        > MAX_ATTACHMENT_BYTES / divisor as u64
     {
         return refused("too many files wait for devices already. Try again once some arrived");
     }
@@ -279,7 +280,7 @@ pub fn enqueue_message(
         push_message(messages, now_ms, (thread, id), input);
         Ok(())
     })?;
-    Ok(store::put_held_files(step.tx(), id, &files)?)
+    Ok(store::put_queued_attachments(step.tx(), id, &files)?)
 }
 
 pub fn load_attachments(view: &View, message: &HeldMessage) -> Option<BTreeMap<BlobId, Vec<u8>>> {
@@ -298,7 +299,7 @@ pub fn load_attachments(view: &View, message: &HeldMessage) -> Option<BTreeMap<B
 }
 
 pub fn has_attachment(view: &View, thread: ThreadId, id: BlobId) -> Result<bool> {
-    view.read(|db| store::is_held_file(db, thread, id))
+    view.read(|db| store::has_queued_attachment(db, thread, id))
 }
 
 pub fn read_attachment(
@@ -306,7 +307,7 @@ pub fn read_attachment(
     thread: ThreadId,
     id: BlobId,
 ) -> Result<Option<(String, Vec<u8>)>> {
-    view.read(|db| store::held_file(db, thread, id))
+    view.read(|db| store::queued_attachment(db, thread, id))
 }
 
 pub(super) fn retain_refused_answer(

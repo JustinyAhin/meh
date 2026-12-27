@@ -69,7 +69,7 @@ async fn an_agent_thats_off_gets_no_thread_message_or_answer_from_any_app() {
         asked_by: None,
         seen: None,
     };
-    let sent = sends_or_holds(&home.gateway, None, home.start.id, from_a_thread, None);
+    let sent = send_or_queue(&home.gateway, None, home.start.id, from_a_thread, None);
     assert_eq!(why(sent.await), OFF);
 }
 

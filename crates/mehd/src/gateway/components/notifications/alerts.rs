@@ -117,7 +117,7 @@ pub fn pick_alert_target(view: &View, now_ms: u64, kind_of_alert: AlertKind) -> 
     eligible.max().map(|(_, _, id)| id)
 }
 
-fn build_alert(why: Why, text: String, threads: &[ThreadId]) -> News {
+fn build_thread_alert(why: Why, text: String, threads: &[ThreadId]) -> News {
     News::Alert {
         thread: threads[0],
         why,
@@ -202,7 +202,7 @@ fn collect_immediate_alerts(
             Happened::Finished | Happened::Archived { .. } | Happened::Unknown => continue,
         };
         let Some(app) = app else { continue };
-        let news = build_alert(why, text.clone(), &[notification.thread]);
+        let news = build_thread_alert(why, text.clone(), &[notification.thread]);
         if is_open(app) {
             due.alerts.push((app, news));
             due.settled.push(notification.thread);
@@ -250,13 +250,13 @@ fn collect_finished_alerts(
         FinishedTarget::Device(app) if is_open(app) => {
             let text = finished_summary(index, &threads);
             due.alerts
-                .push((app, build_alert(Why::Finished, text, &threads)));
+                .push((app, build_thread_alert(Why::Finished, text, &threads)));
             due.settled.extend(threads);
         }
         FinishedTarget::Device(app) => {
             let text = finished_summary(index, &threads);
             due.pushes
-                .push((app, build_alert(Why::Finished, text, &threads)));
+                .push((app, build_thread_alert(Why::Finished, text, &threads)));
         }
         FinishedTarget::Suppressed => {
             due.settled.extend(threads);

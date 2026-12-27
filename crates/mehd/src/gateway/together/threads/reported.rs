@@ -10,7 +10,7 @@ use crate::{
             threads::{self, Due, Left, Said},
         },
         shared::threads::Turned,
-        together::notifications::ring,
+        together::notifications::dispatch_due_alerts,
     },
     log_error, now_ms,
 };
@@ -185,7 +185,7 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
     }
     let summaries = all.iter().map(|its| (its.was(), Some(&its.now.summary)));
     github::threads_changed(&mut core.view(), summaries);
-    ring(core, now_ms());
+    dispatch_due_alerts(core, now_ms());
     let mut view = core.view();
     agents::threads_changed(&mut view, all);
     for its in all {

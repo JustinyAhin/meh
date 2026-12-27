@@ -7,7 +7,7 @@ use crate::gateway::{
     components::threads::{NewQueuedMessage, get_blob},
     together::{
         for_agents,
-        threads::{Sent, sends_or_holds},
+        threads::{Sent, send_or_queue},
     },
 };
 use axum::body::to_bytes;
@@ -772,12 +772,12 @@ async fn a_message_removed_before_its_first_request_gives_up_stays_removed() {
         seen: Some(5),
         saw_earlier: true,
     };
-    let held = gateway.with(|core| {
+    let queued = gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             threads::enqueue_message(step, thread, id(10), written)
         })
     });
-    held.unwrap();
+    queued.unwrap();
     queue.home.is_off();
     queue.removes(10).await.unwrap();
     tokio::time::pause();
@@ -1029,7 +1029,7 @@ async fn files_are_refused_while_the_device_is_off_and_reopen_nothing() {
         files: vec![],
     };
     let thread = queue.home.start.id;
-    let told = sends_or_holds(&queue.home.gateway, None, thread, sent, Some(parcel));
+    let told = send_or_queue(&queue.home.gateway, None, thread, sent, Some(parcel));
     assert!(soon(told).await.unwrap_err().is_off());
     assert!(queue.held().is_empty());
     assert!(queue.home.listed().summary.archived.is_some());

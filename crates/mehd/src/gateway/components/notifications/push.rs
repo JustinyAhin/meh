@@ -119,7 +119,7 @@ fn safe_collapse(raw: &str) -> String {
         .collect()
 }
 
-pub fn build_alert(index: &Index, news: &News) -> Option<(Vec<ThreadId>, String, PushAlert)> {
+pub fn build_push_alert(index: &Index, news: &News) -> Option<(Vec<ThreadId>, String, PushAlert)> {
     let badge = index
         .notifications
         .unread
@@ -202,7 +202,7 @@ pub fn enqueue(view: &mut View, device: DeviceId, news: &News) {
     if view.index().state.no_push_relay {
         return;
     }
-    let Some((threads, collapse_id, alert)) = build_alert(view.index(), news) else {
+    let Some((threads, collapse_id, alert)) = build_push_alert(view.index(), news) else {
         return;
     };
     let outdated = clear_key(device, &collapse_id);
@@ -764,7 +764,7 @@ mod tests {
         let to = SignInTo::Connector {
             connector: id.into(),
         };
-        let (.., alert) = build_alert(&index, &News::SignInAlert { to }).unwrap();
+        let (.., alert) = build_push_alert(&index, &News::SignInAlert { to }).unwrap();
         assert_eq!(alert.title.as_deref(), Some("Sign in to GitHub"));
     }
 }

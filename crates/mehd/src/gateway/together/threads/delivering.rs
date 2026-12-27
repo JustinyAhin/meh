@@ -61,13 +61,14 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
     let Ok(on) = where_it_runs(view, thread) else {
         return;
     };
-    let is_paused = threads::next_pause_sync(view, thread).is_some() && knows_edits(view, on);
+    let needs_pause_sync =
+        threads::next_pause_sync(view, thread).is_some() && knows_edits(view, on);
     let is_off = may_go_on(view, thread).is_err();
     let first = match is_off {
         true => view.index().first_in_line(thread).cloned(),
         false => threads::next_ready_message(view, thread),
     };
-    if is_paused || first.is_some() || threads::has_answers(view, thread) {
+    if needs_pause_sync || first.is_some() || threads::has_answers(view, thread) {
         let key = Key::new(Kind::HeldMessages, thread.to_string());
         let does = move |gateway| delivers_all(gateway, thread);
         match is_off {
@@ -111,12 +112,16 @@ pub(super) fn for_good(error: &GatewayError) -> Option<NotSent> {
     })
 }
 
-fn is_there(view: &View, thread: ThreadId) -> Option<DeviceId> {
+fn available_worker(view: &View, thread: ThreadId) -> Option<DeviceId> {
     let on = where_it_runs(view, thread).ok()?;
     (view.has_said_hello(on) && !is_restarting(view, on)).then_some(on)
 }
 
-fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<Option<Goes>> {
+fn next(
+    core: &mut Core,
+    thread: ThreadId,
+    message_to_reconcile: Option<MessageId>,
+) -> Result<Option<Goes>> {
     let view = core.view();
     let refused = may_go_on(&view, thread).err();
     let refused = refused.and_then(|off| for_good(&off));
@@ -124,9 +129,9 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         core.save(While::ItMoves, Keep::ForSure, |step| {
             threads::mark_not_sent(step, &its, why)
         })?;
-        return next(core, thread, there);
+        return next(core, thread, message_to_reconcile);
     }
-    let Some(on) = is_there(&view, thread) else {
+    let Some(on) = available_worker(&view, thread) else {
         return Ok(None);
     };
     let (pauses, hears_once) = (knows_edits(&view, on), hears_once(&view, on));
@@ -141,7 +146,9 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         };
         Ok(Some(goes))
     };
-    if let Some(its) = there.and_then(|id| threads::queued_message(&view, thread, id)) {
+    if let Some(its) =
+        message_to_reconcile.and_then(|id| threads::queued_message(&view, thread, id))
+    {
         let attached = threads::load_attachments(&view, &its).unwrap_or_default();
         return goes(its, attached, Goal::Changes);
     }
@@ -305,7 +312,7 @@ fn next_answer(core: &mut Core, thread: ThreadId) -> Result<Option<Answers>> {
         }
         return Ok(None);
     }
-    let Some(on) = is_there(&view, thread) else {
+    let Some(on) = available_worker(&view, thread) else {
         return Ok(None);
     };
     if threads::has_blocking_changes(&view, thread) {
@@ -356,8 +363,8 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
     if !starts_it(&gateway, thread).await? || !answers_all(&gateway, thread).await? {
         return Ok(Next::Never);
     }
-    let mut there = None;
-    while let Some(goes) = gateway.with(|core| next(core, thread, there))? {
+    let mut message_to_reconcile = None;
+    while let Some(goes) = gateway.with(|core| next(core, thread, message_to_reconcile))? {
         let told = match goes.what {
             Goal::Sends => goes.sends_it(&gateway).await?,
             Goal::Changes => goes.changes_it(&gateway).await?,
@@ -369,8 +376,8 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
             hears_once,
             ..
         } = goes;
-        let is_there = what != Goal::Pauses && matches!(told, Told::Did);
-        there = is_there.then_some(its.id);
+        let reconcile_if_still_queued = what != Goal::Pauses && matches!(told, Told::Did);
+        message_to_reconcile = reconcile_if_still_queued.then_some(its.id);
         let may_have_arrived = its.from.is_some() && what == Goal::Sends && !hears_once;
         let told = match told {
             Told::Lost if may_have_arrived => {

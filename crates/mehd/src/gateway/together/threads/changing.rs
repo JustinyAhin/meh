@@ -231,7 +231,7 @@ pub fn changes_there(view: &mut View, on: DeviceId) {
 }
 
 async fn does_whats_changed(gateway: Gateway, on: DeviceId) -> Did {
-    let owed = gateway.with(|core| threads::changes_on(&core.view(), on));
+    let pending = gateway.with(|core| threads::changes_on(&core.view(), on));
     let order = |thread, changed: &Changed| {
         gateway.with(|core| {
             let view = core.view();
@@ -247,7 +247,7 @@ async fn does_whats_changed(gateway: Gateway, on: DeviceId) -> Did {
         })
     };
     let did = |thread, changed: &Changed| gateway.with(|core| did_change(core, thread, changed));
-    let told = threads::dispatch_each(&gateway, (None, on), owed, order, did).await;
+    let told = threads::dispatch_each(&gateway, (None, on), pending, order, did).await;
     gateway.with(|core| archiving::archives_there(&mut core.view(), on));
     told
 }

@@ -139,7 +139,7 @@ impl Home {
     }
 }
 
-fn rings(home: &Home, does: impl FnOnce()) -> usize {
+fn count_alerts(home: &Home, does: impl FnOnce()) -> usize {
     let (_, mut news) = home.bench.gateway.news();
     does();
     let told = std::iter::from_fn(|| news.try_recv().ok());
@@ -151,8 +151,11 @@ fn rings(home: &Home, does: impl FnOnce()) -> usize {
 fn a_question_rings_once_also_after_a_restart() {
     let home = Home::new();
     let gateway = &home.bench.gateway;
-    assert_eq!(rings(&home, || home.asks()), 1);
-    assert_eq!(rings(&home, || gateway.tick(now_ms() + MINUTE_MS)), 0);
+    assert_eq!(count_alerts(&home, || home.asks()), 1);
+    assert_eq!(
+        count_alerts(&home, || gateway.tick(now_ms() + MINUTE_MS)),
+        0
+    );
     let again = home.bench.opened_again();
     again.core().view().devices_mut().opens(home.laptop.id);
     let (_, mut news) = again.news();
@@ -166,14 +169,14 @@ fn what_couldnt_be_saved_as_rung_rings_later_and_only_once() {
     let home = Home::new();
     let gateway = &home.bench.gateway;
     gateway.core().view().devices_mut().closes(home.laptop.id);
-    assert_eq!(rings(&home, || home.asks()), 0, "nobody can hear it");
+    assert_eq!(count_alerts(&home, || home.asks()), 0, "nobody can hear it");
     gateway.core().view().devices_mut().opens(home.laptop.id);
     gateway.tick(0);
     let database = home.bench.refuse("INSERT ON notifications");
-    assert_eq!(rings(&home, || gateway.tick(now_ms())), 0);
+    assert_eq!(count_alerts(&home, || gateway.tick(now_ms())), 0);
     database.execute_batch("DROP TRIGGER refuse").unwrap();
-    assert_eq!(rings(&home, || gateway.tick(now_ms())), 1);
-    assert_eq!(rings(&home, || gateway.tick(now_ms())), 0);
+    assert_eq!(count_alerts(&home, || gateway.tick(now_ms())), 1);
+    assert_eq!(count_alerts(&home, || gateway.tick(now_ms())), 0);
 }
 
 #[test]
@@ -183,7 +186,11 @@ fn what_came_before_a_phone_was_paired_doesnt_ring_there() {
         let home = Home::new();
         let gateway = &home.bench.gateway;
         gateway.core().view().devices_mut().closes(home.laptop.id);
-        assert_eq!(rings(&home, || happens(&home)), 0, "nobody can hear it");
+        assert_eq!(
+            count_alerts(&home, || happens(&home)),
+            0,
+            "nobody can hear it"
+        );
         let before = gateway.index().notifications.unread;
         assert!(before.contains_key(&home.thread));
 
@@ -197,9 +204,9 @@ fn what_came_before_a_phone_was_paired_doesnt_ring_there() {
         pairs(gateway, &phone).unwrap();
         gateway.core().view().devices_mut().opens(phone.id);
         let later = || gateway.tick(now_ms() + MINUTE_MS);
-        assert_eq!(rings(&home, later), 0);
+        assert_eq!(count_alerts(&home, later), 0);
         assert_eq!(gateway.index().notifications.unread, before);
-        assert_eq!(rings(&home, || home.fails().unwrap()), 1, "it's new");
+        assert_eq!(count_alerts(&home, || home.fails().unwrap()), 1, "it's new");
     }
 }
 
@@ -253,7 +260,7 @@ fn a_thread_isnt_listed_without_its_notification() {
     }
 }
 
-fn who_rang(home: &Home, does: impl FnOnce()) -> Vec<(DeviceId, News)> {
+fn collect_alerts(home: &Home, does: impl FnOnce()) -> Vec<(DeviceId, News)> {
     let (_, mut news) = home.bench.gateway.news();
     does();
     let told = std::iter::from_fn(|| news.try_recv().ok());
@@ -266,9 +273,13 @@ fn an_app_that_shows_nothing_is_never_told_to_ring() {
     let home = Home::new();
     let phone = home.opens_another(DeviceKind::Phone);
     home.says_what_rings(phone, false, false);
-    let rang = who_rang(&home, || home.asks()).into_iter();
-    let rang: Vec<_> = rang.map(|(who, _)| who).collect();
-    assert_eq!(rang, [home.laptop.id], "a phone goes first otherwise");
+    let alerts_received = collect_alerts(&home, || home.asks()).into_iter();
+    let alerts_received: Vec<_> = alerts_received.map(|(who, _)| who).collect();
+    assert_eq!(
+        alerts_received,
+        [home.laptop.id],
+        "a phone goes first otherwise"
+    );
 }
 
 #[test]
@@ -289,7 +300,7 @@ fn a_phone_that_may_not_sign_in_never_rings_for_it() {
 
 #[test]
 fn whats_finished_stays_unread_without_a_sound_if_no_open_app_plays_it() {
-    for (is_open, rings_later) in [(true, 0), (false, 1)] {
+    for (is_open, alerts_later) in [(true, 0), (false, 1)] {
         let home = Home::new();
         let gateway = &home.bench.gateway;
         home.says_what_rings(home.laptop.id, true, false);
@@ -298,14 +309,14 @@ fn whats_finished_stays_unread_without_a_sound_if_no_open_app_plays_it() {
         }
         home.finishes();
         let later = now_ms() + 10 * MINUTE_MS;
-        assert_eq!(rings(&home, || gateway.tick(later)), 0);
+        assert_eq!(count_alerts(&home, || gateway.tick(later)), 0);
         assert_eq!(gateway.index().notifications.unread.len(), 1);
         home.says_what_rings(home.laptop.id, true, true);
         if !is_open {
             gateway.core().view().devices_mut().opens(home.laptop.id);
         }
-        assert_eq!(rings(&home, || gateway.tick(later)), rings_later);
-        assert_eq!(rings(&home, || home.asks()), 1, "that always rings");
+        assert_eq!(count_alerts(&home, || gateway.tick(later)), alerts_later);
+        assert_eq!(count_alerts(&home, || home.asks()), 1, "that always rings");
     }
 }
 
@@ -323,11 +334,11 @@ fn a_question_about_a_device_rings_once_in_an_app_that_can_answer_it() {
             })
         })
         .unwrap();
-    let rang = |after_ms| who_rang(&home, || gateway.tick(now_ms() + after_ms));
-    assert_eq!(rang(0), [], "it may be answered at once");
+    let alerts_received = |after_ms| collect_alerts(&home, || gateway.tick(now_ms() + after_ms));
+    assert_eq!(alerts_received(0), [], "it may be answered at once");
     let alert = News::DeviceAlert { device, about };
-    assert_eq!(rang(MINUTE_MS), [(home.laptop.id, alert)]);
-    assert_eq!(rang(2 * MINUTE_MS), []);
+    assert_eq!(alerts_received(MINUTE_MS), [(home.laptop.id, alert)]);
+    assert_eq!(alerts_received(2 * MINUTE_MS), []);
     let again = home.bench.opened_again();
     again.core().view().devices_mut().opens(home.laptop.id);
     let (_, mut news) = again.news();
@@ -342,20 +353,20 @@ fn a_device_at_the_door_rings_once_while_it_waits() {
     let gateway = &home.bench.gateway;
     home.opens_another(DeviceKind::Phone);
     let device = DeviceId::made_at(12);
-    let knocks = || {
+    let request_join = || {
         let name = "MacBook".into();
         let asked = Knock { device, name };
         at_once(request_join(gateway.clone(), asked)).unwrap();
     };
-    let rang = || {
-        who_rang(&home, || {
-            knocks();
+    let alerts_received = || {
+        collect_alerts(&home, || {
+            request_join();
             gateway.tick(now_ms());
         })
     };
     let alert = News::DoorAlert { device };
-    assert_eq!(rang(), [(home.laptop.id, alert)]);
-    assert_eq!(rang(), []);
+    assert_eq!(alerts_received(), [(home.laptop.id, alert)]);
+    assert_eq!(alerts_received(), []);
 }
 
 #[test]
@@ -505,7 +516,7 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         },
     );
     assert_eq!(
-        rings(&home, || {
+        count_alerts(&home, || {
             report(&summary);
             gateway.tick(now_ms() + 10 * MINUTE_MS);
         }),
@@ -532,7 +543,7 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         },
     );
     assert_eq!(
-        rings(&home, || report(&summary)),
+        count_alerts(&home, || report(&summary)),
         0,
         "subthread failure reports to its parent instead of ringing"
     );
@@ -550,7 +561,7 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         },
     );
     assert_eq!(
-        rings(&home, || report(&summary)),
+        count_alerts(&home, || report(&summary)),
         1,
         "a subthread directly blocked on you rings"
     );
@@ -570,7 +581,7 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         },
     );
     assert_eq!(
-        rings(&home, || {
+        count_alerts(&home, || {
             gateway
                 .report(
                     worker,

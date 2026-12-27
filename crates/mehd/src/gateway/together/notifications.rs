@@ -104,9 +104,9 @@ pub fn tick(core: &mut Core, now_ms: u64) {
     }
     notifications::show_what_came(&mut view, now_ms);
     log_what_happened(core);
-    ring(core, now_ms);
-    ring_for_todos(core, now_ms);
-    ring_at_the_door(core, now_ms);
+    dispatch_due_alerts(core, now_ms);
+    send_todo_alerts(core, now_ms);
+    send_join_request_alerts(core, now_ms);
 }
 
 pub fn found_on(core: &mut Core, device: DeviceId, its: ask::Mismatches) -> Result<u64> {
@@ -147,7 +147,7 @@ fn log_what_happened(core: &mut Core) {
     }
 }
 
-fn ring_at_the_door(core: &mut Core, now_ms: u64) {
+fn send_join_request_alerts(core: &mut Core, now_ms: u64) {
     let mut view = core.view();
     for device in members::unnotified_join_requests(&view) {
         let about = AlertKind::AboutDevice(device);
@@ -171,17 +171,17 @@ fn alert_about(view: &View, now_ms: u64, what: What) -> Option<(DeviceId, News)>
     Some((notifications::pick_alert_target(view, now_ms, kind)?, news))
 }
 
-fn ring_for_todos(core: &mut Core, now_ms: u64) {
+fn send_todo_alerts(core: &mut Core, now_ms: u64) {
     let mut view = core.view();
     todos::follow(&mut view, now_ms);
     let due = todos::to_ring(&view, now_ms).into_iter();
     let due = due.filter_map(|what| Some((what, alert_about(&view, now_ms, what)?)));
-    let (rang, alerts): (Vec<_>, Vec<_>) = due.unzip();
-    if rang.is_empty() && !todos::has_unsaved(&view) {
+    let (alerted_todos, alerts): (Vec<_>, Vec<_>) = due.unzip();
+    if alerted_todos.is_empty() && !todos::has_unsaved(&view) {
         return;
     }
     let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        todos::keep(step, &rang)
+        todos::keep(step, &alerted_todos)
     });
     let is_new = todos::starts_to_fail(&mut core.view(), saved.is_err());
     if let Err(error) = saved {
@@ -201,7 +201,7 @@ fn ring_for_todos(core: &mut Core, now_ms: u64) {
     }
 }
 
-pub fn ring(core: &mut Core, now_ms: u64) {
+pub fn dispatch_due_alerts(core: &mut Core, now_ms: u64) {
     let view = core.view();
     if !view.is_the_gateway() {
         return;

@@ -70,17 +70,17 @@ fn answers(says: &Shared, headers: &HeaderMap, asked: &Value) -> Response {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let uri = asked["params"]["uri"].as_str().unwrap_or_default();
-    let mut there = vec![REFUNDS];
-    there.extend((is_signed_in || says.lists_billing).then_some(BILLING));
+    let mut listed_uris = vec![REFUNDS];
+    listed_uris.extend((is_signed_in || says.lists_billing).then_some(BILLING));
     let error = json!({"code": -32602, "message": "there's no such skill"});
-    let is_there = there.contains(&uri);
+    let is_listed = listed_uris.contains(&uri);
     let result = match method {
         "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {
             "tools": {}, "resources": {}, "extensions": {"io.modelcontextprotocol/skills": {}}},
             "serverInfo": {"name": "shop", "version": "1"}}),
         "tools/list" => json!({"tools": []}),
         "skills/list" => {
-            let all = there.iter().map(|uri| entry(uri, is_signed_in));
+            let all = listed_uris.iter().map(|uri| entry(uri, is_signed_in));
             json!({"skills": all.collect::<Vec<_>>()})
         }
         "skills/get" if uri == BILLING && !is_signed_in && says.has_a_live_billing => {
@@ -88,8 +88,8 @@ fn answers(says: &Shared, headers: &HeaderMap, asked: &Value) -> Response {
             live["resources"] = "dynamic".into();
             json!({"skill": live})
         }
-        "skills/get" if is_there => json!({"skill": entry(uri, is_signed_in)}),
-        "resources/read" if is_there => {
+        "skills/get" if is_listed => json!({"skill": entry(uri, is_signed_in)}),
+        "resources/read" if is_listed => {
             json!({"contents": [{"uri": uri, "text": sheet(uri, is_signed_in)}]})
         }
         "skills/get" | "resources/read" => {

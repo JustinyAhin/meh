@@ -149,13 +149,13 @@ pub fn archives_there(view: &mut View, on: DeviceId) {
 }
 
 async fn does_whats_wanted(gateway: Gateway, on: DeviceId) -> Did {
-    let owed = gateway.with(|core| threads::wanted_on(&core.view(), on));
+    let pending = gateway.with(|core| threads::wanted_on(&core.view(), on));
     let order = |thread, wanted: &Wanted| {
         let now = gateway.with(|core| threads::is_wanted(&core.view(), thread));
         Ok((now == Some(*wanted)).then(|| wanted.order(thread)))
     };
     let did = |thread, wanted: &Wanted| gateway.with(|core| has_done(core, thread, Some(*wanted)));
-    threads::dispatch_each(&gateway, (None, on), owed, order, did).await
+    threads::dispatch_each(&gateway, (None, on), pending, order, did).await
 }
 
 fn wants(core: &mut Core, during: While, all: Vec<(ThreadId, Wanted)>) -> Result<()> {

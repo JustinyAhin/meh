@@ -7,7 +7,7 @@ use super::{
     skills::is_there,
     state::Known,
     tools_of,
-    trying::{again, asks_if_its_open, try_connector},
+    trying::{again, schedule_sign_in_probe, try_connector},
 };
 use crate::gateway::{
     Gateway, Result, View,
@@ -51,7 +51,7 @@ pub(super) async fn sign_out(
     caller: Caller,
     asked: SignOut,
 ) -> Result<SignedOut> {
-    sign_ins::sign_out(gateway, caller, asked, asks_if_its_open).await
+    sign_ins::sign_out(gateway, caller, asked, schedule_sign_in_probe).await
 }
 
 pub async fn get_connector(

@@ -150,29 +150,29 @@ fn put_files(tx: &Transaction, message: &str, files: &[ExtractedBlob]) -> rusqli
     Ok(())
 }
 
-pub fn put_held_files(tx: &Tx, message: MessageId, files: &[ExtractedBlob]) -> Stored<()> {
+pub fn put_queued_attachments(tx: &Tx, message: MessageId, files: &[ExtractedBlob]) -> Stored<()> {
     Ok(put_files(tx, &message.to_string(), files)?)
 }
 
-pub fn bytes_of_held_files(tx: &Tx) -> Stored<u64> {
+pub fn queued_attachment_bytes(tx: &Tx) -> Stored<u64> {
     let all = "SELECT coalesce(sum(length(bytes)), 0) FROM held_files";
     Ok(tx.query_row(all, [], |row| row.get::<_, i64>(0))? as u64)
 }
 
-pub fn held_files_go_to(tx: &Tx, now: MessageId, before: MessageId) -> Stored<()> {
+pub fn reassign_queued_attachments(tx: &Tx, now: MessageId, before: MessageId) -> Stored<()> {
     let go = "UPDATE held_files SET message = ?1 WHERE message = ?2";
     tx.execute(go, [now.to_string(), before.to_string()])?;
     Ok(())
 }
 
-pub fn is_held_file(db: &Connection, thread: ThreadId, id: BlobId) -> Stored<bool> {
+pub fn has_queued_attachment(db: &Connection, thread: ThreadId, id: BlobId) -> Stored<bool> {
     let its = "SELECT EXISTS (SELECT 1 FROM held_files
                JOIN held_messages ON held_messages.id = held_files.message
                WHERE held_files.id = ?1 AND thread = ?2)";
     Ok(db.query_row(its, [id.to_string(), thread.to_string()], |row| row.get(0))?)
 }
 
-pub fn held_file(
+pub fn queued_attachment(
     db: &Connection,
     thread: ThreadId,
     id: BlobId,
@@ -186,7 +186,7 @@ pub fn held_file(
     Ok(its.optional()?)
 }
 
-pub fn put_held(tx: &Tx, message: &HeldMessage) -> Stored<()> {
+pub fn put_queued_message(tx: &Tx, message: &HeldMessage) -> Stored<()> {
     let put = "INSERT INTO held_messages (id, thread, at_ms, message) VALUES (?1, ?2, ?3, ?4)
                ON CONFLICT (id) DO UPDATE SET message = excluded.message";
     tx.execute(
@@ -201,7 +201,7 @@ pub fn put_held(tx: &Tx, message: &HeldMessage) -> Stored<()> {
     Ok(())
 }
 
-pub fn forget_held(tx: &Tx, message: MessageId) -> Stored<()> {
+pub fn delete_queued_message(tx: &Tx, message: MessageId) -> Stored<()> {
     tx.execute(
         "DELETE FROM held_messages WHERE id = ?1",
         [message.to_string()],
