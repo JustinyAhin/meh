@@ -169,6 +169,7 @@ struct State {
     unread: Option<Unread>,
     questions: Questions,
     interrupted: bool,
+    interrupt_pending: bool,
     commands: BTreeMap<String, Running>,
     left: BTreeMap<String, BackgroundTask>,
     helpers: BTreeMap<String, Option<String>>,
@@ -210,6 +211,7 @@ impl State {
             "turn/completed" => {
                 (self.turn, self.last_finished) = (None, turn);
                 self.interrupted = false;
+                self.interrupt_pending = false;
             }
             _ => {}
         }
@@ -913,7 +915,7 @@ impl Session {
             let mut state = self.state.lock().unwrap();
             let turn = state.turn.as_ref().ok_or(SessionError::NotRunning)?;
             let params = json!({"threadId": self.thread, "turnId": turn});
-            state.interrupted = true;
+            state.interrupt_pending = true;
             if let Some(outputs) = self.outputs.upgrade() {
                 state.questions.interrupt(&self.peer, &outputs);
             }
@@ -922,6 +924,7 @@ impl Session {
         let result = self.peer.request("turn/interrupt", params.clone()).await;
         let mut state = self.state.lock().unwrap();
         if state.turn.as_deref() == params["turnId"].as_str() {
+            state.interrupt_pending = false;
             state.interrupted = result.is_ok();
             if let Some(outputs) = self.outputs.upgrade() {
                 if state.interrupted {
@@ -1157,7 +1160,9 @@ impl Pump {
             if thread == self.thread {
                 match method {
                     "turn/completed" => {
-                        let clean = params["turn"]["status"] == "completed" && !state.interrupted;
+                        let clean = params["turn"]["status"] == "completed"
+                            && !state.interrupted
+                            && !state.interrupt_pending;
                         state.questions.finish(&self.peer, &self.outputs, clean);
                     }
                     "serverRequest/resolved" => state
@@ -1194,11 +1199,15 @@ impl Pump {
                 let mut state = self.state.lock().unwrap();
                 let active = state.turn.is_some()
                     && !state.interrupted
+                    && !state.interrupt_pending
                     && params["threadId"] == self.thread
                     && (params["turnId"].is_null()
                         || params["turnId"].as_str() == state.turn.as_deref());
                 match questions::form(&params, active) {
-                    Ok(fields) => return state.questions.enqueue(id, fields, &self.outputs),
+                    Ok(fields) => {
+                        state.questions.enqueue(id, fields);
+                        return state.questions.ask_next(&self.outputs);
+                    }
                     Err(reply) => reply,
                 }
             }
@@ -1208,11 +1217,13 @@ impl Pump {
                     && !questions.is_empty()
                     && !state.interrupted
                 {
-                    return state.questions.enqueue(
-                        id,
-                        Fields::UserInput(questions.into()),
-                        &self.outputs,
-                    );
+                    state
+                        .questions
+                        .enqueue(id, Fields::UserInput(questions.into()));
+                    if !state.interrupt_pending {
+                        state.questions.ask_next(&self.outputs);
+                    }
+                    return;
                 }
                 json!({"answers": {}})
             }

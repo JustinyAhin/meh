@@ -699,9 +699,7 @@ impl Store {
              )
              UNION ALL
              SELECT seq FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'answered'
-             AND NOT EXISTS (
-                 SELECT 1 FROM inbox WHERE thread = ?1 AND id = 'answer:' || (events.body ->> '$.id')
-             )",
+             AND body ->> '$.elicitation' = 1",
         )?;
         let rows = query.query_map([thread.to_string()], |row| row.get::<_, i64>(0))?;
         rows.map(|line| Ok(line? as u64)).collect()

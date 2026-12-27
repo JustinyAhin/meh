@@ -316,6 +316,13 @@ impl Peer {
         self.news.clone()
     }
 
+    pub fn unanswered(&self) -> RpcError {
+        match self.calls.lock().unwrap().closed.clone() {
+            Some(RpcError::Closed) | None => RpcError::Unanswered,
+            Some(why) => why,
+        }
+    }
+
     pub fn is_closed(&self) -> bool {
         self.calls.lock().unwrap().closed.is_some()
     }

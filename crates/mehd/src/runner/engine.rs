@@ -64,6 +64,7 @@ struct AttachedLink {
     began: bool,
     detaching: bool,
     says_may_go_on: bool,
+    form_questions: bool,
     said_were_open: Vec<TerminalInventory>,
 }
 
@@ -74,6 +75,7 @@ struct SessionState {
     ended: bool,
     dismissed: bool,
     pending_question: Option<QuestionId>,
+    pending_form: bool,
     in_flight: Vec<String>,
     sent: Vec<String>,
     next_seq: u64,
@@ -90,6 +92,7 @@ impl SessionState {
             ended: false,
             dismissed: false,
             pending_question: None,
+            pending_form: false,
             in_flight: vec![],
             sent: vec![],
             next_seq: 0,
@@ -113,6 +116,50 @@ struct SessionEntry {
     state: Mutex<SessionState>,
     drained: Notify,
     may_go_on: Notify,
+}
+
+impl SessionEntry {
+    fn decline(&self, id: QuestionId) {
+        let agent = self.agent.clone();
+        tokio::spawn(async move {
+            let _ = timeout(ANSWERS_WITHIN, agent.dismiss(id, "dismissed")).await;
+        });
+    }
+
+    fn decline_forms(&self) {
+        let mut state = self.state.lock().unwrap();
+        let pending = state.pending_question.filter(|_| state.pending_form);
+        let withdrawal = |id| {
+            DurableOutput::Event(EventKind::QuestionWithdrawn {
+                id,
+                question: String::new(),
+                dismissed: false,
+            })
+        };
+        let mut replaced = false;
+        for item in &mut state.unacked {
+            if item.form
+                && let DurableOutput::Event(EventKind::Asked { id, .. }) = &item.output
+            {
+                replaced |= Some(*id) == pending;
+                item.output = withdrawal(*id);
+                item.form = false;
+            }
+        }
+        if let Some(id) = pending {
+            state.pending_question = None;
+            if !replaced {
+                state.next_seq += 1;
+                let seq = state.next_seq;
+                state.unacked.push_back(NumberedOutput {
+                    seq,
+                    form: false,
+                    output: withdrawal(id),
+                });
+            }
+            self.decline(id);
+        }
+    }
 }
 
 struct ScriptEntry {
@@ -803,12 +850,18 @@ impl Engine {
         }
         let previous = {
             let mut attached = self.attached.lock().unwrap();
+            if !req.form_questions {
+                for entry in self.sessions.lock().unwrap().values() {
+                    entry.decline_forms();
+                }
+            }
             attached.replace(AttachedLink {
                 id: conn_id,
                 conn,
                 began: false,
                 detaching: false,
                 says_may_go_on: req.says_may_go_on,
+                form_questions: req.form_questions,
                 said_were_open: vec![],
             })
         };
@@ -1490,6 +1543,13 @@ impl Engine {
         if state.dismissed {
             return;
         }
+        if form
+            && attached.as_ref().is_some_and(|link| !link.form_questions)
+            && let DurableOutput::Event(EventKind::Asked { id, .. }) = &output
+        {
+            entry.decline(*id);
+            return;
+        }
         state.next_seq += 1;
         let seq = state.next_seq;
         match &output {
@@ -1503,6 +1563,7 @@ impl Engine {
                 id, blocks: true, ..
             }) => {
                 state.pending_question = Some(*id);
+                state.pending_form = form;
             }
             DurableOutput::Event(EventKind::QuestionWithdrawn {
                 id,
@@ -2115,6 +2176,7 @@ mod tests {
                 protocol_version: super::super::PROTOCOL_VERSION,
                 mehd_version: Version::own(),
                 says_may_go_on: true,
+                form_questions: true,
             };
             self.engine.attach(1, conn, request);
             mehd
@@ -2298,6 +2360,45 @@ mod tests {
         assert_eq!(waits_for().await, Duration::ZERO, "an older mehd");
     }
 
+    #[tokio::test]
+    async fn an_older_worker_never_receives_a_form_as_ordinary_input() {
+        let bench = Bench::new();
+        let _say = bench.runs("run", Agent::NeverAnswers);
+        let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
+        let ask = |id| {
+            bench.engine.number_output(
+                &entry,
+                DurableOutput::Event(EventKind::Asked {
+                    id: QuestionId::made_at(id),
+                    question: "Which?".into(),
+                    choices: vec![],
+                    pick: None,
+                    blocks: true,
+                    offer: None,
+                }),
+                true,
+            )
+        };
+        ask(1);
+        assert!(entry.state.lock().unwrap().unacked[0].form);
+        let mehd = bench.is_attached(|| Value::Null, |_| {});
+        let older = AttachRequest {
+            protocol_version: super::super::PROTOCOL_VERSION,
+            mehd_version: Version::own(),
+            says_may_go_on: true,
+            form_questions: false,
+        };
+        bench.engine.attach(2, mehd, older);
+        ask(2);
+        let state = entry.state.lock().unwrap();
+        assert!(state.pending_question.is_none());
+        assert_eq!(state.unacked.len(), 1);
+        assert!(matches!(
+            state.unacked[0].output,
+            DurableOutput::Event(EventKind::QuestionWithdrawn { .. })
+        ));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_answer_nobody_took_is_dropped_before_its_turn_is_over() {
         let question = QuestionId::made_at(1);
@@ -2439,6 +2540,7 @@ mod tests {
             protocol_version: super::super::PROTOCOL_VERSION,
             mehd_version: Version::own(),
             says_may_go_on: true,
+            form_questions: true,
         };
         let taken = bench.engine.attach(2, mehd.clone(), next);
         assert!(matches!(taken, RunnerReply::Error { .. }), "{taken:?}");

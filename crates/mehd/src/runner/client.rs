@@ -369,6 +369,7 @@ impl Runners {
                 protocol_version: PROTOCOL_VERSION,
                 mehd_version: self.own_version,
                 says_may_go_on: true,
+                form_questions: true,
             });
             let reply = tokio::time::timeout(
                 within,
@@ -1261,6 +1262,7 @@ impl Runners {
             protocol_version: PROTOCOL_VERSION,
             mehd_version: self.own_version,
             says_may_go_on: true,
+            form_questions: true,
         });
         let inv = match tokio::time::timeout(
             ATTACH_TIMEOUT,

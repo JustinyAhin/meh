@@ -143,7 +143,9 @@ async fn a_native_form_refusal_never_replays_an_answer_as_chat() {
     bench.fake.numbered(DurableOutput::Event(event), true);
     assert_eq!(bench.field().await, id);
     bench.fake.0.lock().unwrap().wont_answer = Some(NotSent::Refused("gone".into()));
-    bench.submit(thread, id, "private draft").await.unwrap();
+    assert!(bench.submit(thread, id, "private draft").await.is_err());
+    assert!(bench.submit(thread, id, "private draft").await.is_err());
+    assert_eq!(bench.worker.summary(thread).unwrap().question, None);
     bench.fake.durable(DurableOutput::Dropped(id.to_string()));
     bench.finish().await;
     assert_eq!(bench.waiting(thread), 0);

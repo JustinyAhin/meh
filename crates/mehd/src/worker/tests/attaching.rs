@@ -337,29 +337,31 @@ fn attaches_again(bench: &mut Bench, thread: ThreadId, is_as: impl FnOnce(&mut A
 }
 
 #[tokio::test]
-async fn a_form_withdrawn_while_detached_is_closed_on_replay() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    let id = QuestionId::made_at(1);
-    bench
-        .fake
-        .numbered(DurableOutput::Event(holds_its_turn_with(id)), true);
-    bench
-        .until(|kind| matches!(kind, EventKind::Asked { .. }))
-        .await;
-    bench.worker.detach().await;
-    attaches_again(&mut bench, thread, |session| session.last_seq += 1);
-    bench.fake.say(EventKind::QuestionWithdrawn {
-        id,
-        question: String::new(),
-        dismissed: false,
-    });
-    bench
-        .until(|kind| matches!(kind, EventKind::QuestionWithdrawn { .. }))
-        .await;
-    assert_eq!(bench.worker.local(thread).unwrap().native_form, None);
-    assert_eq!(bench.worker.summary(thread).unwrap().question, None);
+async fn a_native_question_withdrawn_while_detached_is_closed_on_replay() {
+    for form in [true, false] {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let id = QuestionId::made_at(1);
+        bench
+            .fake
+            .numbered(DurableOutput::Event(holds_its_turn_with(id)), form);
+        bench
+            .until(|kind| matches!(kind, EventKind::Asked { .. }))
+            .await;
+        bench.worker.detach().await;
+        attaches_again(&mut bench, thread, |session| session.last_seq += 1);
+        bench.fake.say(EventKind::QuestionWithdrawn {
+            id,
+            question: String::new(),
+            dismissed: false,
+        });
+        bench
+            .until(|kind| matches!(kind, EventKind::QuestionWithdrawn { .. }))
+            .await;
+        assert_eq!(bench.worker.local(thread).unwrap().native_form, None);
+        assert_eq!(bench.worker.summary(thread).unwrap().question, None);
+    }
 }
 
 async fn hears_how_it_ended(question: QuestionId, ended: EventKind, told: &str) {

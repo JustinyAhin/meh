@@ -152,6 +152,7 @@ impl Actor {
         local.elicitation = None;
         self.commit(Change {
             events: vec![event],
+            form_answers: self.local.elicitation.into_iter().collect(),
             local: Some(local),
             ..Change::default()
         })?;

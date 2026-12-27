@@ -516,26 +516,19 @@ async fn declining_by_default_does_not_replay_a_stale_session() {
 }
 
 #[tokio::test]
-async fn concurrent_stdio_calls_keep_their_own_prompts_and_skip_cancelled_requests() {
+async fn stdio_withdraws_one_request_without_stopping_the_tool() {
     let program = Program::that("withdraw");
     let client = program.connect(Some(Era::Handshake)).await;
-    let call = |name: &'static str| {
-        let handler = Elicitation::new(move |params| async move {
-            if params["message"] == "obsolete" {
-                std::future::pending::<()>().await;
-            }
-            json!({"action":"accept","content":{"caller":name,"question":params["message"]}})
-        });
-        client.request_with("tools/call", json!({"name":name}), handler)
-    };
-    let (one, two) = meh_testing::soon(async { tokio::join!(call("form"), call("confirm")) }).await;
+    let handler = Elicitation::new(|params| async move {
+        if params["message"] == "obsolete" {
+            std::future::pending::<()>().await;
+        }
+        json!({"action":"accept","content":{"question":params["message"]}})
+    });
+    let result = client.request_with("tools/call", json!({"name":"confirm"}), handler);
     assert_eq!(
-        one.unwrap()["reply"]["result"]["content"],
-        json!({"caller":"form","question":"How many?"})
-    );
-    assert_eq!(
-        two.unwrap()["reply"]["result"]["content"],
-        json!({"caller":"confirm","question":"Continue?"})
+        meh_testing::soon(result).await.unwrap()["reply"]["result"]["content"],
+        json!({"question":"Continue?"})
     );
     assert!(
         !program
@@ -543,6 +536,36 @@ async fn concurrent_stdio_calls_keep_their_own_prompts_and_skip_cancelled_reques
             .iter()
             .any(|v| v["id"] == 5 && v.get("result").is_some())
     );
+}
+
+#[tokio::test]
+async fn a_second_stdio_call_can_release_the_first_and_ask_its_own_question() {
+    let program = Program::that("ordered");
+    let client = program.connect(Some(Era::Handshake)).await;
+    let first = client.request("tools/call", json!({"name":"wait"}));
+    let handler = Elicitation::new(|_| async { json!({"action":"accept","content":{"ok":true}}) });
+    let second = client.request_with("tools/call", json!({"name":"confirm"}), handler);
+    let (one, two) = meh_testing::soon(async { tokio::join!(biased; first, second) }).await;
+    assert_eq!(one.unwrap()["content"], json!([]));
+    assert_eq!(two.unwrap()["reply"]["result"]["action"], "accept");
+}
+
+#[tokio::test]
+async fn a_late_unattributed_stdio_question_cannot_reach_the_next_caller() {
+    let program = Program::that("old");
+    let client = program.connect(Some(Era::Handshake)).await;
+    let slow = client.request("tools/call", json!({"name":"slow"}));
+    tokio::select! {
+        result = slow => panic!("{result:?}"),
+        _ = soon(|| program.heard().iter().any(|m| m["params"]["name"] == "slow")) => {}
+    }
+    assert!(client.is_closed());
+    let handler = Elicitation::new(|_| async { panic!("ambiguous request was routed") });
+    let second = client
+        .request_with("tools/call", json!({"name":"confirm"}), handler)
+        .await
+        .unwrap();
+    assert_eq!(second["reply"]["result"]["action"], "decline");
 }
 
 #[tokio::test]

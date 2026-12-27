@@ -252,6 +252,8 @@ pub struct AttachRequest {
     pub mehd_version: Version,
     #[serde(default)]
     pub says_may_go_on: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub form_questions: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1045,6 +1047,7 @@ mod tests {
             protocol_version: PROTOCOL_VERSION,
             mehd_version: Version::new(1, 3, 0),
             says_may_go_on: true,
+            form_questions: true,
         }));
         round_trip(&RunnerRequest::Begin {
             tokens: BTreeMap::from([("plan".to_owned(), "tok".to_owned())]),
@@ -1101,6 +1104,7 @@ mod tests {
                     protocol_version: 1,
                     mehd_version: Version::new(1, 2, 3),
                     says_may_go_on: true,
+                    form_questions: false,
                 }))
                 .unwrap(),
             },

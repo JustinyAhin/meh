@@ -125,7 +125,14 @@ while IFS= read -r line; do
       esac
       ;;
     *'"name":"rounds"'*) answer '"resultType":"input_required","requestState":"opaque","inputRequests":{"first":{"method":"elicitation/create","params":{"mode":"form","message":"First"}},"second":{"method":"elicitation/create","params":{"mode":"form","message":"Second"}}}' ;;
+    ordered-*'"name":"wait"'*) first=$id ;;
     *'"name":"form"'*|*'"name":"confirm"'*|probing-*'"tools/list"'*)
+      if [ "$speaks" = ordered ]; then
+        second=$id
+        id=$first
+        answer '"content":[]'
+        id=$second
+      fi
       if [ "$speaks" = withdraw ]; then
         printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"elicitation/create","params":{"message":"obsolete"}}'
         say notifications/cancelled '"requestId":5'

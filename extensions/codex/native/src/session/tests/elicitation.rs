@@ -289,6 +289,7 @@ async fn failed_interrupt_preserves_native_input_and_allows_new_forms() {
     let refuse = async {
         let request = fake.next().await;
         assert_eq!(request["method"], "turn/interrupt");
+        fake.say(native("during")).await;
         fake.say(json!({"id":request["id"],"error":{"code":-32000,"message":"busy"}}))
             .await;
     };
@@ -296,6 +297,9 @@ async fn failed_interrupt_preserves_native_input_and_allows_new_forms() {
     assert!(result.is_err());
     session.answer(id, "yes").unwrap();
     assert_eq!(fake.next().await["id"], "open");
+    let during = asked(&mut outputs, "during").await;
+    session.answer(during, "yes").unwrap();
+    assert_eq!(fake.next().await["id"], "during");
     fake.say(publish("new")).await;
     let question = asked(&mut outputs, "Publish?").await;
     session.dismiss(question, "").unwrap();

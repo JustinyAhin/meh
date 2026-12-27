@@ -40,7 +40,8 @@ use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},
     event::{
-        Archived, CutOff, EventKind, Offer, SETUP_STEP, SecretRequest, Sender, StepStatus, TurnEnd,
+        Archived, CutOff, Event, EventKind, Offer, SETUP_STEP, SecretRequest, Sender, StepStatus,
+        TurnEnd,
     },
     gist,
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
@@ -1434,13 +1435,23 @@ impl Actor {
         self.look_soon(false);
     }
 
+    fn replaying_native_question(&self, id: QuestionId) -> bool {
+        self.reconciling()
+            && self.summary.question == Some(id)
+            && self.local.elicitation != Some(id)
+            && matches!(self.shared.store.with(|store| store.last_of(self.thread, "asked")),
+                Ok(Some(Event { kind: EventKind::Asked { id: asked, blocks: true, .. }, .. })) if asked == id)
+    }
+
     fn agent_did(&mut self, kind: EventKind, form: bool) {
         if let EventKind::QuestionWithdrawn {
             id,
             dismissed: false,
             ..
         } = &kind
-            && (self.native == Some(*id) || self.next_local().native_form == Some(*id))
+            && (self.native == Some(*id)
+                || self.next_local().native_form == Some(*id)
+                || self.replaying_native_question(*id))
         {
             self.native.take_if(|current| current == id);
             if self.summary.question == Some(*id) {

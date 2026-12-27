@@ -59,19 +59,13 @@ impl Questions {
         !self.pending.is_empty()
     }
 
-    pub(super) fn enqueue(
-        &mut self,
-        request: Value,
-        fields: Fields,
-        outputs: &UnboundedSender<Output>,
-    ) {
+    pub(super) fn enqueue(&mut self, request: Value, fields: Fields) {
         self.pending.push_back(Pending {
             request,
             fields,
             answers: Map::new(),
             handovers: Vec::new(),
         });
-        self.ask_next(outputs);
     }
 
     fn next_id(&mut self) -> QuestionId {

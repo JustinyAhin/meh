@@ -408,7 +408,7 @@ impl State {
             return;
         };
         let id = self.next_question_id();
-        let _ = outputs.send(Output::Event(field.to_asked(id)));
+        let _ = outputs.send(Output::FormQuestion(field.to_asked(id)));
         if let Some(pending) = self.elicitations.front_mut() {
             pending.current = Some((id, field));
         }
@@ -696,7 +696,9 @@ impl Session {
         if let Err(error) = field.record_answer(answer, &mut pending.content) {
             let retry_id = state.next_question_id();
             let _ = outputs.send(heard(question.to_string()));
-            let _ = outputs.send(Output::Event(field.to_asked_with_error(retry_id, &error)));
+            let _ = outputs.send(Output::FormQuestion(
+                field.to_asked_with_error(retry_id, &error),
+            ));
             pending.current = Some((retry_id, field));
             state.elicitations.push_front(pending);
             return Ok(());
@@ -2109,7 +2111,7 @@ mod tests {
         while first_id.is_none() {
             match outputs.recv().await.unwrap() {
                 Output::Event(EventKind::AgentMessage { .. }) => saw_message = true,
-                Output::Event(EventKind::Asked {
+                Output::FormQuestion(EventKind::Asked {
                     id,
                     question,
                     choices,
@@ -2135,7 +2137,7 @@ mod tests {
             Err(SessionError::NoQuestion)
         ));
 
-        let Some(Output::Event(EventKind::Asked {
+        let Some(Output::FormQuestion(EventKind::Asked {
             id: second_id,
             question,
             choices,
@@ -2231,7 +2233,7 @@ mod tests {
         .await;
         assert!(matches!(
             outputs.recv().await,
-            Some(Output::Event(EventKind::Asked { blocks: true, .. }))
+            Some(Output::FormQuestion(EventKind::Asked { blocks: true, .. }))
         ));
 
         session.interrupt().unwrap();
@@ -2284,12 +2286,13 @@ mod tests {
             }
         }))
         .await;
-        let Some(Output::Event(EventKind::Asked { id: first_id, .. })) = outputs.recv().await
+        let Some(Output::FormQuestion(EventKind::Asked { id: first_id, .. })) =
+            outputs.recv().await
         else {
             panic!("expected first question")
         };
         session.answer(first_id, "Alpha").unwrap();
-        let Some(Output::Event(EventKind::Asked { .. })) = outputs.recv().await else {
+        let Some(Output::FormQuestion(EventKind::Asked { .. })) = outputs.recv().await else {
             panic!("expected second question")
         };
 
@@ -2357,12 +2360,14 @@ mod tests {
             }
         }))
         .await;
-        let Some(Output::Event(EventKind::Asked { id: first_id, .. })) = outputs.recv().await
+        let Some(Output::FormQuestion(EventKind::Asked { id: first_id, .. })) =
+            outputs.recv().await
         else {
             panic!("expected first question")
         };
         session.answer(first_id, "api").unwrap();
-        let Some(Output::Event(EventKind::Asked { id: second_id, .. })) = outputs.recv().await
+        let Some(Output::FormQuestion(EventKind::Asked { id: second_id, .. })) =
+            outputs.recv().await
         else {
             panic!("expected second question")
         };
@@ -2420,7 +2425,8 @@ mod tests {
             }
         }))
         .await;
-        let Some(Output::Event(EventKind::Asked { id: q1, .. })) = outputs.recv().await else {
+        let Some(Output::FormQuestion(EventKind::Asked { id: q1, .. })) = outputs.recv().await
+        else {
             panic!("expected question")
         };
         session.answer(q1, "Yes").unwrap();
@@ -2520,7 +2526,8 @@ mod tests {
             }
         }))
         .await;
-        let Some(Output::Event(EventKind::Asked { id: q1, .. })) = outputs.recv().await else {
+        let Some(Output::FormQuestion(EventKind::Asked { id: q1, .. })) = outputs.recv().await
+        else {
             panic!("expected question")
         };
         session.answer(q1, "Yes").unwrap();
@@ -2618,11 +2625,13 @@ mod tests {
             }
         }))
         .await;
-        let Some(Output::Event(EventKind::Asked { id: q1, .. })) = outputs.recv().await else {
+        let Some(Output::FormQuestion(EventKind::Asked { id: q1, .. })) = outputs.recv().await
+        else {
             panic!("expected first question")
         };
         session.answer(q1, "worker").unwrap();
-        let Some(Output::Event(EventKind::Asked { id: q2, .. })) = outputs.recv().await else {
+        let Some(Output::FormQuestion(EventKind::Asked { id: q2, .. })) = outputs.recv().await
+        else {
             panic!("expected second question")
         };
 
@@ -2634,7 +2643,7 @@ mod tests {
                 is_saved: true
             })
         );
-        let Some(Output::Event(EventKind::Asked {
+        let Some(Output::FormQuestion(EventKind::Asked {
             id: q2_retry,
             question: retry_prompt,
             blocks: true,

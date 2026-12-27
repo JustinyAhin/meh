@@ -125,6 +125,31 @@ async fn shared_connector_elicitation_routes_sse_answers_dismissals_and_stops() 
         .await;
         bench.tools(thread).await;
     }
+    bench
+        .ask(one, "tools/call", call("tracker_chart"))
+        .await
+        .unwrap();
+    let local = &remote.local_device;
+    let shown = local
+        .worker()
+        .after(one, 0, 100)
+        .unwrap()
+        .into_iter()
+        .find(|event| matches!(event.kind, EventKind::Shown { .. }))
+        .unwrap();
+    let mut params = call("find");
+    params["arguments"]["form"] = json!("App action");
+    let app = local.mcp_proxy().handle_app_request(
+        local,
+        one,
+        (shown.seq, 0),
+        "tools/call",
+        params,
+        None,
+    );
+    let result = meh_testing::soon(Box::pin(app)).await.unwrap();
+    assert_eq!(text(&result), r#"{"action":"decline"}"#);
+
     let first = bench.prompt(one, "Approve first?");
     let second = bench.prompt(two, "Approve second?");
     let a = bench.question(one, "Approve first?").await;

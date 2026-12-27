@@ -13,6 +13,7 @@ use crate::{
 use meh_harness::elicitation::decline_result;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -69,16 +70,15 @@ pub struct Run {
 pub const LISTENING_AGAIN: Duration = Duration::from_secs(60);
 const NOT_LISTENING: u64 = 0;
 
-#[derive(Default)]
-struct Requests {
-    prompts: Option<Prompts>,
-    needs_ping: bool,
-    ping: Option<(u64, oneshot::Sender<()>)>,
+struct Request {
+    prompts: Prompts,
+    answer: oneshot::Sender<Result<Value, RpcError>>,
 }
+
+type Requests = HashMap<u64, Option<Request>>;
 
 pub struct Program {
     requests: Arc<Mutex<Requests>>,
-    handshake: tokio::sync::Mutex<()>,
     peer: Peer,
     listening: Arc<AtomicU64>,
     last_words: LastWords,
@@ -95,12 +95,15 @@ struct Waiting<'a> {
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
-        let is_unanswered = self.peer.stop_waiting_for(self.id);
-        if let Some(requests) = self.requests {
-            let mut requests = requests.lock().unwrap();
-            requests.prompts = None;
-            requests.needs_ping = is_unanswered && self.notify;
-        }
+        let is_unanswered = match self.requests {
+            Some(requests) => requests
+                .lock()
+                .unwrap()
+                .get_mut(&self.id)
+                .and_then(Option::take)
+                .is_some(),
+            None => self.peer.stop_waiting_for(self.id),
+        };
         if is_unanswered && self.notify {
             let which = json!({"requestId": self.id});
             let _ = self.peer.notify("notifications/cancelled", which);
@@ -148,8 +151,11 @@ impl Program {
                     }
                     Incoming::Request { id, method, params } if method == "elicitation/create" => {
                         let mut requests = active.lock().unwrap();
-                        if let Some(prompts) = &mut requests.prompts {
-                            let _ = prompts
+                        if requests.len() == 1
+                            && let Some(Some(request)) = requests.values_mut().next()
+                        {
+                            let _ = request
+                                .prompts
                                 .send(json!({"id":id,"params":params}), Some(answering.clone()));
                         } else {
                             let _ = answering.respond(id, decline_result());
@@ -166,8 +172,8 @@ impl Program {
                             }
                         }
                         "notifications/cancelled" => {
-                            if let Some(prompts) = &mut active.lock().unwrap().prompts {
-                                prompts.cancel(&params["requestId"]);
+                            for request in active.lock().unwrap().values_mut().flatten() {
+                                request.prompts.cancel(&params["requestId"]);
                             }
                             let which = params["requestId"].as_u64();
                             if which == Some(listens.load(Ordering::Relaxed)) {
@@ -176,23 +182,20 @@ impl Program {
                         }
                         _ => {}
                     },
-                    Incoming::Reply { id, .. } => {
-                        if let Some((_, pong)) =
-                            active.lock().unwrap().ping.take_if(|(ping, _)| *ping == id)
-                        {
-                            let _ = pong.send(());
+                    Incoming::Reply { id, result } => {
+                        if let Some(Some(request)) = active.lock().unwrap().remove(&id) {
+                            let _ = request.answer.send(result);
                         }
                     }
                 }
             }
-            active.lock().unwrap().ping = None;
+            active.lock().unwrap().clear();
             if let Some(callback) = &on_closed {
                 callback();
             }
         });
         Ok(Self {
             requests,
-            handshake: tokio::sync::Mutex::new(()),
             peer,
             listening,
             last_words,
@@ -248,31 +251,25 @@ impl Program {
             };
             return asked.answer.await;
         };
-        let _guard = self.handshake.lock().await;
-        if self.requests.lock().unwrap().needs_ping {
-            let (pong, heard) = oneshot::channel();
-            {
-                let mut requests = self.requests.lock().unwrap();
-                let ping = self.peer.request_in_order("ping", json!({}))?;
-                requests.ping = Some((ping, pong));
-            }
-            tokio::time::timeout(Duration::from_secs(10), heard)
-                .await
-                .map_err(|_| RpcError::NotTaken(super::TOO_LONG))?
-                .map_err(|_| RpcError::Closed)?;
-        }
         let (send, mut prompts) = Prompts::channel();
-        let asked = {
+        let (answer, result) = oneshot::channel();
+        let id = {
             let mut requests = self.requests.lock().unwrap();
-            let asked = self.peer.ask(method, params)?;
-            requests.prompts = Some(send);
-            asked
+            let id = self.peer.request_in_order(method, params)?;
+            requests.insert(
+                id,
+                Some(Request {
+                    prompts: send,
+                    answer,
+                }),
+            );
+            id
         };
         let _waiting = Waiting {
             peer: &self.peer,
             requests: Some(&self.requests),
             notify: method != "initialize",
-            id: asked.id,
+            id,
         };
         let respond = async {
             while let Some(mut prompt) = prompts.recv().await {
@@ -284,10 +281,11 @@ impl Program {
                 prompt.peer = None;
                 self.peer.respond(prompt.message["id"].take(), result)?;
             }
-            Err(RpcError::Closed)
+            std::future::pending().await
         };
         tokio::select! {
-            answer = asked.answer => answer,
+            biased;
+            answer = result => answer.unwrap_or_else(|_| Err(self.peer.unanswered())),
             ended = respond => ended,
         }
     }
@@ -349,7 +347,8 @@ impl Program {
     }
 
     pub fn is_closed(&self) -> bool {
-        self.peer.is_closed()
+        let requests = self.requests.lock().unwrap();
+        self.peer.is_closed() || !requests.is_empty() && requests.values().all(Option::is_none)
     }
 
     pub fn tools_changed(&self) -> bool {

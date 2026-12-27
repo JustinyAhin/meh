@@ -9,6 +9,21 @@ use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
+#[derive(Clone)]
+pub(super) struct Request {
+    pub params: Value,
+    pub elicitation: Option<meh_proto::id::QuestionId>,
+}
+
+impl From<Value> for Request {
+    fn from(params: Value) -> Self {
+        Self {
+            params,
+            elicitation: None,
+        }
+    }
+}
+
 pub enum ServerConnection {
     Direct(Box<Client>),
     Runner {
@@ -26,52 +41,44 @@ impl ServerConnection {
         thread: ThreadId,
         target: &ServerTarget,
         method: &str,
-        params: Value,
+        request: impl Into<Request>,
     ) -> Answer {
+        let Request {
+            params,
+            elicitation,
+        } = request.into();
         let worker = local_device.worker();
-        let mut call = (method == "tools/call").then(|| worker.connector_call(thread));
-        let elicitation = call.as_ref().map(|call| call.id);
-        let request = Box::pin(async {
-            match self {
-                Self::Direct(client) => {
-                    let handler = elicitation
-                        .map(|call| {
+        match self {
+            Self::Direct(client) => {
+                let handler = elicitation
+                    .map(|call| {
+                        let worker = worker.clone();
+                        Elicitation::new(move |params| {
                             let worker = worker.clone();
-                            Elicitation::new(move |params| {
-                                let worker = worker.clone();
-                                async move {
-                                    worker
-                                        .elicit(Elicit {
-                                            sequence: None,
-                                            thread,
-                                            call,
-                                            params,
-                                        })
-                                        .await
-                                }
-                            })
+                            async move {
+                                worker
+                                    .elicit(Elicit {
+                                        sequence: None,
+                                        thread,
+                                        call,
+                                        params,
+                                    })
+                                    .await
+                            }
                         })
-                        .unwrap_or_default();
-                    client.request_with(method, params, handler).await
-                }
-                Self::Runner { slot, .. } => {
-                    local_device
-                        .runtime()
-                        .local_server_request_with(slot, method, params, elicitation)
-                        .await
-                }
-                Self::Gateway => {
-                    call_gateway(local_device, thread, target, method, params, elicitation).await
-                }
+                    })
+                    .unwrap_or_default();
+                client.request_with(method, params, handler).await
             }
-        });
-        let Some(call) = call.as_mut() else {
-            return request.await;
-        };
-        tokio::select! {
-            biased;
-            result = request => result,
-            () = call.cancelled() => Err(Refusal::no_answer("the tool call was cancelled")),
+            Self::Runner { slot, .. } => {
+                local_device
+                    .runtime()
+                    .local_server_request_with(slot, method, params, elicitation)
+                    .await
+            }
+            Self::Gateway => {
+                call_gateway(local_device, thread, target, method, params, elicitation).await
+            }
         }
     }
 

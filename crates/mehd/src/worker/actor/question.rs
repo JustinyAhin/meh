@@ -223,16 +223,40 @@ impl Actor {
         mut change: Change,
     ) -> Result<()> {
         if self.local.native_form == Some(question) {
+            self.write_unsaved()?;
+            let result = self.submit_answer(question, answer, dismissed).await;
+            self.native = None;
+            if let Err(error) = result {
+                let mut withdrawn = Change::default();
+                self.withdraw_field(question, &mut withdrawn);
+                self.happened(withdrawn);
+                return Err(WorkerError::Agent(error.to_string()));
+            }
             change.items.clear();
-        } else {
-            change.items.push(ItemChange::Hand {
-                ids: vec![id],
-                handover: question.to_string(),
-            });
+            change.form_answers.push(question);
+            self.happened(change);
+            return Ok(());
         }
+        change.items.push(ItemChange::Hand {
+            ids: vec![id],
+            handover: question.to_string(),
+        });
         self.commit(change)?;
         self.passes_on_the_answer(question, answer, dismissed).await;
         Ok(())
+    }
+
+    async fn submit_answer(
+        &mut self,
+        question: QuestionId,
+        answer: &str,
+        dismissed: bool,
+    ) -> std::result::Result<(), NotSent> {
+        let session = self.process.session().ok_or(NotSent::Stopped)?;
+        match dismissed {
+            true => session.dismiss(question, answer).await,
+            false => session.answer(question, answer).await,
+        }
     }
 
     pub(super) async fn passes_on_the_answer(
@@ -241,13 +265,10 @@ impl Actor {
         answer: &str,
         dismissed: bool,
     ) {
-        let Some(session) = self.process.session() else {
+        if self.process.session().is_none() {
             return;
-        };
-        let answered = match dismissed {
-            true => session.dismiss(question, answer).await,
-            false => session.answer(question, answer).await,
-        };
+        }
+        let answered = self.submit_answer(question, answer, dismissed).await;
         self.native = None;
         match answered {
             Ok(()) => {}

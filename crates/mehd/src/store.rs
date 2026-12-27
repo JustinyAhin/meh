@@ -352,6 +352,7 @@ impl Local {
 #[derive(Clone, Debug, Default)]
 pub struct Change {
     pub events: Vec<EventKind>,
+    pub form_answers: Vec<meh_proto::id::QuestionId>,
     pub local: Option<Local>,
     pub items: Vec<ItemChange>,
     pub pull_requests: Vec<ItsPullRequest>,
@@ -371,6 +372,7 @@ impl Change {
     pub fn and(&mut self, next: Self) {
         let before = self.events.len();
         self.events.extend(next.events);
+        self.form_answers.extend(next.form_answers);
         self.items
             .extend(next.items.into_iter().map(|item| match item {
                 ItemChange::Put { item, shown_by } => ItemChange::Put {
@@ -1003,10 +1005,7 @@ fn write(
     let mut summary = read_summary(db, thread)?.ok_or(StoreError::NoThread)?;
     let before = summary.clone();
     summary.note_what_shows();
-    let add = |summary: &mut Summary, kind| {
-        let says_when_blocked = change.says_when_blocked;
-        add(db, output, thread, summary, at_ms, kind, says_when_blocked)
-    };
+    let add = |summary: &mut Summary, kind| add(db, output, thread, summary, at_ms, kind, change);
     let mut events = vec![];
     for kind in &change.events {
         events.push(add(&mut summary, kind.clone())?);
@@ -1061,7 +1060,7 @@ fn add(
     summary: &mut Summary,
     at_ms: u64,
     kind: EventKind,
-    says_when_blocked: bool,
+    change: &Change,
 ) -> Result<Event> {
     let mut event = Event {
         seq: summary.seq + 1,
@@ -1072,12 +1071,27 @@ fn add(
     let is_counted = !summary.as_stored().goes_on;
     summary.apply(&event)?;
     let files = extract_event_blobs(&mut event);
-    put(db, output, thread, &event, &files)?;
+    if let EventKind::Answered { id, .. } = &event.kind
+        && change.form_answers.contains(id)
+    {
+        let mut body = serde_json::to_value(&event)?;
+        body["elicitation"] = true.into();
+        insert_body(db, thread, event.seq, &body.to_string())?;
+    } else {
+        put(db, output, thread, &event, &files)?;
+    }
     search::note(db, thread, &event)?;
     turns::note(db, thread, &event)?;
     artifacts::record_event(db, thread, &event)?;
     if is_counted && matches!(event.kind, EventKind::TurnFinished { .. }) {
-        ledger::note(db, thread, summary, under_way, &event, says_when_blocked)?;
+        ledger::note(
+            db,
+            thread,
+            summary,
+            under_way,
+            &event,
+            change.says_when_blocked,
+        )?;
     }
     inbox::follow(db, thread, &event)?;
     Ok(event)
@@ -1827,6 +1841,7 @@ pub mod tests {
         );
         let ended = store.how_it_ended(thread, &question.to_string()).unwrap();
         assert!(matches!(ended, Some(EventKind::Answered { answer, .. }) if answer == "Red"));
+        assert!(store.lines_not_heard(thread).unwrap().is_empty());
         store
             .commit(
                 thread,

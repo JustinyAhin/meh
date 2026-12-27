@@ -748,7 +748,7 @@ impl McpProxy {
         params: Value,
     ) -> Answer {
         let server = self.connect_server(local_device, thread, target).await?;
-        self.send_to_server(server, local_device, thread, target, method, params)
+        self.send_to_server(server, local_device, thread, target, method, params.into())
             .await
     }
 
@@ -759,9 +759,9 @@ impl McpProxy {
         thread: ThreadId,
         target: &ServerTarget,
         method: &str,
-        params: Value,
+        mut params: server_connection::Request,
     ) -> Answer {
-        let params = agents_side::without_its_protocol(params);
+        params.params = agents_side::without_its_protocol(params.params);
         server.was_used.store(true, Ordering::Relaxed);
         let request =
             server
@@ -903,12 +903,16 @@ impl McpProxy {
         thread: ThreadId,
         target: &ServerTarget,
         tool: &Value,
-        params: Value,
+        request: server_connection::Request,
     ) -> Answer {
         let tool_ref = (&server.config, tool);
         let prepared =
-            tool_arguments::prepare_tool_arguments(local_device, thread, tool_ref, params).await?;
-        let params = prepared.params.clone();
+            tool_arguments::prepare_tool_arguments(local_device, thread, tool_ref, request.params)
+                .await?;
+        let params = server_connection::Request {
+            params: prepared.params.clone(),
+            ..request
+        };
         self.send_to_server(
             server.clone(),
             local_device,
@@ -938,16 +942,19 @@ impl McpProxy {
                     .await?
             }
         };
-        let result = self
-            .dispatch_tool_call(
-                &server,
-                local_device,
-                thread,
-                call.target,
-                &tool,
-                params.clone(),
-            )
-            .await;
+        let mut active = local_device.worker().connector_call(thread);
+        let request = server_connection::Request {
+            params: params.clone(),
+            elicitation: Some(active.id),
+        };
+        let dispatch =
+            self.dispatch_tool_call(&server, local_device, thread, call.target, &tool, request);
+        let result = tokio::select! {
+            biased;
+            result = Box::pin(dispatch) => result,
+            () = active.cancelled() => Err(Refusal::no_answer("the tool call was cancelled")),
+        };
+        drop(active);
         let mut result = structured_output::normalize_result(result?, &tool);
         let succeeded = result["isError"] != true;
         let display = ResultDisplay::from_result(&tool, &result).filter(|_| succeeded);
@@ -1066,7 +1073,7 @@ impl McpProxy {
                     .find_tool(local_device, thread, &params, "app")
                     .await?;
                 let result = self
-                    .dispatch_tool_call(&server, local_device, thread, target, &tool, params)
+                    .dispatch_tool_call(&server, local_device, thread, target, &tool, params.into())
                     .await;
                 let result = result.map_err(Refusal::for_whoever_called)?;
                 Ok(structured_output::normalize_result(result, &tool))
