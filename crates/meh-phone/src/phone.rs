@@ -1232,11 +1232,13 @@ impl Actor {
 
     fn connect(&mut self, paired: Paired) {
         self.news = None;
-        self.page.close();
         self.has_synced = false;
         let key = match DeviceKey::load_or_create(&paired::key_file(&self.home)) {
             Ok(key) => key,
-            Err(error) => return self.set_standing(Standing::Offline(error.to_string())),
+            Err(error) => {
+                self.page.close();
+                return self.set_standing(Standing::Offline(error.to_string()));
+            }
         };
         match Link::new(paired, key, self.runtime.clone()) {
             Ok(link) => {
@@ -1244,12 +1246,16 @@ impl Actor {
                 self.board.connects(link);
                 if !self.shut_out.is_shut_out() {
                     self.board.recalls();
+                    if let Some(thread) = self.page.thread() {
+                        self.page.reopen(&self.board, thread, None);
+                    }
                     self.dirty = true;
                     self.set_standing(Standing::Connecting);
                 }
             }
             Err(error) => {
                 if !self.shut_out.is_shut_out() {
+                    self.page.close();
                     self.set_standing(Standing::Offline(paired::words(&error)));
                 }
             }

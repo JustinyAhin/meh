@@ -1250,6 +1250,29 @@ fn says(bench: &mut Bench, thread: ThreadId, said: Value) {
 }
 
 #[test]
+fn moving_the_gateway_reopens_the_phone_transcript() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    bench.actor.board.index.beneath(|index| {
+        index.threads.get_mut(&thread).unwrap().display.layout =
+            meh_proto::thread::ThreadLayout::Coordinator;
+    });
+    bench.show(thread);
+    bench.ask(json!({"ask": "open_transcript", "thread": thread}));
+    bench.heard();
+    let mut paired = bench.actor.board.link.as_ref().unwrap().paired().clone();
+    let destination = DeviceId::made_at(2);
+    paired.gateway = destination;
+    bench.actor.told(Told::Moved(Box::new(paired)));
+    assert_eq!(bench.gateway(), destination);
+    assert!(bench.actor.page.is_transcript_for(thread));
+    assert_eq!(bench.last_told("load")["summary"]["read_only"], true);
+    bench.ask(json!({"ask": "close_transcript"}));
+    assert_eq!(bench.actor.page.thread(), Some(thread));
+    assert!(bench.actor.can_write_to(thread).is_ok());
+}
+
+#[test]
 fn restoring_the_mobile_shell_keeps_the_open_transcript() {
     let mut bench = bench();
     let thread = bench.thread(None);
