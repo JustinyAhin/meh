@@ -624,7 +624,7 @@ pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) ->
             None => Ok::<_, GatewayError>(()),
         }
     })?;
-    let change = |step: &mut Step| threads::resend_queued_message(step, thread, message, by);
+    let change = |step: &mut Step| threads::requeue_for_delivery(step, thread, message, by);
     if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());
     }

@@ -54,7 +54,7 @@ pub(super) fn all_lacking_sign_in(view: &View) -> Vec<Whose> {
     all.filter(|whose| lacks_sign_in(view, *whose)).collect()
 }
 
-pub(super) async fn try_anonymous_access(gateway: &Gateway, id: ConnectorId) -> Result<()> {
+pub(super) async fn try_without_sign_in(gateway: &Gateway, id: ConnectorId) -> Result<()> {
     let Some(request) = gateway.with(|core| build_probe(&core.view(), id)) else {
         return Ok(());
     };
@@ -151,14 +151,14 @@ fn save_if_still_signed_out(
             let whose = id.into();
             let is_signed_in = step.secrets().get(&SecretId::SignIn { whose }).is_some();
             match is_unchanged && !is_signed_in {
-                true => apply_anonymous_access(step, id, request.config, result),
+                true => apply_probe_result(step, id, request.config, result),
                 false => Ok(()),
             }
         })
     })
 }
 
-fn apply_anonymous_access(
+fn apply_probe_result(
     step: &mut Step,
     id: ConnectorId,
     config: ServerConfig,

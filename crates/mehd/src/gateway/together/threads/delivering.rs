@@ -8,7 +8,7 @@ use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::{Did, Failed, Next},
-        components::threads::{self, trigger_job_if_ready},
+        components::threads::{self, schedule_job_after_hello},
         shared::api::{Reached, may_go_on, where_it_runs},
     },
 };
@@ -30,7 +30,7 @@ use std::{
 };
 
 pub fn follow(view: &mut View) {
-    for thread in threads::threads_with_queued(view) {
+    for thread in threads::threads_needing_delivery(view) {
         delivers(view, thread);
     }
 }
@@ -43,7 +43,7 @@ pub fn starts_what_waits(view: &mut View) {
 
 pub fn delivers_there(view: &mut View, on: DeviceId) {
     starts_what_waits(view);
-    for thread in threads::threads_with_queued(view) {
+    for thread in threads::threads_needing_delivery(view) {
         if where_it_runs(view, thread).is_ok_and(|its| its == on) {
             delivers(view, thread);
         }
@@ -54,7 +54,7 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
     if threads::is_starting(view, thread) {
         if can_start(view, thread) {
             let key = Key::new(Kind::HeldMessages, thread.to_string());
-            threads::trigger_job(view, key, move |gateway| delivers_all(gateway, thread));
+            threads::schedule_job(view, key, move |gateway| delivers_all(gateway, thread));
         }
         return;
     }
@@ -71,8 +71,8 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
         let key = Key::new(Kind::HeldMessages, thread.to_string());
         let does = move |gateway| delivers_all(gateway, thread);
         match is_off {
-            true => threads::trigger_job(view, key, does),
-            false => trigger_job_if_ready(view, key, on, does),
+            true => threads::schedule_job(view, key, does),
+            false => schedule_job_after_hello(view, key, on, does),
         }
     }
 }
@@ -122,7 +122,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
     let refused = refused.and_then(|off| for_good(&off));
     if let Some((why, its)) = refused.zip(view.index().first_in_line(thread).cloned()) {
         core.save(While::ItMoves, Keep::ForSure, |step| {
-            threads::mark_refused(step, &its, why)
+            threads::mark_not_sent(step, &its, why)
         })?;
         return next(core, thread, there);
     }
@@ -167,7 +167,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         Ok(attached) => goes(its, attached, Goal::Sends),
         Err(why) => {
             core.save(While::ItMoves, Keep::ForSure, |step| {
-                threads::mark_refused(step, &its, why)
+                threads::mark_not_sent(step, &its, why)
             })?;
             next(core, thread, None)
         }
@@ -380,10 +380,10 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
             told => told,
         };
         let ends = |step: &mut Step| match (told, what) {
-            (Told::Did, Goal::Pauses) => threads::acknowledge_paused(step, &its),
+            (Told::Did, Goal::Pauses) => threads::record_pause_sync(step, &its),
             (Told::Did, Goal::Sends) if its.is_reworded && hears_once => Ok(()),
-            (Told::Did, _) => threads::acknowledge_delivered(step, &its),
-            (Told::Not(why), _) => threads::mark_refused(step, &its, why),
+            (Told::Did, _) => threads::settle_delivery(step, &its),
+            (Told::Not(why), _) => threads::mark_not_sent(step, &its, why),
             (Told::Away | Told::Lost, _) => Ok(()),
         };
         gateway.with(|core| core.save(While::ItMoves, Keep::ForSure, ends))?;

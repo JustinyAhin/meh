@@ -386,7 +386,7 @@ fn next_start(core: &mut Core, thread: ThreadId) -> std::result::Result<Option<B
     };
     let Some(attached) = threads::load_attachments(&view, &first) else {
         core.save(While::ItMoves, Keep::ForSure, |step| {
-            threads::mark_refused(step, &first, delivering::cant_be_read())
+            threads::mark_not_sent(step, &first, delivering::cant_be_read())
         })?;
         return Ok(None);
     };
@@ -452,7 +452,7 @@ fn ended_with(
             saves(core, &mut |step| {
                 threads::has_begun(step, thread)?;
                 match has_it {
-                    true => threads::acknowledge_delivered(step, first),
+                    true => threads::settle_delivery(step, first),
                     false => Ok(()),
                 }
             })?;
@@ -466,7 +466,7 @@ fn ended_with(
                     threads::start_never_went(step, thread)?;
                 }
                 match why.clone() {
-                    Some(why) => threads::mark_refused(step, first, why),
+                    Some(why) => threads::mark_not_sent(step, first, why),
                     None => Ok(()),
                 }
             })?;

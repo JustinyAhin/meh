@@ -43,15 +43,15 @@ pub use listing::{
     with_news_of_their_pull_request,
 };
 pub use pending_work::{
-    dispatch_each, is_thread_missing, trigger_device_job_if_ready, trigger_job,
-    trigger_job_if_ready,
+    dispatch_each, is_thread_missing, schedule_device_job_after_hello, schedule_job,
+    schedule_job_after_hello,
 };
 pub use queued_messages::{
-    MessageAuthor, NewQueuedMessage, acknowledge_delivered, acknowledge_paused, begin_message_edit,
-    edit_queued_message, enqueue_message, forget_writers, has_blocking_changes, has_queued_ahead,
-    latest_seq, leave_message_edit, load_attachments, mark_refused, next_pause_sync,
-    next_ready_message, queued_message, remove_queued_message, resend_queued_message,
-    threads_with_queued,
+    MessageAuthor, NewQueuedMessage, begin_message_edit, edit_queued_message, enqueue_message,
+    forget_writers, has_blocking_changes, has_queued_ahead, latest_seq, leave_message_edit,
+    load_attachments, mark_not_sent, next_pause_sync, next_ready_message, queued_message,
+    record_pause_sync, remove_queued_message, requeue_for_delivery, settle_delivery,
+    threads_needing_delivery,
 };
 #[cfg(test)]
 pub use reading::read_trail;

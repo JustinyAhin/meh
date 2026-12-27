@@ -226,7 +226,7 @@ fn did_change(core: &mut Core, thread: ThreadId, changed: &Changed) -> Result<()
 
 pub fn changes_there(view: &mut View, on: DeviceId) {
     if !threads::changes_on(view, on).is_empty() {
-        threads::trigger_device_job_if_ready(view, Kind::Changes, on, does_whats_changed);
+        threads::schedule_device_job_after_hello(view, Kind::Changes, on, does_whats_changed);
     }
 }
 

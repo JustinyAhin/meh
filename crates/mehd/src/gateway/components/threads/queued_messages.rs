@@ -60,7 +60,7 @@ pub fn has_queued_ahead(view: &View, thread: ThreadId, author: MessageAuthor) ->
     messages_for(index, thread).iter().any(blocks) || !waiting_answers(index, thread).is_empty()
 }
 
-pub fn threads_with_queued(view: &View) -> BTreeSet<ThreadId> {
+pub fn threads_needing_delivery(view: &View) -> BTreeSet<ThreadId> {
     let index = view.index();
     let all = index.held_messages.keys().chain(index.held_answers.keys());
     let as_said = &view.mine::<State>().listing.as_said;
@@ -345,7 +345,7 @@ pub fn edit_queued_message(
     content: Vec<Block>,
     by: DeviceId,
 ) -> Result<()> {
-    ensure_user_authored(step, thread, id)?;
+    reject_agent_message(step, thread, id)?;
     let mut messages = messages_for(step.index(), thread).iter();
     let before = messages.find(|msg| msg.id == id);
     let before = before.map_or(&[][..], |msg| &msg.content);
@@ -356,7 +356,7 @@ pub fn edit_queued_message(
     requeue_message(step, thread, id, by, Some(content))
 }
 
-fn ensure_user_authored(step: &Step, thread: ThreadId, id: MessageId) -> Result<()> {
+fn reject_agent_message(step: &Step, thread: ThreadId, id: MessageId) -> Result<()> {
     let mut messages = messages_for(step.index(), thread).iter();
     match messages.any(|msg| msg.id == id && msg.from.is_some()) {
         true => Err(Failure::from("only its own thread can change what it wrote").into()),
@@ -370,7 +370,7 @@ pub fn begin_message_edit(
     id: MessageId,
     edit: EditId,
 ) -> Result<()> {
-    ensure_user_authored(step, thread, id)?;
+    reject_agent_message(step, thread, id)?;
     update_message(step, thread, id, |message| {
         message.edits.insert(edit);
     })
@@ -388,7 +388,7 @@ pub fn leave_message_edit(
     })
 }
 
-pub fn resend_queued_message(
+pub fn requeue_for_delivery(
     step: &mut Step,
     thread: ThreadId,
     id: MessageId,
@@ -446,26 +446,26 @@ fn remove_from_queue(step: &mut Step, thread: ThreadId, id: MessageId) -> Result
     })
 }
 
-pub fn acknowledge_delivered(step: &mut Step, delivered: &HeldMessage) -> Result<()> {
-    update_queue(step, delivered.thread, |messages| {
-        messages.retain(|msg| msg != delivered);
-        let modified = messages.iter_mut().find(|msg| msg.id == delivered.id);
+pub fn settle_delivery(step: &mut Step, attempted: &HeldMessage) -> Result<()> {
+    update_queue(step, attempted.thread, |messages| {
+        messages.retain(|msg| msg != attempted);
+        let modified = messages.iter_mut().find(|msg| msg.id == attempted.id);
         if let Some(msg) = modified {
-            msg.paused_there.clone_from(&delivered.edits);
+            msg.paused_there.clone_from(&attempted.edits);
         }
         Ok(())
     })
 }
 
-pub fn acknowledge_paused(step: &mut Step, paused: &HeldMessage) -> Result<()> {
-    update_message(step, paused.thread, paused.id, |msg| {
-        msg.paused_there.clone_from(&paused.edits);
+pub fn record_pause_sync(step: &mut Step, attempted: &HeldMessage) -> Result<()> {
+    update_message(step, attempted.thread, attempted.id, |msg| {
+        msg.paused_there.clone_from(&attempted.edits);
     })
 }
 
-pub fn mark_refused(step: &mut Step, sent: &HeldMessage, reason: NotSent) -> Result<()> {
-    update_queue(step, sent.thread, |messages| {
-        if let Some(msg) = messages.iter_mut().find(|msg| *msg == sent) {
+pub fn mark_not_sent(step: &mut Step, attempted: &HeldMessage, reason: NotSent) -> Result<()> {
+    update_queue(step, attempted.thread, |messages| {
+        if let Some(msg) = messages.iter_mut().find(|msg| *msg == attempted) {
             msg.isnt_sent(reason);
         }
         Ok(())

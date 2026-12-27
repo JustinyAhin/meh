@@ -15,7 +15,7 @@ use std::time::Duration;
 
 const MAX_JOB_DURATION: Duration = Duration::from_secs(60 * 60);
 
-pub fn trigger_device_job_if_ready<F>(
+pub fn schedule_device_job_after_hello<F>(
     view: &mut View,
     kind: Kind,
     device: DeviceId,
@@ -24,10 +24,10 @@ pub fn trigger_device_job_if_ready<F>(
     F: Future<Output = Did> + Send + 'static,
 {
     let key = Key::new(kind, device.to_string());
-    trigger_job_if_ready(view, key, device, move |gateway| run(gateway, device));
+    schedule_job_after_hello(view, key, device, move |gateway| run(gateway, device));
 }
 
-pub fn trigger_job_if_ready<F>(
+pub fn schedule_job_after_hello<F>(
     view: &mut View,
     key: Key,
     device: DeviceId,
@@ -36,12 +36,15 @@ pub fn trigger_job_if_ready<F>(
     F: Future<Output = Did> + Send + 'static,
 {
     if view.has_said_hello(device) {
-        trigger_job(view, key, run);
+        schedule_job(view, key, run);
     }
 }
 
-pub fn trigger_job<F>(view: &mut View, key: Key, run: impl Fn(Gateway) -> F + Send + Sync + 'static)
-where
+pub fn schedule_job<F>(
+    view: &mut View,
+    key: Key,
+    run: impl Fn(Gateway) -> F + Send + Sync + 'static,
+) where
     F: Future<Output = Did> + Send + 'static,
 {
     let job = Job {
@@ -72,7 +75,7 @@ pub async fn dispatch_each<T>(
         };
         match gateway.reaches(caller, device, command, timeout).await {
             Reached::Not | Reached::Lost => return Ok(Next::Never),
-            Reached::Answered(Err(error)) if !is_terminal_error(&error) => {
+            Reached::Answered(Err(error)) if !settles_command(&error) => {
                 tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "a device couldn't do yet what's owed to a thread");
                 last_error = Some(error);
             }
@@ -82,7 +85,7 @@ pub async fn dispatch_each<T>(
     last_error.map_or(Ok(Next::Never), |error| Err(error.into()))
 }
 
-fn is_terminal_error(error: &GatewayError) -> bool {
+fn settles_command(error: &GatewayError) -> bool {
     let is_too_late = matches!(error, GatewayError::Worker(error) if matches!(error.kind, FailureKind::Taken | FailureKind::NoMessage | FailureKind::Expired));
     is_too_late || is_thread_missing(error)
 }

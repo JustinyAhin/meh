@@ -286,7 +286,7 @@ async fn requires_sign_in_withholds_skills_until_signed_in_again() {
 }
 
 #[tokio::test]
-async fn anonymous_server_continues_with_public_skills() {
+async fn server_allowing_access_without_sign_in_continues_with_its_skills() {
     let shop = Shop::signed_in().await;
     shop.signs_out().await;
     assert_eq!(shop.way_in(), WayIn::Nothing);
@@ -313,7 +313,7 @@ async fn new_sign_in_restores_skills_when_files_match() {
 }
 
 #[tokio::test]
-async fn changed_anonymous_skill_is_disabled_until_signed_in() {
+async fn skill_changed_without_sign_in_is_disabled_until_signed_in() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().lists_billing = true;
     shop.signs_out().await;
@@ -328,7 +328,7 @@ async fn changed_anonymous_skill_is_disabled_until_signed_in() {
 }
 
 #[tokio::test]
-async fn uncheckable_skill_does_not_block_other_anonymous_skills() {
+async fn uncheckable_skill_does_not_block_other_skills_without_sign_in() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().has_a_live_billing = true;
     shop.signs_out().await;
@@ -337,7 +337,7 @@ async fn uncheckable_skill_does_not_block_other_anonymous_skills() {
 }
 
 #[tokio::test]
-async fn listed_but_unauthorized_anonymous_skill_is_not_offered() {
+async fn listed_but_unauthorized_skill_without_sign_in_is_not_offered() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().refuses = Some("resources/read");
     shop.signs_out().await;
@@ -382,7 +382,7 @@ async fn approval_mark_is_scoped_to_sign_in_session() {
 }
 
 #[tokio::test]
-async fn anonymous_probe_failure_keeps_connector_signed_out() {
+async fn probe_failure_without_sign_in_keeps_connector_signed_out() {
     for method in ["initialize", "tools/list", "skills/list"] {
         let shop = Shop::signed_in().await;
         shop.says.lock().unwrap().fails = Some(method);
@@ -397,7 +397,7 @@ async fn anonymous_probe_failure_keeps_connector_signed_out() {
 }
 
 #[tokio::test]
-async fn transient_anonymous_skill_fetch_failure_stays_pending() {
+async fn transient_skill_fetch_failure_without_sign_in_stays_pending() {
     for (method, cant_be_had, given) in [
         ("skills/get", "billing", &["refunds"][..]),
         ("resources/read", "refunds", NOTHING),
@@ -437,7 +437,7 @@ async fn signed_out_connector_is_probed_on_startup() {
 }
 
 #[tokio::test]
-async fn concurrent_sign_in_wins_over_anonymous_probe() {
+async fn concurrent_sign_in_wins_over_without_sign_in_probe() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().lets_nobody_in = true;
     shop.signs_out().await;

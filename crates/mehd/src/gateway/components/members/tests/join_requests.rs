@@ -126,7 +126,7 @@ fn the_right_code_lets_it_in_and_a_wrong_one_says_so_and_can_be_typed_again() {
 }
 
 #[test]
-fn rejected_device_is_removed_and_starts_cooldown() {
+fn rejecting_a_pending_request_blocks_all_join_requests_temporarily() {
     let its = Members::new();
     let (mac, other) = (DeviceId::made_at(1), DeviceId::made_at(2));
     its.request_join(mac, "MacBook");

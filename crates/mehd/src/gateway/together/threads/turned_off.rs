@@ -13,7 +13,7 @@ use meh_proto::id::{DeviceId, ThreadId};
 
 pub fn refuses_what_waits(view: &mut View) {
     starts_what_waits(view);
-    let all = threads::threads_with_queued(view).into_iter();
+    let all = threads::threads_needing_delivery(view).into_iter();
     let off: Vec<_> = all
         .filter(|thread| may_go_on(view, *thread).is_err())
         .collect();
@@ -42,7 +42,7 @@ fn still_going(view: &View, on: DeviceId) -> Vec<(ThreadId, ())> {
 
 pub fn stops_there(view: &mut View, on: DeviceId) {
     if !view.links_as(on).stops_agents_itself() && !still_going(view, on).is_empty() {
-        threads::trigger_device_job_if_ready(view, Kind::TurnedOff, on, stops_all);
+        threads::schedule_device_job_after_hello(view, Kind::TurnedOff, on, stops_all);
     }
 }
 

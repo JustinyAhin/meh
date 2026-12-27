@@ -1,5 +1,4 @@
 mod adding;
-mod anonymous;
 pub mod icons;
 mod keys;
 mod known;
@@ -16,6 +15,7 @@ mod store;
 mod tests;
 mod tools;
 mod trying;
+mod without_sign_in;
 
 use crate::{
     gateway::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins},

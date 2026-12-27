@@ -27,9 +27,9 @@ use meh_proto::{
 };
 use std::{collections::BTreeMap, time::Duration};
 
-const CACHE_TTL: Duration = Duration::from_secs(60);
-const FAILURE_RETRY_DELAY: Duration = Duration::from_secs(5);
-const CACHE_EVICT_AFTER: Duration = Duration::from_secs(10 * 60);
+const QUERY_INTERVAL: Duration = Duration::from_secs(60);
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+const CACHE_RETENTION: Duration = Duration::from_secs(10 * 60);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -69,13 +69,13 @@ fn is_within(since_ms: u64, time: Duration, now_ms: u64) -> bool {
 }
 
 impl DeviceSkillCache {
-    fn is_fresh(&self, key: QueryKey, now_ms: u64) -> bool {
+    fn should_defer_query(&self, key: QueryKey, now_ms: u64) -> bool {
         self.0.get(&key).is_some_and(|entry| {
-            let ttl = match entry.skills {
-                Some(_) => CACHE_TTL,
-                None => FAILURE_RETRY_DELAY,
+            let interval = match entry.skills {
+                Some(_) => QUERY_INTERVAL,
+                None => RETRY_INTERVAL,
             };
-            is_within(entry.queried_ms, ttl, now_ms)
+            is_within(entry.queried_ms, interval, now_ms)
         })
     }
 
@@ -84,7 +84,7 @@ impl DeviceSkillCache {
     }
 
     fn record_query(&mut self, key: QueryKey, now_ms: u64) {
-        let keep = |entry: &CachedSkills| is_within(entry.queried_ms, CACHE_EVICT_AFTER, now_ms);
+        let keep = |entry: &CachedSkills| is_within(entry.queried_ms, CACHE_RETENTION, now_ms);
         self.0.retain(|_, entry| keep(entry));
         let skills = self.0.get(&key).and_then(|entry| entry.skills.clone());
         let entry = CachedSkills {
@@ -267,7 +267,7 @@ pub async fn query_skills(
         gateway.with(|core| {
             let (mut view, now) = (core.view(), now_ms());
             let cache = &mut view.mine_mut::<State>().device_skills;
-            if cache.is_fresh(key, now) {
+            if cache.should_defer_query(key, now) {
                 return view.work(|work| work.joins(&job_key));
             }
             cache.record_query(key, now);
@@ -360,14 +360,17 @@ mod tests {
     }
 
     #[test]
-    fn cache_refreshes_after_ttl_and_sooner_after_failure() {
+    fn defers_repeat_queries_until_interval_elapses_and_retries_sooner_after_failure() {
         let (mut cache, key) = (DeviceSkillCache::default(), sample_key());
-        assert!(!cache.is_fresh(key, START));
+        assert!(!cache.should_defer_query(key, START));
         cache.record_query(key, START);
         cache.record_response(key, Some(skill("test")), START + 9);
-        assert!(cache.is_fresh(key, START + 59_999));
-        assert!(!cache.is_fresh(key, START + 60_000));
-        assert!(!cache.is_fresh(key, START - 1), "the clock was set back");
+        assert!(cache.should_defer_query(key, START + 59_999));
+        assert!(!cache.should_defer_query(key, START + 60_000));
+        assert!(
+            !cache.should_defer_query(key, START - 1),
+            "the clock was set back"
+        );
         let again = START + 60_000;
         cache.record_query(key, again);
         assert_eq!(
@@ -377,8 +380,14 @@ mod tests {
         );
         cache.record_response(key, None, again + 10);
         assert_eq!(cached_skills(&cache, key), None);
-        assert!(cache.is_fresh(key, again + 5_009), "it only just failed");
-        assert!(!cache.is_fresh(key, again + 5_010), "it may work now");
+        assert!(
+            cache.should_defer_query(key, again + 5_009),
+            "it only just failed"
+        );
+        assert!(
+            !cache.should_defer_query(key, again + 5_010),
+            "it may work now"
+        );
         let other = QueryKey {
             thread: Some(ThreadId::made_at(1)),
             ..key

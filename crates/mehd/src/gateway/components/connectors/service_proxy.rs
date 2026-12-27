@@ -78,10 +78,10 @@ fn resolve_credentials(
     let word = authorize_request(view, worker, target)?;
     let whose = Whose::Extension(target.extension);
     let host = url.host_str().unwrap_or_default();
-    let can_renew = sign_ins::can_come_back(view, whose);
+    let is_valid_or_renewable = sign_ins::can_come_back(view, whose);
     let value = sign_ins::token(&view.index().state, view.secrets(), whose);
-    let value = value.filter(|_| can_renew);
-    let value = value.ok_or_else(|| match can_renew {
+    let value = value.filter(|_| is_valid_or_renewable);
+    let value = value.ok_or_else(|| match is_valid_or_renewable {
         true => format!("meh couldn't renew your sign-in to {host}. Run it again"),
         false => format!("{host} wants you to sign in to it again in meh"),
     })?;
@@ -128,14 +128,14 @@ pub async fn proxy_request(
         let target = target.clone();
         move |view: &View| authorize_request(view, worker, &target).map(drop)
     };
-    let revoked = once_it_may_not(
+    let cancelled = once_it_may_not(
         gateway.clone(),
         worker,
         until_out,
         activity.clone(),
         still_authorized,
     );
-    let mut revoked = Box::pin(revoked);
+    let mut cancelled = Box::pin(cancelled);
     let request = ProxyRequest {
         method,
         headers: &headers,
@@ -144,7 +144,7 @@ pub async fn proxy_request(
     };
     let response = tokio::select! {
         biased;
-        reason = &mut revoked => return forbidden(&reason),
+        reason = &mut cancelled => return forbidden(&reason),
         response = proxy.forward(request) => response,
     };
     if let Ok(response) = &response {
@@ -165,7 +165,7 @@ pub async fn proxy_request(
             )
         }
         Ok(response) => {
-            let mut streamed = proxy.stream_response(response, revoked, activity);
+            let mut streamed = proxy.stream_response(response, cancelled, activity);
             let marker = HeaderValue::from_static("1");
             streamed.headers_mut().insert(FROM_THE_SERVICE, marker);
             streamed

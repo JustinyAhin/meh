@@ -22,19 +22,19 @@ pub struct DueAlerts {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FinishedStatus {
-    AlreadySeen,
-    PendingRead,
-    ReadyToAlert,
+    ActiveSinceArrival,
+    WaitingForInactivity,
+    EligibleForBatch,
 }
 
 impl FinishedStatus {
     fn of(came_ms: u64, last_used_ms: u64, now_ms: u64) -> Self {
         if last_used_ms >= came_ms {
-            Self::AlreadySeen
+            Self::ActiveSinceArrival
         } else if is_away(last_used_ms, now_ms) {
-            Self::ReadyToAlert
+            Self::EligibleForBatch
         } else {
-            Self::PendingRead
+            Self::WaitingForInactivity
         }
     }
 }
@@ -233,9 +233,9 @@ fn collect_finished_alerts(
         };
         roots.iter().filter(matches)
     };
-    let seen = with_status(FinishedStatus::AlreadySeen).map(|row| row.is.thread);
+    let seen = with_status(FinishedStatus::ActiveSinceArrival).map(|row| row.is.thread);
     due.settled.extend(seen);
-    let earliest_ms = with_status(FinishedStatus::ReadyToAlert)
+    let earliest_ms = with_status(FinishedStatus::EligibleForBatch)
         .map(|row| row.is.came_ms)
         .min();
     let batch_ready =
@@ -243,7 +243,7 @@ fn collect_finished_alerts(
     if !batch_ready || target == FinishedTarget::Wait {
         return;
     }
-    let threads: Vec<_> = with_status(FinishedStatus::ReadyToAlert)
+    let threads: Vec<_> = with_status(FinishedStatus::EligibleForBatch)
         .map(|row| row.is.thread)
         .collect();
     match target {

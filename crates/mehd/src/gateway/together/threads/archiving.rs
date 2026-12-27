@@ -144,7 +144,7 @@ fn has_done(core: &mut Core, thread: ThreadId, wanted: Option<Wanted>) -> Result
 
 pub fn archives_there(view: &mut View, on: DeviceId) {
     if !threads::wanted_on(view, on).is_empty() {
-        threads::trigger_device_job_if_ready(view, Kind::Archiving, on, does_whats_wanted);
+        threads::schedule_device_job_after_hello(view, Kind::Archiving, on, does_whats_wanted);
     }
 }
 

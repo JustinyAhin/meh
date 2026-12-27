@@ -1,7 +1,7 @@
 use super::{
     State,
     listing::forget,
-    pending_work::{dispatch_each, trigger_device_job_if_ready},
+    pending_work::{dispatch_each, schedule_device_job_after_hello},
     starts, store,
 };
 use crate::gateway::{
@@ -135,7 +135,7 @@ pub fn has_deleted(step: &Step, thread: ThreadId, on: DeviceId) -> Result<()> {
 }
 
 pub fn deletes_there(view: &mut View, on: DeviceId) {
-    trigger_device_job_if_ready(view, Kind::Deletions, on, deletes);
+    schedule_device_job_after_hello(view, Kind::Deletions, on, deletes);
 }
 
 async fn deletes(gateway: Gateway, on: DeviceId) -> Did {
