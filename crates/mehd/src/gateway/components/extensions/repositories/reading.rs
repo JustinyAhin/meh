@@ -1,6 +1,7 @@
 use super::{super::validate_package_migrations, Entry};
 use crate::gateway::shared::{
-    github::{CloneError, Contents, EntryKind, Head, RepositoryClone, TreeEntry},
+    github::{CloneError, Contents, EntryKind, RepositoryClone, TreeEntry},
+    repositories::Head,
     trouble::Trouble,
 };
 use meh_extensions::Extension;

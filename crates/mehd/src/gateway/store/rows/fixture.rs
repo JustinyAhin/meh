@@ -465,6 +465,7 @@ fn kept(db: &Connection, its: &Those) {
             json!([{"name": "uncommitted:mine", "about": ""}]),
         ),
         (KeptKind::Starting, starting.to_string(), json!(starts)),
+        (KeptKind::Repository, its.named("acme/tools"), json!({})),
         (KeptKind::SkillSource, its.named("acme/skills"), json!({})),
         (
             KeptKind::ExtensionCatalog,

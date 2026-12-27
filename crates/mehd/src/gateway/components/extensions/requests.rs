@@ -42,7 +42,7 @@ pub fn routes() -> Routes {
         .on(get_extension)
         .on(get_offers)
         .on(add_extension)
-        .on(set::<AddRepository>)
+        .on(add_repository)
         .on(remove_repository)
         .on(add_from_repository)
         .on(set::<PinPage>)
@@ -155,6 +155,18 @@ pub async fn add_extension(
         let another =
             Shown::of_one(&core.view(), &caller, &extension).another(&extension, Origin::Meh);
         another.map(Some).ok_or_else(|| refused(CHANGED))
+    })
+}
+
+pub async fn add_repository(gateway: Gateway, caller: Caller, asked: AddRepository) -> Result<()> {
+    gateway.with(|core| {
+        let is_accepted = core.act(&caller, Keep::ForSure, |step| {
+            repositories::add_listed(step, &asked)
+        })?;
+        if is_accepted {
+            repositories::look_again_at(&mut core.view(), &asked.repository);
+        }
+        Ok(())
     })
 }
 

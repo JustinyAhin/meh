@@ -270,7 +270,7 @@ impl Shown {
             SkillsFrom::Repository(repository) => Some((repository.clone(), its.skills.len())),
             SkillsFrom::Connector(_) => None,
         });
-        let listed = offered::all_listed(settings).into_iter();
+        let listed = crate::gateway::shared::repositories::all_listed(settings).into_iter();
         let listed = listed.map(|its| (its.clone(), 0));
         let mut skills_of: BTreeMap<_, _> = listed.collect();
         skills_of.extend(skills);

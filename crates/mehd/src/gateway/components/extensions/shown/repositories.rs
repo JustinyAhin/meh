@@ -11,6 +11,7 @@ use meh_link::api::{
     },
     permissions::Question,
 };
+use meh_link::words::sentence;
 use meh_proto::{
     extension::{ExtensionId, Kept, own_id},
     words,
@@ -113,7 +114,7 @@ impl Shown {
                 name: name.clone(),
                 url: repository_url(name),
                 says: match (trouble, catalog) {
-                    (Some(why), _) => Some(says(Tone::NeedsYou, why)),
+                    (Some(why), _) => Some(says(Tone::NeedsYou, sentence(why))),
                     (None, None) => Some(says(Tone::Working, "Looking")),
                     (None, Some(_)) => None,
                 },

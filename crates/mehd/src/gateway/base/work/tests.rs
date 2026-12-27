@@ -152,8 +152,10 @@ fn a_run_knows_if_somebody_asked_for_it() {
     office.wants("a", None);
     assert_eq!(office.begins(), ["a"]);
     assert!(!is_asked_for(&office), "it was due");
+    assert_eq!(office.work.asked_ms(&key("a")), None);
     asks(&mut office);
     assert!(is_asked_for(&office), "they joined it");
+    assert_eq!(office.work.asked_ms(&key("a")), Some(START));
     office.ends("a", Ok(Next::Usual));
 
     office.work.again(&key("a"));
@@ -292,6 +294,26 @@ fn slow_ones_leave_room_for_whoever_asks_by_hand() {
     assert!(office.doing("f").is_asked && !office.doing("a").is_asked);
     drop(office.work.now(&key("a"), START));
     assert!(office.doing("a").is_asked, "somebody waits for it now");
+}
+
+#[test]
+fn two_that_share_one_look_are_due_at_the_same_time_again() {
+    let mut office = Office::new();
+    for which in ["a", "b"] {
+        office.wants(which, None);
+    }
+    office.begins();
+    office.ends("a", Ok(Next::UsualSince(START)));
+    office.now_ms += MINUTE;
+    let failed = Failed {
+        why: "too big".into(),
+        then: Then::Next(Next::UsualSince(START)),
+    };
+    office.ends("b", Err(failed));
+    office.now_ms = START + HOUR - 1;
+    assert!(office.begins().is_empty());
+    office.now_ms += 1;
+    assert_eq!(office.begins(), ["a", "b"]);
 }
 
 #[test]

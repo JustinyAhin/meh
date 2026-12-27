@@ -114,13 +114,17 @@ export function isGit(pathname) {
   return repository in repositories;
 }
 
-export async function serveGit(request, response, url) {
+export async function serveGit(request, response, url, hasSignedIn) {
   const [, repository] = /^\/([^/]+\/[^/]+)\.git\//.exec(url.pathname) ?? [];
   if (!(repository in repositories)) return response.writeHead(404).end();
-  ensure(repository);
+  const [v1, v2] = ensure(repository);
+  const newest = v1 === v2 || hasSignedIn ? 'main' : 'v1';
+  const folder = join(storeRoot(), `${repository}.git`);
+  execFileSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${newest}`], { cwd: folder, env: cleanEnv() });
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   const body = Buffer.concat(chunks);
+  if (repository === 'acme/slow' && body.includes('command=ls-refs')) await setTimeout(SLOW_MS);
   const env = cleanEnv({
     GIT_PROJECT_ROOT: storeRoot(),
     GIT_HTTP_EXPORT_ALL: '1',
@@ -156,15 +160,11 @@ export async function serveGit(request, response, url) {
   response.writeHead(status, headers).end(said.subarray(end + 4));
 }
 
-export async function answer(path, isSignedIn) {
-  const [, repository, rest = ''] = /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(path) ?? [];
-  if (!(repository in repositories)) return undefined;
-  const id = Object.keys(repositories).indexOf(repository) + 1;
-  if (!rest) return JSON.stringify({ id, full_name: repository, private: false, default_branch: 'main' });
-  if (rest.startsWith('/commits/')) {
-    if (repository === 'acme/slow') await setTimeout(SLOW_MS);
-    const [v1, v2] = ensure(repository);
-    return isSignedIn ? v2 : v1;
-  }
-  return undefined;
+export function about(path) {
+  const names = Object.keys(repositories);
+  const [, name] = /^\/repos\/([^/]+\/[^/]+)$/.exec(path) ?? [];
+  const [, id] = /^\/repositories\/(\d+)$/.exec(path) ?? [];
+  const at = id ? id - 1 : names.indexOf(name);
+  if (!names[at]) return undefined;
+  return JSON.stringify({ id: at + 1, full_name: names[at], private: false, default_branch: 'main' });
 }

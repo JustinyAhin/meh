@@ -3,23 +3,35 @@ use super::{
     *,
 };
 use crate::gateway::{
-    bench::remote_repository::RemoteRepository,
-    components::extensions::requests::{
-        add_from_repository, get_extension, get_extensions, remove_repository,
+    base::{
+        kept::{self, KeptKind},
+        work::Did,
     },
+    bench::remote_repository::RemoteRepository,
+    components::{
+        extensions::requests::{
+            add_from_repository, add_repository, get_extension, get_extensions, remove_repository,
+        },
+        skills,
+    },
+    shared::repositories,
 };
+use crate::git_credentials::CredentialHelper;
 use meh_link::api::{
+    Hidden,
     extensions::{
         AddRepository, ExtensionOn, GetExtension, GetExtensions,
         shown::{Another, Button, Does, Extensions, Page, Repository, Row},
     },
     permissions::Question,
 };
+use meh_link::shared::SkillsFrom;
 use meh_proto::{
     extension::{Origin, SERVERS},
     id::DeviceId,
 };
 use meh_testing::Committed;
+use std::time::Duration;
 
 const ITS: &str = "acme/tools";
 
@@ -141,10 +153,29 @@ impl Home {
         self.looks().await.unwrap();
     }
 
+    async fn tries_skills(&self) -> Did {
+        let from = SkillsFrom::Repository(ITS.to_owned());
+        skills::look(self.gateway().clone(), from.to_string()).await
+    }
+
+    async fn looks_for_skills(&self) {
+        self.tries_skills().await.unwrap();
+    }
+
     async fn looks(&self) -> std::result::Result<(), String> {
         let looked = look(self.gateway().clone(), ITS.to_owned()).await;
         self.updates();
         looked.map(drop).map_err(|failed| failed.why.words)
+    }
+
+    fn gives_credentials(&self) {
+        let config = self.gateway().folder().join("gitconfig");
+        let helper = "helper = \"!f() { echo username=dana; echo password=1; }; f\"";
+        std::fs::write(&config, format!("[credential]\n{helper}\n")).unwrap();
+        self.repository.is_only_readable_with(&[("dana", "1")]);
+        let helper = CredentialHelper::with_config(&config, Duration::from_secs(10));
+        let mut core = self.gateway().core();
+        core.view().github().use_credential_helper(helper);
     }
 
     fn updates(&self) {
@@ -567,10 +598,97 @@ async fn a_renamed_repository_goes_on_and_another_with_its_old_name_changes_noth
     assert_eq!(source.repository, "Acme/better");
     let mark = home.mark(TOY);
     home.repository.is_taken("Acme/better", 8);
-    home.commits(&Folder::new().panel("toy", "theirs"));
+    home.repository.there().id = 0;
+    home.repository
+        .taker_commits(&[Committed::File("README.md", "theirs")]);
     let why = home.looks().await.unwrap_err();
     assert!(why.contains("another repository"), "{why}");
     assert_eq!(home.mark(TOY), mark);
+}
+
+#[tokio::test]
+async fn one_look_serves_its_skills_and_its_extensions() {
+    let home = Home::with(Folder::new().panel("toy", "1").skill("ship")).await;
+    home.looks_for_skills().await;
+    assert_eq!(home.repository.requests(), (1, 1), "the first look");
+    home.looks().await.unwrap();
+    home.looks_for_skills().await;
+    assert_eq!(home.repository.requests(), (0, 1), "nothing new");
+    home.commits(&Folder::new().panel("toy", "2").skill("ship"));
+    let fetches = home.repository.fetches();
+    home.looks_for_skills().await;
+    home.looks().await.unwrap();
+    assert_eq!(home.repository.requests(), (1, 1), "a new commit");
+    assert_eq!(home.repository.fetches(), fetches + 1);
+    home.looks().await.unwrap();
+    assert_eq!(home.repository.requests(), (0, 1), "never the same twice");
+}
+
+#[tokio::test]
+async fn whoever_signs_in_isnt_told_what_was_so_before() {
+    let home = Home::with(Folder::new().panel("toy", "1").skill("ship")).await;
+    home.tries_skills().await.unwrap();
+    home.repository
+        .is_only_readable_with(&[("x-access-token", "gho-dana")]);
+    home.tries_skills().await.unwrap_err();
+    home.gateway().with(|core| {
+        let token = Ok(Hidden("gho-dana".to_owned()));
+        core.view().github().use_token(token);
+        repositories::github_changed(&core.view());
+    });
+    home.looks().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_an_older_gateway_read_is_still_known_by_its_id() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    home.adds("TOY").await;
+    let mark = home.mark(TOY);
+    home.changes(|step| {
+        kept::keep(step.tx(), KeptKind::Repository, &ITS, None::<&()>)?;
+        Ok(())
+    });
+    home.repository.is_renamed("Acme/better");
+    home.repository.is_taken("Acme/tools", 8);
+    home.repository
+        .taker_commits(&[Committed::File("README.md", "theirs")]);
+    home.looks().await.unwrap();
+    assert_eq!(home.mark(TOY), mark);
+    assert_eq!(home.repositories().await[0].name, "Acme/better");
+
+    let known = || repositories::source_of(&home.gateway().core().view(), ITS).unwrap();
+    assert!(known().is_some());
+    home.removes_the_repository().await.1.unwrap();
+    assert_eq!(known(), None);
+}
+
+#[tokio::test]
+async fn one_that_cant_be_proven_goes_on_once_its_added_again() {
+    let home = Home::new().await;
+    home.gives_credentials();
+    home.adds_the_repository();
+    home.pushes(Folder::new().panel("toy", "1")).await;
+    home.adds("TOY").await;
+    let mark = home.mark(TOY);
+    home.commits(&Folder::new().panel("toy", "2"));
+    for _ in 0..2 {
+        let why = home.looks().await.unwrap_err();
+        assert!(why.contains("add it again"), "{why}");
+        assert_eq!(home.mark(TOY), mark);
+    }
+    let asked = AddRepository {
+        repository: ITS.to_owned(),
+    };
+    for _ in 0..2 {
+        let asked = asked.clone();
+        add_repository(home.gateway().clone(), home.caller(), asked)
+            .await
+            .unwrap();
+    }
+    home.looks().await.unwrap();
+    assert_ne!(home.mark(TOY), mark);
+    home.commits(&Folder::new().panel("toy", "3"));
+    home.looks().await.unwrap_err();
 }
 
 #[tokio::test]

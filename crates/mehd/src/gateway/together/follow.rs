@@ -2,7 +2,7 @@ use super::{counting, lending, threads as its_threads};
 use crate::gateway::{
     Components, View,
     components::{agents, connectors, exports, extensions, github, programs, skills, updates},
-    shared::{access::is_in, devices::was_before, sign_ins},
+    shared::{access::is_in, devices::was_before, repositories, sign_ins},
 };
 use meh_link::{
     api::{News, WorkerInfo, order},
@@ -117,6 +117,7 @@ pub fn sign_ins(view: &mut View) {
 pub fn github(view: &mut View) {
     github::follow(view);
     if github::is_news_to_others(view) {
+        repositories::github_changed(view);
         skills::github_changed(view);
         extensions::github_changed(view);
     }

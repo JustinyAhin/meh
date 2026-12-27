@@ -31,7 +31,11 @@ pub use together::for_agents::enclosed;
 pub use transfer::IncomingTransfer;
 
 use crate::{
-    agent_releases::ReleaseSources, blocking_mutex::BlockingMutex, internet::Internet, now_ms,
+    agent_releases::ReleaseSources,
+    blocking_mutex::BlockingMutex,
+    git_credentials::{CredentialHelper, SearchPath},
+    internet::Internet,
+    now_ms,
 };
 use base::{Board, Keep, Work, log, secrets::Secrets};
 use components::{agents::OpenAi, members};
@@ -313,6 +317,16 @@ impl Gateway {
             pool.prune_orphans_on_disk();
         }
         Ok(gateway)
+    }
+
+    pub fn use_credentials_of_git(
+        &self,
+        search_path: impl Fn() -> SearchPath + Send + Sync + 'static,
+    ) {
+        if !Places::is_pretend() {
+            let helper = CredentialHelper::new(search_path);
+            self.0.github.use_credential_helper(helper);
+        }
     }
 
     pub(crate) fn close_extension_databases(&self) {

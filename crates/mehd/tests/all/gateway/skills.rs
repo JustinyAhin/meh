@@ -65,7 +65,6 @@ const SMALL: Files = &[("skills/small/SKILL.md", "Small.")];
 #[derive(Default)]
 struct How {
     commit: String,
-    small: String,
     is_gone: bool,
     is_cut: bool,
     fetches: u32,
@@ -89,8 +88,7 @@ impl Repository {
             folder: Arc::new(meh_testing::Folder::new()),
         };
         repository.push(FIRST);
-        let small = repository.commits("acme/small", SMALL);
-        repository.how.lock().unwrap().small = small;
+        repository.commits("acme/small", SMALL);
         let router = Router::new()
             .fallback(answer)
             .with_state(repository.clone());
@@ -138,13 +136,8 @@ async fn answer(
         let mut how = repository.how.lock().unwrap();
         match &*uri.path().to_ascii_lowercase() {
             _ if how.is_gone => return StatusCode::NOT_FOUND.into_response(),
-            "/repos/acme/skills" => return about(7, "Acme/skills"),
-            "/repos/acme/skills/commits/main" => return how.commit.clone().into_response(),
-            "/repos/acme/small" => {
-                how.looks_at_small += 1;
-                return about(8, "acme/small");
-            }
-            "/repos/acme/small/commits/main" => return how.small.clone().into_response(),
+            "/repos/acme/skills" | "/repositories/7" => return about(7, "Acme/skills"),
+            "/repos/acme/small" | "/repositories/8" => return about(8, "acme/small"),
             path if !path.contains(".git/") => return StatusCode::NOT_FOUND.into_response(),
             _ if asks_for(&how.commit) => {
                 how.fetches += 1;
@@ -153,7 +146,11 @@ async fn answer(
                 }
                 true
             }
-            _ => false,
+            path => {
+                let lists_refs = String::from_utf8_lossy(&body).contains("command=ls-refs");
+                how.looks_at_small += u32::from(lists_refs && path.starts_with("/acme/small"));
+                false
+            }
         }
     };
     if is_slow {
@@ -164,9 +161,10 @@ async fn answer(
         let value = headers.get(name).map(|value| value.to_str().unwrap());
         value.unwrap_or_default().to_owned()
     };
+    let path = uri.path().replacen("/acme/skills", "/Acme/skills", 1);
     let reply = repository.server().answer(GitQuery {
         method: method.as_str(),
-        path: uri.path(),
+        path: &path,
         query: uri.query().unwrap_or_default(),
         header: &header,
         body: body.to_vec(),
@@ -774,7 +772,10 @@ async fn a_repository_that_cant_be_used_says_why() {
     until(&mut news, &mut index, said).await;
     let why = all.map(|name| trouble(&index, name).unwrap());
     assert!(why[0].contains("no skills"), "{why:?}");
-    assert!(why[1].contains("GitHub isn't signed in"), "{why:?}");
+    assert!(
+        why[1].contains("git on the gateway's computer can't read"),
+        "{why:?}"
+    );
     watching.abort();
 }
 

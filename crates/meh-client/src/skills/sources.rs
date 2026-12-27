@@ -18,7 +18,7 @@ use meh_link::{
 use std::collections::{BTreeMap, BTreeSet};
 
 const MOST_NAMED: usize = 20;
-const NO_ACCOUNT: &str = "GitHub isn't signed in to an account that can read it";
+const NO_ACCOUNT: &str = "git on the gateway's computer can't read it, and GitHub isn't signed in to an account that can";
 const CANT_BE_USED: &str = "Can't be used, since its connector doesn't say what's in it";
 
 #[derive(Clone, Debug, PartialEq)]

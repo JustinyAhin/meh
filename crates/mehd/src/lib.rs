@@ -20,6 +20,7 @@ pub mod gateway_server;
 pub mod gateway_transfer;
 pub mod git;
 mod git_command;
+mod git_credentials;
 mod git_proxy;
 mod git_request;
 mod group_access;

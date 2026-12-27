@@ -99,6 +99,7 @@ pub struct Job {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
     Usual,
+    UsualSince(u64),
     At(u64),
     Never,
 }
@@ -236,7 +237,14 @@ impl<G> Slot<G> {
     }
 
     fn rest_after(&mut self, did: Did, is_by_hand: bool, longest: Duration, now_ms: u64) {
-        self.last_ms = Some(now_ms);
+        self.last_ms = match did {
+            Ok(Next::UsualSince(last_ms))
+            | Err(Failed {
+                then: Then::Next(Next::UsualSince(last_ms)),
+                ..
+            }) => Some(last_ms.min(now_ms)),
+            _ => Some(now_ms),
+        };
         let (next, why) = match did {
             Ok(next) => (next, None),
             Err(Failed { why, then }) => {
@@ -262,7 +270,7 @@ impl<G> Slot<G> {
         };
         let at_ms = match next {
             Next::At(at) => Some(at),
-            Next::Usual | Next::Never => None,
+            Next::Usual | Next::UsualSince(_) | Next::Never => None,
         };
         (self.trouble, self.failures, self.at_ms) = (why, 0, at_ms);
     }
@@ -466,6 +474,11 @@ impl<G: Clone + 'static> Work<G> {
     fn runs_again(&self, key: &Key) -> bool {
         let slot = self.slots.get(key);
         slot.is_some_and(|slot| slot.wanted.is_some() && slot.run.is_some() && slot.is_due)
+    }
+
+    pub fn asked_ms(&self, key: &Key) -> Option<u64> {
+        let run = self.slots.get(key)?.run.as_ref()?;
+        run.is_asked.then_some(run.since_ms)
     }
 
     pub fn is_asked_for(&self, key: &Key) -> bool {

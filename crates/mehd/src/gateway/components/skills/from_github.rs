@@ -7,6 +7,7 @@ use crate::{
             trouble::Trouble,
         },
     },
+    git_credentials::CredentialSource,
     packs::{
         MOST_BYTES,
         copy::{Copy, sum_of_all},
@@ -75,11 +76,11 @@ impl From<repository_files::Unusable> for Unusable {
 
 pub(super) async fn fetch(
     github: &GitHub,
-    (id, name): (u64, &str),
+    (id, name, source): (u64, &str, CredentialSource),
     listed_as: &str,
     commit: &str,
 ) -> std::result::Result<Opened, Unusable> {
-    let clone = github.clone_of(id, name).await?;
+    let clone = github.clone_of(id, name, source).await?;
     let listing = Listing::of(clone.tree(commit).await?)?;
     let sheets = clone
         .contents(listing.needs_to_choose(), MOST_BYTES)

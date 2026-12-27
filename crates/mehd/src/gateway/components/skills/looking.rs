@@ -8,9 +8,10 @@ use super::{
 use crate::{
     gateway::{
         Gateway, Keep, Result, View, While,
-        base::work::{Did, Every, Failed, Job, Next},
-        shared::github::Head,
+        base::work::{Did, Every, Failed, Job, Next, Then},
+        shared::repositories::{self, Head, Reader},
     },
+    git_credentials::CredentialSource,
     now_ms,
     packs::listed::Listed,
 };
@@ -101,7 +102,7 @@ pub(super) fn all_of_github_again(view: &mut View) {
     view.work(|work| all.iter().for_each(|key| work.again(key)));
 }
 
-pub(super) async fn look(gateway: Gateway, which: String) -> Did {
+pub async fn look(gateway: Gateway, which: String) -> Did {
     match which.parse() {
         Ok(SkillsFrom::Connector(whose)) => {
             follows_a_connector(&gateway, whose)?;
@@ -168,10 +169,18 @@ fn known(gateway: &Gateway, from: &SkillsFrom, mark: &str) -> Known {
 async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     let github = gateway.with(|core| core.view().github().clone());
     let from = SkillsFrom::Repository(repository.clone());
+    let last_read = gateway.with(|core| {
+        let view = core.view();
+        let source = view.mine::<State>().sources.get(&from);
+        let at = source.and_then(|its| its.at.as_ref());
+        at.map(AtGitHub::last_read).unwrap_or_default()
+    });
+    let (reader, allowed) = (Reader::Skills, CredentialSource::ALL);
+    let head = repositories::look(gateway, &repository, reader, last_read, allowed).await?;
+    let looked_ms = head.looked_ms;
     let signed_in = gateway.with(|core| core.view().index().github.clone());
-    let name = gateway.with(|core| core.view().mine::<State>().name_at_github(&from));
-    let head = github.head(name.as_deref().unwrap_or(&repository)).await?;
-    let mark = model::mark(head.id, head.is_private, &signed_in).ok_or_else(|| github.why_not())?;
+    let mark = model::mark(head.id, head.needs_sign_in(), &signed_in);
+    let mark = mark.ok_or_else(|| github.why_not())?;
     let Known {
         at,
         root,
@@ -180,14 +189,13 @@ async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     let same = at.filter(|at| at.id == head.id && at.commit == head.commit);
     let refused = same.as_ref().and_then(|at| at.refused.clone());
     if let Some(why) = refused {
-        return Err(Unusable::AsLongAsItsThis(why).into());
+        return Err(as_long_as_its_this(why, looked_ms));
     }
     let (found, why) = match same.is_some() && has_its_copies {
         true => (None, None),
         false => {
-            match from_github::fetch(&github, (head.id, &head.name), &repository, &head.commit)
-                .await
-            {
+            let at = (head.id, &*head.name, head.source);
+            match from_github::fetch(&github, at, &repository, &head.commit).await {
                 Ok(opened) => (Some(written(&root, &from, &mark, opened).await?), None),
                 Err(Unusable::HasNone(why)) => (Some(Found::default()), Some(why)),
                 Err(Unusable::AsLongAsItsThis(why)) => (None, Some(why)),
@@ -199,8 +207,15 @@ async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     };
     has_looked(gateway, &from, mark, head, found, why.clone())?;
     match why {
-        Some(why) => Err(Unusable::AsLongAsItsThis(why).into()),
-        None => Ok(Next::Usual),
+        Some(why) => Err(as_long_as_its_this(why, looked_ms)),
+        None => Ok(Next::UsualSince(looked_ms)),
+    }
+}
+
+fn as_long_as_its_this(why: String, looked_ms: u64) -> Failed {
+    Failed {
+        why: why.into(),
+        then: Then::Next(Next::UsualSince(looked_ms)),
     }
 }
 
@@ -216,7 +231,7 @@ fn has_looked(
 ) -> Result<()> {
     gateway.with(|core| {
         let view = core.view();
-        let now = model::mark(head.id, head.is_private, &view.index().github);
+        let now = model::mark(head.id, head.needs_sign_in(), &view.index().github);
         if now.as_ref() != Some(&mark) {
             core.view().work(|work| work.again(&key(from)));
             return Ok(());
@@ -225,10 +240,10 @@ fn has_looked(
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
             let at = AtGitHub {
                 id: head.id,
+                is_private: head.needs_sign_in(),
                 name: head.name,
                 commit: head.commit,
-                is_private: head.is_private,
-                looked_ms: step.now_ms(),
+                looked_ms: head.looked_ms,
                 refused,
             };
             let listed = found.map(|(listed, copies)| {

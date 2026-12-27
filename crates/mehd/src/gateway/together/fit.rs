@@ -2,7 +2,7 @@ use super::{removal, wanted_agents};
 use crate::gateway::{
     Result, Step,
     components::{connectors, exports, extensions, members, projects, skills, threads},
-    shared::{settings::went, sign_ins},
+    shared::{repositories, settings::went, sign_ins},
 };
 
 pub fn fit(step: &mut Step) -> Result<()> {
@@ -20,6 +20,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     sign_ins::forget(step)?;
     exports::forget(step)?;
     forget_notes_of_removed(step)?;
+    repositories::fit(step)?;
     extensions::fit(step)?;
     skills::fit(step)
 }

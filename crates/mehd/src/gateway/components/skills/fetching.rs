@@ -3,7 +3,7 @@ use super::{
     copies::Place,
     from_github::{self, LONGEST_LOOK, Unusable, unsaved},
     is_as_it_says, looking,
-    model::{CHANGED_SINCE, Source},
+    model::{AtGitHub, CHANGED_SINCE, Source},
     name,
     provider::Unhad,
     settle,
@@ -13,8 +13,13 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While,
         base::work::{Asking, Did, Every, Failed, Job, Next},
-        shared::{flags, skills_found::flag_of},
+        shared::{
+            flags,
+            repositories::{self, Reader},
+            skills_found::flag_of,
+        },
     },
+    git_credentials::CredentialSource,
     now_ms,
     packs::{Saved, copy::Copy},
 };
@@ -34,7 +39,7 @@ const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const HOURLY: Duration = Duration::from_secs(60 * 60);
 const LONGEST_TIDY: Duration = Duration::from_secs(60);
 const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
-const NO_ACCOUNT: &str = "GitHub isn't signed in to an account that can read it";
+const NO_ACCOUNT: &str = "git on the gateway's computer can't read it, and GitHub isn't signed in to an account that can";
 const NOT_ALL_CAME: &str = "several of its skills couldn't be downloaded";
 const NOT_IN_IT: &str = "its repository doesn't have that version any more";
 
@@ -281,6 +286,12 @@ async fn fetch(
     }
 }
 
+async fn is_still_there(gateway: &Gateway, repository: &str, at: &AtGitHub) -> bool {
+    let (reader, allowed) = (Reader::Skills, CredentialSource::ALL);
+    let head = repositories::look(gateway, repository, reader, at.last_read(), allowed).await;
+    head.is_ok_and(|head| head.name.eq_ignore_ascii_case(&at.name))
+}
+
 async fn from_its_commit(
     gateway: &Gateway,
     (from, repository): (&SkillsFrom, &str),
@@ -289,18 +300,29 @@ async fn from_its_commit(
     let is = &its.is;
     let commit = is.commit.as_deref();
     let commit = commit.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
-    let (github, root, at) = gateway.with(|core| {
+    let (github, root, at, source) = gateway.with(|core| {
         let view = core.view();
         let state = view.mine::<State>();
         let at = state.sources.get(from).and_then(|its| its.at.clone());
-        (view.github().clone(), state.copies.root().to_owned(), at)
+        let source = repositories::source_of(&view, repository).ok().flatten();
+        (
+            view.github().clone(),
+            state.copies.root().to_owned(),
+            at,
+            source,
+        )
     });
     let at = at.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
-    let opened = match from_github::fetch(&github, (at.id, &at.name), repository, commit).await {
+    let source = source.unwrap_or(match at.is_private {
+        true => CredentialSource::SignIn,
+        false => CredentialSource::Anonymous,
+    });
+    let from_there = (at.id, &*at.name, source);
+    let opened = match from_github::fetch(&github, from_there, repository, commit).await {
         Ok(opened) => opened,
         Err(Unusable::HasNone(_)) => return Err(Unhad::IsAnother(NOT_IN_IT.into())),
         Err(Unusable::AsLongAsItsThis(why)) => return Err(Unhad::IsAnother(why)),
-        Err(Unusable::CantSee(_)) if github.head(&at.name).await.is_ok() => {
+        Err(Unusable::CantSee(_)) if is_still_there(gateway, repository, &at).await => {
             return Err(Unhad::IsAnother(NOT_IN_IT.into()));
         }
         Err(Unusable::ForNow(trouble) | Unusable::CantSee(trouble)) => {

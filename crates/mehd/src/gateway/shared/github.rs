@@ -1,11 +1,16 @@
 mod clones;
-mod head;
+mod identity;
+mod remote_head;
 
 pub use clones::{CloneError, Clones, Contents, EntryKind, RepositoryClone, TreeEntry};
-pub use head::Head;
+pub use identity::{KnownRepository, LookError, github_id};
 
 use crate::{
-    gateway::shared::trouble::{Result, Trouble},
+    gateway::shared::{
+        repositories::Looks,
+        trouble::{Result, Trouble},
+    },
+    git_credentials::CredentialHelper,
     now_ms,
     secrets::{Hears, heard},
 };
@@ -43,6 +48,10 @@ pub struct Places {
 }
 
 impl Places {
+    pub fn is_pretend() -> bool {
+        std::env::var_os("MEH_GITHUB").is_some()
+    }
+
     pub fn usual() -> Self {
         match std::env::var("MEH_GITHUB") {
             Ok(at) => Self {
@@ -113,6 +122,9 @@ struct Inner {
     token: Mutex<Result<Hidden>>,
     points: Mutex<Option<Points>>,
     page_points: Mutex<Option<Points>>,
+    anonymous_points: Mutex<Option<Points>>,
+    credential_helper: OnceLock<CredentialHelper>,
+    looks: Looks,
     hears: OnceLock<Hears>,
     turns_away: AtomicBool,
 }
@@ -170,6 +182,9 @@ impl GitHub {
             token: Mutex::new(Err(SIGNED_OUT)),
             points: Mutex::default(),
             page_points: Mutex::default(),
+            anonymous_points: Mutex::default(),
+            credential_helper: OnceLock::new(),
+            looks: Looks::default(),
             hears: OnceLock::new(),
             turns_away: AtomicBool::default(),
         }))
@@ -179,7 +194,17 @@ impl GitHub {
         self.0.token.is_poisoned()
             || self.0.points.is_poisoned()
             || self.0.page_points.is_poisoned()
+            || self.0.anonymous_points.is_poisoned()
+            || self.0.looks.is_broken()
             || self.0.renamed.is_poisoned()
+    }
+
+    pub fn use_credential_helper(&self, helper: CredentialHelper) {
+        let _ = self.0.credential_helper.set(helper);
+    }
+
+    pub fn looks(&self) -> &Looks {
+        &self.0.looks
     }
 
     pub fn git_sender(&self) -> &Sender {
@@ -298,10 +323,39 @@ impl GitHub {
     }
 
     pub fn rest(&self, path: &str) -> Asks {
+        let token = self.token();
+        self.rest_with(path, token)
+    }
+
+    pub fn rest_anonymously(&self, path: &str) -> Asks {
+        self.rest_with(path, Err(SIGNED_OUT))
+    }
+
+    fn rest_with(&self, path: &str, token: Result<Hidden>) -> Asks {
         let its = &self.0;
         let ask = its.http.client().get(format!("{}{path}", its.places.api));
-        let token = self.token();
         Asks { ask, token }
+    }
+
+    fn points_of(&self, is_signed_in: bool) -> &Mutex<Option<Points>> {
+        match is_signed_in {
+            true => &self.0.page_points,
+            false => &self.0.anonymous_points,
+        }
+    }
+
+    fn limited_until(&self, is_signed_in: bool) -> Option<u64> {
+        let points = *self.points_of(is_signed_in).lock().unwrap();
+        let is_stopped = pace(points, now_ms()) == Pace::Stopped;
+        points.filter(|_| is_stopped).map(|points| points.until_ms)
+    }
+
+    fn limited(&self, is_signed_in: bool) -> Trouble {
+        match (is_signed_in, self.limited_until(is_signed_in)) {
+            (true, None) => Trouble::Limited(NAME),
+            (true, Some(until_ms)) => Trouble::LimitedUntil(NAME, until_ms),
+            (false, until_ms) => Trouble::LimitedAnonymously(until_ms),
+        }
     }
 
     async fn sends(&self, ask: RequestBuilder, token: &Hidden) -> Result<Response> {
@@ -312,16 +366,11 @@ impl GitHub {
     }
 
     pub async fn releases(&self, repository: &str) -> Result<Vec<Value>> {
-        let api = &self.0.places.api;
-        let url = format!("{api}/repos/{repository}/releases?per_page=30");
-        let as_nobody = self.0.http.client().get(url).send().await;
-        let mut reply = as_nobody.map_err(unreachable)?;
-        match reply.status().as_u16() {
-            200 => {}
-            403 | 429 => return Err(Trouble::Limited(NAME)),
-            404 => return Err(refused(format!("GitHub can't find {repository}"))),
-            _ => return Err(Trouble::Unreachable(NAME)),
-        }
+        let ask = self.rest_anonymously(&format!("/repos/{repository}/releases?per_page=30"));
+        let mut reply = self.answered(ask).await.map_err(|why| match why {
+            Trouble::NotFound(_) => refused(format!("GitHub can't find {repository}")),
+            why => why,
+        })?;
         let mut all = vec![];
         while let Some(more) = reply.chunk().await.map_err(unreachable)? {
             all.extend_from_slice(&more);
@@ -334,20 +383,16 @@ impl GitHub {
 
     pub async fn answered(&self, Asks { ask, token }: Asks) -> Result<Response> {
         let is_signed_in = token.is_ok();
-        let is_stopped = || {
-            let points = *self.0.page_points.lock().unwrap();
-            is_signed_in && pace(points, now_ms()) == Pace::Stopped
-        };
-        if is_stopped() {
-            return Err(Trouble::Limited(NAME));
+        if self.limited_until(is_signed_in).is_some() {
+            return Err(self.limited(is_signed_in));
         }
         let reply = match &token {
             Ok(token) => self.sends(ask, token).await?,
             Err(_) => ask.send().await.map_err(unreachable)?,
         };
         let status = reply.status();
-        if is_signed_in && let Some(points) = points(reply.headers(), status, now_ms()) {
-            *self.0.page_points.lock().unwrap() = Some(points);
+        if let Some(points) = points(reply.headers(), status, now_ms()) {
+            *self.points_of(is_signed_in).lock().unwrap() = Some(points);
         }
         if let Ok(token) = &token {
             self.answered_with(token, status);
@@ -355,8 +400,10 @@ impl GitHub {
         match status.as_u16() {
             200 => Ok(reply),
             401 if is_signed_in => Err(SIGNED_OUT),
-            403 | 429 if !is_signed_in || is_stopped() => Err(Trouble::Limited(NAME)),
-            429 => Err(Trouble::Limited(NAME)),
+            403 if !is_signed_in || self.limited_until(true).is_some() => {
+                Err(self.limited(is_signed_in))
+            }
+            429 => Err(self.limited(is_signed_in)),
             status @ 400..500 => {
                 let why = match token {
                     Err(why) => format!("GitHub can't find that, or it's private. {why}"),

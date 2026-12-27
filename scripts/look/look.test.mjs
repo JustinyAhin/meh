@@ -74,12 +74,14 @@ test('the pretend GitHub serves skill repositories as partial git clones', async
     const meta = await fetch(`${server.url}/repos/acme/skills`).then((r) => r.json());
     assert.equal(meta.full_name, 'acme/skills');
     assert.equal(meta.default_branch, 'main');
-    const v1 = await fetch(`${server.url}/repos/acme/skills/commits/main`).then((r) => r.text());
-    const v2 = await skills.answer('/repos/acme/skills/commits/main', true);
+    assert.deepEqual(await fetch(`${server.url}/repositories/${meta.id}`).then((r) => r.json()), meta);
+    const git = async (args) => (await run('git', ['-C', clone, ...args], { encoding: 'utf8' })).stdout;
+    const commit = async (name, ref) => (await git(['ls-remote', `${server.url}/${name}.git`, ref])).split('\t')[0];
+    const v1 = await commit('acme/skills', 'HEAD');
+    const v2 = await commit('acme/skills', 'refs/heads/main');
     assert.match(v1, /^[0-9a-f]{40}$/);
     assert.match(v2, /^[0-9a-f]{40}$/);
     assert.notEqual(v1, v2);
-    const git = async (args) => (await run('git', ['-C', clone, ...args], { encoding: 'utf8' })).stdout;
     await git(['init', '-q', '--bare']);
     await git(['config', 'remote.origin.url', `${server.url}/acme/skills.git`]);
     await git(['config', 'remote.origin.promisor', 'true']);
@@ -95,9 +97,9 @@ test('the pretend GitHub serves skill repositories as partial git clones', async
     const v2Blob = v2Tree.split('\n').find((line) => line.endsWith('\tskills/ship-it/SKILL.md')).split(/\s+/)[2];
     await git(['-c', 'fetch.negotiationAlgorithm=noop', 'fetch', '--filter=blob:none', '--no-tags', '--quiet', 'origin', v2Blob]);
     assert.match(await git(['cat-file', '-p', v2Blob]), /Version 2\./);
-    const dotfiles = await fetch(`${server.url}/repos/dana/dotfiles/commits/main`).then((r) => r.text());
+    const dotfiles = await commit('dana/dotfiles', 'HEAD');
     assert.match(dotfiles, /^[0-9a-f]{40}$/);
-    const big = await fetch(`${server.url}/repos/acme/monorepo/commits/main`).then((r) => r.text());
+    const big = await commit('acme/monorepo', 'HEAD');
     assert.match(big, /^[0-9a-f]{40}$/);
   } finally {
     await server.close();

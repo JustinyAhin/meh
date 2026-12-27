@@ -27,7 +27,10 @@ impl Home {
     }
 
     async fn opens(&self) -> RepositoryClone {
-        self.github.clone_of(7, "acme/tools").await.unwrap()
+        self.github
+            .clone_of(7, "acme/tools", CredentialSource::Anonymous)
+            .await
+            .unwrap()
     }
 
     fn clone(&self) -> PathBuf {
@@ -162,12 +165,13 @@ fn the_token_is_only_sent_to_github_and_never_in_an_argument() {
         api: String::new(),
     };
     let github = GitHub::new(places, "/dev/null".into());
-    github.use_token(Ok(meh_link::api::Hidden("gho-1".to_owned())));
-    let command = Remote::of(&github, "acme/tools").command(Path::new("/dev/null"));
-    let secret = STANDARD.encode("x-access-token:gho-1");
+    let credential = Credential::new("x-access-token", "gho-1");
+    let secret = credential.authorization();
+    let remote = Remote::of(&github, "acme/tools", Some(credential));
+    let command = remote.command(Path::new("/dev/null"));
     let holds = |text: &std::ffi::OsStr| text.to_string_lossy().contains(&secret);
     assert!(!command.get_args().any(holds));
-    let settings = Remote::of(&github, "acme/tools").settings();
+    let settings = remote.settings();
     let with_it = settings.iter().filter(|(_, value)| value.contains(&secret));
     let names: Vec<_> = with_it.map(|(name, _)| &**name).collect();
     assert_eq!(names, ["http.https://github.com/.extraHeader"]);

@@ -2,9 +2,9 @@ use super::GitHub;
 use crate::{
     gateway::shared::trouble::Trouble,
     git_command::{self, GitError, fed, is_full_id, limited, run_within},
+    git_credentials::{Credential, CredentialSource},
     patience::answer_within,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, FileTimes},
@@ -30,6 +30,8 @@ const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(60 * 60);
 const UNFINISHED: &str = "unfinished-";
 const HEAD: &str = "HEAD";
 const NEWEST: &str = "refs/meh/newest";
+const WITHOUT_CONTENTS: &str = "--filter=blob:none";
+const COMMITS_ONLY: &str = "--filter=tree:0";
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum CloneError {
@@ -75,10 +77,10 @@ pub struct RepositoryClone {
 }
 
 #[derive(Clone)]
-struct Remote {
+pub(super) struct Remote {
     url: String,
     site: String,
-    credential: Option<String>,
+    credential: Option<Credential>,
 }
 
 fn git() -> Command {
@@ -103,13 +105,12 @@ async fn blocking<T: Send + 'static>(
 }
 
 impl Remote {
-    fn of(github: &GitHub, name: &str) -> Self {
+    pub(super) fn of(github: &GitHub, name: &str, credential: Option<Credential>) -> Self {
         let site = github.site().to_owned();
-        let token = github.token().ok();
         Self {
             url: format!("{site}/{name}.git"),
             site,
-            credential: token.map(|token| STANDARD.encode(format!("x-access-token:{}", token.0))),
+            credential,
         }
     }
 
@@ -132,13 +133,13 @@ impl Remote {
         if let Some(credential) = &self.credential {
             all.push((
                 format!("http.{}/.extraHeader", self.site),
-                format!("Authorization: Basic {credential}"),
+                format!("Authorization: {}", credential.authorization()),
             ));
         }
         all
     }
 
-    fn command(&self, folder: &Path) -> Command {
+    pub(super) fn command(&self, folder: &Path) -> Command {
         let mut git = limited(git());
         let settings = self.settings();
         git.env("GIT_CONFIG_COUNT", settings.len().to_string());
@@ -300,7 +301,7 @@ fn prepare(folder: &Path) -> io::Result<()> {
 }
 
 impl RepositoryClone {
-    async fn fetch(&self, options: &[&str], wanted: &[String]) -> Result<()> {
+    async fn fetch(&self, filter: &str, options: &[&str], wanted: &[String]) -> Result<()> {
         if wanted.is_empty() {
             return Ok(());
         }
@@ -308,7 +309,7 @@ impl RepositoryClone {
         let mut git = self.remote.command(&self.folder);
         git.args(["-c", "fetch.unpackLimit=1"])
             .args(options)
-            .args(["--filter=blob:none", "--no-tags", "--no-write-fetch-head"])
+            .args([filter, "--no-tags", "--no-write-fetch-head"])
             .args(["--recurse-submodules=no", "--quiet", "origin"])
             .args(wanted);
         let fetched = tokio::select! {
@@ -354,6 +355,31 @@ impl RepositoryClone {
         }
     }
 
+    async fn descends(&self, older: &str, newer: &str) -> Result<bool> {
+        let folder = self.folder.clone();
+        blocking(move || prepare(&folder)).await?;
+        for (options, commit) in [(&["fetch", "--depth=1"][..], older), (&["fetch"], newer)] {
+            let wanted = [commit.to_owned()];
+            match self.fetch(COMMITS_ONLY, options, &wanted).await {
+                Err(CloneError::NoSuchCommit) if commit == older => return Ok(false),
+                fetched => fetched?,
+            }
+        }
+        let commits = [older.to_owned(), newer.to_owned()];
+        self.reads(move |folder| {
+            let span = [
+                &["merge-base", "--is-ancestor"][..],
+                &[&commits[0], &commits[1]],
+            ];
+            match run_within(READ_WITHIN, git(), folder, span.concat()) {
+                Ok(_) => Ok(true),
+                Err(GitError::Git(why)) if why.is_empty() => Ok(false),
+                Err(why) => Err(why),
+            }
+        })
+        .await
+    }
+
     pub async fn tree(&self, commit: &str) -> Result<Vec<TreeEntry>> {
         if !is_full_id(commit) {
             return Err(CloneError::NoSuchCommit);
@@ -373,7 +399,8 @@ impl RepositoryClone {
         });
         if !has_it.await? {
             let newest = format!("+{commit}:{NEWEST}");
-            self.fetch(&["fetch", "--depth=1"], &[newest]).await?;
+            let options = ["fetch", "--depth=1"];
+            self.fetch(WITHOUT_CONTENTS, &options, &[newest]).await?;
         }
         let commit = commit.to_owned();
         let listed = self.reads(move |folder| entries(folder, &commit)).await?;
@@ -391,7 +418,7 @@ impl RepositoryClone {
         let missing: Vec<_> = missing.cloned().collect();
         for some in missing.chunks(FETCHED_AT_ONCE) {
             let without_history = ["-c", "fetch.negotiationAlgorithm=noop", "fetch"];
-            self.fetch(&without_history, some).await?;
+            self.fetch(WITHOUT_CONTENTS, &without_history, some).await?;
         }
         let asked = objects.clone();
         let known = self.reads(move |folder| sizes(folder, &asked)).await?;
@@ -426,6 +453,23 @@ impl Clones {
 
     fn folder_of(&self, id: u64) -> PathBuf {
         self.folder.join(id.to_string())
+    }
+
+    pub(super) async fn descends(
+        &self,
+        remote: Remote,
+        id: u64,
+        (older, newer): (&str, &str),
+    ) -> Result<bool> {
+        let folder = unfinished_beside(&self.folder_of(id));
+        let clone = RepositoryClone {
+            folder: folder.clone(),
+            remote,
+            _locked: Arc::<Lock<()>>::default().lock_owned().await,
+        };
+        let descends = clone.descends(older, newer).await;
+        blocking(move || remove(&folder)).await?;
+        descends
     }
 
     async fn open(&self, remote: Remote, id: u64) -> Result<RepositoryClone> {
@@ -482,8 +526,16 @@ impl Clones {
 }
 
 impl GitHub {
-    pub async fn clone_of(&self, id: u64, name: &str) -> Result<RepositoryClone> {
-        self.clones().open(Remote::of(self, name), id).await
+    pub async fn clone_of(
+        &self,
+        id: u64,
+        name: &str,
+        source: CredentialSource,
+    ) -> Result<RepositoryClone> {
+        let credential = self.credential(source, name, false).await;
+        let credential = credential.ok_or_else(unreachable)?;
+        let remote = Remote::of(self, name, credential);
+        self.clones().open(remote, id).await
     }
 }
 

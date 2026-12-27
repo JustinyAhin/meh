@@ -59,10 +59,22 @@ impl GitServer {
     }
 
     pub fn commit(&self, repository: &str, files: &[Committed<'_>]) -> String {
+        self.commits(repository, None, files)
+    }
+
+    pub fn commit_on(&self, repository: &str, parent: &str, files: &[Committed<'_>]) -> String {
+        self.commits(repository, Some(parent), files)
+    }
+
+    fn commits(&self, repository: &str, parent: Option<&str>, files: &[Committed<'_>]) -> String {
         let folder = self.folder_of(repository);
         if !folder.exists() {
             let made = git().args(["init", "-q", "--bare"]).arg(&folder).status();
             assert!(made.unwrap().success());
+            let head = &mut git();
+            let head = head.current_dir(&folder);
+            let head = head.args(["symbolic-ref", "HEAD", "refs/heads/main"]);
+            assert!(head.status().unwrap().success());
             for setting in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
                 let git = &mut git();
                 let set = git.current_dir(&folder).args(["config", setting, "true"]);
@@ -73,6 +85,9 @@ impl GitServer {
         let mut commit = format!(
             "reset refs/heads/main\n\ncommit refs/heads/main\nmark :1\ncommitter {who}\ndata 0\n"
         );
+        if let Some(parent) = parent {
+            commit += &format!("from {parent}\ndeleteall\n");
+        }
         for file in files {
             let (mode, path, content) = match file {
                 Committed::File(path, content) => ("100644", path, content),

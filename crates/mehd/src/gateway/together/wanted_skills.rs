@@ -23,8 +23,8 @@ use meh_proto::{
 const LONGEST_ADDRESS: usize = 2000;
 const ENDS_IN: &str = "/SKILL.md";
 const MOST_NAMED: usize = 20;
-const NO_ACCOUNT: &str = "it's from a private repository, and GitHub isn't signed in to an account that can \
-     read it. The person can change that in Settings";
+const NO_ACCOUNT: &str = "it's from a private repository that git on the gateway's computer can't read, and \
+     GitHub isn't signed in to an account that can. The person can change that";
 
 #[derive(Clone, Debug, PartialEq)]
 struct Skill {

@@ -8,12 +8,12 @@ use crate::{
         Gateway, Keep, While,
         base::work::{Next, Then},
         bench::{Adds, Bench, Worker, at_once, project, remote_repository::RemoteRepository},
-        shared::access::Caller,
+        shared::{access::Caller, trouble::Trouble},
     },
     packs::copy::Copy,
 };
 use meh_link::api::{
-    Scope, What,
+    Hidden, Scope, What,
     connector_skills::{Difference, SkillToReview},
     github::GitHub,
     members::RemoveDevice,
@@ -160,9 +160,8 @@ impl Home {
         let looked = looking::look(gateway.clone(), self.from.to_string()).await;
         self.comes_on(gateway).await;
         looked.map_err(|failed| {
-            assert_eq!(
-                failed.then,
-                Then::Next(Next::Usual),
+            assert!(
+                matches!(failed.then, Then::Next(Next::UsualSince(_)),),
                 "it isn't tried sooner"
             );
             failed.why.words
@@ -326,7 +325,7 @@ async fn one_thats_gone_from_its_repository_stays_on_and_says_so() {
 }
 
 #[tokio::test]
-async fn another_repository_under_the_same_name_gets_no_approval_and_no_trust() {
+async fn another_repository_under_the_same_name_changes_nothing() {
     let home = Home::with_two().await;
     home.turns_on("ship").await;
     home.sets(Some(true), None).await;
@@ -334,13 +333,13 @@ async fn another_repository_under_the_same_name_gets_no_approval_and_no_trust() 
     assert_eq!(given(home.gateway(), worker), ["ship"]);
     home.repository.loses_its_history();
     home.repository.there().id = 8;
+    let before = home.shown();
     home.push(&[("ship", "2")]);
-    home.looks().await.unwrap();
-    assert!(!home.shown().is_trusted);
-    assert_eq!(given(home.gateway(), worker), NOBODY);
-    let (is, review) = home.is("ship");
-    assert_eq!(is, SkillIsNow::Off);
-    assert!(matches!(review, Some(Review::Again { .. })), "{review:?}");
+    let why = home.looks().await.unwrap_err();
+    assert!(why.contains("another repository"), "{why}");
+    assert_eq!(home.shown(), before);
+    assert!(home.shown().is_trusted);
+    assert_eq!(given(home.gateway(), worker), ["ship"]);
 }
 
 #[tokio::test]
@@ -390,7 +389,10 @@ async fn a_skill_without_a_name_keeps_its_id_when_its_repository_is_renamed() {
 #[tokio::test]
 async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
     let home = Home::new().await;
-    home.repository.there().is_private = true;
+    let token = |who: &str| format!("gho-{who}");
+    let tokens = ["dana", "sam", "kim"].map(token);
+    let tokens = tokens.each_ref().map(|token| ("x-access-token", &**token));
+    home.repository.is_only_readable_with(&tokens);
     let gateway = home.gateway();
     let signs = |who: Option<&str>| {
         let github = GitHub {
@@ -398,6 +400,9 @@ async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
             ..gateway.index().github
         };
         gateway.with(|core| {
+            let token = who.map(|who| Hidden(token(who)));
+            let signed_out = Trouble::SignedOut("GitHub");
+            core.view().github().use_token(token.ok_or(signed_out));
             core.view().show(News::GitHub { github });
             github_changed(&mut core.view());
         });
@@ -496,7 +501,7 @@ async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() 
     assert_eq!(home.fetches(), 1, "the clone has it");
 
     home.push(&[("ship", "1"), ("tidy", "1")]);
-    assert_eq!(home.looks().await, Ok(Next::Usual));
+    assert!(home.looks().await.is_ok());
     assert_eq!(home.fetches(), 2, "there's a new one");
     home.turns_on("ship").await;
     home.has_no_skills();

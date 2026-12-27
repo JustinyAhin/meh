@@ -21,8 +21,9 @@ accounts [set up outside meh](/docs/profiles/#kinds-of-account) too, except for 
 
 ### A GitHub repository
 
-Add a repository once on the gateway, optionally in a [group](/docs/groups/). Public repositories need no GitHub sign-in to add
-or update; private repositories require a [GitHub sign-in](/docs/pull-requests/#signing-in).
+Add a repository once on the gateway, optionally in a [group](/docs/groups/). Public repositories need no sign-in to add
+or update. For a private repository, git on the gateway's computer must be able to read it, or you need a
+[GitHub sign-in](/docs/pull-requests/#signing-in) in meh.
 
 meh imports only the skill folders from a repository. If a skill runs a CLI command (such as `sentry-cli`), install and sign in
 to that command on each worker that runs it. If it depends on an MCP server, add that server separately as a
@@ -120,7 +121,8 @@ doesn't apply to skills.
 If a skill's author deletes it, your approved version stays on until you turn it off.
 
 Agents can no longer load a skill once you turn it off, remove its source, or sign out of what it needs: a
-[connector](/docs/mcp/#signing-out-or-removing) that requires sign-in, or GitHub for a private repository. Signing back in with
+[connector](/docs/mcp/#signing-out-or-removing) that requires sign-in, or GitHub for a private repository
+that meh reads with your GitHub sign-in. Signing back in with
 the same account brings the skill back. Turning off or removing a skill doesn't affect threads that already loaded it: they've
 already read the instructions and keep their read-only copy. If you turned a skill off because you don't trust it, stop those
 threads too.

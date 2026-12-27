@@ -123,7 +123,7 @@ fn a_private_repository_without_its_account_says_so_before_the_next_look() {
     let mut its = of(repository(), "Acme/skills", vec![ship]);
     its.lacks_its_account = true;
     let its = source(&index(vec![its]), &repository()).unwrap();
-    assert_eq!(its.state(), Some(format!("{NO_ACCOUNT}.")));
+    assert_eq!(its.state(), Some(sentence(NO_ACCOUNT)));
 }
 
 #[test]

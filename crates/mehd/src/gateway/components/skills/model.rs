@@ -1,4 +1,7 @@
-use crate::packs::listed::{Listed, Version};
+use crate::{
+    gateway::shared::repositories::LastRead,
+    packs::listed::{Listed, Version},
+};
 use meh_link::api::github::GitHub;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +96,15 @@ pub(super) fn mark(id: u64, is_private: bool, github: &GitHub) -> Option<String>
 }
 
 impl AtGitHub {
+    pub fn last_read(&self) -> LastRead {
+        LastRead {
+            id: self.id,
+            name: self.name.clone(),
+            commit: self.commit.clone(),
+            needed_sign_in: self.is_private,
+        }
+    }
+
     pub fn mark(&self, github: &GitHub) -> Option<String> {
         mark(self.id, self.is_private, github)
     }

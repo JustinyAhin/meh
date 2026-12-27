@@ -8,6 +8,7 @@ pub mod devices;
 pub mod finished;
 pub mod flags;
 pub mod github;
+pub mod repositories;
 pub mod servers;
 pub mod settings;
 pub mod sign_ins;

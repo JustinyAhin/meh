@@ -1,3 +1,4 @@
+use crate::git_credentials::Credential;
 use axum::{
     Router,
     body::Bytes,
@@ -18,10 +19,17 @@ pub struct There {
     pub name: String,
     pub commit: String,
     pub fetches: u32,
-    pub is_private: bool,
+    pub api_requests: u32,
+    pub refs_requests: u32,
+    pub readable_with: Option<Vec<String>>,
+    pub refused: Vec<String>,
     pub is_gone: bool,
+    pub api_limit_ends_s: Option<u64>,
     pub old_names: BTreeMap<String, Option<u64>>,
+    taker_commit: Option<String>,
 }
+
+const TAKER: &str = "taker";
 
 #[derive(Clone)]
 pub struct RemoteRepository(Arc<Mutex<There>>, Arc<Folder>);
@@ -33,9 +41,14 @@ impl RemoteRepository {
             name: name.to_owned(),
             commit: String::new(),
             fetches: 0,
-            is_private: false,
+            api_requests: 0,
+            refs_requests: 0,
+            readable_with: None,
+            refused: vec![],
             is_gone: false,
+            api_limit_ends_s: None,
             old_names: BTreeMap::new(),
+            taker_commit: None,
         };
         let its = Self(Arc::new(Mutex::new(there)), Arc::new(Folder::new()));
         let router = Router::new().fallback(answers).with_state(its.clone());
@@ -62,6 +75,45 @@ impl RemoteRepository {
         there.commit = self.server().commit(&there.name, files);
     }
 
+    pub fn pushes(&self, files: &[Committed<'_>]) {
+        let mut there = self.there();
+        let before = there.commit.clone();
+        there.commit = self.server().commit_on(&there.name, &before, files);
+    }
+
+    pub fn is_only_readable_with(&self, credentials: &[(&str, &str)]) {
+        let each = credentials.iter();
+        let each = each.map(|(name, password)| Credential::new(name, password).authorization());
+        self.there().readable_with = Some(each.collect());
+    }
+
+    pub fn refuses(&self, name: &str, password: &str) {
+        let refused = Credential::new(name, password).authorization();
+        self.there().refused = vec![refused, format!("Bearer {password}")];
+    }
+
+    pub fn requests(&self) -> (u32, u32) {
+        let mut there = self.there();
+        let both = (there.api_requests, there.refs_requests);
+        (there.api_requests, there.refs_requests) = (0, 0);
+        both
+    }
+
+    pub fn taker_forks_and_commits(&self, files: &[Committed<'_>]) {
+        let mut there = self.there();
+        let folder = |name: &str| self.1.join(format!("{name}.git"));
+        let copied = std::process::Command::new("cp")
+            .arg("-r")
+            .args([folder(&there.name), folder(TAKER)])
+            .status();
+        assert!(copied.unwrap().success());
+        there.taker_commit = Some(self.server().commit_on(TAKER, &there.commit, files));
+    }
+
+    pub fn taker_commits(&self, files: &[Committed<'_>]) {
+        self.there().taker_commit = Some(self.server().commit(TAKER, files));
+    }
+
     pub fn loses_its_history(&self) {
         let folder = self.1.join(format!("{}.git", self.there().name));
         std::fs::remove_dir_all(folder).unwrap();
@@ -86,6 +138,63 @@ fn about(id: u64, name: &str, is_private: bool) -> Response {
     about.to_string().into_response()
 }
 
+impl There {
+    fn is_let_in(&self, headers: &HeaderMap) -> bool {
+        let sent = headers.get("authorization");
+        let sent = sent.map(|sent| sent.to_str().unwrap().to_owned());
+        let Some(readable_with) = &self.readable_with else {
+            return true;
+        };
+        let is_token_of = |basic: &String| {
+            let token = sent.as_ref()?.strip_prefix("Bearer ")?;
+            Some(*basic == Credential::new("x-access-token", token).authorization())
+        };
+        sent.as_ref().is_some_and(|sent| {
+            readable_with.contains(sent)
+                || readable_with
+                    .iter()
+                    .any(|its| is_token_of(its) == Some(true))
+        })
+    }
+
+    fn api(&mut self, path: &str, headers: &HeaderMap) -> Response {
+        self.api_requests += 1;
+        if let Some(ends_s) = self.api_limit_ends_s {
+            let limit = [
+                ("x-ratelimit-limit", "60".to_owned()),
+                ("x-ratelimit-remaining", "0".to_owned()),
+                ("x-ratelimit-reset", ends_s.to_string()),
+            ];
+            return (StatusCode::FORBIDDEN, limit).into_response();
+        }
+        let nothing = || StatusCode::NOT_FOUND.into_response();
+        let is_private = self.readable_with.is_some();
+        let ours = || match self.is_let_in(headers) {
+            true => about(self.id, &self.name, is_private),
+            false => nothing(),
+        };
+        let taker = self.old_names.iter();
+        let mut taker = taker.filter_map(|(name, by)| Some((name, (*by)?)));
+        if let Some(id) = path.strip_prefix("/repositories/") {
+            let id: u64 = id.parse().unwrap();
+            return match taker.find(|(_, by)| *by == id) {
+                _ if id == self.id => ours(),
+                Some((name, _)) => about(id, name, false),
+                None => nothing(),
+            };
+        }
+        let asked = path.strip_prefix("/repos/").unwrap();
+        let is_it = |name: &str| name.eq_ignore_ascii_case(asked);
+        if let Some((name, id)) = taker.find(|(name, _)| is_it(name)) {
+            return about(id, name, false);
+        }
+        match is_it(&self.name) || self.old_names.keys().any(|name| is_it(name)) {
+            true => ours(),
+            false => nothing(),
+        }
+    }
+}
+
 async fn answers(
     Shared(repository): Shared<RemoteRepository>,
     method: Method,
@@ -98,35 +207,52 @@ async fn answers(
     if its.is_gone {
         return nothing();
     }
-    let path = uri.path();
-    if let Some(asked) = path.strip_prefix("/repos/") {
-        let (asked, wants_commit) = match asked.split_once("/commits/") {
-            Some((name, _)) => (name, true),
-            None => (asked, false),
-        };
-        let is_it = |name: &str| name.eq_ignore_ascii_case(asked);
-        let old = its.old_names.iter().find(|(name, _)| is_it(name));
-        let is_there = is_it(&its.name) || old.is_some();
-        return match old {
-            _ if !is_there => nothing(),
-            _ if wants_commit => its.commit.clone().into_response(),
-            Some((name, Some(id))) => about(*id, name, false),
-            _ => about(its.id, &its.name, its.is_private),
-        };
+    let sent = headers.get("authorization");
+    if sent.is_some_and(|sent| its.refused.iter().any(|refused| sent == refused)) {
+        return StatusCode::UNAUTHORIZED.into_response();
     }
-    if !path.starts_with(&format!("/{}.git/", its.name)) {
+    let path = uri.path();
+    if path.starts_with("/repos/") || path.starts_with("/repositories/") {
+        return its.api(path, &headers);
+    }
+    let Some((asked, rest)) = path
+        .strip_prefix('/')
+        .and_then(|path| path.split_once(".git/"))
+    else {
+        return nothing();
+    };
+    let is_it = |name: &str| name.eq_ignore_ascii_case(asked);
+    let old = its.old_names.iter().find(|(name, _)| is_it(name));
+    let (folder, is_ours) = match old {
+        Some((_, Some(_))) => (TAKER.to_owned(), false),
+        Some((_, None)) => {
+            let query = uri.query().unwrap_or_default();
+            let to = format!("/{}.git/{rest}?{query}", its.name);
+            return (StatusCode::MOVED_PERMANENTLY, [("location", to)]).into_response();
+        }
+        None if is_it(&its.name) => (its.name.clone(), true),
+        None => return nothing(),
+    };
+    if is_ours && !its.is_let_in(&headers) {
+        let asks = [("www-authenticate", "Basic realm=\"GitHub\"")];
+        return (StatusCode::UNAUTHORIZED, asks).into_response();
+    }
+    if !is_ours && its.taker_commit.is_none() {
         return nothing();
     }
+    let path = format!("/{folder}.git/{rest}");
     let asked = String::from_utf8_lossy(&body);
+    its.refs_requests +=
+        u32::from(asked.contains("command=ls-refs") && !asked.contains("refs/meh"));
     let is_whole = asked.contains(&format!("want {}", its.commit)) && asked.contains("done");
-    its.fetches += u32::from(is_whole);
+    its.fetches += u32::from(is_whole && !asked.contains("filter tree:0"));
     let header = |name: &str| {
         let value = headers.get(name).map(|value| value.to_str().unwrap());
         value.unwrap_or_default().to_owned()
     };
     let reply = repository.server().answer(GitQuery {
         method: method.as_str(),
-        path,
+        path: &path,
         query: uri.query().unwrap_or_default(),
         header: &header,
         body: body.to_vec(),

@@ -170,6 +170,7 @@ impl Daemon {
         };
         let gateway = hosts.then(open).transpose()?;
         if let Some(gateway) = &gateway {
+            gateway.use_credentials_of_git(|| Box::pin(search_path::first()));
             updates::has_updates(gateway, local_device.updates().clone());
             if gateway.is_known_to_nobody() {
                 config.hold_a_port(&home)?;

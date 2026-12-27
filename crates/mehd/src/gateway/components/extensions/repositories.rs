@@ -11,14 +11,15 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::{Asking, Did, Every, Failed, Job, Next, Then},
-        shared::github::Head,
+        shared::repositories::{self as shared_repositories, Head, LastRead, Reader, all_listed},
     },
+    git_credentials::CredentialSource,
     now_ms,
 };
 use meh_link::{
     api::{
         News,
-        extensions::{AddFromRepository, RemoveRepository, Yours},
+        extensions::{AddFromRepository, AddRepository, RemoveRepository, Yours},
         settings::Change,
         work::{Key, Kind},
     },
@@ -81,8 +82,12 @@ pub type Catalogs = BTreeMap<String, Arc<Catalog>>;
 impl Catalog {
     fn is_newest(&self, head: &Head) -> bool {
         let read_by = Version::own().to_string();
+        *self.last_commit() == head.commit && self.read_by == read_by
+    }
+
+    fn last_commit(&self) -> &String {
         let refused = self.refused.as_ref().map(|its| &its.commit);
-        *refused.unwrap_or(&self.commit) == head.commit && self.read_by == read_by
+        refused.unwrap_or(&self.commit)
     }
 
     fn has_its_packages(&self, state: &State) -> bool {
@@ -104,11 +109,6 @@ impl Catalog {
             folder: folder.to_owned(),
         }
     }
-}
-
-pub fn all_listed(settings: &shared::State) -> BTreeSet<&String> {
-    let all = settings.extension_repositories.keys();
-    all.chain(settings.skills.keys()).collect()
 }
 
 pub fn sum(catalogs: &Catalogs) -> String {
@@ -226,11 +226,10 @@ pub fn look_again(view: &mut View) {
     view.work(|work| all.iter().for_each(|key| work.again(key)));
 }
 
-fn as_long_as_its_this(why: impl Into<String>) -> Failed {
-    let why: String = why.into();
+fn as_long_as_its_this(why: String, looked_ms: u64) -> Failed {
     Failed {
         why: why.into(),
-        then: Then::Next(Next::Usual),
+        then: Then::Next(Next::UsualSince(looked_ms)),
     }
 }
 
@@ -242,19 +241,19 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         let has_its_packages = known.has_its_packages(state);
         (view.github().clone(), known, has_its_packages)
     });
-    let name = match known.name.is_empty() {
-        true => &repository,
-        false => &known.name,
+    let last_read = LastRead {
+        id: known.id,
+        name: known.name.clone(),
+        commit: known.last_commit().clone(),
+        needed_sign_in: false,
     };
-    let head = github.head(name).await?;
-    if known.id != 0 && head.id != known.id {
-        let why = format!("another repository is called {name} now");
-        return Err(as_long_as_its_this(why));
-    }
+    let (reader, allowed) = (Reader::Extensions, CredentialSource::ALL);
+    let head = shared_repositories::look(&gateway, &repository, reader, last_read, allowed).await?;
+    let looked_ms = head.looked_ms;
     let (reading, refused) = match has_its_packages && known.is_newest(&head) {
         true => (None, known.refused.as_ref().map(|its| its.why.clone())),
         false => {
-            let clone = github.clone_of(head.id, &head.name).await;
+            let clone = github.clone_of(head.id, &head.name, head.source).await;
             let read = match clone.map_err(Unreadable::from) {
                 Ok(clone) => read(&clone, &head).await,
                 Err(error) => Err(error),
@@ -279,12 +278,13 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         commit,
         read_by: Version::own().to_string(),
         refused: refused_commit,
+        looked_ms,
         ..Catalog::clone(&known)
     };
     has_looked(&gateway, &repository, catalog, reading)?;
     match refused {
-        Some(why) => Err(as_long_as_its_this(why)),
-        None => Ok(Next::Usual),
+        Some(why) => Err(as_long_as_its_this(why, looked_ms)),
+        None => Ok(Next::UsualSince(looked_ms)),
     }
 }
 
@@ -299,7 +299,6 @@ fn has_looked(
             if !all_listed(step.settings()).contains(&repository.to_owned()) {
                 return Ok(());
             }
-            catalog.looked_ms = step.now_ms();
             if let Some(reading) = reading {
                 for (mark, package) in &reading.packages {
                     super::keeping::put_package(step, mark, package)?;
@@ -362,6 +361,21 @@ pub fn fit(step: &mut Step) -> Result<Catalogs> {
     let now = catalogs.clone();
     step.change(move |state: &mut State| state.catalogs = now);
     Ok(catalogs)
+}
+
+pub fn add_listed(step: &mut Step, asked: &AddRepository) -> Result<bool> {
+    step.set(asked)?;
+    let repository = &asked.repository;
+    let is_accepted = shared_repositories::accept_unproven(step, repository)?;
+    if is_accepted {
+        step.log(format!("went on with the repository {repository}"));
+    }
+    Ok(is_accepted)
+}
+
+pub fn look_again_at(view: &mut View, repository: &str) {
+    shared_repositories::forget_last_look(view, repository);
+    view.work(|work| work.again(&key(repository)));
 }
 
 pub fn package(step: &Step, offer: &Offer) -> Result<Package> {

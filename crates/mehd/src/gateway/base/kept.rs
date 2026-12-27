@@ -62,6 +62,7 @@ kinds! {
     Receipt "receipt" Goes,
     ReceiptKey "receipt-key" Goes,
     Replaced "replaced" Stays,
+    Repository "repository" Goes,
     SignedOut "signed_out_connector" Goes,
     SignedOutAccount "signed_out_account" Goes,
     SkillSource "skill source" Goes,

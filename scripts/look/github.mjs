@@ -189,11 +189,11 @@ export async function open(folder) {
     const url = new URL(request.url, 'http://github');
     const { pathname } = url;
     if (pathname === '/graphql' && process.env.LOOK_GITHUB === 'down') return response.writeHead(502).end();
-    if (pathname.startsWith('/repos/') && !pathname.startsWith(`/repos/${repository}/`)) {
-      const said = await skills.answer(pathname, isLive(request.headers.authorization));
+    if (/^\/repos(itories)?\//.test(pathname) && !pathname.startsWith(`/repos/${repository}/`)) {
+      const said = skills.about(pathname);
       return response.writeHead(said === undefined ? 404 : 200).end(said);
     }
-    if (skills.isGit(pathname)) return skills.serveGit(request, response, url);
+    if (skills.isGit(pathname)) return skills.serveGit(request, response, url, live.size > 0);
     if (pathname !== '/graphql') return response.writeHead(404).end();
     let body = '';
     for await (const part of request.setEncoding('utf8')) body += part;

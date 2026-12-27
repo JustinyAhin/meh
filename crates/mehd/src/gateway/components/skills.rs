@@ -34,6 +34,8 @@ use std::{
 
 pub use handing::skill_for;
 pub use looking::follows_a_connector;
+#[cfg(test)]
+pub use looking::look;
 pub use older::INTO_ONE_SYSTEM;
 pub use provider::{Fetching, Provider, Says, Unhad};
 pub use requests::{check, look_now, routes};
@@ -52,13 +54,6 @@ pub struct State {
     told: BTreeMap<DeviceId, Vec<GivenSkill>>,
     lists: there::Lists,
     brought: brought::Brought,
-}
-
-impl State {
-    fn name_at_github(&self, from: &SkillsFrom) -> Option<String> {
-        let at = self.sources.get(from)?.at.as_ref()?;
-        (!at.name.is_empty()).then(|| at.name.clone())
-    }
 }
 
 pub fn load(tx: &Tx, home: &Path, provider: Provider) -> Result<State> {
