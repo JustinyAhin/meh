@@ -775,8 +775,11 @@ impl Store {
     pub fn names(&self, thread: ThreadId, path: &str) -> Result<bool> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events WHERE thread = ?1
-             AND body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
-             AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
+             AND (
+                 body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
+                 AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
+                 OR (body ->> '$.kind' = 'step' AND json_type(body, '$.files') = 'array')
+             )
              ORDER BY seq DESC",
         )?;
         let bodies = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
@@ -787,6 +790,12 @@ impl Store {
                 | EventKind::Replied { content, .. }
                 | EventKind::UserMessage { content, .. } => (&content[..], None),
                 EventKind::Asked { question, .. } => (&[][..], Some(question)),
+                EventKind::Step(step) => {
+                    if step.files.iter().any(|file| file.path == path) {
+                        return Ok(true);
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             let question = question.map(String::as_str);
@@ -1216,5 +1225,34 @@ mod tests {
             assert!(!names_path(text, "~/.local/share/report.md"), "{text}");
         }
         assert!(!names_path("read passwd", "passwd"));
+    }
+
+    #[test]
+    fn names_matches_files_edited_in_a_step() {
+        use super::super::tests::with_thread;
+        use meh_proto::event::{FileChange, Step, StepKind, StepStatus};
+
+        let mut store = super::super::Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let edited = "/home/me/.meh/accounts/antigravity/.gemini/antigravity-cli/brain/s1/plan.md";
+        let step = EventKind::Step(Step {
+            id: "1".into(),
+            kind: StepKind::Edit,
+            subject: edited.into(),
+            status: StepStatus::Done,
+            files: vec![FileChange {
+                path: edited.into(),
+                added: 12,
+                removed: 0,
+            }],
+            result: vec![],
+            helper: None,
+            tool: Some("write_file".into()),
+            brief: None,
+            about: None,
+        });
+        store.append(thread, 10, step).unwrap();
+        assert!(store.names(thread, edited).unwrap());
+        assert!(!store.names(thread, "/tmp/other.md").unwrap());
     }
 }

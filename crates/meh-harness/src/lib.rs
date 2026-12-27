@@ -282,6 +282,10 @@ pub trait OnDevice: Send + Sync {
         vec![]
     }
 
+    fn artifact_folders(&self, _folder: &Path, _session: Option<&str>) -> Vec<PathBuf> {
+        vec![]
+    }
+
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf>;
     fn leftovers(&self, _: &Search, _folder: &Path, _session: &str) -> Vec<PathBuf> {
         vec![]

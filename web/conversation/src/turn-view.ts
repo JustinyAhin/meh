@@ -269,7 +269,8 @@ export class TurnView {
       if (one.opens === "pr") return linked(button, turn.pr!.url, send);
       button.addEventListener("click", (event) => {
         const inTab = this.#context.hasPanel && isNewTab(event);
-        send({ call: "openPanel", name: "changes", detail: "", ...(inTab && { inTab: true }) });
+        if (one.opens === "file") send({ call: "openPanel", name: "file", detail: one.path, ...(inTab && { inTab: true }) });
+        else send({ call: "openPanel", name: "changes", detail: "", ...(inTab && { inTab: true }) });
       });
       return button;
     });

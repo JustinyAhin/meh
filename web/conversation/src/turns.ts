@@ -1,6 +1,6 @@
 import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
-import { introduction } from "./words.ts";
+import { introduction, isOutsidePath } from "./words.ts";
 import { date } from "./time.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits_for" | "not_sent">;
@@ -475,7 +475,7 @@ export class Turns {
         const worked = this.#worked;
         if (isUnderWay && isIts(turn.pr, !isDone(event.pr))) this.#givePr(turn, event.pr);
         else if (has) this.#givePr(has, event.pr);
-        else if (!isUnderWay && worked && isIts(worked.pr, false) && (worked.pr || worked.files.size)) this.#givePr(worked, event.pr);
+        else if (!isUnderWay && worked && isIts(worked.pr, false) && (worked.pr || hasRepoChanges(worked))) this.#givePr(worked, event.pr);
         break;
       }
       case "archived":
@@ -713,7 +713,7 @@ export class Turns {
   #close(turn: Turn, nothingForYou = false) {
     this.#cutShort(turn);
     turn.state = "done";
-    if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
+    if (hasRepoChanges(turn) && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = nothingForYou;
     if (turn.quiet && turn.pr) this.#givePr(this.#thatHas(turn.pr) ?? turn, turn.pr);
     if (turn.answer?.is === "said" && turn.answer === lastWords(turn.items) && !turn.quiet) {
@@ -1066,6 +1066,8 @@ const place = (content: Block[], seq: number): Placed[] => content.map((block, i
 function count(turn: Turn, step: Step, sign: 1 | -1) {
   for (const file of step.files ?? []) change(turn, file, sign);
 }
+
+const hasRepoChanges = (turn: Turn) => [...turn.files.keys()].some((path) => !isOutsidePath(path));
 
 function change(turn: Turn, { path, added, removed }: FileChange, sign: 1 | -1) {
   const file = turn.files.get(path) ?? { added: 0, removed: 0 };

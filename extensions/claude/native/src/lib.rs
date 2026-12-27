@@ -221,6 +221,10 @@ impl meh_harness::OnDevice for OnDevice {
         its.filter(|at| !search.inside(at).is_empty()).collect()
     }
 
+    fn artifact_folders(&self, folder: &Path, _session: Option<&str>) -> Vec<PathBuf> {
+        vec![folder.join("plans")]
+    }
+
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
         let projects = search.inside(&folder.join("projects"));
         let all = projects.iter().flat_map(|project| search.inside(project));

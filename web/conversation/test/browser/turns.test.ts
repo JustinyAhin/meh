@@ -2815,3 +2815,46 @@ test("a named shown picture opened on its own copies and saves its block, and ne
     { call: "openPanel", name: "attachment", detail: "12/1" },
   ]);
 });
+
+test("edited files outside the worktree open as files instead of empty git changes", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const artifact = "/home/me/.meh/accounts/antigravity/.gemini/antigravity-cli/brain/s1/native_ui_kit_and_traces.md";
+  await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
+  await tell(said("m9", "Done."));
+  await tell(finished);
+  await tell({ kind: "user_message", id: "u2", device: "desk", content: [{ type: "text", text: "Write the spec" }] });
+  await tell({ kind: "turn_started" });
+  await tell({
+    kind: "step",
+    id: "e-out",
+    action: "edit",
+    subject: artifact,
+    status: "done",
+    files: [{ path: artifact, added: 167, removed: 0 }],
+  });
+  await tell(said("m10", `Wrote [native_ui_kit_and_traces.md](file://${artifact}).`));
+  await tell(finished);
+
+  assert.equal(
+    await tab.run("return [...document.querySelectorAll('.made')].at(-1).innerText.replace(/\\s+/g, ' ')"),
+    "native_ui_kit_and_traces.md +167 Open file",
+  );
+  await tab.run("posted.length = 0; [...document.querySelectorAll('.made button')].at(-1).click()");
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "openPanel", name: "file", detail: artifact },
+  ]);
+
+  await tab.run(`
+    const fold = [...document.querySelectorAll(".turn:last-child .fold .act")].at(-1);
+    fold.click();
+    ${frame}
+    document.querySelector(".turn:last-child .steps .step-line").click();
+    ${frame}
+  `);
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child .edited .link').textContent"), "Open file");
+  await tab.run("posted.length = 0; document.querySelector('.turn:last-child .edited .link').click()");
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "openPanel", name: "file", detail: artifact },
+  ]);
+});

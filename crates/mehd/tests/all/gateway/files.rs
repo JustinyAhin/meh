@@ -653,6 +653,322 @@ async fn chat_given_files_and_home_links_to_own_worktree_open_while_meh_internal
     assert_eq!(read_chat.found, Found::Answer(json!({"text": "from chat"})));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_files() {
+    use meh_link::api::profiles::{AddProfile, ProfileSource};
+    use meh_proto::{
+        event::{FileChange, Step, StepKind, StepStatus},
+        profile::{Account, Harness},
+    };
+
+    let remote = remote().await;
+    remote.ready().await;
+
+    let agy_profile = ProfileId::made_at(2);
+    remote
+        .app
+        .ask(AddProfile {
+            id: agy_profile,
+            group: None,
+            from: ProfileSource::Found {
+                harness: Harness::Antigravity,
+                account: Account::Subscription {
+                    email: None,
+                    plan: None,
+                    organization: None,
+                },
+            },
+        })
+        .await
+        .unwrap();
+    let has_profile = async || {
+        remote
+            .local_device
+            .state()
+            .profiles
+            .contains_key(&agy_profile)
+    };
+    meh_testing::until(has_profile, |is_there| *is_there).await;
+
+    let start = StartThread {
+        id: ThreadId::made_at(2),
+        profile: agy_profile,
+        ..remote.new_thread("Audit")
+    };
+    let thread = remote.app.ask(start).await.unwrap().thread;
+    let worker = remote.local_device.worker();
+    settled(worker).await;
+
+    let session = worker
+        .local(thread)
+        .unwrap()
+        .session
+        .expect("started thread has a session");
+    let agy_cli = remote
+        .local_device
+        .home()
+        .accounts()
+        .join("antigravity/.gemini/antigravity-cli");
+    let own_brain = agy_cli.join("brain").join(&session);
+    let other_brain = agy_cli.join("brain/other-session");
+    let conv_dir = agy_cli.join("conversations");
+    fs::create_dir_all(&own_brain).unwrap();
+    fs::create_dir_all(&other_brain).unwrap();
+    fs::create_dir_all(&conv_dir).unwrap();
+
+    let design = own_brain.join("native_ui_kit_and_traces.md");
+    let edited_only = own_brain.join("edited_only.md");
+    let shot = own_brain.join("mock_native_kit.png");
+    let other_file = other_brain.join("other.md");
+    let oauth_token = agy_cli.join("antigravity-oauth-token");
+    let conv_db = conv_dir.join(format!("{session}.db"));
+    let escape_db = own_brain.join("escape_db.md");
+    let escape_token = own_brain.join("escape_token.md");
+
+    let png = a_photo(8, 8);
+    fs::write(&design, "# Design\n").unwrap();
+    fs::write(&edited_only, "from step").unwrap();
+    fs::write(&shot, &png).unwrap();
+    fs::write(&other_file, "other session").unwrap();
+    fs::write(&oauth_token, "secret-token").unwrap();
+    fs::write(&conv_db, "sqlite").unwrap();
+    std::os::unix::fs::symlink(remote.local_device.home().0.join("threads.db"), &escape_db)
+        .unwrap();
+    std::os::unix::fs::symlink(&oauth_token, &escape_token).unwrap();
+
+    let link_for = |p: &Path| format!("file://{}", p.display());
+    let msg = format!(
+        "See [design]({}), [shot]({}), [other]({}), [tok]({}), [db]({}), [e1]({}), [e2]({}).",
+        link_for(&design),
+        link_for(&shot),
+        link_for(&other_file),
+        link_for(&oauth_token),
+        link_for(&conv_db),
+        link_for(&escape_db),
+        link_for(&escape_token),
+    );
+    worker
+        .record(
+            thread,
+            EventKind::AgentMessage {
+                id: meh_proto::id::MessageId::made_at(1),
+                content: vec![Block::text(msg)],
+            },
+        )
+        .await
+        .unwrap();
+    worker
+        .record(
+            thread,
+            EventKind::Step(Step {
+                id: "edit-1".into(),
+                kind: StepKind::Edit,
+                subject: edited_only.display().to_string(),
+                status: StepStatus::Done,
+                files: vec![FileChange {
+                    path: edited_only.display().to_string(),
+                    added: 1,
+                    removed: 0,
+                }],
+                result: vec![],
+                helper: None,
+                tool: Some("write_file".into()),
+                brief: None,
+                about: None,
+            }),
+        )
+        .await
+        .unwrap();
+
+    let find = async |path: &Path| {
+        remote
+            .local_device
+            .look_in_folder(
+                thread,
+                Look::Find {
+                    link: path.display().to_string(),
+                },
+            )
+            .await
+            .unwrap()
+            .found
+    };
+    let read = async |path: &Path| {
+        remote
+            .local_device
+            .look_in_folder(
+                thread,
+                Look::Read {
+                    path: path.display().to_string(),
+                },
+            )
+            .await
+            .unwrap()
+            .found
+    };
+
+    assert_eq!(
+        find(&design).await,
+        Found::Answer(json!({"path": design, "mime": "text/markdown"}))
+    );
+    assert_eq!(
+        read(&design).await,
+        Found::Answer(json!({"text": "# Design\n"}))
+    );
+    assert_eq!(
+        find(&shot).await,
+        Found::Answer(json!({"path": shot, "saves": png.len(), "mime": "image/png"}))
+    );
+    let (about, downloaded) = all_of(
+        &remote,
+        &GetFile {
+            thread,
+            link: shot.display().to_string(),
+            from: 0,
+            mark: String::new(),
+        },
+    )
+    .await;
+    assert_eq!(about.size, png.len() as u64);
+    assert_eq!(downloaded, png);
+
+    assert_eq!(
+        read(&edited_only).await,
+        Found::Answer(json!({"text": "from step"}))
+    );
+
+    for denied in [
+        &other_file,
+        &oauth_token,
+        &conv_db,
+        &escape_db,
+        &escape_token,
+    ] {
+        let found = find(denied).await;
+        assert!(
+            matches!(found, Found::Failed(_)),
+            "expected denied for {}: {found:?}",
+            denied.display()
+        );
+    }
+
+    let claude_profile = ProfileId::made_at(3);
+    remote
+        .app
+        .ask(AddProfile {
+            id: claude_profile,
+            group: None,
+            from: ProfileSource::Found {
+                harness: Harness::ClaudeCode,
+                account: Account::Subscription {
+                    email: None,
+                    plan: None,
+                    organization: None,
+                },
+            },
+        })
+        .await
+        .unwrap();
+    let has_claude = async || {
+        remote
+            .local_device
+            .state()
+            .profiles
+            .contains_key(&claude_profile)
+    };
+    meh_testing::until(has_claude, |is_there| *is_there).await;
+    let claude_thread = remote
+        .app
+        .ask(StartThread {
+            id: ThreadId::made_at(3),
+            profile: claude_profile,
+            ..remote.new_thread("Plan it")
+        })
+        .await
+        .unwrap()
+        .thread;
+    settled(worker).await;
+    let claude_dir = remote.local_device.home().accounts().join("claude");
+    let plans_dir = claude_dir.join("plans");
+    fs::create_dir_all(&plans_dir).unwrap();
+    let plan = plans_dir.join("calm-plan.md");
+    let creds = claude_dir.join(".credentials.json");
+    fs::write(&plan, "# Plan\n").unwrap();
+    fs::write(&creds, "{}").unwrap();
+    worker
+        .record(
+            claude_thread,
+            EventKind::AgentMessage {
+                id: meh_proto::id::MessageId::made_at(2),
+                content: vec![Block::text(format!(
+                    "See [plan]({}) and [creds]({}).",
+                    link_for(&plan),
+                    link_for(&creds)
+                ))],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        remote
+            .local_device
+            .look_in_folder(
+                claude_thread,
+                Look::Read {
+                    path: plan.display().to_string(),
+                },
+            )
+            .await
+            .unwrap()
+            .found,
+        Found::Answer(json!({"text": "# Plan\n"}))
+    );
+    let denied_creds = remote
+        .local_device
+        .look_in_folder(
+            claude_thread,
+            Look::Find {
+                link: creds.display().to_string(),
+            },
+        )
+        .await
+        .unwrap()
+        .found;
+    assert!(matches!(denied_creds, Found::Failed(_)), "{denied_creds:?}");
+
+    fs::remove_dir_all(&plans_dir).unwrap();
+    std::os::unix::fs::symlink(remote.local_device.home().0.clone(), &plans_dir).unwrap();
+    let symlinked_db = plans_dir.join("threads.db");
+    worker
+        .record(
+            claude_thread,
+            EventKind::AgentMessage {
+                id: meh_proto::id::MessageId::made_at(3),
+                content: vec![Block::text(format!(
+                    "See [db]({}).",
+                    link_for(&symlinked_db)
+                ))],
+            },
+        )
+        .await
+        .unwrap();
+    let denied_symlinked_dir = remote
+        .local_device
+        .look_in_folder(
+            claude_thread,
+            Look::Find {
+                link: symlinked_db.display().to_string(),
+            },
+        )
+        .await
+        .unwrap()
+        .found;
+    assert!(
+        matches!(denied_symlinked_dir, Found::Failed(_)),
+        "{denied_symlinked_dir:?}"
+    );
+}
+
 fn resident() -> u64 {
     let status = fs::read_to_string("/proc/self/status").unwrap();
     let line = status

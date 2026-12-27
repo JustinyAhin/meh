@@ -169,6 +169,21 @@ test("under a reply is what changed, and the pull request with its status", () =
   assert.deepEqual(made(all).map(({ opens }) => opens), ["changes", "pr"]);
   const merged = turnsOf(you("a"), started, edit("1", "src/a.rs"), { kind: "pr_changed", pr: { ...pr, state: "merged", status: "merged" }, note: "" }, said("m"), finished).last!;
   assert.deepEqual(madeOf(merged), ["`a.rs` +5 −2", "#91, merged"]);
+
+  const artifact = "/home/me/.meh/accounts/antigravity/.gemini/antigravity-cli/brain/s1/native_ui_kit_and_traces.md";
+  const outsideOnly = turnsOf(
+    you("a"), started, edit("1", "src/a.rs"), { kind: "pr_changed", pr, note: "" }, said("m"), finished,
+    you("b"), started, edit("2", artifact), said("m2"), finished,
+  ).last!;
+  assert.deepEqual(made(outsideOnly), [
+    { said: [{ code: "native_ui_kit_and_traces.md", title: artifact }, " ", { added: 5 }, " ", { removed: 2 }], opens: "file", path: artifact, about: artifact, verb: "Open file" },
+  ]);
+
+  const mixed = turnsOf(you("a"), started, edit("1", "src/a.rs"), edit("2", artifact), said("m"), finished).last!;
+  assert.deepEqual(made(mixed).map(({ opens, verb }) => [opens, verb]), [
+    ["changes", "Open changes"],
+    ["file", "Open file"],
+  ]);
 });
 
 test("a subthread's time is in minutes, or seconds once it's done", () => {

@@ -1,5 +1,6 @@
 use super::{
     LocalDevice,
+    accounts::Place as AccountPlace,
     folder_guard::{AllowedFolder, FolderGuard, PathAccess},
 };
 use crate::{
@@ -8,6 +9,8 @@ use crate::{
         ExportError, ExportLimits, ExportedFile, LARGEST_SHOWN, Question, cant_show, expand_home,
         in_wsl, is_external_spelling, is_procfs, read_file, sniff_mime, within, without_line,
     },
+    harness::on_device,
+    secrets::account_name,
 };
 use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
@@ -83,6 +86,19 @@ fn is_under(path: &Path, root: &Path) -> bool {
             .is_some_and(|(p, r)| check(p, r))
 }
 
+fn is_within_real_folder(canonical: &Path, base: &Path, root: &Path) -> bool {
+    let Ok(rel) = root.strip_prefix(base) else {
+        return false;
+    };
+    let Ok(real_base) = base.canonicalize() else {
+        return false;
+    };
+    let Ok(real_root) = root.canonicalize() else {
+        return false;
+    };
+    real_root == real_base.join(rel) && canonical.starts_with(&real_root)
+}
+
 fn is_a_file(path: PathBuf) -> Result<ExportedFile, Failure> {
     if is_procfs(&path) || path.canonicalize().is_ok_and(|real| is_procfs(&real)) {
         return Err(why_not(ExportError::IsNoFile));
@@ -154,8 +170,62 @@ impl LocalDevice {
         })
     }
 
-    fn is_denied_named_path(&self, path: &Path) -> bool {
-        if is_procfs(path) || self.holds_a_secret_at(path) || is_under(path, &self.home().0) {
+    fn thread_artifact_folders(&self, thread: ThreadId) -> Vec<PathBuf> {
+        let Ok(summary) = self.worker().summary(thread) else {
+            return vec![];
+        };
+        let (harness, folder) = {
+            let held = self.0.held.lock().unwrap();
+            let state = held.settings.state();
+            let profile = state.profiles.get(&summary.profile);
+            let harness = profile
+                .map(|its| its.harness)
+                .or_else(|| self.0.catalog.harness(summary.profile));
+            let Some(harness) = harness else {
+                return vec![];
+            };
+            let accounts = held.described.accounts(harness);
+            let folder = profile
+                .and_then(|its| self.sign_in(state, &held.places, summary.profile, its))
+                .map(|sign_in| sign_in.folder(&*accounts))
+                .or_else(|| {
+                    profile
+                        .and_then(account_name)
+                        .map(|name| self.home().accounts().join(name))
+                })
+                .or_else(|| AccountPlace::usual(harness, &self.home().accounts()).folder);
+            (harness, folder)
+        };
+        let Some(folder) = folder else {
+            return vec![];
+        };
+        let mut sessions = self
+            .worker()
+            .look_up(|reads| reads.sessions_of(thread))
+            .unwrap_or_default();
+        if let Ok(local) = self.worker().local(thread)
+            && let Some(session) = local.session
+            && !sessions.contains(&session)
+        {
+            sessions.push(session);
+        }
+        let its = on_device(harness);
+        let mut folders = its.artifact_folders(&folder, None);
+        for session in &sessions {
+            for artifact in its.artifact_folders(&folder, Some(session)) {
+                if !folders.contains(&artifact) {
+                    folders.push(artifact);
+                }
+            }
+        }
+        folders
+    }
+
+    fn is_denied_named_path(&self, path: &Path, in_artifacts: bool) -> bool {
+        if is_procfs(path)
+            || self.holds_a_secret_at(path)
+            || (!in_artifacts && is_under(path, &self.home().0))
+        {
             return true;
         }
         let user = &self.0.user;
@@ -180,7 +250,14 @@ impl LocalDevice {
             return Err(why_not(ExportError::IsASecret));
         }
         if is_named {
-            if self.is_denied_named_path(&canonical) || self.is_denied_named_path(&path) {
+            let accounts = self.home().accounts();
+            let in_artifacts = self
+                .thread_artifact_folders(thread)
+                .iter()
+                .any(|root| is_within_real_folder(&canonical, &accounts, root));
+            if self.is_denied_named_path(&canonical, in_artifacts)
+                || self.is_denied_named_path(&path, in_artifacts)
+            {
                 return Err(OUTSIDE.into());
             }
         } else if is_under(&canonical, &self.home().0)

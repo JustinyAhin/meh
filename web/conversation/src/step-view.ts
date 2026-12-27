@@ -223,10 +223,11 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value, IN_THREAD)] : []));
   const files = (step.files ?? []).map((file) => {
+    const outside = words.isOutsidePath(file.path);
     const open = el("button", { class: "link", title: file.path, onclick: (event) => {
       const inTab = context.hasPanel && isNewTab(event);
-      send({ call: "openPanel", name: "changes", detail: file.path, ...(inTab && { inTab: true }) });
-    } }, "Open changes");
+      send({ call: "openPanel", name: outside ? "file" : "changes", detail: file.path, ...(inTab && { inTab: true }) });
+    } }, outside ? "Open file" : "Open changes");
     return el("p", { class: "edited" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
   });
   const command = `$ ${(whole ?? step).subject.trim()}${whole?.brief?.is_cut ? "…" : ""}`;
