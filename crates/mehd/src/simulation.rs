@@ -561,7 +561,6 @@ impl Simulation {
             message: None,
             is_chat: false,
             is_folder: false,
-            is_coordinator: false,
             id: ThreadId::made_at(now_ms()),
             title: Some(title.to_owned()),
             setup: self.setup.clone(),

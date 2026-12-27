@@ -834,7 +834,7 @@ async fn the_gateway_lets_nothing_go_on_in_an_expired_thread_also_while_its_devi
         parent: Some(thread),
         ..home.start.clone()
     };
-    let by_an_agent = starts(&home.gateway, None, below.clone(), None, None, false);
+    let by_an_agent = starts(&home.gateway, None, below.clone(), None, None);
     assert_eq!(kind(by_an_agent.await.map(drop)), FailureKind::Expired);
     let below = start_thread(home.gateway.clone(), home.someone(), below);
     assert_eq!(kind(below.await), FailureKind::Expired);

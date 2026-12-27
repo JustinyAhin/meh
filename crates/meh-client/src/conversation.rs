@@ -1,4 +1,3 @@
-pub use crate::on_page::{ConversationFilter, ConversationView};
 use crate::{
     absent::{self, Absent},
     addresses::{self, Addresses},
@@ -49,7 +48,7 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     made::Made,
     outline::Turn,
-    thread::{Does, ThreadLayout},
+    thread::Does,
 };
 use rand::RngExt as _;
 use serde_json::Value;
@@ -81,7 +80,6 @@ mod tests;
 
 use files::{LinkedFiles, file_uri, parse_url, shown_path, wait_for};
 
-const MAX_BACKFILL_PAGES: usize = 5;
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
 const KEEPS_CRASHING: &str = "it keeps crashing";
@@ -155,10 +153,6 @@ pub enum Wants {
         title: String,
         kind: meh_proto::thing::Kind,
     },
-    OpenTranscript {
-        thread: ThreadId,
-        at_seq: Option<u64>,
-    },
     Link(String),
     Panel(Opens, String),
     Gallery {
@@ -202,7 +196,6 @@ pub struct Came {
 enum What {
     News(ThreadNews),
     Older(Box<TurnPage>),
-    OlderUnavailable,
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
     Media(String, Comes),
@@ -494,9 +487,7 @@ pub struct Conversation<V> {
     copies: Copies,
     shown: bool,
     waiting: Waiting,
-    mode: ConversationView,
-    places: BTreeMap<(ThreadId, bool), Place>,
-    backfill_pages: usize,
+    place: Option<Place>,
     finds: Option<(u64, Vec<String>)>,
     saves: Option<Saves>,
     starts: bool,
@@ -602,9 +593,7 @@ impl<V: View> Conversation<V> {
             copies,
             shown: false,
             waiting: Waiting::No,
-            mode: ConversationView::default(),
-            places: BTreeMap::new(),
-            backfill_pages: 0,
+            place: None,
             finds: None,
             saves: None,
             starts: false,
@@ -666,14 +655,6 @@ impl<V: View> Conversation<V> {
         self.lock().thread
     }
 
-    pub fn is_transcript(&self) -> bool {
-        self.mode.read_only
-    }
-
-    pub fn is_transcript_for(&self, thread: ThreadId) -> bool {
-        self.is_transcript() && self.thread() == Some(thread)
-    }
-
     pub fn waiting(&self) -> Waiting {
         match self.keeps_crashing() {
             true => Waiting::Crashed,
@@ -720,9 +701,6 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
-        if self.is_transcript_for(thread) {
-            return None;
-        }
         if self.sends_when_stopped() && self.thread() == Some(thread) {
             self.tell(&Tells::SendNow);
             return None;
@@ -916,17 +894,6 @@ impl<V: View> Conversation<V> {
         };
         let index = &board.index;
         let listed = index.threads.get(&thread);
-        if let Some(listed) = listed
-            && !self.mode.read_only
-        {
-            let mode = ConversationView::for_layout(listed.display.layout);
-            if self.mode != mode {
-                self.mode = mode;
-                if self.shown {
-                    self.load();
-                }
-            }
-        }
         let all = listed.into_iter();
         let all = all.flat_map(|listed| listed.summary.pull_requests());
         let made = all.filter_map(|pr| Made::by(pr, index.card_of(pr)));
@@ -1055,67 +1022,17 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn open(&mut self, board: &Board, thread: ThreadId, place: Option<Place>) {
-        let layout = board
-            .index
-            .threads
-            .get(&thread)
-            .map(|listed| listed.display.layout);
-        self.open_view(
-            board,
-            thread,
-            ConversationView::for_layout(layout.unwrap_or_default()),
-            place,
-        );
-    }
-
-    pub fn can_open_transcript(&self, board: &Board, thread: ThreadId) -> bool {
-        self.thread() == Some(thread)
-            && board
-                .index
-                .threads
-                .get(&thread)
-                .is_some_and(|listed| listed.display.layout == ThreadLayout::Coordinator)
-    }
-
-    pub fn reopen(&mut self, board: &Board, thread: ThreadId, place: Option<Place>) {
-        let transcript = self.is_transcript_for(thread);
-        self.close();
-        if transcript {
-            self.open_transcript(board, thread, None);
-        } else {
-            self.open(board, thread, place);
-        }
-    }
-
-    pub fn open_transcript(&mut self, board: &Board, thread: ThreadId, at_seq: Option<u64>) {
-        self.open_view(board, thread, ConversationView::TRANSCRIPT, None);
-        if let Some(seq) = at_seq {
-            self.find(thread, seq, vec![]);
-        }
-    }
-
-    fn open_view(
-        &mut self,
-        board: &Board,
-        thread: ThreadId,
-        mode: ConversationView,
-        place: Option<Place>,
-    ) {
         let Some(link) = board
             .link
             .as_ref()
-            .filter(|_| self.thread() != Some(thread) || self.mode != mode)
+            .filter(|_| self.thread() != Some(thread))
         else {
             return;
         };
-        let returning =
-            mode.filter == ConversationFilter::AnswersOnly && self.is_transcript_for(thread);
         let asking = self.asking.take().filter(|it| it.is_in(thread));
         self.close();
         self.reset_crashes();
         self.asking = asking;
-        self.mode = mode;
-        self.backfill_pages = 0;
         let listed = board.index.threads.get(&thread);
         let starting = listed.filter(|listed| is_starting(listed));
         let (kept, saves) = self.copies.open(thread);
@@ -1124,7 +1041,7 @@ impl<V: View> Conversation<V> {
             self.starts = true;
             let copy = Copy::starting(listed.summary.clone());
             self.serve(link, thread, Some(copy));
-            self.places.remove(&(thread, mode.read_only));
+            self.place = None;
             self.shows(board);
             return self.load();
         }
@@ -1132,11 +1049,7 @@ impl<V: View> Conversation<V> {
         let was_here = kept.is_some();
         self.serve(link, thread, kept);
         self.waiting = Waiting::Loading;
-        if let Some(place) = place {
-            self.places.insert((thread, mode.read_only), place);
-        } else if !mode.read_only && !returning {
-            self.places.remove(&(thread, mode.read_only));
-        }
+        self.place = place;
         self.opens(|| Opening::of_thread(thread));
         if let Some(opening) = &mut self.opening {
             opening.was_here(was_here);
@@ -1500,16 +1413,13 @@ impl<V: View> Conversation<V> {
     }
 
     fn tell_what_to_find(&mut self) {
-        if let Some((seq, words)) = &self.finds {
-            self.tell(&Tells::Find { seq: *seq, words });
-            if !self.mode.read_only {
-                self.finds = None;
-            }
+        if let Some((seq, words)) = self.finds.take() {
+            let words = &words;
+            self.tell(&Tells::Find { seq, words });
         }
     }
 
     pub fn close(&mut self) {
-        self.mode = ConversationView::default();
         self.opened += 1;
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
@@ -1590,7 +1500,7 @@ impl<V: View> Conversation<V> {
                 thread,
                 summary: &summary,
                 events: &copy.events,
-                place: self.places.get(&(thread, self.mode.read_only)),
+                place: self.place.as_ref(),
                 sending: &open.sending.items(thread),
                 pictures_here: &here,
             };
@@ -1636,18 +1546,13 @@ impl<V: View> Conversation<V> {
                 self.news(news);
             }
             What::Older(page) => self.take_older(*page),
-            What::OlderUnavailable => self.older_unavailable(),
             What::Step(seq, step) => {
                 let step = step.as_ref();
                 self.tell(&Tells::Step { seq, step });
             }
             What::Turn(seq, turn) => {
-                let whole = turn
-                    .and_then(|turn| self.change(|copy| copy.put_turn(turn)))
-                    .filter(|events| !events.is_empty());
-                if let Some(events) = &whole {
-                    self.adds(events.clone());
-                }
+                let whole = turn.and_then(|turn| self.change(|copy| copy.put_turn(turn)));
+                self.adds(whole.clone().unwrap_or_default());
                 let events = whole.as_deref();
                 self.tell(&Tells::Turn { seq, events });
             }
@@ -1690,8 +1595,6 @@ impl<V: View> Conversation<V> {
         match news {
             ThreadNews::Turns { page } => {
                 self.live_status = None;
-                self.asked_before = None;
-                self.brings_older = None;
                 self.lock().copy = Some(Copy::from(*page));
                 self.saves(Saves::starts_over);
                 self.goes_by_the_list();
@@ -1729,13 +1632,11 @@ impl<V: View> Conversation<V> {
             },
             ThreadNews::CaughtUp => {
                 self.waiting = Waiting::No;
+                self.asked_before = None;
                 if !self.shown {
                     self.load();
                 }
-                if self.mode.filter == ConversationFilter::All {
-                    self.asked_before = None;
-                    self.bring_older();
-                }
+                self.bring_older();
             }
             ThreadNews::Offline => {
                 self.live_status = None;
@@ -1863,13 +1764,6 @@ impl<V: View> Conversation<V> {
         self.read(|copy| {
             let (away, cut_off) = (self.away_since_ms, self.cut_off.as_ref());
             let mut now = OnPage::new(&copy.summary, away, cut_off, is_about_to_start);
-            now.filter = self.mode.filter;
-            now.read_only = self.mode.read_only;
-            if let Some(listed) = &self.listed {
-                now.working_count = listed.display.working_count;
-                now.child_blockers
-                    .clone_from(&listed.display.child_blockers);
-            }
             now.has_expired |= listed_expired;
             now
         })
@@ -1893,29 +1787,20 @@ impl<V: View> Conversation<V> {
         self.brings_older = Some(link.following(|_| async move {
             if let Some(page) = asks_until_it_answers(asks, older).await {
                 mail.send(What::Older(Box::new(page)));
-            } else {
-                mail.send(What::OlderUnavailable);
             }
         }));
-    }
-
-    fn older_unavailable(&mut self) {
-        self.asked_before = None;
-        self.tell(&Tells::Older { events: &[] });
     }
 
     fn take_older(&mut self, page: TurnPage) {
         let older = self.change(|copy| copy.put_older(page)).unwrap_or_default();
         if older.is_empty() {
-            return self.older_unavailable();
+            return;
         }
         self.adds(older.clone());
         if self.shown {
             self.tell(&Tells::Older { events: &older });
         }
-        if self.mode.filter == ConversationFilter::All {
-            self.bring_older();
-        }
+        self.bring_older();
     }
 
     fn bring<T: Send + 'static>(
@@ -1940,9 +1825,6 @@ impl<V: View> Conversation<V> {
                 return None;
             }
         };
-        if self.mode.read_only && !said.allowed_in_transcript() {
-            return None;
-        }
         (Some(from) == thread).then(|| self.said(from, said, board))?
     }
 
@@ -2034,24 +1916,6 @@ impl<V: View> Conversation<V> {
             Said::Resume | Said::AskToFix { .. } => {
                 let content = said.message(self.lock().events());
                 self.write(board, thread, content?);
-                return None;
-            }
-            Said::OpenTranscript { at_seq } => Wants::OpenTranscript { thread, at_seq },
-            Said::NeedOlder { before, automatic } => {
-                if (automatic && self.mode.filter != ConversationFilter::AnswersOnly)
-                    || self.read(Copy::before).flatten() != Some(before)
-                    || self.asked_before == Some(before)
-                {
-                    return None;
-                }
-                if automatic {
-                    if self.backfill_pages >= MAX_BACKFILL_PAGES {
-                        self.older_unavailable();
-                        return None;
-                    }
-                    self.backfill_pages += 1;
-                }
-                self.bring_older();
                 return None;
             }
             Said::NeedEvents { after } => {
@@ -2150,16 +2014,7 @@ impl<V: View> Conversation<V> {
             }
             Said::TakeBack { .. } => return None,
             Said::Place { place } => {
-                let key = (thread, self.mode.read_only);
-                if let Some(place) = &place {
-                    self.places.insert(key, place.clone());
-                } else {
-                    self.places.remove(&key);
-                }
-                if self.mode.read_only {
-                    self.finds = None;
-                    return None;
-                }
+                self.place.clone_from(&place);
                 Wants::Place(place)
             }
             Said::Closable { on } => {
@@ -2367,9 +2222,6 @@ impl<V: View> Conversation<V> {
         thread: ThreadId,
         written: impl Into<Written>,
     ) -> Option<MessageId> {
-        if self.is_transcript_for(thread) {
-            return None;
-        }
         let id = board.write(thread, written)?;
         self.sends(board, id, || Asking::message(thread, id));
         if self.thread() == Some(thread) {
@@ -2405,9 +2257,6 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn reply(&self, board: &Board, text: &str) -> Result<(), String> {
-        if self.mode.read_only {
-            return Err("This transcript is read-only".into());
-        }
         let asked = self.thread().and_then(|thread| {
             let listed = board.index.threads.get(&thread)?;
             listed.summary.question

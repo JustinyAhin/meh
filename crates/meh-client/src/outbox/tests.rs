@@ -118,7 +118,6 @@ impl Trial {
             message: None,
             may_wait: false,
             habitat: None,
-            is_coordinator: false,
         };
         let (thread, gateway) = (start.id, self.gateway());
         let id = self.outbox.start(gateway, start, None, WRITTEN);

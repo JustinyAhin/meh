@@ -280,7 +280,7 @@ impl Agents {
             None => path,
         };
         let shell = self.setup.shell(path.as_deref())?;
-        let tools = self.setup.tools(launch.thread);
+        let tools = self.setup.tools();
         let instructions = self.setup.instructions(launch.thread).to_owned();
         let servers = self.setup.servers(launch.thread);
         let spec = StartSession {

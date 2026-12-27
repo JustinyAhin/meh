@@ -33,8 +33,6 @@ enum CantAdopt {
     IsAbove,
     #[error("a chat can't be adopted")]
     IsAChat,
-    #[error("a coordinator thread can't be adopted")]
-    IsACoordinator,
     #[error("a thread can only adopt others in its project, or in one of the same group")]
     NotBeside,
     #[error("a thread in a sandbox can only adopt others in a sandbox of its project and device")]
@@ -94,7 +92,6 @@ fn may_adopt(
     let above = levels_above(view, coordinator);
     let has_a_parent = its.summary.parent;
     let refused = [
-        (its.summary.is_coordinator, CantAdopt::IsACoordinator),
         (its.summary.archived.is_some(), CantAdopt::Archived),
         (
             coordinator == thread || above.contains(&thread),

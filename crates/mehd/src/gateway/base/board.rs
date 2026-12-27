@@ -1,28 +1,17 @@
 mod asked_for;
 mod listed;
 
-use super::coordinator_display;
 use crate::now_ms;
 use asked_for::AskedFor;
 use listed::ForApps;
 use meh_link::api::{Index, Listed, News, States, Threads};
 use meh_proto::id::{DeviceId, ThreadId};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Deref,
-};
+use std::{collections::BTreeMap, ops::Deref};
 use tokio::sync::{broadcast, watch};
 
 const NEWS_HELD: usize = 1024;
 
 pub type Heard = (Option<DeviceId>, News);
-
-enum PendingNews {
-    Say(News),
-    Thread(ThreadId),
-    NotOnTheList(ThreadId),
-    ThreadRemovedNotListed(ThreadId),
-}
 
 pub struct Board {
     index: Index,
@@ -36,13 +25,11 @@ impl Board {
     pub fn new(index: Index) -> Self {
         let (news, _) = broadcast::channel(NEWS_HELD);
         let states = Some(States::said_by_the_gateway(&index, now_ms()));
-        let mut index = Index {
+        let index = Index {
             states,
             holds_messages: true,
-            supports_coordinator_setting: true,
             ..index
         };
-        coordinator_display::recompute(&mut index);
         Self {
             for_apps: ForApps::of(&index, now_ms()),
             index,
@@ -57,70 +44,8 @@ impl Board {
     }
 
     pub fn show_all(&mut self, news: Vec<News>) {
-        let recomputes_display = news.iter().any(|news| {
-            matches!(
-                news,
-                News::Thread { .. }
-                    | News::ThreadGone { .. }
-                    | News::Starting { .. }
-                    | News::All { .. }
-            )
-        });
-        if recomputes_display {
-            let mut pending = Vec::new();
-            for news in &news {
-                self.apply_pending(news.clone(), &mut pending);
-            }
-            let display_changed = coordinator_display::recompute(&mut self.index);
-            let mut sent_threads = BTreeSet::new();
-            let mut sent_not_listed = BTreeSet::new();
-            for item in pending {
-                match item {
-                    PendingNews::Say(news) => self.say(news),
-                    PendingNews::Thread(thread) => {
-                        let Some(listed) = self.index.threads.get(&thread).cloned() else {
-                            continue;
-                        };
-                        let listed = Box::new(listed);
-                        if self.for_apps.has(thread) {
-                            sent_threads.insert(thread);
-                            self.say(News::Thread { thread, listed });
-                        } else {
-                            sent_not_listed.insert(thread);
-                            self.tell_who_asked(thread, Some(listed));
-                        }
-                    }
-                    PendingNews::NotOnTheList(thread) => {
-                        let Some(listed) = self.index.threads.get(&thread).cloned() else {
-                            continue;
-                        };
-                        if !self.for_apps.has(thread) {
-                            sent_not_listed.insert(thread);
-                            self.tell_who_asked(thread, Some(Box::new(listed)));
-                        }
-                    }
-                    PendingNews::ThreadRemovedNotListed(thread) => {
-                        self.tell_who_asked(thread, None);
-                    }
-                }
-            }
-            for thread in display_changed {
-                let Some(listed) = self.index.threads.get(&thread).cloned() else {
-                    continue;
-                };
-                let listed = Box::new(listed);
-                if self.for_apps.has(thread) {
-                    if sent_threads.insert(thread) {
-                        self.say(News::Thread { thread, listed });
-                    }
-                } else if sent_not_listed.insert(thread) {
-                    self.tell_who_asked(thread, Some(listed));
-                }
-            }
-        } else {
-            for news in &news {
-                self.tell_all(news.clone());
-            }
+        for news in &news {
+            self.tell_all(news.clone());
         }
         let states = self.index.states_after(&news, now_ms());
         states.into_iter().for_each(|state| self.tell_all(state));
@@ -131,87 +56,6 @@ impl Board {
         states.into_iter().for_each(|state| self.tell_all(state));
         let changed = self.for_apps.settle_all(&self.index, now_ms);
         self.says_whats_listed(changed);
-    }
-
-    fn apply_pending(&mut self, news: News, pending: &mut Vec<PendingNews>) {
-        match news {
-            News::Thread { thread, listed } => self.put_pending(thread, Some(listed), pending),
-            News::ThreadGone { thread } => self.put_pending(thread, None, pending),
-            News::Notified { thread, .. } => {
-                self.index.apply(news.clone());
-                self.settle_pending([thread], pending);
-                pending.push(PendingNews::Say(news));
-            }
-            News::All { mut index } => {
-                coordinator_display::recompute(&mut index);
-                self.index.apply(News::All {
-                    index: index.clone(),
-                });
-                pending.push(PendingNews::Say(News::All { index }));
-                self.who_may_changed();
-            }
-            news => {
-                let is_who_may = matches!(news, News::State { .. });
-                self.index.apply(news.clone());
-                pending.push(PendingNews::Say(news));
-                if is_who_may {
-                    self.who_may_changed();
-                }
-            }
-        }
-    }
-
-    fn put_pending(
-        &mut self,
-        thread: ThreadId,
-        listed: Option<Box<Listed>>,
-        pending: &mut Vec<PendingNews>,
-    ) {
-        let was = self.index.threads.get(&thread);
-        let place = |listed: &Listed| (listed.worker, listed.project);
-        let is_elsewhere = was.map(place) != listed.as_deref().map(place);
-        let around = self.for_apps.is_put(thread, was, listed.as_deref());
-        let was_listed = self.for_apps.has(thread);
-        self.index.apply(match listed {
-            Some(listed) => News::Thread { thread, listed },
-            None => News::ThreadGone { thread },
-        });
-        if is_elsewhere {
-            self.who_may_changed();
-        }
-        let came = self.settle_pending(around, pending).contains(&thread);
-        if came {
-            return;
-        }
-        if self.index.threads.contains_key(&thread) {
-            if self.for_apps.has(thread) {
-                pending.push(PendingNews::Thread(thread));
-            } else {
-                pending.push(PendingNews::NotOnTheList(thread));
-            }
-        } else if was_listed {
-            pending.push(PendingNews::Say(News::ThreadGone { thread }));
-        } else {
-            pending.push(PendingNews::ThreadRemovedNotListed(thread));
-        }
-    }
-
-    fn settle_pending(
-        &mut self,
-        around: impl IntoIterator<Item = ThreadId>,
-        pending: &mut Vec<PendingNews>,
-    ) -> Vec<ThreadId> {
-        let changed = self.for_apps.settle(&self.index, around, now_ms());
-        let came = changed.came.clone();
-        for thread in changed.came {
-            pending.push(PendingNews::Thread(thread));
-        }
-        if !changed.left.is_empty() {
-            pending.push(PendingNews::Say(News::LeftTheList {
-                threads: changed.left,
-            }));
-        }
-        came
     }
 
     fn tell_all(&mut self, news: News) {

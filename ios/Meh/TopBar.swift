@@ -179,7 +179,7 @@ private struct BesideItem: View {
     }
 }
 
-struct PullRequestNumber: View {
+private struct PullRequestNumber: View {
     let pr: PullRequests
 
     var body: some View {

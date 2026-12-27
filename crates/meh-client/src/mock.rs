@@ -1205,7 +1205,6 @@ impl Mock {
                 choice: start.choice,
                 parent: start.parent,
                 is_sandboxed: start.habitat == Some(HabitatKind::Sandbox),
-                is_coordinator: false,
             },
         };
         let summary = Summary::start(&first).map_err(|e| ClientError::Unreadable(e.to_string()))?;

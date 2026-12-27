@@ -70,7 +70,6 @@ impl Apart {
             message: None,
             is_chat: false,
             is_folder: false,
-            is_coordinator: false,
             id: ThreadId::made_at(1),
             title: Some(title.into()),
             setup: Setup::default(),

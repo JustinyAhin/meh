@@ -1,4 +1,3 @@
-import { AnswerStatus } from "./answer-status.ts";
 import { Aloud } from "./aloud.ts";
 import { bringsWith, leaveAll, mediaComes } from "./arrival.ts";
 import { Asking } from "./asking.ts";
@@ -82,9 +81,6 @@ const waiting = new Map<number, (reply: AppReply) => void>();
 const addresses = new Map<number, (address: string | null) => void>();
 
 const frames = new Frames({
-  get readOnly() {
-    return !!summary?.read_only;
-  },
   get look() {
     return look;
   },
@@ -161,14 +157,6 @@ const context: ViewContext = {
   frames,
   wholeSteps,
   wholeTurns,
-  get readOnly() {
-    return !!summary?.read_only;
-  },
-  jumpToMessage(seq) {
-    returning = null;
-    wanted = { seq, words: [], smooth: true };
-    goToWanted(true);
-  },
   asking,
   opened,
   mood,
@@ -204,9 +192,7 @@ const silence = new Silence(draw);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
-const loadEarlier = el("button", { class: "entry line load-earlier", hidden: true, onclick: () => requestOlder(false) }, "Load earlier messages");
-const answerStatus = new AnswerStatus(send);
-const column = el("main", {}, earlier, loadEarlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp, answerStatus.el);
+const column = el("main", {}, earlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -301,11 +287,10 @@ function drawNow() {
   const before = asking.card?.id;
   if (log.missingAfter === null) turns.showDismissed(summary.asks_nothing);
   scroll.resize(() => {
-    asking.update(context.readOnly ? null : (turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
+    asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
     drawSending();
     drawHeld();
-    answerStatus.update(summary!, turns.last, mood);
   });
   const now = asking.card?.id;
   if (before && before !== now && before === answered) scroll.toBottom();
@@ -320,7 +305,6 @@ function drawNow() {
   showWays();
   keepTime();
   goToWanted();
-  updateHistory();
 }
 
 let sentNow = new Map<Id, number>();
@@ -345,11 +329,11 @@ let drawnSending: { sending: Sending[]; sentNow: string } | null = null;
 function drawSending() {
   keepWhatIsStillSentNow();
   silence.hear(sending);
-  const goes = sending.filter((message) => (turns.filter === "all" || !message.from) && (context.readOnly || !waitsInTray(message)));
-  const now = `${turns.asideRev} ${[...sentNow.keys()]} ${goes.map(({ id }) => id)}`;
+  const goes = sending.filter((message) => !waitsInTray(message));
+  const now = `${[...sentNow.keys()]} ${goes.map(({ id }) => id)}`;
   if (sending === drawnSending?.sending && now === drawnSending.sentNow) return;
   drawnSending = { sending, sentNow: now };
-  const goesNow = turns.queue.filter((message) => context.readOnly || isSentNow(message)).map((message) => ({ ...message, at_ms: sentNow.get(message.id) ?? log.at(message.seq)?.at_ms ?? 0 }));
+  const goesNow = turns.queue.filter(isSentNow).map((message) => ({ ...message, at_ms: sentNow.get(message.id)! }));
   onItsWay.update(goes, goesNow, summary!.seq === 0);
 }
 
@@ -363,8 +347,8 @@ function itDoes(): Does {
 let saidHeld = "";
 function drawHeld() {
   const hasBegun = turns.isReading || turns.last?.state === "running";
-  saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.platform === "desktop" && !context.readOnly);
-  startingLine.hidden = turns.filter === "answers_only" || (!turns.isReading && (hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start));
+  saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.platform === "desktop");
+  startingLine.hidden = !turns.isReading && (hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start);
 }
 
 function dropWhatLanded() {
@@ -384,26 +368,17 @@ function drawAside() {
   const isInATurn = turns.isReading || does === "running";
   const late = sending.filter((message) => waitsInTray(message) && !message.from).map(inTray);
   drawReason();
-  tray.aims(context.readOnly ? null : summary!.goal);
+  tray.aims(summary!.goal);
   const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
-  tray.update(context.readOnly ? [] : [...queue, ...late], agent, does);
-  if (turns.filter === "answers_only") {
-    waits.update([], [], false);
-    going.update([], []);
-    return;
-  }
-  waits.update(isInATurn ? [] : awaited(waitsFor, turns.going), isInATurn ? [] : wakeUps, context.readOnly);
+  tray.update([...queue, ...late], agent, does);
+  waits.update(isInATurn ? [] : awaited(waitsFor, turns.going), isInATurn ? [] : wakeUps);
   going.update(turns.going, background);
 }
 
 let saidWhy = false;
 function drawReason() {
-  if (context.readOnly) {
-    saidWhy = false;
-    return tray.explains(null);
-  }
   const yours = sending.filter((message) => waitsInTray(message) && !message.from && message.not_sent === null && !message.held);
   const silent = yours.map((message) => silence.keepsBack(message)).find((name) => name !== null) ?? null;
   const its = absent?.of === thread && !summary!.has_expired ? absent.now : null;
@@ -492,7 +467,7 @@ function apply(event: Event) {
 
 function replay() {
   const before = turns;
-  turns = new Turns(summary!.filter);
+  turns = new Turns();
   turns.showMade(made?.of === thread ? made.all : []);
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
@@ -501,7 +476,7 @@ function replay() {
   turns.goOnFrom(before);
   pointedOut = null;
   seen += turns.news - before.news;
-  earlier.hidden = log.first <= 1 || turns.filter === "answers_only";
+  earlier.hidden = log.first <= 1;
 }
 
 function put(events: Event[], fold: HTMLElement | null = null): boolean {
@@ -527,10 +502,7 @@ function setThought(thought = "") {
 }
 
 function moodChanged() {
-  scroll.resize(() => {
-    conversation.tick(clock());
-    if (summary) answerStatus.update(summary, turns.last, mood);
-  });
+  scroll.resize(() => conversation.tick(clock()));
 }
 
 function setAway() {
@@ -561,25 +533,6 @@ function whenStill(change: () => void) {
   else change();
 }
 
-let loadingHistory: "automatic" | "explicit" | null = null;
-let stoppedBefore: number | null = null;
-
-function requestOlder(automatic: boolean) {
-  if (log.first <= 1 || loadingHistory !== null || (turns.filter !== "answers_only" && stoppedBefore !== log.first)) return;
-  loadingHistory = automatic ? "automatic" : "explicit";
-  earlier.hidden = false;
-  loadEarlier.hidden = true;
-  send({ call: "needOlder", before: log.first, automatic });
-}
-
-function updateHistory() {
-  if (turns.filter !== "answers_only") return;
-  const empty = !turns.visible.length && !turns.queue.some(({ from }) => from === "you") && !sending.some(({ from }) => !from);
-  if ((empty || turns.needsHistory) && stoppedBefore !== log.first) requestOlder(true);
-  earlier.hidden = loadingHistory === null;
-  loadEarlier.hidden = log.first <= 1 || loadingHistory !== null;
-}
-
 let returning: Place | null = null;
 
 function showAll(place: Place | null | undefined) {
@@ -607,43 +560,32 @@ function openAt(place: Place | null | undefined) {
   const node = place && !asking.card && conversation.find(place.key);
   if (node) scroll.goTo(node, place.offset);
   returning = place && !node && log.first > 1 ? place : null;
-  if (returning && !asking.card && stoppedBefore !== log.first) requestOlder(false);
   fill();
   showWays();
 }
 
-let wanted: { seq: number; words: string[]; isAway?: boolean; smooth?: boolean } | null = null;
+let wanted: { seq: number; words: string[]; isAway?: boolean } | null = null;
 
 let pointedOut: { spot: Spot; words: string[] } | null = null;
 
 function pointAgain(): HTMLElement | null {
   if (!pointedOut) return null;
   const { spot, words } = pointedOut;
-  const node = conversation.reveal(spot);
-  if (!node) return null;
-  const line = lineWith(node, words);
+  const line = lineWith(conversation.reveal(spot), words);
   openAround(line);
   pointOut(line, words);
   return line;
 }
 
-let highlightTimer: ReturnType<typeof setTimeout> | undefined;
-
 function pointAtNothing() {
-  clearTimeout(highlightTimer);
-  conversation.el.querySelector(".jump-target")?.classList.remove("jump-target");
   pointedOut = null;
   pointOut(null);
 }
 
-function goToWanted(explicit = false) {
+function goToWanted() {
   const event = wanted && log.at(wanted.seq);
-  if (!wanted) return;
-  if (!event) {
-    if (wanted.seq < log.first && (explicit || stoppedBefore !== log.first)) requestOlder(false);
-    return;
-  }
-  const { words, smooth, seq } = wanted;
+  if (!wanted || !event) return;
+  const { words } = wanted;
   if (event.kind === "skipped" && !wanted.isAway) {
     const asked = wanted;
     return wholeTurns.bring(event.seq, (came) => {
@@ -655,24 +597,8 @@ function goToWanted(explicit = false) {
   wanted = null;
   const spot = turns.spot(event);
   if (!spot) return;
-  pointAtNothing();
   pointedOut = { spot, words };
-  const target = pointAgain();
-  if (!target) {
-    pointAtNothing();
-    if (turns.filter === "answers_only") send({ call: "openTranscript", atSeq: seq });
-    return;
-  }
-  if (!words.length) {
-    void target.offsetWidth;
-    target.classList.add("jump-target");
-    const pace = Number(getComputedStyle(target).getPropertyValue("--pace"));
-    highlightTimer = setTimeout(() => {
-      pointAtNothing();
-      fill();
-    }, 480 * Math.max(1, pace));
-  }
-  scroll.goTo(target, box.clientHeight / 4, smooth);
+  scroll.goTo(pointAgain()!, box.clientHeight / 4);
   fill();
   showWays();
 }
@@ -696,21 +622,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     frames.clear();
     leaveAll();
     wholeStage = null;
-    const changedView = id !== thread || next.read_only !== summary?.read_only || next.filter !== summary?.filter;
-    if (changedView) {
-      tray.clear();
-      onItsWay.update([], [], false);
-      waits.update([], [], false);
-      going.update([], []);
-      clearTimeout(telling);
-      told = null;
-    }
-    loadingHistory = stoppedBefore = null;
-    loadEarlier.hidden = true;
-    drawnSending = null;
+    if (id !== thread) tray.clear();
     menu.close();
     if (viewer.open) viewer.close();
-    if (changedView) {
+    if (id !== thread) {
       opened.clear();
       wholeSteps.clear();
     }
@@ -784,17 +699,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   older({ events }) {
     whenStill(() => {
-      const automatic = loadingHistory === "automatic";
-      loadingHistory = null;
-      if (put(events)) {
-        if (turns.filter === "all") loadEarlier.hidden = true;
-        if (returning && scroll.following) openAt(returning);
-      } else if (log.first > 1) {
-        stoppedBefore = log.first;
-        earlier.hidden = true;
-        loadEarlier.hidden = false;
-        if (automatic && wanted && wanted.seq < log.first) requestOlder(false);
-      }
+      if (put(events) && returning && scroll.following) openAt(returning);
     });
   },
   append({ event, summary: next }) {
@@ -919,7 +824,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   find({ seq, words }) {
     wanted = { seq, words };
-    goToWanted(true);
+    goToWanted();
   },
   dismiss,
   secretTold({ request, error }) {
@@ -1005,7 +910,6 @@ box.addEventListener(
     clearTimeout(telling);
     const from = thread;
     telling = setTimeout(() => {
-      if (wanted && context.readOnly) return;
       const place = scroll.place;
       const now = `${thread} ${JSON.stringify(place)}`;
       if (thread !== from || now === told) return;

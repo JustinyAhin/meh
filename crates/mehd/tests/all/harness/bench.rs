@@ -309,7 +309,6 @@ impl Bench {
             message: None,
             is_chat: false,
             is_folder: false,
-            is_coordinator: false,
             id: ThreadId::made_at(1),
             title: None,
             setup: Default::default(),

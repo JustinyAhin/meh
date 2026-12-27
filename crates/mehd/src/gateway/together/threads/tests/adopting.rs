@@ -320,24 +320,3 @@ async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
     assert_eq!(refused.kind, FailureKind::NoThread);
     assert!(its.home.near.wasnt_asked(is_news));
 }
-
-#[tokio::test]
-async fn a_coordinator_thread_cannot_be_adopted_under_another_parent() {
-    let its = Adopting::new();
-    its.far_has(adopted(), |summary| summary.is_coordinator = true);
-    let refused = its.adopts(adopted()).await.unwrap_err();
-    assert_eq!(refused, "a coordinator thread can't be adopted");
-    assert_eq!(its.parent_of(adopted()), None);
-
-    its.far_has(adopted(), |summary| {
-        summary.is_coordinator = true;
-        summary.archived = Some(Archived::ByHand);
-    });
-    let refused = its.adopts(adopted()).await.unwrap_err();
-    assert_eq!(refused, "a coordinator thread can't be adopted");
-
-    its.near_has(coordinator(), |summary| summary.is_coordinator = true);
-    its.far_has(adopted(), |_| {});
-    its.adopts(adopted()).await.unwrap();
-    assert_eq!(its.parent_of(adopted()), Some(coordinator()));
-}

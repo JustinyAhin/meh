@@ -42,7 +42,6 @@ export class AppFrame extends Framed {
 
   constructor(its: Its, speaks: Speaks, preview: Preview | null = null) {
     super(its, { isViewed: speaks.isOurs || !!preview, preview });
-    if (its.frames.around.readOnly && !speaks.isOurs) this.stage.inert = true;
     this.title = speaks.title;
     this.what = speaks.isOurs ? "light" : "original";
     this.page = speaks.page;
@@ -146,7 +145,7 @@ export class AppFrame extends Framed {
     const failed = { result: { isError: true } };
     const { file } = this.#speaks;
     if (file && method === "resources/read" && file.uri === (params as { uri?: unknown } | undefined)?.uri) return this.#counted(() => this.#read(file));
-    if ((this.#speaks.isOurs || this.#around.readOnly) && method !== "ui/initialize" && method !== "ping") return notSupported(method);
+    if (this.#speaks.isOurs && method !== "ui/initialize" && method !== "ping") return notSupported(method);
     switch (method) {
       case "ui/initialize":
         this.hasAnswered = true;
@@ -155,7 +154,7 @@ export class AppFrame extends Framed {
           result: {
             protocolVersion: PROTOCOL,
             hostInfo: { name: "meh", version: "1" },
-            hostCapabilities: this.#speaks.isOurs || this.#around.readOnly
+            hostCapabilities: this.#speaks.isOurs
               ? { serverResources: {} }
               : {
                   openLinks: {},

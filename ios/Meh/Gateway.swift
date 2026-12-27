@@ -72,7 +72,6 @@ extension Gateway {
 }
 
 struct ThreadInfo: Codable, Equatable, Sendable {
-    let isTranscript: Bool
     let title: String
     let project: String
     let projectName: String
@@ -647,14 +646,6 @@ final class Gateway {
 
     var hasConnectionBox: Bool {
         cutOff != nil && !isShutOut
-    }
-
-    func openTranscript(_ thread: String) {
-        tell(["ask": "open_transcript", "thread": thread])
-    }
-
-    func closeTranscript() {
-        tell(["ask": "close_transcript"])
     }
 
     func chose(_ thread: String? = nil) {

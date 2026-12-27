@@ -765,7 +765,6 @@ fn a_subthread_is_linked_to_the_trace_of_its_first_turn() {
         thread: below,
         title: "Look".into(),
         files: vec![],
-        prompt: None,
     };
     let spans = traced(
         Ended::Finished,

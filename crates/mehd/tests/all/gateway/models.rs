@@ -173,7 +173,6 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         message: None,
         may_wait: false,
         habitat: None,
-        is_coordinator: false,
     };
     let refused = remote.app.ask(start).await;
     let is_no_model = |refused: ClientError| match refused {
@@ -234,7 +233,6 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         message: None,
         may_wait: false,
         habitat: None,
-        is_coordinator: false,
     };
     let started = remote.app.ask(start).await.unwrap().thread;
     until(&mut news, &mut index, |index| {

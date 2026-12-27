@@ -70,16 +70,8 @@ impl Actor {
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
         let (mut change, still_waiting) = self.whats_new()?;
-        let added_wait = begins
-            .iter()
-            .any(|kind| matches!(kind, EventKind::Waiting(_)));
         change.events.extend(begins);
         change.tool_calls.extend(tool_call);
-        if self.summary.is_coordinator && added_wait {
-            let mut local = change.local.take().unwrap_or_else(|| self.next_local());
-            local.dispatched_work_in_turn = true;
-            change.local = Some(local);
-        }
         let mut asks_you = None;
         if fact.is_some() || !waits.is_empty() {
             let tries = self.next_local().tries;

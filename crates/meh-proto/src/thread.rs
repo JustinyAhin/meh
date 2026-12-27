@@ -1,4 +1,3 @@
-mod display;
 mod now;
 mod pace;
 mod short;
@@ -6,7 +5,6 @@ mod status;
 mod stored;
 mod trail;
 
-pub use display::{ChildBlocker, ChildBlockerReason, ThreadDisplay, ThreadLayout};
 pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
 pub use pace::{Pace, Rest, UnderWay};
 pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
@@ -97,8 +95,6 @@ pub struct Summary {
     pub parent: Option<ThreadId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_sandboxed: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_coordinator: bool,
     running: bool,
     pub question: Option<QuestionId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -212,7 +208,6 @@ impl Summary {
             choice,
             parent,
             is_sandboxed,
-            is_coordinator,
         } = &event.kind
         else {
             return Err(ApplyError::NotCreated);
@@ -224,7 +219,6 @@ impl Summary {
             choice: choice.clone(),
             parent: *parent,
             is_sandboxed: *is_sandboxed,
-            is_coordinator: *is_coordinator,
             running: false,
             question: None,
             asked: String::new(),
@@ -384,7 +378,6 @@ impl Summary {
                 usage,
                 nothing_for_you,
                 goes_on,
-                answer_pending,
             } => {
                 self.running = false;
                 self.goes_on = *goes_on;
@@ -394,14 +387,13 @@ impl Summary {
                     self.stop_waiting();
                 }
                 self.step = None;
-                let is_silent = *nothing_for_you || *answer_pending;
                 if let TurnEnd::Failed { error } = end {
                     self.said = gist::line(error);
-                } else if !self.asks_something() && !is_silent {
+                } else if !self.asks_something() && !nothing_for_you {
                     self.said = None;
                 }
                 let says_something = *end != TurnEnd::Interrupted && !self.asks_something();
-                if says_something && !is_silent && self.parent.is_none() {
+                if says_something && !nothing_for_you && self.parent.is_none() {
                     self.is_unread_from(event.seq, None);
                 }
                 self.usage.add(&usage.all);
@@ -642,10 +634,6 @@ impl Summary {
         self.question.is_some() || self.secret.is_some()
     }
 
-    pub fn is_blocked(&self) -> bool {
-        self.blocked
-    }
-
     pub fn still_asks(&self, kind: &EventKind) -> bool {
         match kind {
             EventKind::Asked { id, .. } => self.question == Some(*id),
@@ -752,7 +740,6 @@ mod tests {
                     },
                     parent: None,
                     is_sandboxed: false,
-                    is_coordinator: false,
                 },
             };
             Self(Summary::start(&created).unwrap())
@@ -916,7 +903,6 @@ mod tests {
         let waits = EventKind::Note {
             text: "It waits for you.".into(),
             waits_for_you: true,
-            is_failure: false,
         };
         for ends in [waits, finished(TurnEnd::Interrupted)] {
             let mut log = Log::new();
@@ -1731,60 +1717,5 @@ mod tests {
                 assert_eq!(log.0.goes_on_by_itself(), goes_on, "{what}, event {at}");
             }
         }
-    }
-
-    #[test]
-    fn coordinator_created_and_answer_pending_stay_silent() {
-        let created = Event {
-            seq: 1,
-            at_ms: 1,
-            kind: EventKind::Created {
-                title: "Coordinator".into(),
-                profile: ProfileId::made_at(1),
-                choice: ModelChoice {
-                    model: "opus".into(),
-                    effort: None,
-                },
-                parent: None,
-                is_sandboxed: false,
-                is_coordinator: true,
-            },
-        };
-        let mut summary = Summary::start(&created).unwrap();
-        assert!(summary.is_coordinator);
-
-        summary
-            .apply(&Event {
-                seq: 2,
-                at_ms: 2,
-                kind: EventKind::TurnStarted,
-            })
-            .unwrap();
-        summary
-            .apply(&Event {
-                seq: 3,
-                at_ms: 3,
-                kind: EventKind::AgentMessage {
-                    id: MessageId::made_at(1),
-                    content: vec![Block::text("Nothing for you.")],
-                },
-            })
-            .unwrap();
-        assert_eq!(summary.said.as_deref(), Some("Nothing for you."));
-        summary
-            .apply(&Event {
-                seq: 4,
-                at_ms: 4,
-                kind: EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    usage: Usage::default().into(),
-                    nothing_for_you: false,
-                    goes_on: false,
-                    answer_pending: true,
-                },
-            })
-            .unwrap();
-        assert_eq!(summary.said.as_deref(), Some("Nothing for you."));
-        assert!(!summary.is_unread());
     }
 }

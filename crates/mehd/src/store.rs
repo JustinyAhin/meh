@@ -34,16 +34,14 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, texts},
-    event::{
-        self, Event, EventKind, ReplyTarget, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage,
-    },
+    event::{self, Event, EventKind, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage},
     id::{BlobId, DeviceId, ProjectId, ThreadId},
     tally::Tally,
     thread::{ApplyError, Summary},
 };
 use meh_thread::{
-    Approval, CoordinatorTracker, Edits, GoalTurns, HadSeen, Hold, Interrupt, ItsPullRequest,
-    Question, TooLate, Tries, Withdraws,
+    Approval, Edits, GoalTurns, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Tries,
+    Withdraws,
 };
 use output::{Output, Printed, Stays, expiry::ExpiryState, moving, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
@@ -331,12 +329,6 @@ pub struct Local {
     pub unshown_secret: Option<SecretRequest>,
     #[serde(default)]
     pub run: Option<SavedRun>,
-    #[serde(default, skip_serializing_if = "CoordinatorTracker::is_empty")]
-    pub coordinator: CoordinatorTracker,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_request: Option<ReplyTarget>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub dispatched_work_in_turn: bool,
 }
 
 impl Local {

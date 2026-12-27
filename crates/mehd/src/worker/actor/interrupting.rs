@@ -212,7 +212,6 @@ impl Actor {
             usage: Default::default(),
             nothing_for_you: false,
             goes_on: true,
-            answer_pending: false,
         });
         change.items.push(ItemChange::WithdrawAll(GO_ON));
         let mut local = self.next_local();

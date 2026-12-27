@@ -203,7 +203,6 @@ fn event_said(event: EventKind) -> Said {
             usage,
             nothing_for_you: false,
             goes_on: false,
-            answer_pending: false,
         } => Said::TurnEnded(wire::TurnEnded {
             how: match end {
                 TurnEnd::Finished => wire::Ended::Finished,

@@ -81,7 +81,7 @@ impl Meh {
 }
 
 impl SessionSetup for Meh {
-    fn tools(&self, _: ThreadId) -> Value {
+    fn tools(&self) -> Value {
         json!([{"name": "user_notify", "description": "Leave a note",
             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
     }

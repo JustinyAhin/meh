@@ -102,7 +102,6 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             message: None,
             may_wait: false,
             habitat: None,
-            is_coordinator: false,
         };
         let start = Box::new(start);
         let from = Commits {
@@ -115,7 +114,6 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
                 start,
                 from: Some(from),
                 parcel: None,
-                from_default_branch: false,
             })
             .await
     };

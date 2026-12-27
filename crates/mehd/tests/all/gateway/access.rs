@@ -140,7 +140,6 @@ async fn a_phone_reads_starts_and_answers_threads() {
         message: None,
         may_wait: false,
         habitat: None,
-        is_coordinator: false,
     };
     let thread = phone.ask(start).await.unwrap().thread;
     let is_listed = async || remote.net.gateway.index().threads.contains_key(&thread);

@@ -202,12 +202,9 @@ struct Shell: View {
         .animation(Motion.usual, value: trail.last)
         .onChange(of: trail.place, initial: true) { _, now in
             card.close()
-            let previous = gateway.open
             gateway.open = now.thread
             if let thread = now.thread {
-                if previous != thread || gateway.threads[thread]?.isTranscript != true {
-                    gateway.tell(["ask": "open", "thread": thread])
-                }
+                gateway.tell(["ask": "open", "thread": thread])
             } else {
                 gateway.tell(["ask": "close"])
             }
@@ -280,10 +277,7 @@ struct Shell: View {
                 coversThread: !seen(in: layout).contains(.place), isWide: $panelWide,
                 showMessage: { showMessage(in: layout) },
                 openThread: { thread in
-                    if thread == trail.place.thread {
-                        gateway.chose(thread)
-                        return showMessage(in: layout)
-                    }
+                    if thread == trail.place.thread { return showMessage(in: layout) }
                     trail.opensFromPanel(thread, isExpanded: panelWide)
                 }
             ) { trail.back() }

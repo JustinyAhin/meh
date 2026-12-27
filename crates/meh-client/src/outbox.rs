@@ -1004,7 +1004,6 @@ fn listed(
             choice: start.choice.clone(),
             parent: start.parent,
             is_sandboxed: start.habitat == Some(HabitatKind::Sandbox),
-            is_coordinator: false,
         },
     };
     let mut summary = Summary::not_created_yet(&created, goes).ok()?;

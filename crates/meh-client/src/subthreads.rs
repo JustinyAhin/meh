@@ -5,7 +5,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::ThreadId,
-    thread::{Needs, State, ThreadLayout, Went},
+    thread::{Needs, State, Went},
 };
 use serde::Serialize;
 use std::{
@@ -27,13 +27,6 @@ pub struct Now {
     pub device: Option<String>,
     pub project: Option<String>,
     pub pr: Option<Together>,
-}
-
-pub fn has_transcript(index: &Index, thread: ThreadId) -> bool {
-    index
-        .threads
-        .get(&thread)
-        .is_some_and(|listed| listed.display.layout == ThreadLayout::Coordinator)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +137,6 @@ fn needs_by_child(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Promote
     }
     needs
 }
-
 pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
     let Some(its) = index.threads.get(&parent) else {
         return BTreeMap::new();
@@ -425,7 +417,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn coordinator_has_transcript_and_nested_subthreads_list_their_children() {
+    fn nested_subthreads_list_their_children() {
         let mut bench = Bench::new();
         let parent = bench.thread("Release", |_| {});
         let child = bench.thread("Build", |s| {
@@ -436,10 +428,7 @@ mod tests {
             s.parent = Some(child);
             s.pretend("running", true);
         });
-        let index = &mut bench.index;
-        index.threads.get_mut(&parent).unwrap().display.layout = ThreadLayout::Coordinator;
-        assert!(has_transcript(index, parent));
-        assert!(!has_transcript(index, child));
+        let index = &bench.index;
         let unsent = BTreeSet::new();
         assert_eq!(
             section(index, parent, &unsent, 0).unwrap().rows[0].thread,

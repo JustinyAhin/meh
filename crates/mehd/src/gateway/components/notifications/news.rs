@@ -1,5 +1,4 @@
 use super::{MINUTE_MS, Row};
-use crate::gateway::base::coordinator_display::is_blocking_approval;
 use meh_link::api::{
     Listed,
     notifications::{About, Happened, Notification},
@@ -35,12 +34,7 @@ fn about(status: &Status) -> About {
     }
 }
 
-fn newest(
-    thread: ThreadId,
-    listed: &Listed,
-    under_active_coordinator: bool,
-    unanswered_by_parent: bool,
-) -> Option<Newest> {
+fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
     let summary = &listed.summary;
     let is = |id: String, at_ms, what| {
         Some(Newest {
@@ -49,27 +43,6 @@ fn newest(
             what,
         })
     };
-    if under_active_coordinator {
-        if summary.archived.is_some() {
-            return None;
-        }
-        let status = &listed.status;
-        if let Some((Needs::Answer, since)) = status.needs.zip(status.needs_since_ms) {
-            if let Some(secret) = summary.secret.as_ref() {
-                return is(
-                    format!("secret-{}", secret.id),
-                    since,
-                    needs_you(summary.said.clone()),
-                );
-            }
-            if is_blocking_approval(listed) || (unanswered_by_parent && summary.question.is_some())
-            {
-                let question = summary.question.map(|id| format!("asked-{id}"))?;
-                return is(question, since, needs_you(summary.said.clone()));
-            }
-        }
-        return None;
-    }
     if let Some(why) = summary.archived {
         let is_news = matches!(why, Archived::Merged | Archived::Closed);
         let at = summary.archived_at_ms.filter(|_| is_news)?;
@@ -112,7 +85,7 @@ fn newest(
 
 #[cfg(test)]
 pub fn whats_news(thread: ThreadId, listed: &Listed) -> Option<Happened> {
-    newest(thread, listed, false, false).map(|new| new.what)
+    newest(thread, listed).map(|new| new.what)
 }
 
 #[derive(Debug, PartialEq)]
@@ -128,9 +101,6 @@ pub(super) struct Around {
     pub(super) is_away: bool,
     pub(super) is_put_back: bool,
     pub(super) is_put_away_by_you: bool,
-    pub(super) under_active_coordinator: bool,
-    pub(super) unanswered_by_parent: bool,
-    pub(super) was_unanswered_by_parent: bool,
 }
 
 pub(super) fn next(
@@ -141,15 +111,9 @@ pub(super) fn next(
     around: Around,
 ) -> Next {
     let summary = &listed.summary;
-    let Some(new) = newest(
-        thread,
-        listed,
-        around.under_active_coordinator,
-        around.unanswered_by_parent,
-    ) else {
+    let Some(new) = newest(thread, listed) else {
         let still_needs_you = row.is_some_and(|row| row.is.what.needs_you());
-        let goes_on_unread =
-            !around.under_active_coordinator && summary.unread.is_some() && !still_needs_you;
+        let goes_on_unread = summary.unread.is_some() && !still_needs_you;
         let went_along =
             summary.archived == Some(Archived::WithParent) && !around.is_put_away_by_you;
         return match row {
@@ -166,13 +130,7 @@ pub(super) fn next(
         return Next::Put(Box::new(row));
     }
     let was_there = match before {
-        Some(before) => newest(
-            thread,
-            before,
-            around.under_active_coordinator,
-            around.was_unanswered_by_parent,
-        )
-        .is_some_and(|old| old.id == new.id),
+        Some(before) => newest(thread, before).is_some_and(|old| old.id == new.id),
         None => around.now_ms.saturating_sub(new.at_ms) > NEWS_FOR_MS,
     };
     if was_there {

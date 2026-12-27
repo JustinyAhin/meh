@@ -67,7 +67,6 @@ async fn a_branch_other_threads_were_told_of_keeps_its_name() {
         thread: ThreadId::made_at(9),
         title: "Part".into(),
         files: vec![],
-        prompt: None,
     };
     bench.worker.record(parent, started).await.unwrap();
     bench.agent_calls_it("Better").await;

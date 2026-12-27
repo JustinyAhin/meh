@@ -59,13 +59,11 @@ use meh_proto::{
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, SubthreadSummary, would_end};
+use meh_thread::{Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, would_end};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
     sync::{
         Arc, Mutex, OnceLock, PoisonError, RwLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -194,20 +192,6 @@ pub enum Update {
     SetupsChanged,
 }
 
-pub struct SubthreadLookupResult {
-    pub summaries: Vec<SubthreadSummary>,
-    pub is_complete: bool,
-}
-
-pub type SubthreadLookup = Arc<
-    dyn Fn(
-            ThreadId,
-            ProjectId,
-        ) -> Pin<Box<dyn Future<Output = Option<SubthreadLookupResult>> + Send>>
-        + Send
-        + Sync,
->;
-
 pub struct NewThread {
     pub id: ThreadId,
     pub title: Option<String>,
@@ -217,7 +201,6 @@ pub struct NewThread {
     pub repo: PathBuf,
     pub is_chat: bool,
     pub is_folder: bool,
-    pub is_coordinator: bool,
     pub root: PathBuf,
     pub from: String,
     pub sandbox: Option<NewSandbox>,
@@ -354,10 +337,6 @@ enum Command {
     Record {
         kind: EventKind,
         tool_call: Option<SavedToolCall>,
-        tracks_dispatch: bool,
-    },
-    NoteDispatched {
-        tool_call: Option<SavedToolCall>,
     },
     SaveToolCall(SavedToolCall),
     WaitSaved {
@@ -459,7 +438,6 @@ struct Shared {
     has_looked: watch::Sender<bool>,
     letters: Notify,
     files: OnceLock<Files>,
-    subthread_lookup: OnceLock<SubthreadLookup>,
     repos_stay: RwLock<()>,
     trails: trails::Trails,
     media: Arc<Media>,
@@ -739,7 +717,6 @@ impl Worker {
             has_looked: watch::Sender::new(true),
             letters: Notify::new(),
             files: OnceLock::new(),
-            subthread_lookup: OnceLock::new(),
             repos_stay: RwLock::default(),
         });
         let worker = Self {
@@ -806,10 +783,6 @@ impl Worker {
 
     pub fn keep_files_in(&self, files: Files) {
         let _ = self.shared.files.set(files);
-    }
-
-    pub fn set_subthread_lookup(&self, lookup: SubthreadLookup) {
-        let _ = self.shared.subthread_lookup.set(lookup);
     }
 
     pub fn set_name(&self, name: String) {
@@ -1092,11 +1065,6 @@ impl Worker {
             .is_ok_and(|local| local.lives_in == LivesIn::Folder)
     }
 
-    pub fn is_coordinator(&self, thread: ThreadId) -> bool {
-        self.summary(thread)
-            .is_ok_and(|summary| summary.is_coordinator)
-    }
-
     pub async fn brings_commits(&self, of: ThreadId, to: ThreadId) -> Result<()> {
         self.shared.brings_commits(of, to).await
     }
@@ -1298,7 +1266,6 @@ impl Worker {
             choice,
             parent,
             is_sandboxed: matches!(lives_in, LivesIn::Sandbox(_)),
-            is_coordinator: new.is_coordinator,
         };
         let setup = Some(new.setup).filter(|setup| gets_files || *setup != Setup::default());
         let local = Local {
@@ -1829,43 +1796,11 @@ impl Worker {
     pub async fn record_tool(
         &self,
         thread: ThreadId,
-        kind: EventKind,
-        tool_call: Option<SavedToolCall>,
-    ) -> Result<()> {
-        let tracks_dispatch = matches!(
-            kind,
-            EventKind::SubthreadStarted { .. } | EventKind::SubthreadAdopted { .. }
-        );
-        self.record_tool_dispatch(thread, kind, tool_call, tracks_dispatch)
-            .await
-    }
-
-    pub async fn record_tool_dispatch(
-        &self,
-        thread: ThreadId,
         mut kind: EventKind,
         tool_call: Option<SavedToolCall>,
-        tracks_dispatch: bool,
     ) -> Result<()> {
         self.shared.media.describe(kind.content_mut()).await;
-        self.ask(
-            thread,
-            Command::Record {
-                kind,
-                tool_call,
-                tracks_dispatch,
-            },
-        )
-        .await
-    }
-
-    pub async fn note_dispatched(
-        &self,
-        thread: ThreadId,
-        tool_call: Option<SavedToolCall>,
-    ) -> Result<()> {
-        self.ask(thread, Command::NoteDispatched { tool_call })
-            .await
+        self.ask(thread, Command::Record { kind, tool_call }).await
     }
 
     pub async fn forget_notes(&self, is_gone: impl Fn(&str) -> bool) -> Result<()> {
@@ -1878,7 +1813,6 @@ impl Worker {
                 let forget = Command::Record {
                     kind: EventKind::Noted { by, note },
                     tool_call: None,
-                    tracks_dispatch: false,
                 };
                 self.ask(thread, forget).await?;
             }

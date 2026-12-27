@@ -219,13 +219,3 @@ test("on a phone the line stands alone until something waits", async () => {
   assert.equal(await summary(), true);
   assert.match(await seen(tab, ".tray"), /^maximus is offline\.\s+This goes out when it's back\. You can close the app\.\s+1 queued/);
 });
-
-test("answers include unsent messages from the person only", async () => {
-  const { tab } = await host.open("coordinator");
-  await send(tab, message("first", "From the phone"), message("second", "From another agent", { from: { thread: "child", title: "Migration" } }), message("third", "Once the gateway is back", { waits_for: "atlas", busy: false }));
-  const visible = await seen(tab, ".sending");
-  assert.match(visible, /From the phone/);
-  assert.doesNotMatch(visible, /From another agent/);
-  assert.match(await seen(tab, ".tray"), /Once the gateway is back/);
-  assert.deepEqual(tab.errors, []);
-});

@@ -404,9 +404,6 @@ impl Shell {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page.read(cx).is_transcript() {
-            return;
-        }
         if self.talks_here().is_some() {
             return self.stop_talking(cx);
         }
@@ -457,9 +454,7 @@ impl Shell {
             Ok(written) => written,
             Err(why) => return self.cant(sentence(&why), cx),
         };
-        if !self.say_to(thread, written, cx) {
-            return;
-        }
+        self.say_to(thread, written, cx);
         self.remember_project(project, cx);
         self.composer.focus(window, cx);
         self.follow_draft(window, cx);
@@ -473,11 +468,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.can_write_to(thread, window, cx) {
-            return false;
+        let can = self.can_write_to(thread, window, cx);
+        if can {
+            let written = self.hub.read(cx).board.drafts().noted(thread, things, text);
+            self.say_to(thread, written, cx);
         }
-        let written = self.hub.read(cx).board.drafts().noted(thread, things, text);
-        self.say_to(thread, written, cx)
+        can
     }
 
     fn can_write_to(
@@ -486,10 +482,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.page.read(cx).is_transcript_for(thread) {
-            self.cant("Go back to the conversation to send a message.", cx);
-            return false;
-        }
         let hub = self.hub.read(cx);
         let Some(listed) = hub.index.threads.get(&thread) else {
             return false;
@@ -563,12 +555,12 @@ impl Shell {
         drafts.written(of, text, &files)
     }
 
-    fn say_to(&self, thread: ThreadId, written: Written, cx: &mut Context<Self>) -> bool {
+    pub fn say_to(&self, thread: ThreadId, written: impl Into<Written>, cx: &mut Context<Self>) {
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                conversation.write(board, thread, written).is_some()
-            })
-        })
+                conversation.write(board, thread, written);
+            });
+        });
     }
 
     fn number_typed(&self, cx: &App) -> Option<usize> {
@@ -641,7 +633,6 @@ impl Shell {
             message: None,
             may_wait: false,
             habitat: None,
-            is_coordinator: false,
         };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
@@ -818,7 +809,7 @@ impl Shell {
             return None;
         };
         let listed = self.hub.read(cx).index.threads.get(&thread)?;
-        (listed.status.can_stop && !self.page.read(cx).is_transcript_for(thread)).then_some(thread)
+        listed.status.can_stop.then_some(thread)
     }
 
     fn is_composer_empty(&self, cx: &App) -> bool {

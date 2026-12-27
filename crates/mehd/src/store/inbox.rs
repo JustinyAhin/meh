@@ -97,8 +97,6 @@ pub enum Body {
         text: String,
         #[serde(default)]
         answers: Vec<QuestionId>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        is_answer_retry: bool,
     },
     Past {
         upto: u64,
@@ -173,7 +171,6 @@ pub const GO_ON: &str = "go-on";
 pub const PAST: &str = "past";
 pub const GOAL: &str = "goal";
 pub const GOAL_TURN: &str = "goal-turn";
-pub const ANSWER_RETRY: &str = "answer-retry";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letter {
@@ -438,7 +435,6 @@ fn send(db: &Connection, finished: Finished) -> Result<()> {
 
 fn put_news(db: &Connection, finished: Finished, work: Option<String>) -> Result<bool> {
     let parent = finished.parent;
-    let is_coordinator = read_summary(db, parent)?.is_some_and(|summary| summary.is_coordinator);
     let id = match finished.line {
         Some(line) => over(finished.thread, line),
         None => format!("over:{}:at:{}", finished.thread, crate::now_ms()),
@@ -449,7 +445,7 @@ fn put_news(db: &Connection, finished: Finished, work: Option<String>) -> Result
             finished: Box::new(finished),
             work,
         },
-        is_coordinator,
+        false,
     );
     put(db, parent, &NewItem { id, body, starts }, None)
 }
@@ -1032,28 +1028,6 @@ impl Item {
 
     pub fn goes_on(&self) -> bool {
         self.what(&[]) == What::GoOn
-    }
-
-    pub fn is_answer_retry(&self) -> bool {
-        match &self.body {
-            Body::Note {
-                is_answer_retry, ..
-            } => *is_answer_retry,
-            Body::Over { .. }
-            | Body::WaitOver { .. }
-            | Body::WaitCancelled { .. }
-            | Body::Goal { .. }
-            | Body::Message { .. }
-            | Body::Answer { .. }
-            | Body::Secret { .. }
-            | Body::PullRequest(_)
-            | Body::GoOn { .. }
-            | Body::Lost { .. }
-            | Body::Setup { .. }
-            | Body::Emptied
-            | Body::App { .. }
-            | Body::Past { .. } => false,
-        }
     }
 }
 

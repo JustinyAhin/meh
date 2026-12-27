@@ -78,11 +78,6 @@ pub fn descends(dir: &Path, older: &str, newer: &str) -> Option<bool> {
     }
 }
 
-pub fn has_commits_ahead_of_origin_default(repo: &Path, commit: &str) -> Option<bool> {
-    let origin_default = commit_at(repo, "refs/remotes/origin/HEAD")?;
-    descends(repo, commit, &origin_default).map(|is_ancestor| !is_ancestor)
-}
-
 fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
     descends(dir, older, newer) == Some(true)
 }
@@ -421,50 +416,5 @@ mod tests {
         fs::write(repo.repo().join("ignored"), "secret").unwrap();
         let ignored = if_uncommitted(&repo.repo(), "ignored");
         assert_eq!(ignored.as_deref(), Some("secret"));
-    }
-
-    #[test]
-    fn has_commits_ahead_of_origin_default_distinguishes_own_commits_and_missing_ref() {
-        let repo = Repo::new();
-        let initial = git(&repo.repo(), ["rev-parse", "HEAD"]).unwrap();
-        assert_eq!(
-            has_commits_ahead_of_origin_default(&repo.repo(), &initial),
-            None
-        );
-
-        git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
-        assert_eq!(
-            has_commits_ahead_of_origin_default(&repo.repo(), &initial),
-            Some(false)
-        );
-
-        let tree = repo.thread("Coordinator");
-        let base_tip = git(tree.folder(), ["rev-parse", "HEAD"]).unwrap();
-        assert_eq!(
-            has_commits_ahead_of_origin_default(&repo.repo(), &base_tip),
-            Some(false)
-        );
-
-        let other = repo.dir.join("other");
-        clone(repo.dir.join("remote.git").to_str().unwrap(), &other, None).unwrap();
-        give_identity(&other);
-        commit(&other, "remote-advance.txt");
-        git(&other, ["push", "--quiet"]).unwrap();
-        fetch(&repo.repo(), None).unwrap();
-        assert_eq!(
-            has_commits_ahead_of_origin_default(&repo.repo(), &base_tip),
-            Some(false)
-        );
-
-        commit(tree.folder(), "own-work.txt");
-        let own_tip = git(tree.folder(), ["rev-parse", "HEAD"]).unwrap();
-        assert_eq!(
-            has_commits_ahead_of_origin_default(&repo.repo(), &own_tip),
-            Some(true)
-        );
-        assert_eq!(
-            has_commits_ahead_of_origin_default(&repo.repo(), "not-a-commit"),
-            None
-        );
     }
 }

@@ -1,5 +1,4 @@
-import { projectAnswers } from "./answers.ts";
-import type { BackgroundTask, BesideBlock, Block, ConversationFilter, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction } from "./words.ts";
 import { date } from "./time.ts";
@@ -76,18 +75,12 @@ export class Turns {
   #isTold = false;
   going: Going[] = [];
   asideRev = 0;
-  #newsCount = 0;
-  #projection: ReturnType<typeof projectAnswers> | null = null;
-  readonly filter: ConversationFilter;
-  needsHistory = false;
-  #removed = new Set<Id>();
-
+  news = 0;
   #changed = new Set<Turn>();
   #steps = new Map<string, Begun>();
   #subjects = new Map<string, string>();
   #lastOf = new Map<string, Begun[]>();
   #behind = new Set<string>();
-  #knownRequests = new Set<Id>();
   #questions = new Map<Id, Of<"question">>();
   #secrets = new Map<Id, Of<"secret">>();
   #given: Of<"secret">[] = [];
@@ -110,22 +103,6 @@ export class Turns {
   #finishedAt: number | null = null;
   #awaitsTask = false;
   #unread: { at: number; seq: number } | null = null;
-
-  constructor(filter: ConversationFilter = "all") {
-    this.filter = filter;
-  }
-
-  get #answers() {
-    return this.#projection ??= projectAnswers(this.all, (id) => this.#removed.has(id) ? null : this.#heard.get(id)?.text);
-  }
-
-  get visible(): Turn[] {
-    return this.filter === "answers_only" ? this.#answers.turns : this.all;
-  }
-
-  get news(): number {
-    return this.filter === "answers_only" ? this.#answers.news : this.#newsCount;
-  }
 
   get last(): Turn | undefined {
     return this.all.at(-1);
@@ -221,7 +198,6 @@ export class Turns {
       case "user_message": {
         const { id, device, from: sender } = event;
         if (device !== null && !event.queued) this.#dropQuestions();
-        if (this.filter === "answers_only") this.#projection = null;
         this.#heard.set(id, { text: textOf(event.content), at, isYours: device !== null });
         this.#isTold ||= device !== null;
         const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
@@ -231,25 +207,16 @@ export class Turns {
         } else this.#take([message], at);
         break;
       }
-      case "delivered": {
-        const ids = [...event.messages, ...(event.answers ?? [])];
-        const queued = this.#unqueue(...ids);
-        this.needsHistory ||= queued.length < ids.length;
-        this.#take(queued, at);
+      case "delivered":
+        this.#take(this.#unqueue(...event.messages, ...(event.answers ?? [])), at);
         break;
-      }
       case "message_edited": {
-        const message = this.#heard.get(event.id);
-        if (message) message.text = textOf(event.content);
-        this.#projection = null;
         const queued = this.queue.find((message) => message.id === event.id);
         if (queued) Object.assign(queued, { content: withoutIntroduction(event.content, queued.sender), seq });
         this.asideRev++;
         break;
       }
       case "message_removed":
-        this.#removed.add(event.id);
-        this.#projection = null;
         this.#unqueue(event.id);
         break;
       case "message_held": {
@@ -265,12 +232,6 @@ export class Turns {
       case "turn_started":
         this.#start(at, seq);
         break;
-      case "answering": {
-        const turn = this.#between(seq);
-        turn.targets = event.messages;
-        this.#touch(turn);
-        break;
-      }
       case "turn_finished":
         this.#finish(event, at);
         break;
@@ -288,7 +249,7 @@ export class Turns {
         this.#endStepGroups(turn);
         this.#startClock(turn, at);
         turn.answer = item;
-        this.#newsCount++;
+        this.news++;
         break;
       }
       case "step":
@@ -344,10 +305,7 @@ export class Turns {
       }
       case "note":
         if (event.waits_for_you) this.#handToYou({ key, is: "yourTurn", text: event.text }, at, seq);
-        else {
-          const { turn, item } = this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
-          if (Boolean(event.is_failure)) turn.failureNote = item;
-        }
+        else this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
         break;
       case "goal_edited":
         this.#say({ key, is: "note", text: "You changed the goal.", mark: "goal" }, at, this.#between(seq));
@@ -356,7 +314,6 @@ export class Turns {
         this.#say({ key, is: "note", text: [GOAL_OVER[event.end], event.note].filter(Boolean).join(" "), mark: event.end === "met" ? "done" : "goal" }, at, this.#between(seq));
         break;
       case "asked": {
-        this.#knownRequests.add(event.id);
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
         const asked = this.#say({ key: id, is: "question", id, question, choices, pick, page: null, state: "open" }, at);
@@ -368,7 +325,6 @@ export class Turns {
       }
       case "answered": {
         const asked = this.#questions.get(event.id);
-        this.needsHistory ||= !this.#knownRequests.has(event.id);
         if (!asked) break;
         this.#questions.delete(event.id);
         asked.item.state = "answered";
@@ -386,7 +342,6 @@ export class Turns {
         break;
       }
       case "question_withdrawn": {
-        this.#knownRequests.add(event.id);
         const { id, question } = event;
         const state = event.dismissed ? "dismissed" : "withdrawn";
         const asked = this.#questions.get(id);
@@ -401,7 +356,6 @@ export class Turns {
         break;
       }
       case "secret_asked": {
-        this.#knownRequests.add(event.id);
         const { id, name, why, minutes } = event;
         this.#dropQuestions();
         const asked = this.#say({ key: id, is: "secret", id, name, why, minutes, state: "open", device: null, toldAt: at, path: null, until: null, gone: null }, at);
@@ -421,7 +375,6 @@ export class Turns {
         this.#toldOf(event, at, "declined");
         break;
       case "secret_withdrawn": {
-        this.#knownRequests.add(event.id);
         const asked = this.#secrets.get(event.id);
         if (!asked) {
           this.#say({ key: event.id, is: "secret", id: event.id, name: event.name, why: "", minutes: 0, state: "withdrawn", device: null, toldAt: at, path: null, until: null, gone: null }, at, this.#askedIn());
@@ -744,7 +697,6 @@ export class Turns {
       this.#stopped = this.#push(turn, { key, is: "stopped", canResume: true }, at);
       turn.end = this.#stopped.item;
     }
-    turn.answerPending = !!event.answer_pending;
     this.#close(turn, event.nothing_for_you);
     if (!isUnseen(turn)) this.#finishedAt = at;
   }
@@ -765,7 +717,7 @@ export class Turns {
     turn.quiet = nothingForYou;
     if (turn.quiet && turn.pr) this.#givePr(this.#thatHas(turn.pr) ?? turn, turn.pr);
     if (turn.answer?.is === "said" && turn.answer === lastWords(turn.items) && !turn.quiet) {
-      this.#newsCount++;
+      this.news++;
       this.#touch(turn, turn.answer);
     }
     this.#touch(turn);
@@ -928,7 +880,7 @@ export class Turns {
   }
 
   #say<F extends Fresh>(fresh: F, at: number, turn = this.#working()) {
-    if (fresh.is === "message") this.#newsCount++;
+    if (fresh.is === "message") this.news++;
     this.#endStepGroups(turn);
     const said = this.#push(turn, fresh, at);
     if (fresh.is === "said") {
@@ -940,7 +892,6 @@ export class Turns {
 
   #push<F extends Fresh>(turn: Turn, fresh: F, at: number): Of<F["is"]> {
     const item = { ...fresh, at, rev: 0, workedMs: workedAt(turn, at) } as unknown as ItemOf<F["is"]>;
-    if (turn.targets && (item.is === "reply" || item.is === "said")) Object.assign(item, { targets: turn.targets });
     turn.items.splice(turn.items.length - (this.#isYourTurn(turn) ? 1 : 0), 0, item);
     this.#touch(turn);
     return { turn, item };
@@ -979,7 +930,6 @@ export class Turns {
   #touch(turn: Turn, item?: Item) {
     if (item) item.rev++;
     turn.rev++;
-    this.#projection = null;
     this.#changed.add(turn);
   }
 
@@ -1058,7 +1008,6 @@ export class Turns {
 
   #toldOf({ id, device }: { id: Id; device: Id }, at: number, state: "given" | "declined"): Of<"secret"> | null {
     const asked = this.#secrets.get(id);
-    this.needsHistory ||= !this.#knownRequests.has(id);
     if (!asked) return null;
     this.#secrets.delete(id);
     Object.assign(asked.item, { state, device, toldAt: at });

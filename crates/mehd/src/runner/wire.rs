@@ -1809,7 +1809,6 @@ mod tests {
                 EventKind::Note {
                     text: "heads up".to_owned(),
                     waits_for_you: true,
-                    is_failure: false,
                 },
             ),
             (

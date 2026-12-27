@@ -125,7 +125,6 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
         message: None,
         is_chat: false,
         is_folder: false,
-        is_coordinator: false,
         id,
         title: Some("Work".into()),
         setup: Setup::default(),

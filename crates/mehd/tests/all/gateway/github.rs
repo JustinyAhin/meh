@@ -1243,7 +1243,6 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         message: None,
         may_wait: false,
         habitat: None,
-        is_coordinator: false,
     };
     let meanwhile = async {
         is_cloning().await;

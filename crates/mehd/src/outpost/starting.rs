@@ -25,7 +25,6 @@ const NOBODY_SAID_WHERE: &str = "the gateway has to update before it can start t
 enum Base {
     Parent(Option<Commits>),
     DefaultBranch,
-    DefaultBranchIfNewer(Option<Commits>),
 }
 
 impl Outpost {
@@ -43,10 +42,9 @@ impl Outpost {
         if let Some(extension) = &asked.extension {
             self.works_here(extension).await?;
         }
-        let base = match (asked.in_another_project, asked.from_default_branch) {
-            (true, _) => Base::DefaultBranch,
-            (false, true) => Base::DefaultBranchIfNewer(asked.from),
-            (false, false) => Base::Parent(asked.from),
+        let base = match asked.in_another_project {
+            true => Base::DefaultBranch,
+            false => Base::Parent(asked.from),
         };
         self.start_from(*asked.start, base, asked.parcel, device)
             .await
@@ -101,10 +99,9 @@ impl Outpost {
         let is_folder = project.is_folder;
         let _its_repo_stays = self.0.repos.stay().await;
         let worker = &self.0.worker;
-        let (from, parent, prefer_default_branch) = match base {
-            Base::Parent(from) => (from, start.parent, false),
-            Base::DefaultBranch => (None, None, false),
-            Base::DefaultBranchIfNewer(from) => (from, start.parent, true),
+        let (from, parent) = match base {
+            Base::Parent(from) => (from, start.parent),
+            Base::DefaultBranch => (None, None),
         };
         let parent = parent.map(|parent| {
             let local = worker.local(parent)?;
@@ -124,63 +121,31 @@ impl Outpost {
         let from = if is_folder {
             String::new()
         } else {
-            let (parent_tip, already_default) = match (parent, from) {
+            match (parent, from) {
                 (Some(Ok((_, habitat))), _) => {
-                    (habitat.comes_back_at().await.map_err(error_string)?, false)
+                    habitat.comes_back_at().await.map_err(error_string)?
                 }
                 (Some(Err(_)), Some(commits)) => {
                     let commit = commits.commit.clone();
                     let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
-                    let receive_at = at.clone();
-                    let receive = move || {
-                        repository::receive(&receive_at, &commits, None, git_proxy.as_ref())
-                    };
+                    let receive =
+                        move || repository::receive(&at, &commits, None, git_proxy.as_ref());
                     meh_telemetry::blocking(receive)
                         .await
                         .map_err(error_string)?
                         .map_err(error_string)?;
-                    (commit, false)
-                }
-                (Some(Err(_)), None) if prefer_default_branch => {
-                    let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
-                    let tip = meh_telemetry::blocking(move || {
-                        repository::start_point(&at, git_proxy.as_ref())
-                    })
-                    .await
-                    .map_err(error_string)?
-                    .map_err(error_string)?;
-                    (tip, true)
+                    commit
                 }
                 (Some(Err(error)), None) => return Err(error_string(error).into()),
                 (None, _) => {
                     let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
-                    let tip = meh_telemetry::blocking(move || {
+                    meh_telemetry::blocking(move || {
                         repository::start_point(&at, git_proxy.as_ref())
                     })
                     .await
                     .map_err(error_string)?
-                    .map_err(error_string)?;
-                    (tip, true)
+                    .map_err(error_string)?
                 }
-            };
-            if prefer_default_branch && !already_default && !is_chat {
-                let git_proxy = self.git_proxy(&repo, Toward::Fetching).await;
-                let check_at = repo.clone();
-                let check_parent = parent_tip.clone();
-                let newer = meh_telemetry::blocking(move || {
-                    let default_tip =
-                        repository::start_point(&check_at, git_proxy.as_ref()).ok()?;
-                    let is_newer_or_same = default_tip == check_parent
-                        || repository::descends(&check_at, &check_parent, &default_tip)
-                            == Some(true);
-                    is_newer_or_same.then_some(default_tip)
-                })
-                .await
-                .ok()
-                .flatten();
-                newer.unwrap_or(parent_tip)
-            } else {
-                parent_tip
             }
         };
         let root = match (is_folder, is_chat) {
@@ -214,7 +179,6 @@ impl Outpost {
             repo,
             is_chat,
             is_folder,
-            is_coordinator: start.is_coordinator,
             root,
             from,
             parent: start.parent,
@@ -259,206 +223,5 @@ impl Outpost {
         let started = meh_telemetry::blocking(move || habitat::start_chat(&at)).await;
         started.map_err(error_string)?.map_err(error_string)?;
         Ok(repo)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        git::git,
-        repository::fixture::{Repo, commit, give_identity},
-        test_worker,
-    };
-    use meh_link::{
-        keys::DeviceKey,
-        pairing::DeviceKind,
-        shared::{Device, Profile, State, Where},
-    };
-    use meh_proto::{
-        content::Block,
-        event::ModelChoice,
-        id::{ProfileId, ProjectId},
-        profile::{Account, Harness},
-    };
-
-    #[tokio::test]
-    async fn coordinator_subthread_base_branch_uses_newest_default_or_falls_back_to_parent() {
-        let repo = Repo::new();
-        git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
-        let initial = git(&repo.repo(), ["rev-parse", "HEAD"]).unwrap();
-
-        let outpost = test_worker::outpost(&repo.dir.join("device"));
-        outpost.worker().hold_turns();
-        let project = ProjectId::made_at(1);
-        let profile = ProfileId::made_at(1);
-        let mut state = State::default();
-        state.devices.insert(
-            outpost.own(),
-            Device::new(
-                "local".into(),
-                DeviceKind::Computer,
-                DeviceKey::generate().public(),
-            ),
-        );
-        state.projects.insert(
-            project,
-            Project {
-                name: "demo".into(),
-                ..Project::default()
-            },
-        );
-        state.profiles.insert(
-            profile,
-            Profile {
-                name: "claude".into(),
-                harness: Harness::ClaudeCode,
-                account: Account::Subscription {
-                    email: None,
-                    plan: None,
-                    organization: None,
-                },
-                group: None,
-            },
-        );
-        outpost.set_state(state);
-        outpost.set_checkout(project, repo.repo()).unwrap();
-
-        let coordinator = ThreadId::made_at(10);
-        let start_thread =
-            |id: ThreadId, parent: Option<ThreadId>, is_coordinator: bool| StartThread {
-                id,
-                on: Where::Computer { id: outpost.own() },
-                project,
-                profile,
-                choice: ModelChoice {
-                    model: "m".into(),
-                    effort: None,
-                },
-                content: vec![Block::text("work")],
-                parent,
-                sender: None,
-                title: Some(format!("t-{id}")),
-                notes: Notes::new(),
-                message: None,
-                may_wait: false,
-                habitat: Some(HabitatKind::Worktree),
-                is_coordinator,
-            };
-
-        outpost
-            .starts(
-                order::Start {
-                    start: Box::new(start_thread(coordinator, None, true)),
-                    from: None,
-                    in_another_project: false,
-                    from_default_branch: false,
-                    parcel: None,
-                    extension: None,
-                },
-                None,
-            )
-            .await
-            .unwrap();
-        assert!(
-            outpost
-                .worker()
-                .summary(coordinator)
-                .unwrap()
-                .is_coordinator
-        );
-
-        let other = repo.dir.join("other");
-        repository::clone(repo.dir.join("remote.git").to_str().unwrap(), &other, None).unwrap();
-        give_identity(&other);
-        commit(&other, "remote-newer.txt");
-        git(&other, ["push", "--quiet"]).unwrap();
-        let newest_main = git(&other, ["rev-parse", "HEAD"]).unwrap();
-        assert_ne!(newest_main, initial);
-
-        let child_default = ThreadId::made_at(11);
-        outpost
-            .starts(
-                order::Start {
-                    start: Box::new(start_thread(child_default, Some(coordinator), false)),
-                    from: None,
-                    in_another_project: false,
-                    from_default_branch: true,
-                    parcel: None,
-                    extension: None,
-                },
-                None,
-            )
-            .await
-            .unwrap();
-        let child_default_local = outpost.worker().local(child_default).unwrap();
-        assert_eq!(child_default_local.worktree.base, newest_main);
-        assert_eq!(
-            outpost.worker().summary(child_default).unwrap().parent,
-            Some(coordinator)
-        );
-
-        let coordinator_path = outpost
-            .worker()
-            .habitat(coordinator)
-            .unwrap()
-            .opened()
-            .unwrap();
-        commit(&coordinator_path, "coordinator-own.txt");
-        let coordinator_tip = git(&coordinator_path, ["rev-parse", "HEAD"]).unwrap();
-        assert_eq!(
-            repository::has_commits_ahead_of_origin_default(&repo.repo(), &coordinator_tip),
-            Some(true)
-        );
-
-        let child_own = ThreadId::made_at(12);
-        outpost
-            .starts(
-                order::Start {
-                    start: Box::new(start_thread(child_own, Some(coordinator), false)),
-                    from: None,
-                    in_another_project: false,
-                    from_default_branch: false,
-                    parcel: None,
-                    extension: None,
-                },
-                None,
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            outpost.worker().local(child_own).unwrap().worktree.base,
-            coordinator_tip
-        );
-
-        let child_fallback = ThreadId::made_at(13);
-        git(
-            &repo.repo(),
-            ["remote", "set-url", "origin", "/nonexistent/offline.git"],
-        )
-        .unwrap();
-        outpost
-            .starts(
-                order::Start {
-                    start: Box::new(start_thread(child_fallback, Some(coordinator), false)),
-                    from: None,
-                    in_another_project: false,
-                    from_default_branch: true,
-                    parcel: None,
-                    extension: None,
-                },
-                None,
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            outpost
-                .worker()
-                .local(child_fallback)
-                .unwrap()
-                .worktree
-                .base,
-            coordinator_tip
-        );
     }
 }

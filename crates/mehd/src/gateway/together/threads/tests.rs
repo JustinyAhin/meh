@@ -2,7 +2,6 @@ mod adopting;
 mod answering;
 mod by_agents;
 mod changing;
-mod coordinator;
 mod delivering;
 mod expiring;
 mod folders;
@@ -129,7 +128,6 @@ impl Home {
             message: Some(MessageId::made_at(1)),
             may_wait: false,
             habitat: None,
-            is_coordinator: false,
         };
         let home = Self {
             bench,
@@ -170,7 +168,7 @@ impl Home {
 
     fn starts(&self) -> JoinHandle<Result<DeviceId>> {
         let (gateway, start) = (self.gateway.clone(), self.start.clone());
-        tokio::spawn(async move { starts(&gateway, None, start, None, None, false).await })
+        tokio::spawn(async move { starts(&gateway, None, start, None, None).await })
     }
 
     fn is_not_updated(&mut self) {
@@ -339,7 +337,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
     home.is_older = true;
     home.says_hello(&home.near, true);
     let start = home.start.clone();
-    let refused = starts(&home.gateway, None, start, None, parcel(), false).await;
+    let refused = starts(&home.gateway, None, start, None, parcel()).await;
     assert_eq!(kind(refused), FailureKind::TooOld);
     assert!(home.near.wasnt_asked(start_of(its)));
 

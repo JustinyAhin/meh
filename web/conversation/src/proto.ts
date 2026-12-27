@@ -42,11 +42,9 @@ export type Blocked = { category?: string, model?: string, went_on_with?: string
 export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean, is_cut?: boolean };
 
 export type Call =
-  | { "call": "answer", question: Id, text: string, typed?: string | null }
+  | { "call": "answer", question: Id, text: string, typed?: string }
   | { "call": "dismissQuestion", question: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
-  | { "call": "openTranscript", atSeq?: number | null }
-  | { "call": "needOlder", before: number, automatic: boolean }
   | { "call": "openPanel", name: Opens, detail: string }
   | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind }
   | { "call": "openGallery", items: Array<GalleryItem>, at: number }
@@ -103,18 +101,12 @@ export type CheckedOut = { at: number, commit: string, branch?: string, reposito
 
 export type Checks = "none" | "pending" | "passing" | "failing";
 
-export type ChildBlocker = { thread_id: Id, title: string, reason: ChildBlockerReason, detail?: string };
-
-export type ChildBlockerReason = "sign_in" | "secret" | "approval" | "unknown";
-
 export type Comes =
   | { "is": "coming", part: number, words: string }
   | { "is": "stalled", part: number, words: string }
   | { "is": "here" }
   | { "is": "cleared" }
   | { "is": "failed" };
-
-export type ConversationFilter = "all" | "answers_only";
 
 export type CutOff = "meh" | "agent" | "unknown";
 
@@ -129,7 +121,7 @@ export type Ended = "done" | "taken" | "refused";
 export type Event = { seq: number, at_ms: number } & EventKind;
 
 export type EventKind =
-  | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id, is_sandboxed?: boolean, is_coordinator?: boolean }
+  | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id, is_sandboxed?: boolean }
   | { "kind": "renamed", title: string }
   | { "kind": "user_message", id: Id, content: Array<Block>, device: Id | null, queued?: boolean, from?: Sender }
   | { "kind": "delivered", messages: Array<Id>, answers?: Array<Id> }
@@ -152,7 +144,7 @@ export type EventKind =
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string, title?: string }
   | { "kind": "screen_used", by: string, id: string, title: string, about?: string, content: Array<Block> }
-  | { "kind": "note", text: string, waits_for_you?: boolean, is_failure?: boolean }
+  | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean, from?: Sender }
   | { "kind": "question_withdrawn", id: Id, question: string, dismissed?: boolean }
@@ -163,7 +155,7 @@ export type EventKind =
   | { "kind": "suggested" } & Suggestion
   | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
   | { "kind": "thread_split_off", thread: Id, title: string, project?: OtherProject }
-  | { "kind": "subthread_started", thread: Id, title: string, files?: Array<Block>, prompt?: string }
+  | { "kind": "subthread_started", thread: Id, title: string, files?: Array<Block> }
   | { "kind": "subthread_adopted", thread: Id, title: string }
   | { "kind": "parent_changed", parent?: Sender }
   | { "kind": "subthread_finished", thread: Id, title: string, summary: string, end: SubthreadEnd, waits_for_you?: boolean, shown?: Delivered }
@@ -174,8 +166,7 @@ export type EventKind =
   | { "kind": "paused", window: string, until_ms: number, auto_resume: boolean, tries_again: boolean, cut_off?: CutOff }
   | { "kind": "resumed" }
   | { "kind": "sign_in_needed", text: string, told: boolean }
-  | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean, goes_on?: boolean, answer_pending?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
-  | { "kind": "answering", messages: Array<ReplyTarget> }
+  | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean, goes_on?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
   | { "kind": "goal_set", id: Id, text: string }
   | { "kind": "goal_edited", id: Id, text: string }
   | { "kind": "goal_resumed", id: Id }
@@ -369,8 +360,6 @@ export type PullRequestsDrawn = {
   is_many: boolean;
 };
 
-export type ReplyTarget = { message_id: Id, message_seq: number, excerpt?: string };
-
 export type Response = {
   began_ms: number;
   ended_ms: number;
@@ -447,10 +436,6 @@ export type Suggestion = { id: Id, title: string, why: string, prompt: string, p
 export type SuggestionAct = "start" | "here" | "dismiss";
 
 export type Summary = {
-  filter: ConversationFilter;
-  read_only: boolean;
-  working_count: number;
-  child_blockers: Array<ChildBlocker>;
   seq: number;
   title: string;
   profile: Id;

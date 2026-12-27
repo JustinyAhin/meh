@@ -915,7 +915,6 @@ impl Actor {
             &view::Context {
                 own,
                 showing: &showing,
-                is_transcript: self.page.is_transcript(),
                 page_project: self.panel.project(),
                 last_project: self.starting.project(),
                 history: self.notifications.history(),
@@ -1232,13 +1231,11 @@ impl Actor {
 
     fn connect(&mut self, paired: Paired) {
         self.news = None;
+        self.page.close();
         self.has_synced = false;
         let key = match DeviceKey::load_or_create(&paired::key_file(&self.home)) {
             Ok(key) => key,
-            Err(error) => {
-                self.page.close();
-                return self.set_standing(Standing::Offline(error.to_string()));
-            }
+            Err(error) => return self.set_standing(Standing::Offline(error.to_string())),
         };
         match Link::new(paired, key, self.runtime.clone()) {
             Ok(link) => {
@@ -1246,16 +1243,12 @@ impl Actor {
                 self.board.connects(link);
                 if !self.shut_out.is_shut_out() {
                     self.board.recalls();
-                    if let Some(thread) = self.page.thread() {
-                        self.page.reopen(&self.board, thread, None);
-                    }
                     self.dirty = true;
                     self.set_standing(Standing::Connecting);
                 }
             }
             Err(error) => {
                 if !self.shut_out.is_shut_out() {
-                    self.page.close();
                     self.set_standing(Standing::Offline(paired::words(&error)));
                 }
             }
@@ -1792,7 +1785,7 @@ impl Actor {
                 self.you.covers(on);
                 self.dirty = true;
             }
-            Ask::Chose { thread } => self.select_thread(thread),
+            Ask::Chose { thread } => self.you.chooses(thread, now_ms()),
             Ask::Leaving => {
                 self.board.finish_keeping();
                 let ear = self.ear.clone();
@@ -1805,14 +1798,10 @@ impl Actor {
             Ask::Forget => return self.forgets(id),
             Ask::Open { thread } => {
                 self.you.opens(thread, self.page.thread(), now_ms());
-                if !self.page.is_transcript_for(thread) {
-                    self.page.open(&self.board, thread, None);
-                }
+                self.page.open(&self.board, thread, None);
                 self.waiting = None;
                 self.dirty = true;
             }
-            Ask::OpenTranscript { thread, at_seq } => self.open_transcript(thread, at_seq),
-            Ask::CloseTranscript => self.close_transcript(),
             Ask::Close => {
                 self.you.closes(self.page.thread(), now_ms());
                 self.page.close();
@@ -2348,25 +2337,6 @@ impl Actor {
         }
     }
 
-    fn open_transcript(&mut self, thread: ThreadId, at_seq: Option<u64>) {
-        if !self.page.can_open_transcript(&self.board, thread) {
-            return;
-        }
-        self.page.open_transcript(&self.board, thread, at_seq);
-        self.waiting = None;
-        self.flush();
-    }
-
-    fn close_transcript(&mut self) {
-        if self.page.is_transcript()
-            && let Some(thread) = self.page.thread()
-        {
-            self.page.open(&self.board, thread, None);
-            self.waiting = None;
-            self.flush();
-        }
-    }
-
     fn page_said(&mut self, said: Value) {
         let thread = self.page.thread();
         let wants = self.page.heard(said, &mut self.board);
@@ -2456,7 +2426,6 @@ impl Actor {
             Wants::Answers { typed, .. } => {
                 self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
             }
-            Wants::OpenTranscript { thread, at_seq } => self.open_transcript(thread, at_seq),
             Wants::Thread(thread) => self.go(thread),
             Wants::ThreadThing {
                 thread,
@@ -2529,15 +2498,8 @@ impl Actor {
         }
     }
 
-    fn select_thread(&mut self, thread: Option<ThreadId>) {
-        self.you.chooses(thread, now_ms());
-        if thread == self.page.thread() {
-            self.close_transcript();
-        }
-    }
-
     fn go(&mut self, thread: ThreadId) {
-        self.select_thread(Some(thread));
+        self.you.chooses(Some(thread), now_ms());
         self.tell(json!({"heard": "go", "thread": thread}));
     }
 
@@ -2799,9 +2761,6 @@ impl Actor {
     }
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
-        if self.page.is_transcript_for(thread) {
-            return Err("Go back to the conversation to send a message".into());
-        }
         let listed = self.board.index.threads.get(&thread);
         let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
         match listed.is_some_and(is_starting) && !waits_on_the_gateway {
@@ -2901,7 +2860,6 @@ impl Actor {
             message: None,
             may_wait: false,
             habitat: None,
-            is_coordinator: false,
         };
         let thread = start.id;
         self.starting = Starting::default();

@@ -616,7 +616,6 @@ impl RecordingHost {
                     EventKind::Note {
                         text,
                         waits_for_you: false,
-                        is_failure: false,
                     },
                     tool_call,
                 )
@@ -753,7 +752,6 @@ fn new_thread(
         repo: repo.to_owned(),
         is_chat: false,
         is_folder: false,
-        is_coordinator: false,
         root: trees.to_owned(),
         from: "HEAD".into(),
         parent: None,
@@ -1469,7 +1467,6 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
             EventKind::Note {
                 text: "during trial".to_owned(),
                 waits_for_you: false,
-                is_failure: false,
             },
             Some(SavedToolCall {
                 id: "trial-call".to_owned(),

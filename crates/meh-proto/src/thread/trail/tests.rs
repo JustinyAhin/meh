@@ -118,7 +118,6 @@ fn what_a_turn_did_before_it_said_which_message_it_heard_is_that_messages() {
         thread,
         title: "Docs".into(),
         files: vec![],
-        prompt: None,
     };
     let heard = |message: &EventKind| match message {
         EventKind::UserMessage { id, .. } => EventKind::Delivered {
@@ -346,7 +345,6 @@ fn starting_a_subthread_is_a_part_and_it_knows_when_it_waited_for_you() {
                 thread,
                 title: "Half".into(),
                 files: vec![],
-                prompt: None,
             },
         )
         .at(

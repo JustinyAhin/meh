@@ -366,7 +366,6 @@ fn busy(listed: &Listed) -> Listed {
             },
             parent: None,
             is_sandboxed: false,
-            is_coordinator: false,
         },
     };
     let summary = Summary::start(&created).expect("a thread starts with its first event");

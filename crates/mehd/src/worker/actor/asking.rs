@@ -1,7 +1,4 @@
-use super::{
-    Actor,
-    handing::{delivered, finished_subthreads},
-};
+use super::{Actor, handing::delivered};
 use crate::{
     adapter::{Asks, Known},
     store::{
@@ -9,10 +6,7 @@ use crate::{
         inbox::{GO_ON, Item, ItemChange, PAST, may_be_in_a_session},
     },
 };
-use meh_proto::{
-    event::{CutOff, EventKind},
-    thread::WaitsForYou,
-};
+use meh_proto::{event::CutOff, thread::WaitsForYou};
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio::time::Instant;
 
@@ -169,14 +163,6 @@ impl Actor {
                             .extend(self.sets_or_resumes_goals(&doubt.items));
                         change.items.push(ItemChange::Heard(handover.clone()));
                     }
-                    if let Some(answering) = self.recovered_answering(
-                        &mut local,
-                        &handover,
-                        &doubt.items,
-                        &change.events,
-                    ) {
-                        change.events.push(answering);
-                    }
                     change.items.push(ItemChange::Sure(handover));
                     local.is_new_session = false;
                 }
@@ -245,11 +231,6 @@ impl Actor {
         change.events.extend(withdrawn);
         change.events.extend(delivered(&told));
         change.events.extend(self.sets_or_resumes_goals(&told));
-        if let Some(answering) =
-            self.recovered_answering(&mut local, &handover, &told, &change.events)
-        {
-            change.events.push(answering);
-        }
         change.items.push(ItemChange::Heard(handover.clone()));
         let is_the_turns_own = local.began_with.as_ref() == Some(&handover);
         let interrupt = local.interrupt.as_mut().filter(|_| !is_the_turns_own);
@@ -314,52 +295,6 @@ impl Actor {
             items: answers.cloned().map(ItemChange::Heard).collect(),
             ..Change::default()
         }
-    }
-
-    fn turn_has_answering(&self, pending: &[EventKind]) -> bool {
-        if pending
-            .iter()
-            .any(|kind| matches!(kind, EventKind::Answering { .. }))
-        {
-            return true;
-        }
-        self.shared
-            .store
-            .with(|store| store.this_turn(self.thread))
-            .ok()
-            .is_some_and(|events| {
-                events
-                    .iter()
-                    .any(|event| matches!(event.kind, EventKind::Answering { .. }))
-            })
-    }
-
-    fn recovered_answering(
-        &self,
-        local: &mut Local,
-        handover: &str,
-        items: &[Item],
-        pending: &[EventKind],
-    ) -> Option<EventKind> {
-        if !self.summary.is_coordinator || self.turn_has_answering(pending) {
-            return None;
-        }
-        let is_turn_start = local.began_with.as_deref() == Some(handover);
-        if !is_turn_start && local.active_request.is_some() {
-            return None;
-        }
-        let subthreads = finished_subthreads(items.iter());
-        if subthreads.is_empty() {
-            return None;
-        }
-        let targets = local.coordinator.resolve_reply_targets(&subthreads);
-        if targets.is_empty() {
-            return None;
-        }
-        if local.active_request.is_none() {
-            local.active_request = targets.first().cloned();
-        }
-        Some(EventKind::Answering { messages: targets })
     }
 
     pub(super) fn leaves_a_session_that_heard_nothing(&mut self, local: &mut Local) -> Change {

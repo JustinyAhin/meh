@@ -38,7 +38,7 @@ private fun open(gateway: Gateway, thread: String, trail: Trail, row: JSONObject
 }
 
 @Composable
-fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundPanel, showMessage: () -> Unit) {
+fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundPanel) {
     LaunchedEffect(thread) { gateway.ask("list", "thread" to thread) }
     DisposableEffect(thread) {
         gateway.panelReady = false
@@ -48,7 +48,6 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
         }
     }
     val listed = gateway.overview(thread)
-    val hasTranscript = listed?.bool("has_transcript") == true
     val subthreads = listed?.obj("subthreads")
     val subRows = subthreads?.rows("rows").orEmpty()
     val allSubs = subthreads?.str("all").orEmpty()
@@ -60,18 +59,12 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     val things = listed?.rows("things").orEmpty()
     val all = listed?.str("all").orEmpty()
     val says = listed?.str("says").orEmpty()
-    if (hasTranscript || subthreads != null || things.isNotEmpty() || says.isNotEmpty()) {
+    if (subthreads != null || things.isNotEmpty() || says.isNotEmpty()) {
         SideEffect { gateway.panelReady = true }
     }
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
-            if (hasTranscript) item("transcript") {
-                ListRow("scroll-text", "Transcript") {
-                    gateway.openTranscript(thread)
-                    showMessage()
-                }
-            }
             items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
                 ListRow(
                     panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
@@ -338,7 +331,7 @@ private fun SubthreadPanelRow(row: JSONObject, turnIndex: Int, turnCount: Int, p
 
 @Composable
 private fun ListRow(
-    icon: String?,
+    icon: String,
     name: String,
     about: String = "",
     note: String = "",
@@ -355,7 +348,7 @@ private fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (icon != null) Icon(icon, Size.iconAlone)
+        Icon(icon, Size.iconAlone)
         SharesItsRoom(Modifier.weight(1f)) {
             Text(name, style = Type.reading, color = if (isQuiet) look.quiet else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (about.isNotEmpty()) {

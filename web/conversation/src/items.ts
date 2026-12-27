@@ -1,6 +1,5 @@
-import type { Quote } from "./answers.ts";
 import { kindOf } from "./cards/kinds.ts";
-import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PlanItem, PullRequest, ReplyTarget, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
+import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
@@ -14,8 +13,8 @@ export type Picture = Placed & { key: string; by: Step | string; path?: string }
 
 export type Item = { key: string; at: number; rev: number; workedMs: number } & (
   | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }
-  | { is: "said"; content: Placed[]; live: boolean; targets?: ReplyTarget[] }
-  | { is: "reply"; content: Placed[]; targets?: ReplyTarget[] }
+  | { is: "said"; content: Placed[]; live: boolean }
+  | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; name: string; steps: PlacedStep[] }
   | { is: "plan"; items: PlanItem[] }
   | { is: "gallery"; pictures: Picture[] }
@@ -54,10 +53,6 @@ export interface Turn {
   suggestions: ItemOf<"suggestions"> | null;
   end: ItemOf<"stopped"> | ItemOf<"failed"> | null;
   quiet: boolean;
-  answerPending?: boolean;
-  targets?: ReplyTarget[];
-  failureNote?: ItemOf<"note">;
-  answerQuotes?: Map<string, Quote[]>;
   sinceLastMs: number | null;
   readonly files: Map<string, { added: number; removed: number }>;
   pr: PullRequest | null;

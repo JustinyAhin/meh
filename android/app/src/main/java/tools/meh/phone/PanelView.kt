@@ -66,8 +66,7 @@ private fun PanelPages(
         trail.back()
     }
 
-    val besideTranscript = expand != null && !trail.expanded && gateway.isTranscript(thread)
-    BackHandler(!besideTranscript || page != "list") { back() }
+    BackHandler { back() }
     val around = AroundPanel(trail.expanded, expand, if (page == "list") null else ::back, trail::closePanel)
     val (one, looking) = panel.one to trail.looking
     if (looking != null) return LookPage(gateway, trail, looking, pages, around)
@@ -76,7 +75,7 @@ private fun PanelPages(
             when {
                 one == null && panel.isAll -> AllThingsPage(gateway, thread, trail, around)
                 one == null && panel.isSubthreads -> AllSubthreadsPage(gateway, thread, trail, around)
-                one == null -> OverviewPage(gateway, thread, trail, around, showMessage)
+                one == null -> OverviewPage(gateway, thread, trail, around)
                 one.has("thing") -> key(page) { ThingPage(gateway, thread, one, around) }
                 else -> {
                     val screen = one.obj("screen") ?: one.obj("at") ?: return@Box
@@ -100,11 +99,10 @@ private fun LookPage(
     gateway: Gateway, trail: Trail, looking: Looking, pages: SaveableStateHolder, around: AroundPanel
 ) {
     val open = { id: String ->
-        if (id != trail.thread) {
-            trail.opensFromPanel(id)
-        } else {
-            gateway.ask("chose", "thread" to id)
-            if (around.expand == null) around.close() else trail.expanded = false
+        when {
+            id != trail.thread -> trail.opensFromPanel(id)
+            around.expand == null -> around.close()
+            else -> trail.expanded = false
         }
     }
     LooksAt(gateway, looking, pages, trail::looks, trail::lists, around.back, open) { shown, _, push ->

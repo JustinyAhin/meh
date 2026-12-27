@@ -134,7 +134,6 @@ impl Outpost {
             message: None,
             may_wait: false,
             habitat: Some(habitat),
-            is_coordinator: false,
         };
         let started = self.start(new, None, None, Some(person)).await;
         started.map(drop).map_err(error_string)

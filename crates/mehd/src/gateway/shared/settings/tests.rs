@@ -156,7 +156,6 @@ fn some_of_each(state: &mut State) {
     state.no_basic_telemetry = true;
     state.advanced.archived_days = None;
     state.habitat = HabitatKind::Sandbox;
-    state.coordinator_threads = true;
     state.share_connectors();
 }
 
@@ -185,11 +184,9 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "basic telemetry",
         "advanced",
         "the habitat",
-        "coordinator threads",
     ];
     assert_eq!(kept.count("settings"), rows.len() as i64);
     assert_eq!(kept.row("updates"), json!({"off": true}));
-    assert_eq!(kept.row("coordinator_threads"), json!({"on": true}));
     let nowhere = kept.row("extension_runs_on");
     assert_eq!(nowhere["devices"], json!([]), "for an older gateway");
     assert_eq!(kept.row("destination")["label"], json!("shop"));

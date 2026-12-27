@@ -849,9 +849,6 @@ impl Shell {
         }
         self.coming = None;
         if self.at == at {
-            if self.page.read(cx).is_transcript() {
-                return self.close_transcript(window, cx);
-            }
             return self.focus_main(window, cx);
         }
         if let (At::New(_), At::New(Some(project))) = (self.at, at) {
@@ -942,47 +939,10 @@ impl Shell {
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
         self.page.update(cx, |page, cx| {
-            page.reopen(&self.hub.read(cx).board, thread, place);
-            cx.notify();
+            page.close();
+            page.open(thread, place, cx);
         });
         self.side_lost();
-    }
-
-    pub fn open_transcript(
-        &mut self,
-        thread: ThreadId,
-        at_seq: Option<u64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.at != At::Thread(thread)
-            || !self
-                .page
-                .read(cx)
-                .can_open_transcript(&self.hub.read(cx).board, thread)
-        {
-            return;
-        }
-        self.stop_talking(cx);
-        self.escape.forget_to_ask();
-        self.page.update(cx, |page, cx| {
-            page.with_board(cx, |conversation, board| {
-                conversation.open_transcript(board, thread, at_seq)
-            });
-            cx.notify();
-        });
-        if self.is_side_alone(window) {
-            self.close_side(window, cx);
-        }
-        self.focus_main(window, cx);
-        cx.notify();
-    }
-
-    pub fn close_transcript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let At::Thread(thread) = self.at else { return };
-        self.page.update(cx, |page, cx| page.open(thread, None, cx));
-        self.focus_main(window, cx);
-        cx.notify();
     }
 
     pub fn go_back_to(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
@@ -1096,9 +1056,7 @@ impl Shell {
         }
         match self.at {
             _ if self.focus_extension_dialog(window, cx) => {}
-            At::Thread(_) if self.page.read(cx).is_transcript() || self.expired(cx).is_some() => {
-                self.focus.focus(window, cx)
-            }
+            At::Thread(_) if self.expired(cx).is_some() => self.focus.focus(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
             }
@@ -1226,9 +1184,6 @@ impl Shell {
                 self.follow_draft(window, cx);
             }
             Wants::Queues { .. } => cx.notify(),
-            Wants::OpenTranscript { thread, at_seq } => {
-                self.open_transcript(*thread, *at_seq, window, cx)
-            }
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::ThreadThing {
                 thread,
@@ -1539,12 +1494,7 @@ impl Shell {
         let whose_page = page.is_some().then_some(self.at);
         let why_old = whose_page.and_then(|_| self.why_page_is_old());
         let why_old = why_old.map(|why| ui::why_old(why, &self.holes, cx));
-        let transcript = thread.is_some() && self.page.read(cx).is_transcript();
-        let title = if transcript {
-            Some("Transcript".to_owned())
-        } else {
-            title.or(page)
-        };
+        let title = title.or(page);
         let unread = || {
             let unread = sidebar::unread(index);
             let others = unread.iter().filter(|it| Some(**it) != thread).count();
@@ -1588,17 +1538,6 @@ impl Shell {
                 })
                 .pr(right)
                 .children(hidden.then(|| self.render_sidebar_toggle(window, cx)))
-                .when(transcript, |header| {
-                    header.child(
-                        ui::button("close-transcript", "Back", Weight::Quiet, cx)
-                            .occlude()
-                            .flex_row_reverse()
-                            .child(ui::icon("arrow-left").text_color(look.quiet))
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.close_transcript(window, cx)
-                            })),
-                    )
-                })
                 .children(self.at.page().filter(|_| hidden).map(|_| {
                     ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
                         .occlude()
@@ -2034,10 +1973,7 @@ impl Shell {
         );
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
-            At::Thread(thread) => (
-                self.render_thread(thread, cx),
-                !self.page.read(cx).is_transcript(),
-            ),
+            At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
@@ -2047,10 +1983,6 @@ impl Shell {
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };
-        if !composer {
-            self.under.set(px(0.));
-            self.can_join = false;
-        }
         let room = self.room.clone();
         let is_centred = composer && matches!(self.at, At::New(_));
         div()

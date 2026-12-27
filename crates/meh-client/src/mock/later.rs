@@ -167,17 +167,6 @@ fn index_with_everything() -> Index {
                 },
                 "whats_new": {"upto": 3, "things": [thing], "screens": [screen], "tried": 1},
                 "status": {"is": "needs_you", "does": "asks"},
-                "display": {
-                    "layout": "coordinator",
-                    "hidden_in_sidebar": true,
-                    "working_count": 1,
-                    "child_blockers": [{
-                        "thread_id": &thread,
-                        "title": "Build",
-                        "reason": "approval",
-                        "detail": "Needs ok",
-                    }],
-                },
             }},
             "workers": {&worker: {
                 "own_sign_ins": {agent: "nobody"}, "sandboxes": {"is": "ready"}, "extensions": {"X": {
@@ -240,8 +229,6 @@ fn index_with_everything() -> Index {
     all["state"]["words"] = json!({"X": {"heard_as": ["X"]}});
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
-    all["state"]["coordinator_threads"] = json!(true);
-    all["supports_coordinator_setting"] = json!(true);
     all["can_share"] = json!(true);
     all["extension_catalogs"] = json!("X");
     all["state"]["extension_repositories"] = json!({"acme/tools": {}});
@@ -292,8 +279,7 @@ fn index_with_everything() -> Index {
             held_messages,
             held_answers,
             starting,
-            slow_move,
-            supports_coordinator_setting
+            slow_move
         }
     );
     are_full!(
@@ -328,8 +314,7 @@ fn index_with_everything() -> Index {
             extension_repositories,
             newer_commands,
             words,
-            install,
-            coordinator_threads;
+            install;
             but off_only_here
         }
     );

@@ -111,15 +111,6 @@ pub enum Said {
         #[cfg_attr(test, ts(type = "string | null"))]
         value: Option<Hidden>,
     },
-    OpenTranscript {
-        #[serde(default)]
-        #[cfg_attr(test, ts(optional = nullable))]
-        at_seq: Option<u64>,
-    },
-    NeedOlder {
-        before: u64,
-        automatic: bool,
-    },
     OpenPanel {
         name: Opens,
         detail: String,
@@ -326,20 +317,6 @@ pub fn decides(message: &Value) -> bool {
 }
 
 impl Said {
-    pub(crate) fn allowed_in_transcript(&self) -> bool {
-        !self.decides()
-            && !matches!(
-                self,
-                Self::BeginEdit { .. }
-                    | Self::LeaveEdit { .. }
-                    | Self::App { .. }
-                    | Self::SignIn
-                    | Self::TurnOn
-                    | Self::ChangeLimit
-                    | Self::Queues { .. }
-            )
-    }
-
     fn decides(&self) -> bool {
         match self {
             Self::Answer { .. }
@@ -360,9 +337,7 @@ impl Said {
             | Self::Suggestion { .. }
             | Self::StopTask { .. }
             | Self::AskToFix { .. } => true,
-            Self::OpenTranscript { .. }
-            | Self::NeedOlder { .. }
-            | Self::OpenPanel { .. }
+            Self::OpenPanel { .. }
             | Self::OpenSubthreadThing { .. }
             | Self::OpenGallery { .. }
             | Self::OpenScreen { .. }

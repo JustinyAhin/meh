@@ -245,15 +245,6 @@ pub enum SubthreadEnd {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct ReplyTarget {
-    pub message_id: MessageId,
-    pub message_seq: u64,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub excerpt: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct PlanItem {
     pub text: String,
     pub status: PlanStatus,
@@ -346,7 +337,6 @@ impl EventKind {
         Self::Note {
             text: text.into(),
             waits_for_you: false,
-            is_failure: false,
         }
     }
 }
@@ -452,7 +442,6 @@ impl EventKind {
             usage: usage.into(),
             nothing_for_you: false,
             goes_on: false,
-            answer_pending: false,
         }
     }
 }
@@ -772,8 +761,6 @@ pub enum EventKind {
         parent: Option<ThreadId>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_sandboxed: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        is_coordinator: bool,
     },
     Renamed {
         title: String,
@@ -856,8 +843,6 @@ pub enum EventKind {
         text: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits_for_you: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        is_failure: bool,
     },
     Asked {
         id: QuestionId,
@@ -919,8 +904,6 @@ pub enum EventKind {
         title: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<Block>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prompt: Option<String>,
     },
     SubthreadAdopted {
         thread: ThreadId,
@@ -985,11 +968,6 @@ pub enum EventKind {
         nothing_for_you: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         goes_on: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        answer_pending: bool,
-    },
-    Answering {
-        messages: Vec<ReplyTarget>,
     },
     GoalSet {
         id: MessageId,

@@ -5,7 +5,6 @@ private let aroundARow: CGFloat = 10
 struct OverviewPage: View {
     @Binding var open: OpenPanel
     let buttons: PanelButtons
-    let showMessage: () -> Void
     let openThread: (String) -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -19,12 +18,6 @@ struct OverviewPage: View {
         VStack(spacing: 0) {
             PanelHeader(title: "Overview") { buttons }
             RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
-                if shown?.hasTranscript == true {
-                    ListRow(icon: "scroll-text", name: "Transcript") {
-                        gateway.openTranscript(open.thread)
-                        showMessage()
-                    }
-                }
                 ForEach(shown?.panels ?? []) { its in
                     ListRow(
                         icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
@@ -347,7 +340,7 @@ private struct SubthreadPanelRow: View {
 private struct ListRow: View {
     static let height: CGFloat = 48
 
-    var icon: String?
+    let icon: String
     let name: String
     var about = ""
     var note = ""
@@ -368,9 +361,7 @@ private struct ListRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                if let icon {
-                    Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
-                }
+                Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
                 BesideOrBelow(spacing: 12, isApart: false) {
                     Text(name).font(.reading).foregroundStyle(isQuiet ? look.quiet : look.text).lineLimitIfUsual()
                 } second: {

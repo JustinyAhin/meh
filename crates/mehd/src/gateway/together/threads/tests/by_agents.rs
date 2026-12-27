@@ -262,12 +262,7 @@ async fn the_gateway_keeps_a_thread_open_for_what_only_it_knows() {
             meh_link::habitat::HabitatKind::Worktree,
         );
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let placement = threads::Placement {
-                parent: Some(child),
-                habitat,
-                is_coordinator: false,
-            };
-            threads::goes_to(step, started, far, placement)
+            threads::goes_to(step, started, far, (Some(child), habitat))
         })
     };
     gateway.with(goes_there).unwrap();

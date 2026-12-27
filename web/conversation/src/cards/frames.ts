@@ -7,7 +7,6 @@ export type Given = { address: Promise<string | null>; leave(): void };
 
 export interface Around {
   readonly look: Look;
-  readonly readOnly: boolean;
   readonly host: Host;
   frame(of: FrameOf): Given;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;

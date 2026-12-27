@@ -62,16 +62,14 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                 if (info != null && !info.isNull("usage_says")) {
                     UsageLine(info.str("usage_says"), column) { gateway.showsUsage = info.str("profile") }
                 }
-                if (!gateway.isTranscript(thread)) {
-                    if (info?.bool("expired") == true) {
-                        Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
-                            PlainButton("Continue in a new thread") {
-                                gateway.keepDrafts()
-                                gateway.ask("continue", "thread" to thread)
-                            }
+                if (info?.bool("expired") == true) {
+                    Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
+                        PlainButton("Continue in a new thread") {
+                            gateway.keepDrafts()
+                            gateway.ask("continue", "thread" to thread)
                         }
-                    } else key(thread) { ThreadComposer(gateway, thread, column) }
-                }
+                    }
+                } else key(thread) { ThreadComposer(gateway, thread, column) }
             }
         }
         OpenAllChoices(
@@ -144,12 +142,7 @@ private fun TopBar(
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     val inset = column.margin - (Size.row - Size.iconAlone) / 2
-    val transcript = gateway.isTranscript(thread)
-    val back = when {
-        transcript -> gateway::closeTranscript
-        trail.canGoBack -> trail::goesBack
-        else -> null
-    }
+    val back = if (trail.canGoBack) trail::goesBack else null
     val left = if (showSidebar == null && back == null) column.margin else inset
     Row(
         Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = left, end = inset),
@@ -162,7 +155,7 @@ private fun TopBar(
         val within = info.str("parent_title")
         val opensParent = parent.isNotEmpty() && within.isNotEmpty()
         val isElsewhere = opensParent && info.bool("in_another_project")
-        val title = if (transcript) "Transcript" else info.str("title")
+        val title = info.str("title")
         val pr = info.obj("pr")
         val words = if (opensParent) {
             Modifier.press { trail.open(parent) }.semantics { contentDescription = if (isElsewhere) "$title, in $within, project ${info.str("project_name")}" else "$title, in $within" }
@@ -222,7 +215,7 @@ private fun BesideTitle(icon: String, words: String?) {
 }
 
 @Composable
-internal fun PullRequestNumber(pr: JSONObject) {
+private fun PullRequestNumber(pr: JSONObject) {
     Row(
         Modifier.clearAndSetSemantics { contentDescription = pr.str("says") },
         horizontalArrangement = Arrangement.spacedBy(5.dp),

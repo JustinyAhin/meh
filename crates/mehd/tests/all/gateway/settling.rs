@@ -8,7 +8,6 @@ fn new(net: &Net, n: u64, text: &str, script: Option<&str>) -> NewThread {
         message: None,
         is_chat: false,
         is_folder: false,
-        is_coordinator: false,
         id: ThreadId::made_at(n),
         title: None,
         project: ProjectId::made_at(1),

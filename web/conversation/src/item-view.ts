@@ -16,8 +16,6 @@ export interface ViewContext {
   send: Send;
   frames: Frames;
   readonly hasPanel: boolean;
-  readonly readOnly: boolean;
-  jumpToMessage(seq: number): void;
   readonly names: Names;
   readonly profile: string;
   readonly agent: string;
@@ -114,12 +112,12 @@ export class LineView implements ItemView {
         const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, hasKey ? "Replace key" : "Sign in");
         const stop = el("button", { class: "link", onclick: () => send({ call: "dontResume" }) }, "Don't resume");
         const usage = el("button", { class: "link", title: CHATGPT_USAGE, onclick: () => send({ call: "openLink", url: CHATGPT_USAGE }) }, "See your usage");
-        const acts = item.over || this.#context.readOnly ? [] : item.signIn ? [signIn] : [...(item.tries ? [usage] : []), ...(item.auto ? [stop] : [])];
+        const acts = item.over ? [] : item.signIn ? [signIn] : [...(item.tries ? [usage] : []), ...(item.auto ? [stop] : [])];
         return ["paused", said, ...acts.flatMap((act, i) => [i ? " · " : " ", act])];
       }
       case "pr": {
         const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);
-        return [drawMark(item), ...said, ...(!this.#context.readOnly && item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
+        return [drawMark(item), ...said, ...(item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
       }
       case "model":
         return ["model", words.modelChanged(item.choice, profile, names)];
@@ -128,7 +126,7 @@ export class LineView implements ItemView {
       case "waited":
         return [drawMark(item), ...drawSaid(item.text, send)];
       case "yourTurn":
-        return ["paused", ...drawSaid(item.text, send), ...(this.#context.readOnly ? [] : [" ", this.#resume()])];
+        return ["paused", ...drawSaid(item.text, send), " ", this.#resume()];
       case "contact": {
         const open = drawThread(item, send);
         const files = item.files.length ? [drawFiles(item.files, this.#context)] : [];
@@ -139,7 +137,7 @@ export class LineView implements ItemView {
         return item.did === "read" ? ["steps", "Read ", open] : ["stopped", "Stopped ", open];
       }
       case "stopped":
-        return ["note", `Stopped at ${clockOn(item.at, now)}.`, ...(!this.#context.readOnly && item.canResume ? [" ", this.#resume()] : [])];
+        return ["note", `Stopped at ${clockOn(item.at, now)}.`, ...(item.canResume ? [" ", this.#resume()] : [])];
       case "failed": {
         const said = item.error.trim();
         const long = said.includes("\n") || said.length > 200;

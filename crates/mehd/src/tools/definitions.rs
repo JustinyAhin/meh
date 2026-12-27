@@ -688,30 +688,7 @@ pub const TOOLS: &[Tool] = &[
 ];
 
 pub fn definitions() -> Value {
-    definitions_for(false)
-}
-
-pub fn definitions_for(is_coordinator: bool) -> Value {
-    TOOLS
-        .iter()
-        .filter(|tool| meh_thread::coordinator::is_tool_allowed(is_coordinator, tool.name))
-        .map(|tool| {
-            let mut schema = tool.schema();
-            if is_coordinator && tool.name == "thread_start" {
-                schema["description"] = json!(meh_thread::coordinator::THREAD_START_DESCRIPTION);
-            }
-            if is_coordinator
-                && tool.name == "plan_update"
-                && let Some(description) = schema
-                    .pointer("/inputSchema/properties/scope/description")
-                    .and_then(Value::as_str)
-                    .map(|text| text.replace(" Call thread_offer before you plan it.", ""))
-            {
-                schema["inputSchema"]["properties"]["scope"]["description"] = json!(description);
-            }
-            schema
-        })
-        .collect()
+    TOOLS.iter().map(Tool::schema).collect()
 }
 
 pub fn as_now(name: &str, arguments: Value) -> Result<(&str, Value), &'static str> {
@@ -885,57 +862,5 @@ mod tests {
         let wait = &named("wait")["inputSchema"]["properties"];
         assert_eq!(wait["on"]["type"], "array");
         assert_eq!(wait.as_object().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn coordinator_definitions_omit_thread_offer_and_clean_plan_update_scope() {
-        let regular = definitions_for(false);
-        let regular_tools = regular.as_array().unwrap();
-        assert!(
-            regular_tools
-                .iter()
-                .any(|tool| tool["name"] == "thread_offer")
-        );
-        let regular_plan = regular_tools
-            .iter()
-            .find(|tool| tool["name"] == "plan_update")
-            .unwrap();
-        let regular_scope = regular_plan["inputSchema"]["properties"]["scope"]["description"]
-            .as_str()
-            .unwrap();
-        assert!(regular_scope.contains("Call thread_offer before you plan it."));
-
-        let coordinator = definitions_for(true);
-        let coordinator_tools = coordinator.as_array().unwrap();
-        assert!(
-            !coordinator_tools
-                .iter()
-                .any(|tool| tool["name"] == "thread_offer")
-        );
-        let coordinator_plan = coordinator_tools
-            .iter()
-            .find(|tool| tool["name"] == "plan_update")
-            .unwrap();
-        let coordinator_scope =
-            coordinator_plan["inputSchema"]["properties"]["scope"]["description"]
-                .as_str()
-                .unwrap();
-        assert!(!coordinator_scope.contains("thread_offer"));
-        let coordinator_start = coordinator_tools
-            .iter()
-            .find(|tool| tool["name"] == "thread_start")
-            .unwrap();
-        assert_eq!(
-            coordinator_start["description"],
-            meh_thread::coordinator::THREAD_START_DESCRIPTION
-        );
-        let regular_start = regular_tools
-            .iter()
-            .find(|tool| tool["name"] == "thread_start")
-            .unwrap();
-        assert_ne!(
-            regular_start["description"],
-            meh_thread::coordinator::THREAD_START_DESCRIPTION
-        );
     }
 }

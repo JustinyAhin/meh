@@ -70,9 +70,8 @@ fn last_shown_in_turn(db: &Connection, thread: ThreadId) -> Result<Option<Delive
 }
 
 pub fn is_for_you(finished: &Finished, parent: &Summary) -> bool {
-    let is_at_rest = !parent.is_coordinator
-        && !parent.as_stored().running
-        && !parent.waits.iter().any(|it| it.is_for(finished.thread));
+    let is_at_rest =
+        !parent.as_stored().running && !parent.waits.iter().any(|it| it.is_for(finished.thread));
     is_at_rest && !finished.waits_for_you && finished.end != SubthreadEnd::Stopped
 }
 

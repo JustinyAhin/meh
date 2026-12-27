@@ -184,7 +184,6 @@ fn mark(mark: Mark) -> &'static str {
 pub struct Context<'a> {
     pub own: DeviceId,
     pub showing: &'a sidebar::Showing,
-    pub is_transcript: bool,
     pub page_project: Option<ProjectId>,
     pub last_project: Option<ProjectId>,
     pub history: Option<&'a History>,
@@ -198,7 +197,6 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
     let Context {
         own,
         showing,
-        is_transcript,
         page_project,
         last_project,
         history,
@@ -281,12 +279,10 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
             let opens = profile.filter(|_| can_open.contains(&listed_as));
             let of_profile = profile.map(|it| usage::beside_its_name(&it.name, room, now));
             let low = opens.and_then(|it| limits::thread_notice(&it.name, room, now));
-            let is_transcript = is_transcript && showing.open == Some(*id);
             (
                 id.to_string(),
                 json!({
                     "title": summary.title,
-                    "is_transcript": is_transcript,
                     "project": listed.project,
                     "project_name": project_name(index, listed.project),
                     "project_icon": meh_client::icon_within(index, *id),
@@ -307,8 +303,8 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "expired": summary.has_expired(),
-                    "stoppable": !is_transcript && listed.status.can_stop,
-                    "can_set_goal": !is_transcript && compose::can_set_a_goal(index, listed),
+                    "stoppable": listed.status.can_stop,
+                    "can_set_goal": compose::can_set_a_goal(index, listed),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),
@@ -486,7 +482,6 @@ mod tests {
             &Context {
                 own: DeviceId::made_at(9),
                 showing: &showing,
-                is_transcript: false,
                 page_project: None,
                 last_project: None,
                 history: None,
@@ -541,7 +536,6 @@ mod tests {
                 &Context {
                     own,
                     showing: &showing,
-                    is_transcript: false,
                     page_project: None,
                     last_project: None,
                     history: None,
@@ -575,7 +569,6 @@ mod tests {
                 &Context {
                     own: DeviceId::made_at(9),
                     showing: &showing,
-                    is_transcript: false,
                     page_project: None,
                     last_project: None,
                     history: None,
@@ -611,7 +604,6 @@ mod tests {
                 &Context {
                     own: DeviceId::made_at(9),
                     showing: &showing,
-                    is_transcript: false,
                     page_project: None,
                     last_project: None,
                     history: None,
@@ -781,7 +773,6 @@ mod tests {
                 &Context {
                     own,
                     showing: &showing,
-                    is_transcript: false,
                     page_project: None,
                     last_project: None,
                     history: None,
@@ -833,7 +824,6 @@ mod tests {
             &Context {
                 own: DeviceId::made_at(9),
                 showing: &showing,
-                is_transcript: false,
                 page_project: None,
                 last_project: None,
                 history: None,
@@ -862,7 +852,6 @@ mod tests {
             &Context {
                 own: DeviceId::made_at(9),
                 showing: &showing,
-                is_transcript: false,
                 page_project: Some(second),
                 last_project: Some(project),
                 history: None,

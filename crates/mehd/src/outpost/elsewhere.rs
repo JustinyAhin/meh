@@ -3,8 +3,7 @@ use crate::{
     habitat,
     outpost::Outpost,
     repository::{self, Toward},
-    tools,
-    worker::{SubthreadLookupResult, WorkerError},
+    worker::WorkerError,
 };
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, read},
@@ -15,13 +14,11 @@ use meh_link::{
     },
 };
 use meh_proto::{
-    event::PrState,
     id::{ProjectId, ThreadId},
-    thread::{Does, Summary},
+    thread::Summary,
 };
-use meh_thread::SubthreadSummary;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     sync::Mutex,
     time::Duration,
 };
@@ -243,48 +240,6 @@ impl Outpost {
         Ok(self.in_project(self.all_listed(here), known))
     }
 
-    pub(super) async fn coordinator_subthreads(
-        &self,
-        coordinator: ThreadId,
-        project: ProjectId,
-    ) -> Option<SubthreadLookupResult> {
-        let known = self.with_families(project).await.ok()?;
-        let is_complete = known.why_not_all().is_none();
-        let threads = known.those_known();
-        let summaries = threads
-            .iter()
-            .filter(|(id, _)| **id != coordinator && is_descendant(&threads, **id, coordinator))
-            .map(|(id, listed)| {
-                let pr = listed.summary.stays_for().map(|pr| {
-                    let state = match pr.state {
-                        PrState::Open => "open",
-                        PrState::Draft => "draft",
-                        PrState::Merged => "merged",
-                        PrState::Closed => "closed",
-                    };
-                    format!("#{} {state}", pr.number)
-                });
-                let is_active = listed.status.is_busy()
-                    || matches!(listed.status.does, Does::Waits | Does::Background)
-                    || listed.status.needs.is_some();
-                SubthreadSummary {
-                    thread_id: *id,
-                    title: listed.summary.title.clone(),
-                    state: tools::state(listed).to_owned(),
-                    pr,
-                    last_prompt: None,
-                    is_active,
-                    has_open_pr: listed.summary.open_pull_requests().next().is_some(),
-                    last_active_ms: listed.summary.last_active_ms,
-                }
-            })
-            .collect();
-        Some(SubthreadLookupResult {
-            summaries,
-            is_complete,
-        })
-    }
-
     fn in_project(&self, here: Threads, known: Result<KnownThreads, Failure>) -> InProject {
         let elsewhere = known.map(|mut known| {
             known.retain(|id, its| its.listed.worker != self.own() && !here.contains_key(id));
@@ -352,23 +307,6 @@ impl Outpost {
     }
 }
 
-fn is_descendant(threads: &Threads, mut current: ThreadId, ancestor: ThreadId) -> bool {
-    let mut seen = BTreeSet::new();
-    while seen.insert(current) {
-        let Some(parent) = threads
-            .get(&current)
-            .and_then(|listed| listed.summary.parent)
-        else {
-            return false;
-        };
-        if parent == ancestor {
-            return true;
-        }
-        current = parent;
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,97 +328,5 @@ mod tests {
         assert!(answer.try_recv().is_err());
         outpost.answered(new, Some(Ok(Value::from("for the new one"))));
         assert_eq!(answer.try_recv().unwrap(), Ok("for the new one".into()));
-    }
-
-    #[tokio::test]
-    async fn coordinator_subthreads_filters_strictly_to_descendants_and_handles_cycles() {
-        let [coordinator, child, grandchild, unrelated, cycle_a, cycle_b] =
-            [1, 2, 3, 4, 5, 6].map(ThreadId::made_at);
-        let project = ProjectId::made_at(1);
-        let device = meh_proto::id::DeviceId::made_at(1);
-        let profile = meh_proto::id::ProfileId::made_at(1);
-        let listed = |title: &str, parent: Option<ThreadId>| {
-            let mut summary = meh_testing::summary(title, profile, 1);
-            summary.parent = parent;
-            Listed::new(device, project, summary)
-        };
-        let threads: Threads = [
-            (coordinator, listed("Coordinator", None)),
-            (child, listed("Child", Some(coordinator))),
-            (grandchild, listed("Grandchild", Some(child))),
-            (unrelated, listed("Unrelated", None)),
-            (cycle_a, listed("Cycle A", Some(cycle_b))),
-            (cycle_b, listed("Cycle B", Some(cycle_a))),
-        ]
-        .into();
-
-        assert!(is_descendant(&threads, child, coordinator));
-        assert!(is_descendant(&threads, grandchild, coordinator));
-        assert!(!is_descendant(&threads, coordinator, coordinator));
-        assert!(!is_descendant(&threads, unrelated, coordinator));
-        assert!(!is_descendant(&threads, cycle_a, coordinator));
-        assert!(!is_descendant(&threads, cycle_b, coordinator));
-
-        let folder = meh_testing::Folder::new();
-        let outpost = crate::test_worker::outpost(&folder);
-        outpost.worker().hold_turns();
-        let repo = folder.repository("repo");
-        let make = |id: ThreadId, title: &str, parent: Option<ThreadId>, is_coordinator: bool| {
-            crate::worker::NewThread {
-                sandbox: None,
-                id,
-                title: Some(title.into()),
-                project,
-                profile,
-                choice: meh_proto::event::ModelChoice {
-                    model: "m".into(),
-                    effort: None,
-                },
-                repo: repo.clone(),
-                is_chat: false,
-                is_folder: false,
-                is_coordinator,
-                root: outpost.home().worktrees(),
-                from: "HEAD".into(),
-                parent,
-                sender: None,
-                message: None,
-                content: vec![meh_proto::content::Block::text("work")],
-                device: None,
-                setup: Default::default(),
-                notes: Default::default(),
-            }
-        };
-        outpost
-            .worker()
-            .create(make(coordinator, "Coordinator", None, true))
-            .await
-            .unwrap();
-        outpost
-            .worker()
-            .create(make(child, "Child", Some(coordinator), false))
-            .await
-            .unwrap();
-        outpost
-            .worker()
-            .create(make(grandchild, "Grandchild", Some(child), false))
-            .await
-            .unwrap();
-        outpost
-            .worker()
-            .create(make(unrelated, "Unrelated", None, false))
-            .await
-            .unwrap();
-
-        let found = outpost
-            .coordinator_subthreads(coordinator, project)
-            .await
-            .unwrap();
-        let ids: BTreeSet<_> = found
-            .summaries
-            .iter()
-            .map(|summary| summary.thread_id)
-            .collect();
-        assert_eq!(ids, BTreeSet::from([child, grandchild]));
     }
 }

@@ -271,11 +271,7 @@ async fn a_thread_whose_start_wasnt_answered_goes_to_the_new_one() {
                 step,
                 late,
                 old,
-                threads::Placement {
-                    parent: None,
-                    habitat: meh_link::habitat::HabitatKind::Worktree,
-                    is_coordinator: false,
-                },
+                (None, meh_link::habitat::HabitatKind::Worktree),
             )
         })
     });

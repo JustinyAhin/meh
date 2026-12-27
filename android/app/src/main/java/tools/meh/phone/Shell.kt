@@ -89,12 +89,9 @@ fun Shell(gateway: Gateway) {
     }
     LaunchedEffect(trail.place) {
         val id = trail.thread
-        val previous = gateway.openThread
-        gateway.openThread = id
-        if (id != null) {
-            if (previous != id || !gateway.isTranscript(id)) gateway.ask("open", "thread" to id)
-        } else if (trail.place != Place.Empty) {
-            gateway.ask("close")
+        when {
+            id != null -> gateway.ask("open", "thread" to id)
+            trail.place != Place.Empty -> gateway.ask("close")
         }
         choosing.close()
         card.close()
@@ -156,7 +153,6 @@ fun Shell(gateway: Gateway) {
         }
         BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
         BackHandler(trail.canGoBack && !(phone && trail.atThreads)) { trail.goesBack() }
-        BackHandler(!covered && trail.thread?.let(gateway::isTranscript) == true) { gateway.closeTranscript() }
         val menu = remember { FocusRequester() }
         val hasMenu = choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll
         CompositionLocalProvider(
@@ -203,10 +199,9 @@ private fun Drawer(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val pixels = with(LocalDensity.current) { maxWidth.toPx().coerceAtLeast(1f) }
         val out = trail.atThreads
-        val transcript = !out && trail.thread?.let(gateway::isTranscript) == true
         var dragged by remember { mutableStateOf<Float?>(null) }
         val shown by animateFloatAsState(
-            if (transcript) 0f else dragged ?: if (out) 1f else 0f,
+            dragged ?: if (out) 1f else 0f,
             tween(if (LocalStill.current || dragged != null) 0 else Motion.usual, easing = Motion.curve)
         )
         val drag = Modifier.draggable(
@@ -216,11 +211,7 @@ private fun Drawer(
             Orientation.Horizontal,
             onDragStopped = { speed ->
                 val predicted = (dragged ?: shown) + 0.2f * speed / pixels
-                if (transcript) {
-                    if (predicted > 1f / 3f) gateway.closeTranscript()
-                } else {
-                    trail.atThreads = predicted > if (out) 2f / 3f else 1f / 3f
-                }
+                trail.atThreads = predicted > if (out) 2f / 3f else 1f / 3f
                 dragged = null
             }
         )

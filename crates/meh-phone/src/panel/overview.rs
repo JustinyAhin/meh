@@ -65,10 +65,10 @@ pub struct Overview {
 
 pub struct Around<'a> {
     pub board: &'a Board,
-    pub connected: bool,
     pub why_none: Option<&'a str>,
     pub screens: Option<&'a [OnScreen]>,
     pub why_no_screens: Option<&'a str>,
+    pub connected: bool,
 }
 
 impl Listing {
@@ -265,7 +265,6 @@ impl Overview {
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
         let (panels, is_all_quiet) = self.panels(on, index);
-        let has_transcript = subthreads::has_transcript(index, on.thread);
         let unsent = around.board.not_sent();
         let is_live = around.connected;
         let subthreads = subthreads::section(index, on.thread, &unsent, now_ms()).map(|sec| {
@@ -275,8 +274,7 @@ impl Overview {
                 "all": sec.all,
             })
         });
-        let is_nothing = !has_transcript
-            && is_here
+        let is_nothing = is_here
             && subthreads.is_none()
             && made.live.is_empty()
             && made.things.is_empty()
@@ -296,7 +294,6 @@ impl Overview {
         json!({
             "heard": "overview",
             "thread": on.thread,
-            "has_transcript": has_transcript,
             "panels": panels,
             "subthreads": subthreads,
             "from": from(index, on.thread),

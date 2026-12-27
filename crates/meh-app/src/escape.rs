@@ -99,10 +99,6 @@ impl Shell {
             page.dismiss();
             return true;
         }
-        if page.is_transcript() && !self.is_side_alone(window) {
-            self.close_transcript(window, cx);
-            return true;
-        }
         if self.is_side_brief() {
             self.close_side(window, cx);
             return true;

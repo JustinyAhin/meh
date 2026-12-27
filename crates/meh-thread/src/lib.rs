@@ -1,5 +1,4 @@
 mod approval;
-pub mod coordinator;
 mod edits;
 mod facts;
 mod for_nobody;
@@ -17,11 +16,6 @@ mod waits;
 mod worktree;
 
 pub use approval::Approval;
-pub use coordinator::{
-    ANSWER_RETRY_PROMPT, CoordinatorTracker, DispatchRecord, INSTRUCTIONS, SubthreadSummary,
-    TurnSilence, applies_to_new_thread, evaluate_turn_silence, format_subthread_context,
-    is_tool_allowed, should_branch_from_default, truncate_excerpt,
-};
 pub use edits::Edits;
 pub use facts::{Decided, Fact, Known, Seen as SeenPr, Told as ToldOfPr, decides};
 pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};

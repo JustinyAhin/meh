@@ -52,7 +52,7 @@ pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};
 pub use reading::read_trail;
 pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events};
 pub use requests::routes;
-pub use starts::{Placement, Starts, are_deleted, didnt_start, goes_to};
+pub use starts::{Starts, are_deleted, didnt_start, goes_to};
 pub use store::{
     DELETIONS_BY_WORKER, HELD_FOR_STARTS_TOO, HELD_MESSAGES, TRAILS, WHY_NOT_SENT,
     has_its_own_folder, held_answers, held_messages, keeps_held_files_apart, kept_starting,

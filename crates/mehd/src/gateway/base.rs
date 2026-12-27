@@ -1,5 +1,4 @@
 pub mod board;
-pub mod coordinator_display;
 pub mod db;
 pub mod kept;
 pub mod log;

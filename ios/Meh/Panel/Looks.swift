@@ -47,7 +47,6 @@ struct Overview: Decodable, Equatable, Sendable {
     }
 
     let thread: String
-    let hasTranscript: Bool
     let panels: [Place]
     let subthreads: SubthreadsSection?
     let from: String
@@ -193,7 +192,7 @@ final class Looks {
             }
             if words == nil {
                 guard let shown = overview(of: thread) else { return false }
-                return shown.hasTranscript || shown.subthreads != nil || !shown.things.isEmpty || shown.says != nil
+                return shown.subthreads != nil || !shown.things.isEmpty || shown.says != nil
             }
             return things(of: thread).map { !$0.rows.isEmpty || $0.says != nil } ?? false
         case .look(let asked):

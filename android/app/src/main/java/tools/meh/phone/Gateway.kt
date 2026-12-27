@@ -136,7 +136,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     val saves = mutableStateListOf<File>()
     var invited by mutableStateOf(extras?.getString("MehPair"))
-    var openThread: String? = null
     var goTo by mutableStateOf<String?>(null)
     var typesIn by mutableStateOf<String?>(null)
     var wentOn by mutableStateOf<JSONObject?>(null)
@@ -239,12 +238,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val last get() = state.obj("last").takeIf { shot == null }
 
     fun signIn(to: String) = ask("sign_in", "to" to to)
-
-    fun openTranscript(thread: String) = ask("open_transcript", "thread" to thread)
-
-    fun closeTranscript() = ask("close_transcript")
-
-    fun isTranscript(thread: String) = info(thread)?.bool("is_transcript") == true
 
     fun info(id: String) = state.obj("threads")?.obj(id)
 

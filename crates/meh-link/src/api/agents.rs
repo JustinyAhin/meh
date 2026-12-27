@@ -375,7 +375,6 @@ mod tests {
                 },
                 parent: None,
                 is_sandboxed: false,
-                is_coordinator: false,
             };
             let first = Event {
                 seq: 1,

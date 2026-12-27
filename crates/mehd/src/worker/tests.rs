@@ -45,7 +45,6 @@ use std::{
 mod answering;
 mod attaching;
 mod cleaning;
-mod coordinator;
 mod editing;
 mod expiring;
 mod goals;
@@ -862,7 +861,6 @@ impl Bench {
             message: None,
             is_chat: false,
             is_folder: false,
-            is_coordinator: false,
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),
@@ -1292,7 +1290,6 @@ async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
         choice: new.choice.clone(),
         parent: None,
         is_sandboxed: false,
-        is_coordinator: false,
     };
     let local = Local {
         repo: new.repo.clone(),
@@ -1527,7 +1524,6 @@ fn held() -> EventKind {
     EventKind::Note {
         text: waits_for_you(),
         waits_for_you: true,
-        is_failure: false,
     }
 }
 
@@ -3523,7 +3519,6 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             thread: kid,
             title: title(),
             files: vec![],
-            prompt: None,
         },
         EventKind::ThreadTold {
             thread: kid,

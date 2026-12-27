@@ -918,7 +918,6 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             thread: child_thread,
             title: "Parser edge-case tests".into(),
             files: vec![],
-            prompt: None,
         },
     );
     parent_log.push(
@@ -1570,7 +1569,6 @@ fn start_log(
             choice,
             parent,
             is_sandboxed: false,
-            is_coordinator: false,
         },
     };
     let summary = Summary::start(&first).expect("valid created event");

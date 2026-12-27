@@ -274,7 +274,6 @@ impl Actor {
                     body: Body::Note {
                         text: text.clone(),
                         answers: vec![],
-                        is_answer_retry: false,
                     },
                     starts: false,
                 },

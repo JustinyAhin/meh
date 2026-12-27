@@ -14,7 +14,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
-    subthreads,
     tabs::{Key, Tab, is_same_key},
     views::CHANGE,
     words,
@@ -48,9 +47,7 @@ impl Shell {
         let running = self.render_running(&up, &new_items, cx);
         let subthreads = self.render_subthreads(cx);
         let made = self.render_made(&up, &new_items, cx);
-        let transcript = self.render_transcript(cx);
-        let is_empty = transcript.is_none()
-            && work.is_none()
+        let is_empty = work.is_none()
             && running.is_none()
             && subthreads.is_none()
             && made.is_none()
@@ -64,7 +61,6 @@ impl Shell {
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
-            .children(transcript)
             .when(is_heard, |body| {
                 body.children(tools)
                     .children(work)
@@ -94,23 +90,6 @@ impl Shell {
             )
             .children(self.render_details(&up, window, cx))
             .into_any_element()
-    }
-
-    fn render_transcript(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let thread = self.side.thread?;
-        if !subthreads::has_transcript(&self.hub.read(cx).index, thread) {
-            return None;
-        }
-        let look = look(cx);
-        let row = line("transcript", "Transcript".into(), cx)
-            .items_center()
-            .h(px(32.))
-            .child(ui::icon("scroll-text").text_color(look.quiet))
-            .child(name("Transcript".into()))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.open_transcript(thread, None, window, cx);
-            }));
-        Some(list(vec![row.into_any_element()]))
     }
 
     fn without_a_place(&self, changes: Option<&String>) -> (Vec<&Plugin>, Vec<&Plugin>) {
