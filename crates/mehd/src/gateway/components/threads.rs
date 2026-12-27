@@ -5,9 +5,9 @@ mod copies;
 mod deleting;
 mod files;
 mod following;
-mod held;
 mod listing;
 mod pending_work;
+mod queued_messages;
 mod reading;
 mod requests;
 mod screens;
@@ -37,11 +37,6 @@ pub use files::{described, enclosed};
 #[cfg(test)]
 pub use following::follow_thread;
 pub use following::has_news;
-pub use held::{
-    Written, Wrote, attached, begin_edit, edit, forget_writers, has_ahead, has_to_change_first,
-    held, hold, is_as_wanted, is_paused, leave_edit, next_to_go, next_to_pause, remove,
-    seen_by_now, send_paused, was_refused, with_held,
-};
 pub use listing::{
     Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, is_seen,
     join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
@@ -50,6 +45,13 @@ pub use listing::{
 pub use pending_work::{
     dispatch_each, is_thread_missing, trigger_device_job_if_ready, trigger_job,
     trigger_job_if_ready,
+};
+pub use queued_messages::{
+    MessageAuthor, NewQueuedMessage, acknowledge_delivered, acknowledge_paused, begin_message_edit,
+    edit_queued_message, enqueue_message, forget_writers, has_blocking_changes, has_queued_ahead,
+    latest_seq, leave_message_edit, load_attachments, mark_refused, next_pause_sync,
+    next_ready_message, queued_message, remove_queued_message, resend_queued_message,
+    threads_with_queued,
 };
 #[cfg(test)]
 pub use reading::read_trail;
@@ -113,7 +115,7 @@ pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<Vec<Left>> {
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     starts::replace_device(step, old, new)?;
     waiting_starts::replace_device(step, old, new)?;
-    held::replace_writer(step, old, new)?;
+    queued_messages::replace_writer(step, old, new)?;
     answers::replace_who_answered(step, old, new)?;
     listing::replace_device(step, old, new)
 }

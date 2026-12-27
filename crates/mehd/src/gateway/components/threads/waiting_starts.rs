@@ -1,4 +1,4 @@
-use super::{held, listing};
+use super::{listing, queued_messages};
 use crate::gateway::{
     Result, Step, View,
     base::kept::{KeptKind, keep},
@@ -47,7 +47,7 @@ pub fn holds_start(
     step: &mut Step,
     starting: Starting,
     message: MessageId,
-    written: held::Written,
+    written: queued_messages::NewQueuedMessage,
 ) -> Result<()> {
     let thread = starting.start.id;
     if step.index().starting.len() >= MOST {
@@ -55,12 +55,12 @@ pub fn holds_start(
         return Err(Failure::from(why).into());
     }
     put(step, thread, Some(starting))?;
-    held::hold(step, thread, message, written)
+    queued_messages::enqueue_message(step, thread, message, written)
 }
 
 pub fn next_to_start(view: &View, thread: ThreadId) -> Option<HeldMessage> {
     let its = view.index().starting.get(&thread)?;
-    let first = held::first(view, thread).filter(|_| !its.has_begun)?;
+    let first = queued_messages::first_message(view, thread).filter(|_| !its.has_begun)?;
     let is_ready = first.why.is_none() && first.edits.is_empty();
     (is_ready && !view.index().is_kept_back(&first)).then_some(first)
 }
@@ -89,7 +89,7 @@ pub(super) fn is_listed(step: &mut Step, thread: ThreadId) -> Result<()> {
         return Ok(());
     };
     put(step, thread, None)?;
-    held::came_with_the_start(step, thread, its.sent)
+    queued_messages::clear_sent_with_start(step, thread, its.sent)
 }
 
 pub fn begun_on(view: &View, device: DeviceId) -> Vec<ThreadId> {

@@ -9,7 +9,7 @@ use crate::{
         Core, Keep, Result, Step, View,
         components::{
             notifications,
-            threads::{self, Changed, Written},
+            threads::{self, Changed, NewQueuedMessage},
         },
         shared::{
             access::Caller,
@@ -36,24 +36,24 @@ use serde_json::Value;
 pub const TOO_MUCH: &str = "that's more than an extension can keep about a thread";
 
 enum Does {
-    Sends(MessageId, Written),
-    Starts(Box<Starting>, MessageId, Written),
+    Sends(MessageId, NewQueuedMessage),
+    Starts(Box<Starting>, MessageId, NewQueuedMessage),
     Notes(Changed),
     Chooses(Change),
 }
 
-fn written(by: DeviceId, text: String, seen: u64) -> Result<Written> {
+fn written(by: DeviceId, text: String, seen: u64) -> Result<NewQueuedMessage> {
     if text.trim().is_empty() {
         return Err(refused("there's nothing in that message"));
     }
-    Ok(Written {
+    Ok(NewQueuedMessage {
         by: Some(by),
         from: None,
         asked_by: None,
         content: vec![Block::text(text)],
         files: vec![],
         seen: Some(seen),
-        saw_those_ahead: true,
+        saw_earlier: true,
     })
 }
 
@@ -99,7 +99,7 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
         Say::Send { text } => {
             is_too_old_to_send(view, thread)?;
             may_go_on(view, thread)?;
-            let seen = threads::seen_by_now(view.index(), thread);
+            let seen = threads::latest_seq(view.index(), thread);
             let written = written(caller.device(), text, seen)?;
             Does::Sends(MessageId::made_at(now_ms()), written)
         }
@@ -179,7 +179,7 @@ pub fn does_whats_clicked(
         for does in all {
             match does {
                 Does::Sends(message, written) => {
-                    threads::hold(step, thread, message, written)?;
+                    threads::enqueue_message(step, thread, message, written)?;
                     step.log_anyway(format!("sent a message to thread {thread}, with {from}"));
                 }
                 Does::Starts(starting, message, written) => {

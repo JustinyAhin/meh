@@ -30,7 +30,7 @@ use std::{
 };
 
 pub fn follow(view: &mut View) {
-    for thread in threads::with_held(view) {
+    for thread in threads::threads_with_queued(view) {
         delivers(view, thread);
     }
 }
@@ -43,7 +43,7 @@ pub fn starts_what_waits(view: &mut View) {
 
 pub fn delivers_there(view: &mut View, on: DeviceId) {
     starts_what_waits(view);
-    for thread in threads::with_held(view) {
+    for thread in threads::threads_with_queued(view) {
         if where_it_runs(view, thread).is_ok_and(|its| its == on) {
             delivers(view, thread);
         }
@@ -61,11 +61,11 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
     let Ok(on) = where_it_runs(view, thread) else {
         return;
     };
-    let is_paused = threads::next_to_pause(view, thread).is_some() && knows_edits(view, on);
+    let is_paused = threads::next_pause_sync(view, thread).is_some() && knows_edits(view, on);
     let is_off = may_go_on(view, thread).is_err();
     let first = match is_off {
         true => view.index().first_in_line(thread).cloned(),
-        false => threads::next_to_go(view, thread),
+        false => threads::next_ready_message(view, thread),
     };
     if is_paused || first.is_some() || threads::has_answers(view, thread) {
         let key = Key::new(Kind::HeldMessages, thread.to_string());
@@ -122,7 +122,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
     let refused = refused.and_then(|off| for_good(&off));
     if let Some((why, its)) = refused.zip(view.index().first_in_line(thread).cloned()) {
         core.save(While::ItMoves, Keep::ForSure, |step| {
-            threads::was_refused(step, &its, why)
+            threads::mark_refused(step, &its, why)
         })?;
         return next(core, thread, there);
     }
@@ -141,14 +141,14 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         };
         Ok(Some(goes))
     };
-    if let Some(its) = there.and_then(|id| threads::held(&view, thread, id)) {
-        let attached = threads::attached(&view, &its).unwrap_or_default();
+    if let Some(its) = there.and_then(|id| threads::queued_message(&view, thread, id)) {
+        let attached = threads::load_attachments(&view, &its).unwrap_or_default();
         return goes(its, attached, Goal::Changes);
     }
-    if let Some(its) = threads::next_to_pause(&view, thread).filter(|_| pauses) {
+    if let Some(its) = threads::next_pause_sync(&view, thread).filter(|_| pauses) {
         return goes(its, BTreeMap::new(), Goal::Pauses);
     }
-    let Some(its) = threads::next_to_go(&view, thread) else {
+    let Some(its) = threads::next_ready_message(&view, thread) else {
         return Ok(None);
     };
     let summary = &view.index().threads[&thread].summary;
@@ -157,7 +157,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         summary.archived.is_some() && summary.archived_at_ms.is_none_or(is_older);
     let can_run =
         |its: &HeldMessage| can_run_goal_command(view.index(), on, &its.content, its.from.as_ref());
-    let attached = match threads::attached(&view, &its) {
+    let attached = match threads::load_attachments(&view, &its) {
         _ if its.from.is_some() && was_archived_since => Err(NotSent::Archived),
         Some(_) if let Err(why) = can_run(&its) => Err(NotSent::Refused(why.words)),
         Some(attached) => Ok(attached),
@@ -167,7 +167,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         Ok(attached) => goes(its, attached, Goal::Sends),
         Err(why) => {
             core.save(While::ItMoves, Keep::ForSure, |step| {
-                threads::was_refused(step, &its, why)
+                threads::mark_refused(step, &its, why)
             })?;
             next(core, thread, None)
         }
@@ -308,7 +308,7 @@ fn next_answer(core: &mut Core, thread: ThreadId) -> Result<Option<Answers>> {
     let Some(on) = is_there(&view, thread) else {
         return Ok(None);
     };
-    if threads::has_to_change_first(&view, thread) {
+    if threads::has_blocking_changes(&view, thread) {
         return Ok(None);
     }
     let hears_once = hears_once(&view, on);
@@ -380,10 +380,10 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
             told => told,
         };
         let ends = |step: &mut Step| match (told, what) {
-            (Told::Did, Goal::Pauses) => threads::is_paused(step, &its),
+            (Told::Did, Goal::Pauses) => threads::acknowledge_paused(step, &its),
             (Told::Did, Goal::Sends) if its.is_reworded && hears_once => Ok(()),
-            (Told::Did, _) => threads::is_as_wanted(step, &its),
-            (Told::Not(why), _) => threads::was_refused(step, &its, why),
+            (Told::Did, _) => threads::acknowledge_delivered(step, &its),
+            (Told::Not(why), _) => threads::mark_refused(step, &its, why),
             (Told::Away | Told::Lost, _) => Ok(()),
         };
         gateway.with(|core| core.save(While::ItMoves, Keep::ForSure, ends))?;

@@ -1,4 +1,4 @@
-use super::{State, held};
+use super::{State, queued_messages};
 use crate::{
     gateway::{
         Gateway, GatewayError, Result,
@@ -54,8 +54,9 @@ pub async fn get_blob(gateway: Gateway, caller: Caller, asked: GetBlob) -> Resul
         mark,
     } = asked;
     let had = Had { bytes: from, mark };
-    let held = gateway.with(|core| held::file(&core.view(), thread, blob))?;
-    if let Some((mime, bytes)) = held {
+    let queued =
+        gateway.with(|core| queued_messages::read_attachment(&core.view(), thread, blob))?;
+    if let Some((mime, bytes)) = queued {
         return Ok(for_good(in_memory(blob, mime, bytes, &had)));
     }
     let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
@@ -112,14 +113,15 @@ async fn version_of_held(
 ) -> Result<Option<Its>> {
     let media = gateway.with(|core| {
         let view = core.view();
-        let is_held = held::has_file(&view, thread, blob)?;
-        Ok::<_, GatewayError>(is_held.then(|| view.mine::<State>().media.clone()))
+        let is_queued = queued_messages::has_attachment(&view, thread, blob)?;
+        Ok::<_, GatewayError>(is_queued.then(|| view.mine::<State>().media.clone()))
     })?;
     let Some(media) = media else {
         return Ok(None);
     };
     let its = gateway.clone();
-    let read = move || its.with(|core| held::file(&core.view(), thread, blob));
+    let read =
+        move || its.with(|core| queued_messages::read_attachment(&core.view(), thread, blob));
     match media.version(thread, blob, version, read).await? {
         Found::Gone => Ok(None),
         found => Ok(Some(found.here()?)),

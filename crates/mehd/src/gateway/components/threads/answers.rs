@@ -1,7 +1,7 @@
 use super::{
     State,
-    held::keeps_words,
     listing::{Listing, put},
+    queued_messages::retain_refused_answer,
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
@@ -147,7 +147,7 @@ pub fn answer_was_refused(
 ) -> Result<()> {
     let is_held = goes(step, thread, told)?;
     match why.filter(|_| is_held && told.is_typed) {
-        Some(why) => keeps_words(step, thread, told, why),
+        Some(why) => retain_refused_answer(step, thread, told, why),
         None => Ok(()),
     }
 }

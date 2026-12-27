@@ -10,7 +10,7 @@ use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Failed,
-        components::threads::{self, Written},
+        components::threads::{self, NewQueuedMessage},
         shared::{
             access::Caller,
             api::{agent_is_on, isnt_expired, may_go_on},
@@ -276,14 +276,14 @@ async fn starts_or_waits(
             let mut content = std::mem::take(&mut start.content);
             describes(gateway, &mut content).await;
             let files = extract(&mut content, now_ms());
-            let written = Written {
+            let written = NewQueuedMessage {
                 by: Some(by),
                 from: None,
                 asked_by: None,
                 content,
                 files,
                 seen: Some(0),
-                saw_those_ahead: true,
+                saw_earlier: true,
             };
             gateway.with(|core| waits(core, start, message, written))?;
             Ok(None)
@@ -298,7 +298,12 @@ fn comes_later(error: &GatewayError) -> bool {
     error.is_off() || matches!(error, GatewayError::Worker(why) if is_none_there(why))
 }
 
-fn waits(core: &mut Core, start: StartThread, message: MessageId, written: Written) -> Result<()> {
+fn waits(
+    core: &mut Core,
+    start: StartThread,
+    message: MessageId,
+    written: NewQueuedMessage,
+) -> Result<()> {
     let view = core.view();
     let thread = start.id;
     let is_there = view.index().threads.contains_key(&thread);
@@ -379,9 +384,9 @@ fn next_start(core: &mut Core, thread: ThreadId) -> std::result::Result<Option<B
     let Some((its, first)) = its.zip(threads::next_to_start(&view, thread)) else {
         return Ok(None);
     };
-    let Some(attached) = threads::attached(&view, &first) else {
+    let Some(attached) = threads::load_attachments(&view, &first) else {
         core.save(While::ItMoves, Keep::ForSure, |step| {
-            threads::was_refused(step, &first, delivering::cant_be_read())
+            threads::mark_refused(step, &first, delivering::cant_be_read())
         })?;
         return Ok(None);
     };
@@ -447,7 +452,7 @@ fn ended_with(
             saves(core, &mut |step| {
                 threads::has_begun(step, thread)?;
                 match has_it {
-                    true => threads::is_as_wanted(step, first),
+                    true => threads::acknowledge_delivered(step, first),
                     false => Ok(()),
                 }
             })?;
@@ -461,7 +466,7 @@ fn ended_with(
                     threads::start_never_went(step, thread)?;
                 }
                 match why.clone() {
-                    Some(why) => threads::was_refused(step, first, why),
+                    Some(why) => threads::mark_refused(step, first, why),
                     None => Ok(()),
                 }
             })?;

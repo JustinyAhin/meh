@@ -720,14 +720,14 @@ async fn new_threads_past_the_limit_are_refused_and_leave_nothing_behind() {
     let waits = |at: u64| {
         let mut starting = one.clone();
         starting.start.id = ThreadId::made_at(at);
-        let written = threads::Written {
+        let written = threads::NewQueuedMessage {
             by: Some(queue.laptop()),
             from: None,
             asked_by: None,
             content: vec![Block::text("Go")],
             files: vec![],
             seen: None,
-            saw_those_ahead: false,
+            saw_earlier: false,
         };
         let core = &mut queue.home.gateway.core();
         core.save(While::ItsTheGateway, Keep::Soon, |step| {

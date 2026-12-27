@@ -4,7 +4,7 @@ use super::{
 };
 use crate::gateway::{
     Keep, Step, While,
-    components::threads::{Written, get_blob},
+    components::threads::{NewQueuedMessage, get_blob},
     together::{
         for_agents,
         threads::{Sent, sends_or_holds},
@@ -182,19 +182,19 @@ impl Queue {
 
     fn holds(&self, from: Option<Sender>, at: u64) -> Result<()> {
         let by = from.is_none().then(|| self.laptop());
-        let written = Written {
+        let written = NewQueuedMessage {
             by,
             from,
             asked_by: None,
             content: vec![Block::text("One more")],
             files: vec![],
             seen: None,
-            saw_those_ahead: false,
+            saw_earlier: false,
         };
         let thread = self.home.start.id;
         let core = &mut self.home.gateway.core();
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            threads::hold(step, thread, id(at), written)
+            threads::enqueue_message(step, thread, id(at), written)
         })
     }
 
@@ -450,21 +450,22 @@ async fn a_replaced_devices_messages_go_as_the_new_ones() {
     let mut queue = Queue::while_its_off();
     let (old, thread) = (queue.home.far.id, queue.home.start.id);
     let new = joins(&queue.home.gateway, 7, "gpu-7", DeviceKind::Computer);
-    let written = Written {
+    let written = NewQueuedMessage {
         by: Some(old),
         from: None,
         asked_by: None,
         content: vec![Block::text("First")],
         files: vec![],
         seen: Some(5),
-        saw_those_ahead: true,
+        saw_earlier: true,
     };
     let saves = |does: &mut dyn FnMut(&mut Step) -> Result<()>| {
         let gateway = &queue.home.gateway;
         gateway.with(|core| core.save(While::ItsTheGateway, Keep::ForSure, |step| does(step)))
     };
     let mut written = Some(written);
-    saves(&mut |step| threads::hold(step, thread, id(10), written.take().unwrap())).unwrap();
+    saves(&mut |step| threads::enqueue_message(step, thread, id(10), written.take().unwrap()))
+        .unwrap();
     saves(&mut |step| step.replace(&ReplaceDevice { device: new, old })).unwrap();
     queue.comes_back_at(5);
     queue.takes(new, send(10, "First", Some(5))).await;
@@ -762,18 +763,18 @@ async fn a_message_removed_before_its_first_request_gives_up_stays_removed() {
     queue.comes().await;
     let thread = queue.home.start.id;
     let gateway = &queue.home.gateway;
-    let written = Written {
+    let written = NewQueuedMessage {
         by: Some(laptop),
         from: None,
         asked_by: None,
         content: vec![Block::text("First")],
         files: vec![],
         seen: Some(5),
-        saw_those_ahead: true,
+        saw_earlier: true,
     };
     let held = gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            threads::hold(step, thread, id(10), written)
+            threads::enqueue_message(step, thread, id(10), written)
         })
     });
     held.unwrap();

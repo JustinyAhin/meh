@@ -13,7 +13,7 @@ use meh_proto::id::{DeviceId, ThreadId};
 
 pub fn refuses_what_waits(view: &mut View) {
     starts_what_waits(view);
-    let all = threads::with_held(view).into_iter();
+    let all = threads::threads_with_queued(view).into_iter();
     let off: Vec<_> = all
         .filter(|thread| may_go_on(view, *thread).is_err())
         .collect();
