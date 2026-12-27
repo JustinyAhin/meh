@@ -44,7 +44,7 @@ const ALL: &[Folder] = folders![
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
     "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs", "thought.mjs"],
-    "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts", "tools.meh/migrations/001_init.sql", "tools.meh/view.html", "tools.meh/view.ts"],
+    "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts", "tools.meh/migrations/001_init.sql"],
     "vercel" with "icon.svg" [],
 ];
 
