@@ -4,7 +4,7 @@ use meh_thread::look_again_at;
 use tokio::time::Instant;
 
 impl Actor {
-    fn may_rest(&self) -> bool {
+    fn can_close_idle_agent(&self) -> bool {
         let summary = &self.summary;
         let is_at_work = summary.as_stored().running
             || summary.asks_something()
@@ -17,7 +17,7 @@ impl Actor {
         self.process.is_running() && !is_at_work && !has_more_coming
     }
 
-    pub(super) fn is_put_away(&self) -> bool {
+    pub(super) fn can_exit_archived(&self) -> bool {
         let summary = &self.summary;
         let goes_on_later = summary.asks_something()
             || summary.sign_in.is_some()
@@ -43,30 +43,30 @@ impl Actor {
             && !is_at_it
             && !has_more_to_save
             && !is_waited_for
-            && self.would_rest()
+            && self.is_next_step_idle()
     }
 
-    pub(super) fn when_to_rest(&mut self) -> Option<Instant> {
-        self.rests_at = if self.may_rest() {
+    pub(super) fn idle_close_deadline(&mut self) -> Option<Instant> {
+        self.idle_close_at = if self.can_close_idle_agent() {
             let from_now = || Instant::now() + self.shared.rests_after;
-            Some(self.rests_at.unwrap_or_else(from_now))
+            Some(self.idle_close_at.unwrap_or_else(from_now))
         } else {
             None
         };
-        self.rests_at
+        self.idle_close_at
     }
 
-    pub(super) async fn rest(&mut self) {
-        self.rests_at = None;
+    pub(super) async fn close_if_idle_deadline(&mut self) {
+        self.idle_close_at = None;
         if self.process.is_running() && !self.process.has_said_more() {
-            let has_stopped = self.closes_if_idle().await;
+            let has_stopped = self.close_idle_agent().await;
             if !has_stopped {
                 tracing::info!("gen_ai.conversation.id" = %self.thread, "an idle agent stays open for what it still does");
             }
         }
     }
 
-    pub(super) async fn closes_if_idle(&mut self) -> bool {
+    pub(super) async fn close_idle_agent(&mut self) -> bool {
         if !self.process.is_running() {
             return true;
         }
@@ -82,7 +82,7 @@ impl Actor {
         true
     }
 
-    pub(super) fn makes_way(&self) -> Option<CloseWhen> {
+    pub(super) fn replacement_close_reason(&self) -> Option<CloseWhen> {
         let (catalog, runtime) = (&*self.shared.catalog, &*self.shared.runtime);
         let pays = catalog.paid_with(self.summary.profile);
         if self.process.is_paid_otherwise(pays) {

@@ -106,7 +106,9 @@ impl Actor {
         secret: Option<SecretRequest>,
     ) -> Vec<EventKind> {
         let asks = question.is_some() || secret.is_some();
-        if asks && hears_a_person_next(&self.known(&self.waiting(), local, false)) {
+        if asks
+            && hears_a_person_next(&self.thread_snapshot(&self.pending_inbox_items(), local, false))
+        {
             local.unshown = question.or(local.unshown.take());
             local.unshown_secret = secret.or(local.unshown_secret.take());
             return vec![];

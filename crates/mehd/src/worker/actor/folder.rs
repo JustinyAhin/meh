@@ -270,7 +270,7 @@ impl Actor {
         is_finished(&self.summary)
             && self.setup.is_none()
             && !self.process.is_starting()
-            && self.would_rest()
+            && self.is_next_step_idle()
     }
 
     fn is_used(&self, on_unsaved: OnUnsaved) -> bool {
@@ -390,7 +390,7 @@ impl Actor {
             Ok(restored) => restored,
             Err(error) => {
                 let error = error.to_string();
-                if !self.would_rest() {
+                if !self.is_next_step_idle() {
                     self.fail_turn_start(&error);
                 }
                 for done in restores {
@@ -439,7 +439,7 @@ impl Actor {
         }
         let restored = is_archived.then(|| {
             let mut local = self.next_local();
-            local.hold.is_restored(&self.known_items());
+            local.hold.is_restored(&self.thread_inbox_items());
             self.commit(Change {
                 events: vec![EventKind::Restored],
                 local: Some(local),

@@ -166,7 +166,7 @@ impl Actor {
             return;
         }
         if !self.summary.as_stored().running
-            && let Some(when) = self.makes_way()
+            && let Some(when) = self.replacement_close_reason()
         {
             match self.close_agent(when).await {
                 CloseOutcome::Busy => {}
@@ -461,7 +461,7 @@ impl Actor {
 
     pub(super) fn handle_startup_exit(&mut self, error: Option<String>) {
         self.process.leave();
-        if !self.would_rest() {
+        if !self.is_next_step_idle() {
             let error = error.unwrap_or_else(|| NotSent::Stopped.to_string());
             self.fail_turn_start(&error);
         }

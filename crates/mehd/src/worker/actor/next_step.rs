@@ -5,18 +5,18 @@ use crate::store::{
 };
 use meh_thread::{Account, Next, State, Thread, Told, next};
 
-type Waiting = Result<Vec<Item>, StoreError>;
+type PendingInbox = Result<Vec<Item>, StoreError>;
 
 impl Actor {
-    pub(super) async fn do_whats_next(&mut self, between: bool) {
-        self.leave_an_agent_that_exited();
+    pub(super) async fn advance(&mut self, between: bool) {
+        self.detach_exited_agent();
         self.forget_an_interrupt_thats_over();
         if self.tries_the_newer_sign_in() {
             return;
         }
         let sign_in = self.newest_sign_in();
-        let waiting = self.waiting();
-        let thread = self.known(&waiting, &self.local, between);
+        let waiting = self.pending_inbox_items();
+        let thread = self.thread_snapshot(&waiting, &self.local, between);
         if self.shows_what_it_held_back(&thread) {
             return self.look_soon(between);
         }
@@ -27,7 +27,7 @@ impl Actor {
         };
         match next(&thread) {
             Next::Wait => {}
-            Next::Rest => self.give_up_its_place().await,
+            Next::Rest => self.release_slot().await,
             Next::AskItsSession => self.ask_its_session(),
             Next::AskToSignIn => {
                 self.tried_sign_in = sign_in;
@@ -46,7 +46,7 @@ impl Actor {
             Next::Steer { items } => self.steer(these(items)).await,
             Next::Interrupt => self.interrupts_its_turn().await,
             Next::EndTurn => {
-                self.give_up_its_place().await;
+                self.release_slot().await;
                 self.record(stopped());
             }
             Next::Hold { why, items } => {
@@ -56,11 +56,11 @@ impl Actor {
         }
     }
 
-    pub(super) fn would_rest(&self) -> bool {
-        next(&self.known(&self.waiting(), &self.local, false)) == Next::Rest
+    pub(super) fn is_next_step_idle(&self) -> bool {
+        next(&self.thread_snapshot(&self.pending_inbox_items(), &self.local, false)) == Next::Rest
     }
 
-    pub(super) fn waiting(&self) -> Waiting {
+    pub(super) fn pending_inbox_items(&self) -> PendingInbox {
         let mut waiting = self.shared.store.with(|store| store.waiting(self.thread))?;
         if !self.shared.fixes_itself() {
             for item in &mut waiting {
@@ -70,19 +70,24 @@ impl Actor {
         Ok(waiting)
     }
 
-    pub(super) fn known_items(&self) -> Vec<meh_thread::Item> {
-        self.known_as(&self.waiting_items())
+    pub(super) fn thread_inbox_items(&self) -> Vec<meh_thread::Item> {
+        self.to_thread_items(&self.waiting_items())
     }
 
-    pub(super) fn known_as(&self, items: &[Item]) -> Vec<meh_thread::Item> {
+    pub(super) fn to_thread_items(&self, items: &[Item]) -> Vec<meh_thread::Item> {
         let waits = &self.summary.waits;
         items.iter().map(|item| item.known(waits)).collect()
     }
 
-    pub(super) fn known(&self, waiting: &Waiting, local: &Local, between: bool) -> Thread {
+    pub(super) fn thread_snapshot(
+        &self,
+        waiting: &PendingInbox,
+        local: &Local,
+        between: bool,
+    ) -> Thread {
         let waits = waiting.as_deref().unwrap_or_default();
         Thread {
-            state: self.state(between),
+            state: self.thread_state(between),
             is_behind: self.is_quitting
                 || self.unsaved.is_some()
                 || self.has_to_save_first
@@ -90,20 +95,20 @@ impl Actor {
                 || self.reconciling()
                 || self.process.has_exited()
                 || waiting.is_err(),
-            told: self.told(),
-            waiting: self.known_as(waits),
+            told: self.delivery_status(),
+            waiting: self.to_thread_items(waits),
             waits_for_you: local.hold.why(),
             interrupts: local.interrupt.is_some(),
             next_turn_is_free: local.hold.next_turn_is_free,
             goes_on_for_its_goal: self.goes_on_for_its_goal(local, waits),
             has_session: local.session.is_some(),
             has_place: self.slot.is_some(),
-            account: self.account(),
+            account: self.account_status(),
             is_agent_off: self.shared.agent_is_off(self.summary.profile),
         }
     }
 
-    fn state(&self, between: bool) -> State {
+    fn thread_state(&self, between: bool) -> State {
         let summary = &self.summary;
         if summary.archived.is_some() {
             return State::Archived;
@@ -145,7 +150,7 @@ impl Actor {
         State::Working { takes_more }
     }
 
-    fn told(&self) -> Told {
+    fn delivery_status(&self) -> Told {
         if !self.is_in_doubt() {
             return if self.unread().is_some() {
                 Told::Unread
@@ -162,7 +167,7 @@ impl Actor {
         Told::InDoubt { can_be_asked }
     }
 
-    fn account(&self) -> Account {
+    fn account_status(&self) -> Account {
         if !self.account_is_ready() {
             return Account::Unknown;
         }
@@ -173,7 +178,7 @@ impl Actor {
         }
     }
 
-    fn leave_an_agent_that_exited(&mut self) {
+    fn detach_exited_agent(&mut self) {
         let is_behind = self.is_quitting || self.unsaved.is_some() || self.out_of_room;
         if is_behind || self.is_paused_or_signed_out() || !self.process.has_exited() {
             return;
@@ -186,7 +191,7 @@ impl Actor {
         }
     }
 
-    async fn give_up_its_place(&mut self) {
+    async fn release_slot(&mut self) {
         let is_starting = self.process.is_starting();
         if is_starting || self.slot.is_some() {
             self.traced.leave();

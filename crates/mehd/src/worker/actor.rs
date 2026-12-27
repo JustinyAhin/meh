@@ -1,15 +1,15 @@
 pub(super) mod asking;
 pub(super) mod cut_off;
-mod deciding;
 pub(super) mod delivery;
 mod expiring;
 pub(super) mod folder;
 mod goal;
+mod idle;
 pub(super) mod inbox;
 pub(super) mod interrupting;
+mod next_step;
 pub(super) mod process;
 mod question;
-mod resting;
 mod said;
 mod signing_in;
 pub(super) mod starting_over;
@@ -126,7 +126,7 @@ impl Shared {
             out_of_room: false,
             is_quitting: false,
             settling: vec![],
-            rests_at: None,
+            idle_close_at: None,
             stops_the_rest: false,
             gives_way_by: None,
             goes_now: BTreeMap::new(),
@@ -237,7 +237,7 @@ pub(super) struct Actor {
     out_of_room: bool,
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
-    rests_at: Option<Instant>,
+    idle_close_at: Option<Instant>,
     stops_the_rest: bool,
     gives_way_by: Option<Instant>,
     goes_now: BTreeMap<MessageId, bool>,
@@ -376,7 +376,7 @@ impl Actor {
         self.end_step().await;
         self.tell_what_it_owes();
         loop {
-            let rests_at = self.when_to_rest();
+            let idle_close_at = self.idle_close_deadline();
             let writes_at = self.when_to_write_again();
             let should_have_read_it_at = self.when_it_should_have_read_it();
             if commands.is_empty() && !self.has_more_to_do() {
@@ -387,7 +387,7 @@ impl Actor {
             let resume = self.resume_in();
             let a_wait_ends = self.a_wait_ends_in();
             let is_behind = self.unsaved.is_some();
-            if self.is_put_away() && self.shared.leaves(self.thread, commands) {
+            if self.can_exit_archived() && self.shared.leaves(self.thread, commands) {
                 return;
             }
             let is_left = self.process.is_left();
@@ -448,12 +448,12 @@ impl Actor {
                 next = self.process.next(), if !is_behind => match next {
                     Next::Started(start) => self.has_started(start),
                     Next::Said(output) => {
-                        self.rests_at = None;
+                        self.idle_close_at = None;
                         self.output(output).await;
                     }
                 },
                 () = is_left, if may_leave_then => {}
-                () = comes(rests_at) => self.rest().await,
+                () = comes(idle_close_at) => self.close_if_idle_deadline().await,
                 () = comes(self.gives_way_by) => self.ends_to_go_on().await,
                 () = comes(should_have_read_it_at) => self.leave_what_reads_nothing(),
                 answer = its_answer(&mut self.asking) => self.answered(&answer),
@@ -497,7 +497,7 @@ impl Actor {
             self.maybe_finish_reconcile().await;
             while let Some(between) = self.looks.take() {
                 self.take_in();
-                self.do_whats_next(between).await;
+                self.advance(between).await;
                 self.maybe_finish_reconcile().await;
             }
             self.stop_if_full().await;
@@ -522,7 +522,7 @@ impl Actor {
         let comes_now = is_now(self.resume_in()) || is_now(self.a_wait_ends_in());
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
         let times = [
-            self.rests_at,
+            self.idle_close_at,
             self.writes_at,
             self.should_have_read_it_at,
             self.gives_way_by,
@@ -1173,7 +1173,7 @@ impl Actor {
     }
 
     fn is_queued(&self, what: What, resumes: bool, local: &mut Local) -> bool {
-        let mut thread = self.known(&self.waiting(), local, false);
+        let mut thread = self.thread_snapshot(&self.pending_inbox_items(), local, false);
         if resumes {
             thread.state = State::Resting;
         }

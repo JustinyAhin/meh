@@ -105,7 +105,7 @@ impl Actor {
         local: &mut Local,
     ) -> Vec<ItemChange> {
         let holds_all = why == WaitsForYou::YouStoppedIt && local.interrupt.is_some();
-        let waiting = self.known_items();
+        let waiting = self.thread_inbox_items();
         local.hold.stop(why, had_begun && !holds_all, &waiting);
         if holds_all {
             let handed = self.handed.iter().flat_map(|it| self.told_in(it));
@@ -196,7 +196,7 @@ impl Actor {
         if let Some(why) = self.stays_open()? {
             return Err(ThreadValidationError::StaysOpen(why).into());
         }
-        if !self.closes_if_idle().await {
+        if !self.close_idle_agent().await {
             return Err(ThreadValidationError::StaysOpen(StaysOpen::Works).into());
         }
         if let Some(why) = self.stays_open()? {
@@ -217,7 +217,7 @@ impl Actor {
         if is_held || self.is_asking() {
             return Ok(Some(StaysOpen::NeedsThePerson));
         }
-        let waiting = self.waiting()?;
+        let waiting = self.pending_inbox_items()?;
         let thread = self.thread;
         let (holds_any, below, is_reopened) = self.shared.store.with(|store| {
             Ok::<_, StoreError>((
@@ -231,7 +231,7 @@ impl Actor {
             (is_reopened, StaysOpen::Restored),
             (has_more, StaysOpen::HasMore),
             (below.iter().any(|its| its.is_open), StaysOpen::HasOpenBelow),
-            (!self.would_rest(), StaysOpen::Works),
+            (!self.is_next_step_idle(), StaysOpen::Works),
         ];
         let mut whys = whys.into_iter().filter(|(is_so, _)| *is_so);
         Ok(whys.next().map(|(_, why)| why))
@@ -305,7 +305,7 @@ impl Actor {
             }
         }
         if in_doubt.is_empty() && (!self.is_running() || ends_the_turn(change)) {
-            local.hold.is_over(&self.known_as(&waiting));
+            local.hold.is_over(&self.to_thread_items(&waiting));
         }
     }
 

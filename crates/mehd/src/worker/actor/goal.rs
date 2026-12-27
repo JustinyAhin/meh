@@ -135,7 +135,7 @@ impl Actor {
         if self.summary.goal.is_none() {
             return false;
         }
-        let waiting = self.known_as(waiting);
+        let waiting = self.to_thread_items(waiting);
         let goes_on = |store: &mut crate::store::Store| {
             store.goes_on_for_its_goal(self.thread, &self.summary, local, &waiting)
         };

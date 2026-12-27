@@ -19,7 +19,7 @@ use meh_thread::{
 impl Actor {
     pub(super) fn waiting_items(&self) -> Vec<Item> {
         let thread = self.thread;
-        match self.waiting() {
+        match self.pending_inbox_items() {
             Ok(items) => items,
             Err(error) => {
                 meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't read what a thread has to hear");
