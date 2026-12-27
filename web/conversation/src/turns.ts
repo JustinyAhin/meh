@@ -1,5 +1,5 @@
 import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction, isOutsidePath } from "./words.ts";
 import { date } from "./time.ts";
 
@@ -567,7 +567,8 @@ export class Turns {
       this.#touch(one.turn, one.item);
     }
     const last = turn.items.length > turn.leadCount ? this.#latest(turn) : null;
-    if (last?.is !== "subthreads") {
+    const sameVisibility = last?.is === "subthreads" && (!turn.begun || (last.results.length > 0 && isPinnedResult(last.results[0]!) === isPinnedResult(result)));
+    if (!sameVisibility) {
       this.#results.set(thread, [...before, { ...this.#say({ key, is: "subthreads", results: [result] }, at, turn), result }]);
       return;
     }

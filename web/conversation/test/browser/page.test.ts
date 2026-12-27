@@ -275,7 +275,7 @@ test("cards, the queue and a question end where the composer does, beside a scro
 });
 
 test("every mark is on the edge everything starts on or inside its card, and its words are as far in", async () => {
-  const marks = { queue: [".plan", ".now-line", ".tray"], handedOut: [".subthreads", ".going-summary"], needsYou: [".subthreads", ".going"], heard: [".from"], waiting: [".waits"], background: [".going"], paused: [".log > .turn > .line"] };
+  const marks = { queue: [".plan", ".now-line", ".tray"], handedOut: [".going"], needsYou: [".going"], heard: [".from"], waiting: [".waits"], background: [".going"], paused: [".log > .turn > .line"] };
   for (const [scene, places] of Object.entries(marks)) {
     for (const width of [1000, 360]) {
       const { tab } = await host.open(scene, { width, height: 900 });

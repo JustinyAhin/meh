@@ -518,7 +518,7 @@ function drawAside() {
   drawnAside = now;
   tray.update([...queue, ...late], agent, does);
   waits.update(isInATurn ? [] : waitingFor);
-  going.update(turns.going, background, isInATurn);
+  going.update(turns.going, background);
 }
 
 let saidWhy = false;

@@ -283,16 +283,12 @@ test("the work before a question folds, and what comes after your answer goes un
   assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .* \d{1,2}:\d\d(?:\s[AP]M)? It builds\. 4 files \+4 −4/);
 });
 
-test("a reply shows at once, a running subthread folds to one line mid-turn, and one that needs you stays open", async () => {
+test("a reply shows at once, and live subthreads stay in one unified dock that surfaces questions", async () => {
   const { tab, scene } = await host.open("delegated");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ')");
   assert.match(turn, /Worked for 54s Splitting it into four tabs now\.[^]*Working for 1m \d\ds Running a command\.$/);
-  assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "1 subthread running");
-  assert.equal(await tab.run("return document.querySelector('.going')"), null);
-  await tab.run(`document.querySelector('.going-summary .act').click(); ${frame}`);
   assert.match(await tab.run("return document.querySelector('.going').innerText.replace(/\\s+/g, ' ')"), /^Phone-size check 1m ?$/);
   await now(tab, scene, "01JTHREADPHONESIZECHECK000", { state: "needs_you", is_working: false, asks: "Check tablet width too?" });
-  assert.equal(await tab.run("return document.querySelector('.going-summary')"), null);
   assert.match(await tab.run("return document.querySelector('.going').innerText.replace(/\\s+/g, ' ')"), /^Phone-size check Check tablet width too\?$/);
   await tab.run(`${button("Phone-size check")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.name), ["thread"]);
@@ -302,42 +298,40 @@ const rowsOf = (list: string) => `return [...document.querySelectorAll('${list} 
 const now = (tab: Tab, scene: Scene, thread: string, change: object) =>
   tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify({ ...scene.subthreads, [thread]: { ...scene.subthreads![thread], ...change } })} }); ${frame}`);
 
-test("running subthreads fold mid-turn, surface when they need you, and leave for their result once done", async () => {
+test("live subthreads stay in the dock, sort urgent first, and fold into Zone 1 once settled", async () => {
   const { tab, scene } = await host.open("handedOut");
   const lists = async () => [await tab.run<string[]>(rowsOf(".subthreads")), await tab.run<string[]>(rowsOf(".going"))];
-  const summary = () => tab.run<string | null>("return document.querySelector('.going-summary')?.innerText.trim() ?? null");
   const windows = "Install on Windows 4m Installs and updates. SmartScreen warns once.";
-  assert.deepEqual(await lists(), [[windows], []]);
-  assert.equal(await summary(), "2 subthreads running");
+  assert.deepEqual(await lists(), [[], ["Running Install on Linux 9m", "Running Install on macOS 9m"]]);
   const thread = "01JTHREADINSTALLLINUX00000";
   await now(tab, scene, thread, { state: "needs_you", is_working: false, asks: "Install the service too?" });
-  assert.deepEqual(await lists(), [[windows], ["Needs you Install on Linux Install the service too?"]]);
-  assert.equal(await summary(), "1 subthread running");
+  assert.deepEqual(await lists(), [[], ["Needs you Install on Linux Install the service too?", "Running Install on macOS 9m"]]);
   assert.ok(await tab.run("return document.querySelector('.going').getBoundingClientRect().top > document.querySelector('.log').getBoundingClientRect().bottom - 1"));
   await now(tab, scene, thread, { state: "quiet", is_working: false, asks: null });
   const tell = teller(tab, scene);
   await tell({ kind: "subthread_finished", thread, title: "Install on Linux", summary: "It installs.", end: "finished" });
-  assert.deepEqual(await lists(), [[windows, "Install on Linux 9m It installs."], []]);
-  assert.equal(await summary(), "1 subthread running");
+  assert.deepEqual(await lists(), [[], ["Running Install on macOS 9m"]]);
+  await tab.run(`[...document.querySelectorAll(".fold .act")].at(-1).click(); ${frame}`);
+  assert.deepEqual(await lists(), [[windows, "Install on Linux 9m It installs."], ["Running Install on macOS 9m"]]);
   await tell({ kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } });
-  assert.equal(await summary(), null);
+  assert.deepEqual(await lists(), [[], ["Running Install on macOS 9m"]]);
+  await tab.run(`document.querySelector(".fold .act").click(); ${frame}`);
   assert.deepEqual(await lists(), [[windows, "Install on Linux 9m It installs."], ["Running Install on macOS 9m"]]);
 });
 
-test("a long plan and many subthreads show what matters mid-turn and open to the rest", async () => {
+test("a long plan and many subthreads cap at four visible rows and open to the rest", async () => {
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("crowded", { width });
     const count = (list: string) => tab.run<number>(`return document.querySelectorAll('${list} > li').length`);
     const last = (list: string) => tab.run<string>(`return document.querySelector('${list} > li:last-child').innerText.trim()`);
     assert.deepEqual([await count(".plan"), await last(".plan")], [5, "12 done, 4 more"]);
-    assert.equal(await count(".going"), 1);
+    assert.deepEqual([await count(".going"), await last(".going")], [4, "18 more"]);
     assert.match((await tab.run<string[]>(rowsOf(".going")))[0]!, /^Needs you Move payments/);
-    assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "19 subthreads, 1 background task running");
     const allNeedYou = Object.fromEntries(Object.entries(scene.subthreads!).map(([thread, one]) => [thread, { ...one, state: "needs_you" }]));
     await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(allNeedYou)} }); ${frame}`);
-    assert.deepEqual([await count(".going"), await last(".going")], [4, "17 more"]);
-    assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "1 background task running");
-    for (const [list, all, closed] of [[".plan", 21, 5], [".going", 21, 4]] as const) {
+    assert.deepEqual([await count(".going"), await last(".going")], [4, "18 more"]);
+    assert.equal(await tab.run("return !!document.querySelector('.going > .rest .needs-you')"), true);
+    for (const [list, all, closed] of [[".plan", 21, 5], [".going", 22, 4]] as const) {
       const press = `document.querySelector('${list} > .rest > button').click(); ${frame}`;
       await tab.run(press);
       assert.deepEqual([await count(list), await last(list)], [all, "Show fewer"]);
@@ -373,6 +367,8 @@ test("the subthread that needs you says what it asks, beside others still going,
   const { tab, scene } = await host.open("needsYou");
   const rows = () => tab.run<string[]>(rowsOf(".going"));
   const linux = "Goes on later Install on Linux acme-installer, 9m";
+  assert.deepEqual(await tab.run(rowsOf(".subthreads")), []);
+  await tab.run(`[...document.querySelectorAll(".fold .act")].at(-1).click(); ${frame}`);
   assert.deepEqual(await tab.run(rowsOf(".subthreads")), ["Install on Windows surface-07, #491, 4m Installs and updates. SmartScreen warns once."]);
   assert.deepEqual(await rows(), ["Needs you Install on macOS acme-installer, mac-mini Which certificate should sign the installer?", linux]);
   const change = (change: object) => now(tab, scene, "01JTHREADINSTALLMACOS00000", change);
@@ -454,15 +450,18 @@ test("all the agent says is as large and bright, and everything else is quieter"
 
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {
   const { tab } = await host.open("cutShort");
-  const rows = await tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");
-  assert.deepEqual(rows, ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Failed Install on Linux 5m Failed: No space left on device", "Install on macOS 6m Stopped."]);
+  const rows = () => tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");
+  assert.deepEqual(await rows(), ["Failed Install on Linux 5m Failed: No space left on device"]);
+  await tab.run(`document.querySelector(".fold .act").click(); ${frame}`);
+  assert.deepEqual(await rows(), ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Install on macOS 6m Stopped.", "Failed Install on Linux 5m Failed: No space left on device"]);
 });
 
-test("finished subthreads are rows under the reply, each of them once", async () => {
+test("finished subthreads fold inside Worked for during a turn, and stay visible in lead between turns", async () => {
   const { tab } = await host.open("handedBack");
-  const rows = await tab.run<string[][]>("return [...document.querySelectorAll('.subthreads')].map((list) => [...list.querySelectorAll('.title')].map((title) => title.textContent))");
-  assert.deepEqual(rows, [["Install on Windows", "Install on macOS"], ["Install on Linux"]]);
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Linux is still going\.[^]*Install on Windows[^]*Open changes[^]*Install on Linux/);
+  const rows = () => tab.run<string[][]>("return [...document.querySelectorAll('.subthreads')].map((list) => [...list.querySelectorAll('.title')].map((title) => title.textContent))");
+  assert.deepEqual(await rows(), [["Install on Linux"]]);
+  await tab.run(`document.querySelector(".fold .act").click(); ${frame}`);
+  assert.deepEqual(await rows(), [["Install on Windows", "Install on macOS"], ["Install on Linux"]]);
   await tab.run(`${button("Install on macOS")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.detail), ["01JTHREADINSTALLMACOS00000"]);
 });
@@ -484,7 +483,7 @@ test("file paths in subthread rows and messages from other threads stay plain te
     from: { thread: "01JCRITIC00000000000000000", title: "Fresh critic" },
     content: [{ type: "text", text: "From the thread \"Fresh critic\", not the person:\n\nSee [report](~/.local/share/holdouts-models/critic/report.md) and [docs](https://example.com/docs)." }],
   });
-  await tab.run(atRest);
+  await tab.run(`document.querySelector(".fold .act").click(); ${atRest}`);
   const subthreadLinks = await tab.run<string[]>("return [...document.querySelectorAll('.subthread p .link')].map((node) => node.textContent)");
   assert.deepEqual(subthreadLinks, ["PR"]);
   assert.equal(await tab.run("return document.querySelector('.subthread p').textContent"), "Report and 31 picture sheets and PR are ready.");
@@ -1042,17 +1041,13 @@ test("what still runs and what it waits for is there before the turns they began
   assert.match(await wakesUp.tab.run("return document.querySelector('.waits').innerText"), /Look at the deploy/);
 });
 
-test("several things in the background fold to one line while the agent works, and open to a shared card", async () => {
+test("several things in the background show directly in the unified live dock while the agent works", async () => {
   const { tab, scene } = await host.open("backgroundBeside");
-  assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "2 background tasks running");
-  assert.deepEqual(await behind(tab), []);
-  await tab.run(`document.querySelector('.going-summary .act').click(); ${frame}`);
   const [first, second, ...more] = await behind(tab);
   assert.equal(first, "Run the whole test suite 8m");
   assert.match(second!, /^Time every test.* took$/);
   assert.deepEqual(more, []);
   await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
-  assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "1 background task running");
   assert.deepEqual(await behind(tab), ["Run the whole test suite 8m"]);
 });
 
@@ -1157,7 +1152,6 @@ const cells = (tab: Tab, at = 0) => tab.run<string[]>(`return [...document.query
 test("an agent in the background shows its own latest steps, and keeps its height while they change", async () => {
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("helpers", { width });
-    await tab.run(`document.querySelector(".going-summary .act").click(); ${atRest}`);
     if (width > 520) assert.deepEqual(await behind(tab), ["Garden issues #11 to #207 Running git log --grep='#142' origin/main 3m", "Garden issues #213 to #320 GitHub: list issues. It failed. 3m", "Garden issues #322 to #378 3m"]);
     await tab.run(openTasks);
     const heights = () => tab.run<number[]>("return [...document.querySelectorAll('.task')].map((row) => row.offsetHeight)");
@@ -1826,12 +1820,11 @@ test("pictures side by side are as tall as each other, and whole", async () => {
   }
 });
 
-test("background commands show a terminal mark in mono, helpers keep the ring, and mid-turn summary sits right below", async () => {
+test("background commands show a terminal mark in mono, helpers keep the ring, and the unified dock sits right below", async () => {
   const { tab, scene } = await host.open("queue");
   await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "npm test" }, { id: "b2", subject: "Check routes", helper: "h1" }] });
-  const apart = await tab.run<number>(`const at = (all) => document.querySelector(all).getBoundingClientRect(); return at(".going-summary").top - at(".now-line .says").bottom`);
-  assert.ok(apart >= 10 && apart <= 16, `${apart}`);
-  await tab.run(`document.querySelector(".going-summary .act").click(); ${atRest}`);
+  const apart = await tab.run<number>(`const at = (all) => document.querySelector(all).getBoundingClientRect(); return at(".going").top - at(".now-line .says").bottom`);
+  assert.ok(apart >= 10 && apart <= 18, `${apart}`);
   const kinds = await tab.run<{ isCommand: boolean; icon: string }[]>(`return [...document.querySelectorAll(".task")].map((row) => ({ isCommand: row.classList.contains("is-command"), icon: row.querySelector(".mark .icon").classList[1] }))`);
   assert.deepEqual(kinds, [{ isCommand: true, icon: "is-run" }, { isCommand: false, icon: "is-background" }]);
   const marks = await tab.run<string[]>(`return [".now-line .mark", ".task:not(.is-command) .mark", ".plan .doing .mark"].map((all) => document.querySelector(all + " .icon").innerHTML)`);
@@ -1864,18 +1857,17 @@ test("multiple external waits collapse by default, expand to rows, and cancel on
   assert.deepEqual(cancelled.slice(-4), ["w1", "w2", "w3", "w4"]);
 });
 
-test("mid-turn going preserves open tasks, focus, five questions, offline marks, scroll room, and thread switches", async () => {
+test("unified dock preserves open tasks, focus, five questions, offline marks, scroll room, and thread switches", async () => {
   const { tab, scene } = await host.open("crowded", { width: 360, height: 640 });
   await tab.run(`meh.hear({ tell: "inset", bottom: 100, joined: true }); ${atRest}`);
-  await tab.run(`document.querySelector(".going-summary .act").click(); ${atRest}`);
-  const expanded = await tab.run<{ latestHidden: boolean; visibleRows: number }>(`
+  await tab.run(`document.querySelector(".going > .rest > button").click(); ${atRest}`);
+  const expanded = await tab.run<{ visibleRows: number }>(`
     const trayTop = document.querySelector(".tray").getBoundingClientRect().top;
-    const rows = [...document.querySelectorAll(".going-summary + .going > li")].filter((row) => row.getBoundingClientRect().bottom <= trayTop + 1);
-    return { latestHidden: document.querySelector(".latest").hidden, visibleRows: rows.length };
+    const rows = [...document.querySelectorAll(".going > li")].filter((row) => row.getBoundingClientRect().bottom <= trayTop + 1);
+    return { visibleRows: rows.length };
   `);
-  assert.equal(expanded.latestHidden, true);
   assert.ok(expanded.visibleRows >= 3, `expected rows visible above tray, got ${expanded.visibleRows}`);
-  await tab.run(`document.querySelector(".going-summary .act").click(); ${atRest}`);
+  await tab.run(`document.querySelector(".going > .rest > button").click(); ${atRest}`);
 
   await tab.run(`document.querySelector(".going .title").focus()`);
   const tell = teller(tab, scene);
@@ -1896,14 +1888,16 @@ test("mid-turn going preserves open tasks, focus, five questions, offline marks,
   await tell({ kind: "turn_started" });
   await tell({ kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } });
   assert.equal(await tab.run("return document.querySelector('.task .output')?.hidden"), false);
+  await tab.run(`document.querySelector(".going > .rest > button").click(); ${frame}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.going > li').length"), 4);
+  await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(oneUrgentFourWorking)} }); ${frame}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.going > li').length"), 4, "Show fewer stays collapsed after updates");
 
   const delegated = scenes(NOW).delegated!;
   await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(delegated.thread)}, summary: ${JSON.stringify(delegated.summary)}, events: ${JSON.stringify(delegated.events)}, place: null, sending: [], picturesHere: [] }); meh.hear({ tell: "subthreads", thread: ${JSON.stringify(delegated.thread)}, now: ${JSON.stringify(delegated.subthreads)} }); ${frame}`);
-  assert.equal(await tab.run("return document.querySelector('.going-summary .act').getAttribute('aria-expanded')"), "false");
-
   await now(tab, delegated, "01JTHREADPHONESIZECHECK000", { state: "working", is_working: false, is_away: true });
-  assert.equal(await tab.run("return document.querySelector('.going-summary').innerText.trim()"), "1 subthread offline");
-  assert.equal(await tab.run("return document.querySelector('.going-summary .icon.is-running')"), null);
+  assert.equal(await tab.run("return document.querySelector('.going .subthread').classList.contains('is-away')"), true);
+  assert.match(await tab.run("return document.querySelector('.going .subthread').innerText"), /offline/);
 });
 
 test("a step's time is right beside it", async () => {
@@ -2481,10 +2475,10 @@ test("a quiet line is close to what is above it, and everything else is evenly a
     assert.equal((await gaps(tab)).at(-1), last);
   }
   const { tab: back, scene: heardBack } = await host.open("heardBack");
-  assert.deepEqual((await gaps(back)).slice(-4), ["fold other 24", "other agent 24", "agent fold 6", "fold now-line 6"]);
+  assert.deepEqual((await gaps(back)).slice(-4), ["agent fold 6", "fold agent 24", "agent fold 6", "fold now-line 6"]);
   const tell = teller(back, heardBack);
   await tell({ kind: "user_message", id: "ask", device: "desk", content: [{ type: "text", text: "Which tests?" }] });
-  await tell({ kind: "subthread_finished", thread: "01JTHREADLINUX000000000000", title: "Install on Linux", summary: "It installs.", end: "finished" });
+  await tell({ kind: "subthread_finished", thread: "01JTHREADLINUX000000000000", title: "Install on Linux", summary: "It installs.", end: "finished", shown: { at: "1.0", title: "Report", kind: "text" } });
   await tell(said("answer", "The updater's."));
   assert.equal(await back.run("return document.querySelector('.boxed + .stamped + .agent') !== null"), true);
   assert.ok((await gaps(back)).slice(-4).includes("other agent 24"));

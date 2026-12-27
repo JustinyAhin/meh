@@ -107,9 +107,12 @@ export const isAsk = (item: Item | undefined): item is Ask => item?.is === "ques
 
 const isTold = ({ state }: Ask) => state === "answered" || state === "given" || state === "declined";
 
+export const isPinnedResult = (result: Pick<Result, "end" | "shown">) => !!result.shown || result.end === "failed";
+
 export function isMade(item: Item): boolean {
   if (item.is === "screen") return item.isOpen;
-  return item.is === "gallery" || item.is === "card" || item.is === "suggestions" || item.is === "subthreads";
+  if (item.is === "subthreads") return shownResults(item).some(isPinnedResult);
+  return item.is === "gallery" || item.is === "card" || item.is === "suggestions";
 }
 
 function isTalk(item: Item): boolean {

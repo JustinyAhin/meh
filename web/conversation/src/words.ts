@@ -444,13 +444,6 @@ export function waitingSummary(total: number): string {
   return `Waiting on ${total} things`;
 }
 
-export function goingSummary(working: number, later: number, offline: number, tasks: number): string {
-  const subthreads = working + later + offline;
-  const parts = [subthreads && count(subthreads, "subthread"), tasks && count(tasks, "background task")].filter(Boolean);
-  const verb = working > 0 || tasks > 0 ? "running" : later > 0 ? "waiting" : "offline";
-  return `${parts.join(", ")} ${verb}`;
-}
-
 export function setAgo({ since_ms, turns }: Pick<Goal, "since_ms" | "turns">, now: number): string {
   const set = `Set ${duration(now - since_ms)} ago.`;
   return turns ? `${set} ${count(turns, "turn")} so far` : set;

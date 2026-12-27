@@ -304,9 +304,10 @@ const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" 
 
 const now = (state: SubthreadNow["state"], more: Partial<SubthreadNow> = {}): SubthreadNow => ({ title: "Title", began_ms: 0, state, is_working: state === "working", is_away: false, asks: null, device: null, project: null, pr: null, ...more });
 
-test("a subthread is in the conversation once it has a result, and a line in the work where it began", () => {
+test("a subthread folds into the turn work once settled, and leaves a line where it began", () => {
   const of = (...kinds: EventKind[]) => turnsOf(you("a"), started, begin("t"), ...kinds).last!;
-  assert.deepEqual([rows(shown(of())), rows(shown(of(end("t")))), rows(shown(of(said("m"), finished)))], [[], [["t Done."]], []]);
+  const inWork = (turn: Turn) => stretches(turn).flatMap((stretch) => rows([...stretch.work]));
+  assert.deepEqual([inWork(of()), inWork(of(end("t"))), rows(shown(of(said("m"), finished)))], [[], [["t Done."]], []]);
   assert.deepEqual(only(of().items, "contact").did, "began");
   assert.deepEqual(is(shown(of(said("m"), finished))), ["message", "said"]);
 });
@@ -327,16 +328,32 @@ test("a result of a subthread that began in a turn that isn't here has its name 
   assert.deepEqual([result!.title, result!.tookMs], ["Long ago", MINUTE]);
 });
 
-test("a subthread that's over stays in sight, however it ended", () => {
-  const after = (how?: SubthreadEnd) => rows(shown(turnsOf(you("a"), started, begin("t"), end("t", "So.", how), said("m"), finished).all[0]!));
-  assert.deepEqual([after(), after("stopped"), after("failed")], Array(3).fill([["t So."]]));
+test("finished and stopped subthreads fold into turn work, while failed and delivered ones stay visible independently", () => {
+  const inWork = (turn: Turn) => stretches(turn).flatMap((stretch) => rows([...stretch.work]));
+  const after = (how?: SubthreadEnd) => turnsOf(you("a"), started, begin("t"), end("t", "So.", how), said("m"), finished).all[0]!;
+  assert.deepEqual([inWork(after()), inWork(after("stopped")), rows(shown(after("failed")))], [[["t So."]], [["t So."]], [["t So."]]]);
+  const mixed = turnsOf(
+    you("a"),
+    started,
+    begin("a"),
+    begin("b"),
+    begin("c"),
+    end("a", "Done."),
+    { ...end("b", "Report ready."), shown: { at: "1.0", title: "Report", kind: "text" } } as EventKind,
+    end("c", "Disk full", "failed"),
+    said("m"),
+    finished,
+  ).all[0]!;
+  assert.deepEqual(inWork(mixed), [["a Done."]]);
+  assert.deepEqual(rows(shown(mixed)), [["b Report ready.", "c Disk full"]]);
 });
 
 test("what a subthread ended on isn't shown while it's asked below", () => {
+  const inWork = (turn: Turn) => stretches(turn).flatMap((stretch) => rows([...stretch.work]));
   const says = (state: SubthreadNow["state"]) => {
     const turns = turnsOf(you("a"), started, begin("t"), { ...end("t", "Which?"), waits_for_you: true } as EventKind, finished);
     turns.showSubthreads({ t: now(state) });
-    return rows(shown(turns.last!));
+    return inWork(turns.last!);
   };
   assert.deepEqual((["needs_you", "quiet", "working"] as const).map(says), [[], [["t Which?"]], [["t Which?"]]]);
 });

@@ -166,8 +166,6 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .act code, .step-line code { font-size: 12px; color: inherit; }
 .going, .subthreads { list-style: none; padding: 4px; border-radius: var(--corner-card); background: var(--raise); font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .going { margin: 0 calc(-1 * var(--bleed)) 14px 0; }
-.going-summary > .act { line-height: 20px; }
-.going-summary + .going { margin-top: 2px; }
 .waits-summary > .act { line-height: 20px; }
 .wait-act { align-self: start; font-size: 12px; line-height: 20px; color: var(--faint); white-space: nowrap; }
 .wait-act:hover:enabled { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
@@ -187,6 +185,7 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .wait-cancel:disabled { opacity: 0.5; cursor: default; }
 .wait-cancel-gap { width: 18px; }
 .subthreads { margin-right: var(--hang, 0px); }
+.inside > .subthreads { margin-right: 0; }
 :is(.going, .subthreads) > li { position: relative; display: grid; align-items: center; gap: 0 calc(var(--indent) - var(--mark)); padding: 5px calc(var(--bleed) - 4px); border-radius: var(--corner-control); }
 :is(.going, .subthreads) .mark { display: grid; place-items: center; }
 .task { grid-template-columns: var(--mark) minmax(0, auto) minmax(0, 1fr) auto auto; }

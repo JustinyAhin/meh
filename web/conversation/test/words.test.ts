@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goingSummary, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
+import { asks, gallery, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -244,17 +244,6 @@ test("what it waits for hides default deadlines and formats timers and links", (
   assert.deepEqual(waitingLine(later, today), { before: "Carries on later: Look again.", link: null, after: "" });
 
   assert.equal(waitingSummary(4), "Waiting on 4 things");
-});
-
-test("the mid-turn summary counts subthreads and background tasks", () => {
-  assert.equal(goingSummary(1, 0, 0, 0), "1 subthread running");
-  assert.equal(goingSummary(2, 0, 0, 0), "2 subthreads running");
-  assert.equal(goingSummary(0, 2, 0, 0), "2 subthreads waiting");
-  assert.equal(goingSummary(0, 0, 1, 0), "1 subthread offline");
-  assert.equal(goingSummary(0, 0, 2, 0), "2 subthreads offline");
-  assert.equal(goingSummary(0, 0, 0, 1), "1 background task running");
-  assert.equal(goingSummary(2, 0, 0, 1), "2 subthreads, 1 background task running");
-  assert.equal(goingSummary(1, 1, 1, 2), "3 subthreads, 2 background tasks running");
 });
 
 test("attachments say what made them", () => {
