@@ -253,9 +253,6 @@ impl Agents {
             Some(its) => its,
             None => self.profile(launch.profile)?,
         };
-        if let Some(session) = &launch.resume {
-            self.bring(harness, &sign_in, session).await?;
-        }
         let adapter = match uses_adapter(harness) {
             true => Some(self.setup.adapter(harness, sign_in.clone()).await?),
             false => None,
@@ -280,6 +277,15 @@ impl Agents {
             None => path,
         };
         let shell = self.setup.shell(path.as_deref())?;
+        let program_match = installer.program_match(harness);
+        if program_match.is_some() {
+            self.runtime
+                .stop_processes(&[launch.thread], program_match.clone())
+                .await?;
+        }
+        if let Some(session) = &launch.resume {
+            self.bring(harness, &sign_in, session).await?;
+        }
         let tools = self.setup.tools();
         let instructions = self.setup.instructions(launch.thread).to_owned();
         let servers = self.setup.servers(launch.thread);
@@ -314,7 +320,7 @@ impl Agents {
         };
         Ok(Prepared::Ready {
             spec: Box::new(spec),
-            program_match: installer.program_match(harness),
+            program_match,
             hold: Some(program),
         })
     }
@@ -609,8 +615,251 @@ fn for_a_shell(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::tests::where_codex_is;
+    use crate::{
+        adapter::Work,
+        install::tests::where_codex_is,
+        processes::Uses,
+        runner::{CallContext, HostCall, ProgramMatch, RunningScript, StartResult, StartScript},
+    };
+    use meh_proto::{event::ModelChoice, tally::Tally};
     use meh_testing::pretend;
+    use serde_json::Value;
+    use std::io::Write;
+
+    struct DummySetup {
+        shell_error: Option<&'static str>,
+    }
+
+    impl HostCall for DummySetup {
+        fn call(&self, _: ThreadId, _: CallContext, _: String, _: Value) -> Work<Value> {
+            Box::pin(async { Value::Null })
+        }
+    }
+
+    impl SessionSetup for DummySetup {
+        fn tools(&self) -> Value {
+            Value::Array(vec![])
+        }
+
+        fn shell(&self, _: Option<&str>) -> Result<Environment, String> {
+            match self.shell_error {
+                Some(error) => Err(error.to_owned()),
+                None => Ok(Environment::new()),
+            }
+        }
+    }
+
+    struct DyingAgentRuntime {
+        old_record: PathBuf,
+        tail: &'static str,
+        fail_stop: Option<&'static str>,
+        stopped: Mutex<Vec<(Vec<ThreadId>, Option<ProgramMatch>)>>,
+    }
+
+    impl Runtime for DyingAgentRuntime {
+        fn start_session(
+            &self,
+            _: StartSession,
+            _: Option<ProgramMatch>,
+        ) -> Reply<'_, StartResult> {
+            Box::pin(async { Err("unused".to_owned()) })
+        }
+
+        fn start_script(&self, _: StartScript) -> Reply<'_, RunningScript> {
+            Box::pin(async { Err("unused".to_owned()) })
+        }
+
+        fn stop_processes<'a>(
+            &'a self,
+            threads: &'a [ThreadId],
+            program_match: Option<ProgramMatch>,
+        ) -> Reply<'a, ()> {
+            let threads = threads.to_vec();
+            Box::pin(async move {
+                self.stopped.lock().unwrap().push((threads, program_match));
+                if let Some(error) = self.fail_stop {
+                    return Err(error.to_owned());
+                }
+                if let Some(parent) = self.old_record.parent() {
+                    std::fs::create_dir_all(parent).unwrap();
+                }
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.old_record)
+                    .unwrap();
+                file.write_all(self.tail.as_bytes()).unwrap();
+                Ok(())
+            })
+        }
+
+        fn uses(&self) -> Reply<'_, Uses> {
+            Box::pin(async { Ok(Uses::default()) })
+        }
+
+        fn runners(&self) -> Vec<u32> {
+            vec![]
+        }
+    }
+
+    fn codex_launch(
+        thread: ThreadId,
+        profile: ProfileId,
+        folder: PathBuf,
+        session: &str,
+    ) -> Launch {
+        Launch {
+            thread,
+            title: None,
+            profile,
+            folder,
+            resume: Some(session.to_owned()),
+            counted: Tally::default(),
+            has_no_plans: false,
+            choice: ModelChoice {
+                model: "gpt-5".to_owned(),
+                effort: None,
+            },
+            port: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn prepare_stops_old_processes_before_bringing_session_records() {
+        let folder = meh_testing::Folder::new();
+        let old_dir = folder.join("old");
+        let new_dir = folder.join("new");
+        let work_dir = folder.join("work");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let session = "d0fb1689-3cd8-416a-84e2-8985d3fab080";
+        let rel = format!("sessions/2026/01/01/rollout-{session}.jsonl");
+        let old_record = old_dir.join(&rel);
+        let new_record = new_dir.join(&rel);
+        std::fs::create_dir_all(old_record.parent().unwrap()).unwrap();
+        std::fs::write(&old_record, "turn 1\n").unwrap();
+        unsafe { std::env::set_var("CODEX_HOME", &old_dir) };
+
+        let binary_dir = folder.join("codex-99.0.0").join(where_codex_is());
+        pretend(&binary_dir, "codex", "exit 0");
+        let installer = Arc::new(Installer::new(folder.to_path_buf(), folder.join("node")));
+        let expected_match = installer.program_match(Harness::Codex);
+        let programs = Programs {
+            openai: String::new(),
+            installer,
+        };
+        let runtime = Arc::new(DyingAgentRuntime {
+            old_record: old_record.clone(),
+            tail: "turn 1 tail\n",
+            fail_stop: None,
+            stopped: Mutex::default(),
+        });
+        let agents = Agents::new(
+            programs,
+            Arc::new(DummySetup { shell_error: None }),
+            AgentSocket::new(&folder, folder.join("mehd")),
+            runtime.clone(),
+        );
+        let profile = ProfileId::made_at(1);
+        let thread = ThreadId::made_at(2);
+        agents.set_profile(
+            profile,
+            Harness::Codex,
+            SignInSpec {
+                home: Some(new_dir),
+                ..SignInSpec::default()
+            },
+        );
+        let prepared = agents
+            .prepare(codex_launch(thread, profile, work_dir, session))
+            .await
+            .unwrap();
+        assert!(matches!(prepared, Prepared::Ready { .. }));
+        assert_eq!(
+            runtime.stopped.lock().unwrap().as_slice(),
+            &[(vec![thread], expected_match)]
+        );
+        assert!(!old_record.exists());
+        assert_eq!(
+            std::fs::read_to_string(&new_record).unwrap(),
+            "turn 1\nturn 1 tail\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_prepare_does_not_stop_processes_and_failed_stop_does_not_bring_records() {
+        let folder = meh_testing::Folder::new();
+        let old_dir = folder.join("old");
+        let new_dir = folder.join("new");
+        let work_dir = folder.join("work");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let session = "d0fb1689-3cd8-416a-84e2-8985d3fab080";
+        let rel = format!("sessions/2026/01/01/rollout-{session}.jsonl");
+        let old_record = old_dir.join(&rel);
+        let new_record = new_dir.join(&rel);
+        std::fs::create_dir_all(old_record.parent().unwrap()).unwrap();
+        std::fs::write(&old_record, "turn 1\n").unwrap();
+        unsafe { std::env::set_var("CODEX_HOME", &old_dir) };
+
+        let binary_dir = folder.join("codex-99.0.0").join(where_codex_is());
+        pretend(&binary_dir, "codex", "exit 0");
+        let installer = Arc::new(Installer::new(folder.to_path_buf(), folder.join("node")));
+        let programs = Programs {
+            openai: String::new(),
+            installer,
+        };
+        let profile = ProfileId::made_at(1);
+        let thread = ThreadId::made_at(2);
+        let sign_in = SignInSpec {
+            home: Some(new_dir),
+            ..SignInSpec::default()
+        };
+
+        let runtime = Arc::new(DyingAgentRuntime {
+            old_record: old_record.clone(),
+            tail: "turn 1 tail\n",
+            fail_stop: None,
+            stopped: Mutex::default(),
+        });
+        let agents = Agents::new(
+            programs.clone(),
+            Arc::new(DummySetup {
+                shell_error: Some("broken shell"),
+            }),
+            AgentSocket::new(&folder, folder.join("mehd")),
+            runtime.clone(),
+        );
+        agents.set_profile(profile, Harness::Codex, sign_in.clone());
+        let err = agents
+            .prepare(codex_launch(thread, profile, work_dir.clone(), session))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "broken shell");
+        assert!(runtime.stopped.lock().unwrap().is_empty());
+        assert!(old_record.exists() && !new_record.exists());
+
+        let runtime = Arc::new(DyingAgentRuntime {
+            old_record: old_record.clone(),
+            tail: "turn 1 tail\n",
+            fail_stop: Some("stop failed"),
+            stopped: Mutex::default(),
+        });
+        let agents = Agents::new(
+            programs,
+            Arc::new(DummySetup { shell_error: None }),
+            AgentSocket::new(&folder, folder.join("mehd")),
+            runtime.clone(),
+        );
+        agents.set_profile(profile, Harness::Codex, sign_in);
+        let err = agents
+            .prepare(codex_launch(thread, profile, work_dir, session))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "stop failed");
+        assert_eq!(runtime.stopped.lock().unwrap().len(), 1);
+        assert!(old_record.exists() && !new_record.exists());
+    }
 
     #[tokio::test]
     async fn a_thread_that_cant_start_says_whether_its_agent_is_missing_or_too_old() {

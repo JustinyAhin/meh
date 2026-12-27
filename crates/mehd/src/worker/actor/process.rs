@@ -106,11 +106,6 @@ async fn start_one(
     };
     let (thread, harness, program_version) = (spec.thread, spec.harness, spec.program.version);
     let paid_with = spec.paid_with.clone();
-    if program_match.is_some() {
-        let _ = runtime
-            .stop_processes(&[thread], program_match.clone())
-            .await;
-    }
     match runtime.start_session(*spec, program_match.clone()).await {
         Ok(StartResult::Started(started)) => Ok(PreparedStart::Started(Box::new(Underway {
             started,
