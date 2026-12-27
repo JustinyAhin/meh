@@ -150,6 +150,7 @@ impl Bench {
             panel: "own:toy".into(),
             at,
             page_hash: None,
+            supports_prompt: false,
         }
     }
 
@@ -170,6 +171,7 @@ impl Bench {
             at: None,
             page_hash: None,
             user_activation: true,
+            supports_prompt: false,
         })
     }
 
@@ -402,6 +404,7 @@ async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
         },
         at: None,
         page_hash: None,
+        supports_prompt: false,
     };
     let page = bench.board.shows(page);
     let settings = LookAtSettings {
@@ -459,6 +462,7 @@ async fn whats_in_an_account_is_read_when_its_opened_and_not_waited_for() {
         of: PageOf::Account,
         at: None,
         page_hash: None,
+        supports_prompt: false,
     };
     let page = bench.board.shows(page);
     bench.says("LookAtPage", looked("Page", "a"));

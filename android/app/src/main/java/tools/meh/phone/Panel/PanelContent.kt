@@ -178,6 +178,8 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         }
         "pick" -> PanelPick(on, node)
         "shares" -> PanelShares(node)
+        "stats" -> PanelStats(node)
+        "chart" -> PanelChart(node)
         "table" -> PanelTable(node)
         "facts" -> PanelGroup {
             val all = node.optJSONArray("rows")

@@ -1837,6 +1837,11 @@ impl Actor {
                 self.dirty = true;
             }
             Ask::OpenLink { url } => self.open_link(&url),
+            Ask::OpenPrompt {
+                text,
+                source,
+                attaching_new,
+            } => self.open_prompt_from_view(text, source, attaching_new),
             Ask::CopyMessage => self.page.copy_message(),
             Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
@@ -2065,6 +2070,8 @@ impl Actor {
             Ask::LookAway => {
                 let before = self.panel.project();
                 self.panel.looks_away();
+                let dismissed = self.html.dismiss_native_confirmation();
+                self.tell_each(dismissed);
                 self.dirty |= self.panel.project() != before;
             }
             Ask::List(now) => {
@@ -2317,6 +2324,18 @@ impl Actor {
         self.tell(json!({"heard": "open_thread_from_html", "thread": thread}));
     }
 
+    fn open_prompt_from_view(&mut self, text: String, source: Option<String>, attaching_new: bool) {
+        if meh_proto::ui::html_page::validate_prompt(&text, source.as_deref()).is_some() {
+            return;
+        }
+        let text = meh_proto::ui::html_page::sanitize_prompt(&text);
+        if text.trim().is_empty() {
+            return;
+        }
+        let (project, thread, source) = self.panel.prompt_context(source);
+        self.open_prompt_with_thread(text, project, thread, source, attaching_new, false);
+    }
+
     fn open_prompt_from_html(
         &mut self,
         text: String,
@@ -2324,11 +2343,23 @@ impl Actor {
         source: Option<(ExtensionId, String)>,
         attaching_new: bool,
     ) {
-        let state = &self.board.index.state;
         let thread = self.html.key().and_then(|key| match key.location {
             PageLocation::Thread(thread) => Some(thread),
             _ => None,
         });
+        self.open_prompt_with_thread(text, project, thread, source, attaching_new, true);
+    }
+
+    fn open_prompt_with_thread(
+        &mut self,
+        text: String,
+        project: Option<ProjectId>,
+        thread: Option<ThreadId>,
+        source: Option<(ExtensionId, String)>,
+        attaching_new: bool,
+        from_html: bool,
+    ) {
+        let state = &self.board.index.state;
         let prompt_source = source.and_then(|(ext, src)| state.prompt_source(ext, src));
         let resolved = project
             .filter(|project| state.projects.contains_key(project))
@@ -2351,6 +2382,7 @@ impl Actor {
                 text,
                 resolved,
                 prompt_source,
+                from_html,
             );
             self.tell(confirm);
             return;

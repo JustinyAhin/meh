@@ -204,6 +204,10 @@ struct PanelNodeView: View {
             PanelPickView(on: on, pick: pick)
         case .shares(let shares):
             PanelShares(shares: shares)
+        case .stats(let stats):
+            PanelStats(stats: stats)
+        case .chart(let chart):
+            PanelChartView(chart: chart)
         case .table(let head, let rows):
             PanelTable(head: head, rows: rows)
         case .unfolds, .unsupported:

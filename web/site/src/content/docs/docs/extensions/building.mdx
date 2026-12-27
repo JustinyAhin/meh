@@ -206,6 +206,18 @@ A progress bar, from 0 to 100.
 Stacked horizontal bars where the largest `value` fills the available width. `says` appears at the end of each bar.
 </Part>
 
+<Part is="stats">
+`ui.stats([{ label, value, detail, tone }])`
+
+1 to 6 key figures in a strip. `detail` adds a quiet line below `value`, colored by `tone` (`"good"`, `"warn"`, or `"bad"`). Requires `"api": 19`.
+</Part>
+
+<Part is="chart">
+`ui.chart({ label, labels, series, markers, unit })`
+
+A line chart with 1 to 4 series over 2 to 120 `labels`. Each series has `label`, `values` (`null` leaves a gap), and optional `tone`. `markers` marks up to 12 vertical points by index, and `unit` formats values as `"ms"`, `"percent"`, `"count"`, or `"usd"`. Requires `"api": 19`.
+</Part>
+
 <Part is="table">
 `ui.table(head, rows)`
 
@@ -225,7 +237,7 @@ Leading `ui.pick` controls on a page sit beside the page title without their lab
 <Part is="buttons">
 `ui.buttons(…)`
 
-Holds `ui.button(label, action, { about, primary, confirm, ask })` and `ui.link(label, url)`. `confirm` asks a confirmation question first.
+Holds `ui.button(label, action, { about, primary, confirm, ask })`, `ui.link(label, url)`, and `ui.prompt(label, text, { source, primary })`. `confirm` asks a confirmation question first. `ui.prompt` opens the New thread composer prefilled with `text` and optional `source` mapping (panel or page, requires `"api": 19`).
 
 `ask: { label, initial }` puts a single-line text field beside the button, up to 80 characters, such as a name. The action receives `{ text, about }`, and `text` is never empty. Never ask for a key here; use an [account](#account) instead.
 </Part>
@@ -257,7 +269,7 @@ Empty state when there's nothing to show. Use `text` for why or what to do next,
 
 Wraps a view so **Back** goes to `at` instead of the start. Not available in settings. On a phone, **Back** returns to where you came from first.
 
-`trail` adds breadcrumbs beside **Back** on desktop, such as `[{ label: "src", open: { file: "src" } }, { label: "a.ts" }]`. Clicking a step re-renders with its `open` as `at`. Panel only.
+`trail` adds breadcrumbs beside **Back** on desktop, such as `[{ label: "src", open: { file: "src" } }, { label: "a.ts" }]`. Clicking a step re-renders with its `open` as `at`. Panel or page.
 </Part>
 
 <Part is="search">
@@ -278,6 +290,7 @@ Experimental. [HTML and code of your own](#html-of-your-own), for what the built
 | --- | --- |
 | `title` | The only one it needs. With `mono`, it's in the font for code |
 | `icon` | `folder`, `file`, `passed`, `failed`, `running`, `skipped` or `person` |
+| `tone` | Optional status dot: `"good"`, `"warn"`, or `"bad"` (requires `"api": 19`) |
 | `detail`, `counts` | At the end of the line: a few words, and lines added and removed |
 | `body`, `buttons` | Below the line |
 | `indent` | How many steps it's moved in |

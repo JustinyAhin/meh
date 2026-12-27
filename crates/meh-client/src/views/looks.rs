@@ -46,7 +46,7 @@ fn answered_by(looked: &Looked) -> Option<String> {
 macro_rules! looks {
     ($($request:ident: |$it:ident, $index:ident| $who:expr
         $(, with $thread:expr)? $(, typed as $typed:expr)? $(, waits as $what:expr)?
-        $(, caches $page_hash:ident)?;)*) => {
+        $(, caches $page_hash:ident)? $(, prompt $supports_prompt:ident)?;)*) => {
         $(
             impl Query for $request {
                 type Answer = Looked;
@@ -90,6 +90,7 @@ macro_rules! looks {
                     };
                     let asked = Self {
                         $($page_hash: cached.hash(),)?
+                        $($supports_prompt: true,)?
                         ..self.clone()
                     };
                     let is_typed = false $(|| {
@@ -117,14 +118,14 @@ looks! {
         false => who(index, &it.panel, None, Inside::Thread),
     },
         with it.thread, typed as is_typed(it.at.as_ref()), waits as Some(What::Panel(it.clone())),
-        caches page_hash;
+        caches page_hash, prompt supports_prompt;
     LookAtPage: |it, index| who(index, &it.extension, it.page, match it.of {
         PageOf::Project { .. } => Inside::Project,
         PageOf::Account => Inside::Account,
     }), waits as match it.of {
         PageOf::Project { .. } => Some(What::Page(it.clone())),
         PageOf::Account => None,
-    }, caches page_hash;
+    }, caches page_hash, prompt supports_prompt;
     LookAtSettings: |it, index| who(index, it.extension.as_str(), None, Inside::Settings);
 }
 

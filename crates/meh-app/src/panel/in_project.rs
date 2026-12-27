@@ -1,11 +1,12 @@
 use super::{html_page::why_not, its_view::Rendered};
-use crate::cards::panel::seen_view as seen;
+use crate::cards::panel::{first_that_fits, seen_view as seen};
 use crate::{
     hub::Status,
     look::look,
+    names::Named as _,
     rows::group,
     shell::{At, Shell},
-    ui::{self, Hangs as _, sentence},
+    ui::{self, Hangs as _, Ring as _, mono, sentence},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -18,7 +19,7 @@ use meh_link::api::views::{Inside, LookAtPage, Looked, PageOf, Saw};
 use meh_proto::{
     extension::{ExtensionId, PageId},
     id::ProjectId,
-    ui::View,
+    ui::{Step, View},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -123,6 +124,7 @@ impl Shell {
             of: PageOf::Project { project },
             at: Some(left.looking.clone()).filter(|at| !at.is_null()),
             page_hash: None,
+            supports_prompt: false,
         };
         let is_the_same = |look: &LookAtPage| {
             (&look.extension, look.page, look.of) == (&next.extension, next.page, next.of)
@@ -197,10 +199,15 @@ impl Shell {
         let now = self.in_projects.now();
         let shown = now.answer().cloned();
         let up = shown.as_ref().and_then(|its| its.around.up.clone());
+        let trail: &[Step] = shown
+            .as_ref()
+            .map(|its| its.around.trail.as_slice())
+            .unwrap_or_default();
         let back = match self.html_back(up.as_ref(), cx) {
             Some(to) => to.map(|_| self.back_in_html(up, cx)),
             None => is_deep.then(|| self.back_to(up.unwrap_or_default(), cx)),
         };
+        let header = self.page_nav_bar(back, trail, window, cx);
         let trouble = match shown.as_ref().map(|its| &its.is) {
             Some(Saw::Failed(why)) => Some(sentence(why)),
             Some(Saw::View(_)) => None,
@@ -209,7 +216,7 @@ impl Shell {
         let view = shown.as_deref().and_then(seen);
         let key = format!("{project}:{id:?}:{page:?}");
         if trouble.is_none() && Self::is_html_page(shown.as_ref()) {
-            return fills_a_page(back, self.render_html_page(cx));
+            return fills_a_page(header, self.render_html_page(cx));
         }
         let body = match (view, trouble) {
             (_, Some(trouble)) => ui::quiet(trouble, cx).into_any_element(),
@@ -230,13 +237,13 @@ impl Shell {
         };
         on_a_page(
             format!("page-{project}-{id:?}-{page:?}"),
-            back,
+            header,
             body,
             &scroll,
         )
     }
 
-    fn back_to(&self, up: Value, cx: &mut Context<Self>) -> Div {
+    fn back_to(&self, up: Value, cx: &mut Context<Self>) -> Stateful<Div> {
         let clicked = self.view_now();
         let go = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             shell.look_at(up.clone(), &clicked, window, cx);
@@ -244,7 +251,7 @@ impl Shell {
         Self::render_back(go, cx)
     }
 
-    fn back_in_html(&self, up: Option<Value>, cx: &mut Context<Self>) -> Div {
+    fn back_in_html(&self, up: Option<Value>, cx: &mut Context<Self>) -> Stateful<Div> {
         let go = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             shell.go_back_in_html(up.as_ref(), window, cx);
         };
@@ -254,9 +261,9 @@ impl Shell {
     fn render_back(
         go: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let quiet = look(cx).quiet;
-        let back = ui::button("page-back", "Back", ui::Weight::Quiet, cx)
+        ui::button("page-back", "Back", ui::Weight::Quiet, cx)
             .flex_row_reverse()
             .justify_end()
             .hangs_left()
@@ -264,13 +271,104 @@ impl Shell {
             .child(ui::icon("arrow-left").text_color(quiet))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 go(shell, window, cx);
-            }));
-        div()
-            .flex()
-            .flex_none()
-            .px(px(AROUND))
-            .pb(px(6.))
-            .child(back)
+            }))
+    }
+
+    fn page_nav_bar(
+        &self,
+        back: Option<Stateful<Div>>,
+        trail: &[Step],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if back.is_none() && trail.is_empty() {
+            return None;
+        }
+        let look = look(cx);
+        let clicked = self.view_now();
+        let letters: Vec<_> = trail
+            .iter()
+            .map(|step| step.label.chars().count())
+            .collect();
+        let widths = self.widths(window);
+        let sidebar = if self.is_sidebar_hidden(window) || widths.is_narrow() {
+            0.
+        } else {
+            widths.sidebar()
+        };
+        let available = (f32::from(window.viewport_size().width) - sidebar - AROUND * 2.).max(0.);
+        let room = available.min(f32::from(WIDEST_TEXT)) - if back.is_some() { 96. } else { 0. };
+        let first = first_that_fits(&letters, room.max(0.));
+        let more = first
+            .checked_sub(1)
+            .and_then(|at| trail.get(at))
+            .map(|step| ("…".to_owned(), step));
+        let shown: Vec<_> = more
+            .into_iter()
+            .chain(trail[first..].iter().map(|step| (step.label.clone(), step)))
+            .collect();
+        let last = shown.len().saturating_sub(1);
+        let steps: Vec<_> = shown
+            .into_iter()
+            .enumerate()
+            .map(|(at, (label, step))| {
+                let is_last = at == last;
+                let slash = (at > 0).then(|| mono("/").px(px(3.)).text_color(look.faint));
+                let name = mono(label).truncate();
+                let open = step.open.clone().filter(|_| !is_last);
+                let its = match open {
+                    None => name.text_color(look.text).into_any_element(),
+                    Some(open) => {
+                        let clicked = clicked.clone();
+                        name.id(("page-step", at))
+                            .role(Role::Button)
+                            .named(step.label.clone())
+                            .relative()
+                            .tab_index(0)
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .text_color(look.quiet)
+                            .hover(|style| style.text_color(look.text))
+                            .ring(look.focus)
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.look_at(open.clone(), &clicked, window, cx);
+                            }))
+                            .into_any_element()
+                    }
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .map(|el| match is_last {
+                        true => el.min_w_0(),
+                        false => el.flex_none(),
+                    })
+                    .children(slash)
+                    .child(its)
+            })
+            .collect();
+        let trail_row = (!steps.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .children(steps)
+        });
+        let divider = (back.is_some() && trail_row.is_some())
+            .then(|| div().w(px(1.)).h(px(14.)).bg(look.line).flex_none());
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .px(px(AROUND))
+                .pb(px(6.))
+                .children(back)
+                .children(divider)
+                .children(trail_row),
+        )
     }
 
     pub fn render_picks_on_top(&self, at: At, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
@@ -301,6 +399,7 @@ impl Shell {
             row,
             says,
             up,
+            trail,
         }) = self.drawn_page(id, page, cx)
         else {
             return div().into_any_element();
@@ -312,12 +411,14 @@ impl Shell {
                 Some(to) => to.map(|_| self.back_in_html(page_up, cx)),
                 None => up.map(|up| self.back_to(up, cx)),
             };
+            let nav = self.page_nav_bar(back, &trail, window, cx);
             let row = row.map(|row| div().px(px(AROUND)).pb(px(AROUND)).child(group([row])));
-            let above = (back.is_some() || row.is_some())
-                .then(|| div().flex().flex_col().children(back).children(row));
+            let above = (nav.is_some() || row.is_some())
+                .then(|| div().flex().flex_col().children(nav).children(row));
             return fills_a_page(above, self.render_html_page(cx));
         }
         let back = up.map(|up| self.back_to(up, cx));
+        let nav = self.page_nav_bar(back, &trail, window, cx);
         let key = match page {
             None => id.to_string(),
             Some(page) => format!("{id}-{page}"),
@@ -342,7 +443,7 @@ impl Shell {
             .children(view)
             .children(row.map(|row| group([row])));
         let scroll = self.fields.scroll.clone();
-        let page = on_a_page(format!("page-{key}"), back, body, &scroll);
+        let page = on_a_page(format!("page-{key}"), nav, body, &scroll);
         div()
             .size_full()
             .relative()

@@ -22,7 +22,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     extension::{ExtensionId, PageId},
-    ui::View,
+    ui::{Step, View},
 };
 use serde_json::Value;
 use std::{rc::Rc, sync::Arc};
@@ -78,6 +78,7 @@ fn page(extension: ExtensionId, page: Option<PageId>, at: Option<Value>) -> Look
         of: PageOf::Account,
         at,
         page_hash: None,
+        supports_prompt: false,
     }
 }
 
@@ -168,6 +169,7 @@ pub(super) struct Rendered {
     pub row: Option<Stateful<Div>>,
     pub says: Option<String>,
     pub up: Option<Value>,
+    pub trail: Vec<Step>,
 }
 
 impl ItsView {
@@ -736,11 +738,17 @@ impl Shell {
             None => None,
         };
         let up = its.up();
+        let trail = its
+            .good
+            .as_ref()
+            .map(|good| good.its.around.trail.clone())
+            .unwrap_or_default();
         Some(Rendered {
             view,
             row,
             says,
             up,
+            trail,
         })
     }
 

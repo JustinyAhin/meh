@@ -64,11 +64,18 @@ struct PanelRowView: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(row.title)
-                .font(row.mono ? .code : .sans(Size.control, .semibold))
-                .foregroundStyle(look.text)
-                .lineLimitIfUsual()
-                .truncationMode(row.mono ? .middle : .tail)
+            HStack(spacing: 6) {
+                if let tone = row.tone, tone != .unknown {
+                    Circle()
+                        .fill(panelToneColour(tone, look))
+                        .frame(width: 6, height: 6)
+                }
+                Text(row.title)
+                    .font(row.mono ? .code : .sans(Size.control, .semibold))
+                    .foregroundStyle(look.text)
+                    .lineLimitIfUsual()
+                    .truncationMode(row.mono ? .middle : .tail)
+            }
             if !row.detail.isEmpty {
                 Text(row.detail).font(.note).foregroundStyle(look.quiet).lineLimitIfUsual(3)
             }

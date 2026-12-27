@@ -108,6 +108,19 @@ pub enum View {
     Shares {
         shares: Vec<Share>,
     },
+    Stats {
+        stats: Vec<Stat>,
+    },
+    Chart {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
+        labels: Vec<String>,
+        series: Vec<ChartSeries>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        markers: Vec<ChartMarker>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<ChartUnit>,
+    },
     Table {
         head: Vec<String>,
         rows: Vec<Vec<String>>,
@@ -197,6 +210,74 @@ pub struct Point {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Tone {
+    Good,
+    Warn,
+    Bad,
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Stat {
+    pub label: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ChartUnit {
+    Ms,
+    Percent,
+    Count,
+    Usd,
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChartSeries {
+    pub label: String,
+    pub values: Vec<Option<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChartMarker {
+    pub at: usize,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PromptTarget {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl PromptTarget {
+    pub fn mistake(&self) -> Option<&'static str> {
+        html_page::validate_prompt(&self.text, self.source.as_deref())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Icon {
     Folder,
     File,
@@ -215,6 +296,8 @@ pub enum Icon {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Row {
     pub icon: Option<Icon>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
     pub title: String,
     pub mono: bool,
     pub detail: String,
@@ -301,6 +384,7 @@ impl Asks {
 pub enum Does {
     Action(Value),
     Link(String),
+    Prompt(PromptTarget),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -384,18 +468,71 @@ impl View {
         const OPENS_TWO: &str = "a row has either thread or open, not both";
         const COLUMNS: &str = "ui.table takes 2 to 5 columns, with as many in each row";
         const IS_WHOLE: &str = "ui.html fills the view, so it can't be in a column";
+        const STATS: &str = "ui.stats takes 1 to 6 stats, each with a label and a value";
+        const CHART_SERIES: &str = "ui.chart takes 1 to 4 series";
+        const CHART_LABELS: &str = "ui.chart takes 2 to 120 labels";
+        const CHART_VALUES: &str =
+            "each series in ui.chart needs a finite non-negative number or null for every label";
+        const CHART_MARKERS: &str = "ui.chart takes at most 12 markers within its labels";
         let asks = |button: &Button| button.ask.is_some();
+        let button_mistake = |button: &Button| match &button.does {
+            Does::Prompt(prompt) => prompt.mistake(),
+            Does::Action(_) | Does::Link(_) => None,
+        };
         match self {
             Self::Column { children } if children.iter().any(Self::is_html) => Some(IS_WHOLE),
             Self::Html(its) => its.mistake(),
             Self::Column { children } => children.iter().find_map(Self::mistake),
+            Self::Buttons { buttons } => buttons.iter().find_map(button_mistake),
             Self::Rows { rows, .. } => {
                 let opens_two = |row: &Row| row.thread.is_some() && row.open.is_some();
                 let asks = rows.iter().flat_map(|row| &row.buttons).any(asks);
+                let button = rows
+                    .iter()
+                    .flat_map(|row| &row.buttons)
+                    .find_map(button_mistake);
                 let opens_two = rows.iter().any(opens_two).then_some(OPENS_TWO);
-                asks.then_some(ASKS).or(opens_two)
+                asks.then_some(ASKS).or(button).or(opens_two)
             }
-            Self::Nothing { button, .. } => button.as_ref().is_some_and(asks).then_some(ASKS),
+            Self::Nothing { button, .. } => button
+                .as_ref()
+                .is_some_and(asks)
+                .then_some(ASKS)
+                .or_else(|| button.as_ref().and_then(button_mistake)),
+            Self::Stats { stats } => {
+                let is_fine = (1..=6).contains(&stats.len())
+                    && stats
+                        .iter()
+                        .all(|stat| !stat.label.trim().is_empty() && !stat.value.trim().is_empty());
+                (!is_fine).then_some(STATS)
+            }
+            Self::Chart {
+                labels,
+                series,
+                markers,
+                ..
+            } => {
+                if !(1..=4).contains(&series.len()) {
+                    return Some(CHART_SERIES);
+                }
+                if !(2..=120).contains(&labels.len()) {
+                    return Some(CHART_LABELS);
+                }
+                let values_ok = series.iter().all(|its| {
+                    its.values.len() == labels.len()
+                        && its
+                            .values
+                            .iter()
+                            .flatten()
+                            .all(|value| value.is_finite() && *value >= 0.0)
+                });
+                if !values_ok {
+                    return Some(CHART_VALUES);
+                }
+                let markers_ok =
+                    markers.len() <= 12 && markers.iter().all(|marker| marker.at < labels.len());
+                (!markers_ok).then_some(CHART_MARKERS)
+            }
             Self::Table { head, rows } => {
                 let is_even = rows.iter().all(|row| row.len() == head.len());
                 (!is_even || !(2..=5).contains(&head.len())).then_some(COLUMNS)
@@ -496,6 +633,48 @@ impl View {
         }
     }
 
+    pub fn has_prompts(&self) -> bool {
+        let prompts = |button: &Button| matches!(button.does, Does::Prompt(_));
+        match self {
+            Self::Column { children } => children.iter().any(Self::has_prompts),
+            Self::Buttons { buttons } => buttons.iter().any(prompts),
+            Self::Nothing { button, .. } => button.iter().any(prompts),
+            Self::Rows { rows, .. } => rows.iter().any(|row| row.buttons.iter().any(prompts)),
+            _ => false,
+        }
+    }
+
+    pub fn uses_api_19(&self) -> bool {
+        let prompts = |button: &Button| matches!(button.does, Does::Prompt(_));
+        match self {
+            Self::Stats { .. } | Self::Chart { .. } => true,
+            Self::Column { children } => children.iter().any(Self::uses_api_19),
+            Self::Buttons { buttons } => buttons.iter().any(prompts),
+            Self::Nothing { button, .. } => button.iter().any(prompts),
+            Self::Rows { rows, .. } => rows
+                .iter()
+                .any(|row| row.tone.is_some() || row.buttons.iter().any(prompts)),
+            _ => false,
+        }
+    }
+
+    pub fn strip_prompts(&mut self) {
+        let keep = |button: &Button| !matches!(button.does, Does::Prompt(_));
+        match self {
+            Self::Column { children } => children.iter_mut().for_each(Self::strip_prompts),
+            Self::Buttons { buttons } => buttons.retain(keep),
+            Self::Nothing { button, .. } => {
+                button.take_if(|button| !keep(button));
+            }
+            Self::Rows { rows, .. } => {
+                for row in rows {
+                    row.buttons.retain(keep);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn rows(rows: Vec<Row>) -> Self {
         Self::Rows { rows, find: None }
     }
@@ -535,6 +714,19 @@ impl Button {
         Self {
             label: label.into(),
             does: Does::Link(url.into()),
+            primary: false,
+            confirm: None,
+            ask: None,
+        }
+    }
+
+    pub fn prompt(label: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            does: Does::Prompt(PromptTarget {
+                text: text.into(),
+                source: None,
+            }),
             primary: false,
             confirm: None,
             ask: None,
@@ -732,5 +924,158 @@ mod tests {
         let json = serde_json::to_string(&Shown { view, toast: None }).unwrap();
         let back: Shown = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+
+    #[test]
+    fn stats_chart_tone_and_prompt_validate_and_survive_json() {
+        let stats = View::Stats {
+            stats: vec![Stat {
+                label: "Errors".into(),
+                value: "142".into(),
+                detail: "+18%".into(),
+                tone: Some(Tone::Bad),
+            }],
+        };
+        assert_eq!(stats.mistake(), None);
+        assert!(View::Stats { stats: vec![] }.mistake().is_some());
+        assert!(
+            View::Stats {
+                stats: vec![
+                    Stat {
+                        label: "a".into(),
+                        value: "1".into(),
+                        detail: String::new(),
+                        tone: None,
+                    };
+                    7
+                ],
+            }
+            .mistake()
+            .is_some()
+        );
+        assert!(
+            View::Stats {
+                stats: vec![Stat {
+                    label: " ".into(),
+                    value: "1".into(),
+                    detail: String::new(),
+                    tone: None,
+                }],
+            }
+            .mistake()
+            .is_some()
+        );
+
+        let chart = View::Chart {
+            label: "Latency".into(),
+            labels: vec!["00:00".into(), "01:00".into()],
+            series: vec![ChartSeries {
+                label: "p95".into(),
+                values: vec![Some(42.0), None],
+                tone: Some(Tone::Warn),
+            }],
+            markers: vec![ChartMarker {
+                at: 1,
+                label: "v2.1".into(),
+                detail: "Deployed".into(),
+            }],
+            unit: Some(ChartUnit::Ms),
+        };
+        assert_eq!(chart.mistake(), None);
+        assert!(
+            View::Chart {
+                label: String::new(),
+                labels: vec!["00:00".into()],
+                series: vec![ChartSeries {
+                    label: "p95".into(),
+                    values: vec![Some(1.0)],
+                    tone: None,
+                }],
+                markers: vec![],
+                unit: None,
+            }
+            .mistake()
+            .is_some()
+        );
+        assert!(
+            View::Chart {
+                label: String::new(),
+                labels: vec!["a".into(), "b".into()],
+                series: vec![ChartSeries {
+                    label: "p95".into(),
+                    values: vec![Some(-1.0), Some(2.0)],
+                    tone: None,
+                }],
+                markers: vec![],
+                unit: None,
+            }
+            .mistake()
+            .is_some()
+        );
+        assert!(
+            View::Chart {
+                label: String::new(),
+                labels: vec!["a".into(), "b".into()],
+                series: vec![ChartSeries {
+                    label: "p95".into(),
+                    values: vec![Some(1.0), Some(2.0)],
+                    tone: None,
+                }],
+                markers: vec![ChartMarker {
+                    at: 2,
+                    label: "oob".into(),
+                    detail: String::new(),
+                }],
+                unit: None,
+            }
+            .mistake()
+            .is_some()
+        );
+
+        let prompt_button = Button {
+            label: "Investigate".into(),
+            does: Does::Prompt(PromptTarget {
+                text: "Look at CALC-4".into(),
+                source: Some("acme/api".into()),
+            }),
+            primary: true,
+            confirm: None,
+            ask: None,
+        };
+        let prompt_view = View::Buttons {
+            buttons: vec![prompt_button.clone()],
+        };
+        assert_eq!(prompt_view.mistake(), None);
+        assert!(!prompt_view.has_actions());
+        assert_eq!(
+            serde_json::to_value(&prompt_button).unwrap(),
+            json!({
+                "label": "Investigate",
+                "prompt": {"text": "Look at CALC-4", "source": "acme/api"},
+                "primary": true,
+            })
+        );
+        assert!(
+            View::Buttons {
+                buttons: vec![Button::prompt("Go", "   ")],
+            }
+            .mistake()
+            .is_some()
+        );
+
+        let unknown: View = serde_json::from_value(json!({
+            "view": "chart",
+            "labels": ["a", "b"],
+            "series": [{"label": "s", "values": [1, 2], "tone": "future"}],
+            "unit": "bytes"
+        }))
+        .unwrap();
+        assert!(matches!(
+            unknown,
+            View::Chart {
+                unit: Some(ChartUnit::Unknown),
+                ..
+            }
+        ));
     }
 }

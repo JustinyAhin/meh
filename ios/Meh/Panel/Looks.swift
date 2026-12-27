@@ -110,6 +110,11 @@ struct PanelLook: Decodable, Equatable, Sendable {
         let typed: String
     }
 
+    struct TrailStep: Decodable, Equatable, Sendable {
+        let label: String
+        let open: String?
+    }
+
     let thread: String?
     let panel: String?
     let page: String?
@@ -128,6 +133,7 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let isOld: Bool
     let html: Bool?
     let picks: [PanelPick]?
+    let trail: [TrailStep]?
     let view: PanelNode?
     let sum: Sum?
     let search: Search?

@@ -709,3 +709,39 @@ fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_s
     assert!(!page.its.bench.actor.board.drafts().needs_project());
     assert_eq!(page.its.hears("view")["new_needs_project"], false);
 }
+
+#[test]
+fn native_prompt_button_opens_new_thread_and_respects_lock() {
+    let mut page = TestPage::open(&rendered("all"));
+    let thread = page.its.thread;
+    let project = page.its.bench.actor.board.index.threads[&thread].project;
+    page.its.heard.clear();
+
+    page.its.ask(json!({
+        "ask": "open_prompt",
+        "text": "Investigate CALC-4\u{200B}",
+        "source": "acme/api",
+        "attaching_new": false,
+    }));
+    let opened = page.its.hears("open_prompt_from_html");
+    assert_eq!(opened["project"], json!(project));
+    assert_eq!(opened["needs_project"], false);
+    assert_eq!(
+        page.its.bench.actor.board.drafts().text(&Of::New),
+        "Investigate CALC-4"
+    );
+
+    page.its.ask(json!({"ask": "choose_lock", "on": true}));
+    page.its.ask(json!({"ask": "lock"}));
+    page.its.heard.clear();
+    page.its.ask(json!({
+        "ask": "open_prompt",
+        "text": "Blocked while locked",
+        "attaching_new": false,
+    }));
+    page.its.hears_no_more("open_prompt_from_html");
+    assert_eq!(
+        page.its.bench.actor.board.drafts().text(&Of::New),
+        "Investigate CALC-4"
+    );
+}

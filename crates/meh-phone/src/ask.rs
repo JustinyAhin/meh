@@ -124,6 +124,13 @@ pub enum Ask {
     OpenLink {
         url: String,
     },
+    OpenPrompt {
+        text: String,
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        attaching_new: bool,
+    },
     Say {
         thread: ThreadId,
         text: String,
@@ -475,6 +482,7 @@ impl Ask {
             | Self::ReadNotifications { .. }
             | Self::PutOff { .. }
             | Self::Click(_)
+            | Self::OpenPrompt { .. }
             | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage

@@ -41,6 +41,11 @@ fun PanelButtons(on: OnPanel, node: JSONObject, isWide: Boolean = false) {
 private fun OnPanel.presses(button: JSONObject, typed: String? = null, taken: () -> Unit = {}) {
     val link = button.str("link")
     if (link.isNotEmpty()) return gateway.ask("open_link", "url" to link)
+    val prompt = button.obj("prompt")
+    if (prompt != null) {
+        val source = if (prompt.isNull("source")) null else prompt.str("source").ifEmpty { null }
+        return gateway.openPrompt(prompt.str("text"), source)
+    }
     if (typed?.isBlank() == true) return
     val click = click(button.str("action"))
     if (typed != null) click.put("typed", typed)
@@ -75,13 +80,15 @@ fun PanelButton(
 ) {
     val look = LocalLook.current
     val link = button.str("link")
-    if (link.isEmpty() && button.str("action").isEmpty()) return
+    val hasPrompt = button.obj("prompt") != null
+    if (link.isEmpty() && !hasPrompt && button.str("action").isEmpty()) return
+    val isLocal = link.isNotEmpty() || hasPrompt
     val primary = button.bool("primary")
-    val isOn = link.isNotEmpty() || !on.isBusy
+    val isOn = isLocal || !on.isBusy
     Box(
         Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).height(Size.row)
             .background(if (primary) look.text else look.raise2, RoundedCornerShape(Rounded.control))
-            .press(isOn && (link.isNotEmpty() || !on.waits), press).padding(horizontal = 14.dp),
+            .press(isOn && (isLocal || !on.waits), press).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         val weight = if (isWide && primary) FontWeight.SemiBold else FontWeight.Normal

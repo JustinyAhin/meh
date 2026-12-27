@@ -301,7 +301,13 @@ async fn looks_at(
     let (said, mut rests_on, mut as_of) = in_turn_cancellable(turn, work).await?;
     let mut page = None;
     let said = match (said, viewer) {
-        (Ok((drawn, files)), Viewer::App { page_hash }) => match (drawn, files) {
+        (
+            Ok((drawn, files)),
+            Viewer::App {
+                page_hash,
+                supports_prompt,
+            },
+        ) => match (drawn, files) {
             (
                 Drawn {
                     view: View::Html(its),
@@ -321,7 +327,12 @@ async fn looks_at(
                 let view = update_required();
                 Ok(Drawn { view, around })
             }
-            (drawn, _) => Ok(drawn),
+            (mut drawn, _) => {
+                if !*supports_prompt {
+                    drawn.view.strip_prompts();
+                }
+                Ok(drawn)
+            }
         },
         (said, _) => said.map(|(drawn, _)| drawn),
     };
@@ -406,6 +417,7 @@ async fn sees_panel(
     viewer: Viewer,
 ) -> Result<Looked> {
     asked.page_hash = None;
+    asked.supports_prompt = false;
     let LookAtPanel {
         thread, panel, at, ..
     } = asked.clone();
@@ -418,7 +430,17 @@ async fn sees_panel(
 
 pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
     let page_hash = asked.page_hash.clone();
-    sees_panel(gateway, caller, asked, Viewer::App { page_hash }).await
+    let supports_prompt = asked.supports_prompt;
+    sees_panel(
+        gateway,
+        caller,
+        asked,
+        Viewer::App {
+            page_hash,
+            supports_prompt,
+        },
+    )
+    .await
 }
 
 pub async fn reads_a_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
@@ -432,6 +454,7 @@ pub async fn look_at_page(
 ) -> Result<Looked> {
     let viewer = Viewer::App {
         page_hash: asked.page_hash.take(),
+        supports_prompt: std::mem::take(&mut asked.supports_prompt),
     };
     let LookAtPage {
         extension,
@@ -458,7 +481,10 @@ pub async fn look_at_settings(
     asked: LookAtSettings,
 ) -> Result<Looked> {
     let (id, at) = (asked.extension.as_str().to_owned(), asked.at.clone());
-    let viewer = Viewer::App { page_hash: None };
+    let viewer = Viewer::App {
+        page_hash: None,
+        supports_prompt: false,
+    };
     looks(gateway, caller, asked, id, Of::Settings, at, viewer).await
 }
 

@@ -793,3 +793,116 @@ fn named_pages_appear_in_search_with_named_key_and_open_distinct_views() {
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["page"], "board");
 }
+
+#[test]
+fn native_panel_prompt_confirmation_survives_sync_html_and_handles_cancel_and_approve() {
+    let mut its = shown();
+    let thread = its.thread;
+    let project = its.bench.actor.board.index.threads[&thread].project;
+    its.says.will_say_to(
+        LOOK,
+        Ok(json!({
+            "view": {"view": "buttons", "buttons": [{"label": "Investigate", "prompt": {"text": "Fix CALC-4"}}]},
+            "from": "from-native",
+            "as_of": "1",
+        })),
+    );
+    its.looks(json!({}));
+    its.until(|said| is_look(said) && !said["view"].is_null());
+
+    its.bench
+        .actor
+        .board
+        .types(&meh_client::drafts::Of::New, "Existing unsent draft");
+    its.heard.clear();
+
+    its.ask(json!({
+        "ask": "open_prompt",
+        "text": "Fix CALC-4",
+        "attaching_new": false,
+    }));
+    let confirms: Vec<_> = its
+        .heard
+        .iter()
+        .filter(|said| said["heard"] == "confirm_html_action")
+        .cloned()
+        .collect();
+    assert_eq!(confirms.len(), 1, "{confirms:?}");
+    assert_eq!(confirms[0]["question"], "Replace your draft in New thread?");
+    assert_eq!(confirms[0]["button"], "Replace");
+    let number = confirms[0]["number"].clone();
+    its.hears_no_more("open_prompt_from_html");
+
+    its.ask(json!({
+        "ask": "answer_html_confirmation",
+        "number": number,
+        "yes": false,
+    }));
+    its.hears_no_more("open_prompt_from_html");
+    assert_eq!(
+        its.bench
+            .actor
+            .board
+            .drafts()
+            .text(&meh_client::drafts::Of::New),
+        "Existing unsent draft"
+    );
+
+    its.heard.clear();
+    its.ask(json!({
+        "ask": "open_prompt",
+        "text": "Fix CALC-4",
+        "attaching_new": false,
+    }));
+    let confirms: Vec<_> = its
+        .heard
+        .iter()
+        .filter(|said| said["heard"] == "confirm_html_action")
+        .cloned()
+        .collect();
+    assert_eq!(confirms.len(), 1, "{confirms:?}");
+    let number = confirms[0]["number"].clone();
+
+    its.ask(json!({
+        "ask": "answer_html_confirmation",
+        "number": number,
+        "yes": true,
+    }));
+    let opened = its.hears("open_prompt_from_html");
+    assert_eq!(opened["project"], json!(project));
+    assert_eq!(opened["needs_project"], false);
+    assert_eq!(
+        its.bench
+            .actor
+            .board
+            .drafts()
+            .text(&meh_client::drafts::Of::New),
+        "Fix CALC-4"
+    );
+}
+
+#[test]
+fn page_trail_is_sent_to_mobile_clients() {
+    let mut its = page();
+    its.says.will_say_to(
+        LOOK_AT_PAGE,
+        Ok(json!({
+            "from": "a",
+            "as_of": "1",
+            "view": {"view": "text", "text": "CALC-4"},
+            "trail": [
+                {"label": "UI Kit", "open": {"range": "24h"}},
+                {"label": "CALC-4"}
+            ]
+        })),
+    );
+    its.looks_in_page(1, json!({}));
+    let now = its.until(|said| is_look(said) && !said["view"].is_null());
+    assert_eq!(
+        now["trail"],
+        json!([
+            {"label": "UI Kit", "open": "{\"range\":\"24h\"}"},
+            {"label": "CALC-4", "open": null}
+        ])
+    );
+}

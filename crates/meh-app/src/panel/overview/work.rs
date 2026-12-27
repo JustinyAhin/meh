@@ -55,7 +55,7 @@ impl Up {
 fn is_about(next: &Button, pr: &Drawn, leading: Option<&str>) -> bool {
     let named = match &next.does {
         Does::Action(action) => action.get("pr").map(PrId::deserialize),
-        Does::Link(_) => None,
+        Does::Link(_) | Does::Prompt(_) => None,
     };
     match named {
         Some(named) => named.ok() == PrId::of_url(&pr.url),
@@ -627,6 +627,12 @@ impl Shell {
             let Some(question) = button.confirm.clone() else {
                 return match &button.does {
                     Does::Link(url) => shell.open_link(url, window, cx),
+                    Does::Prompt(prompt) => {
+                        let text = meh_proto::ui::html_page::sanitize_prompt(&prompt.text);
+                        if !text.trim().is_empty() {
+                            shell.open_prompt_from_page(text, None, None, window, cx);
+                        }
+                    }
                     Does::Action(_) => shell.tell_tool(tool, button.clone(), window, cx),
                 };
             };

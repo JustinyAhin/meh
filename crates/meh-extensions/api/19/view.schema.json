@@ -59,6 +59,11 @@
           "required": [
             "link"
           ]
+        },
+        {
+          "required": [
+            "prompt"
+          ]
         }
       ],
       "properties": {
@@ -100,12 +105,79 @@
         "primary": {
           "default": false,
           "type": "boolean"
+        },
+        "prompt": {
+          "$ref": "#/definitions/PromptTarget"
         }
       },
       "required": [
         "label"
       ],
       "type": "object"
+    },
+    "ChartMarker": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ChartSeries": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Tone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "values": {
+          "items": {
+            "format": "double",
+            "minimum": 0.0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "values"
+      ],
+      "type": "object"
+    },
+    "ChartUnit": {
+      "enum": [
+        "ms",
+        "percent",
+        "count",
+        "usd"
+      ],
+      "type": "string"
     },
     "Choice": {
       "additionalProperties": false,
@@ -225,6 +297,30 @@
       ],
       "type": "object"
     },
+    "PromptTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\u0000-\u001f-]*[^\\s\u0000-\u001f-][^\u0000-\u001f-]*$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "maxLength": 20000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "Row": {
       "additionalProperties": false,
       "not": {
@@ -341,6 +437,16 @@
           "default": "",
           "type": "string"
         },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Tone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "trend": {
           "items": {
             "$ref": "#/definitions/Point"
@@ -393,6 +499,39 @@
       ],
       "type": "object"
     },
+    "Stat": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Tone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
     "Step": {
       "additionalProperties": false,
       "properties": {
@@ -423,6 +562,14 @@
         "thread"
       ],
       "type": "object"
+    },
+    "Tone": {
+      "enum": [
+        "good",
+        "warn",
+        "bad"
+      ],
+      "type": "string"
     },
     "View": {
       "oneOf": [
@@ -769,6 +916,77 @@
           "required": [
             "view",
             "shares"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "stats": {
+              "items": {
+                "$ref": "#/definitions/Stat"
+              },
+              "maxItems": 6,
+              "minItems": 1,
+              "type": "array"
+            },
+            "view": {
+              "const": "stats",
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "stats"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "labels": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 120,
+              "minItems": 2,
+              "type": "array"
+            },
+            "markers": {
+              "items": {
+                "$ref": "#/definitions/ChartMarker"
+              },
+              "maxItems": 12,
+              "type": "array"
+            },
+            "series": {
+              "items": {
+                "$ref": "#/definitions/ChartSeries"
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "type": "array"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ChartUnit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "view": {
+              "const": "chart",
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "labels",
+            "series"
           ],
           "type": "object"
         },

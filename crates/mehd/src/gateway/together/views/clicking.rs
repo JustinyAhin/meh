@@ -304,6 +304,7 @@ pub async fn click_in_panel(
         panel: asked.panel.clone(),
         at: asked.at.clone(),
         page_hash: asked.page_hash.clone(),
+        supports_prompt: asked.supports_prompt,
     };
     let (click, its) = (asked.click, receipt_of(&caller, &asked));
     let does = (gateway.clone(), caller.clone(), asked, its.clone());

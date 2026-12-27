@@ -2,6 +2,7 @@ mod finding;
 mod pull_request;
 mod unfolding;
 
+pub(crate) use self::finding::first_that_fits;
 use self::finding::{Finding, Places, SavedPlace};
 use super::{
     CardEvent, CardMenuLine, HEAVY_BYTES, OpenCard, OpenCardArgs, PanelAction, RenderCardCtx,
@@ -53,7 +54,7 @@ use meh_proto::{
     cards::Kind,
     id::ThreadId,
     pr::{PULL_REQUEST_PANEL, PrId},
-    ui::{Around, Row, Step, View},
+    ui::{Around, PromptTarget, Row, Step, View, html_page::sanitize_prompt},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -329,6 +330,7 @@ impl PanelView {
             at: place_in(&self.panel, &self.looking),
             panel: self.panel.clone(),
             page_hash: None,
+            supports_prompt: false,
         })
     }
 
@@ -1197,6 +1199,32 @@ impl ViewHost for PanelViewHost<'_> {
         let entity = self.entity.downgrade();
         Box::new(move |url, _, cx| {
             let _ = entity.update(cx, |_, cx| cx.emit(CardEvent::OpenLink(url.to_owned())));
+        })
+    }
+
+    fn on_open_prompt(&self, prompt: PromptTarget) -> ClickFn {
+        let entity = self.entity.clone();
+        let thread = self.panel.thread;
+        Box::new(move |_, _, cx| {
+            cx.stop_propagation();
+            let text = sanitize_prompt(&prompt.text);
+            if text.trim().is_empty() {
+                return;
+            }
+            entity.update(cx, |this, cx| {
+                let project = this
+                    .hub
+                    .read(cx)
+                    .index
+                    .threads
+                    .get(&thread)
+                    .map(|listed| listed.project);
+                cx.emit(CardEvent::OpenPrompt {
+                    text,
+                    project,
+                    source: None,
+                });
+            });
         })
     }
 

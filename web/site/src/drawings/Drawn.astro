@@ -21,6 +21,8 @@ const lines = {
   )}
   {is === "meter" && <><p>src/session.rs</p><p class="meter"><i /></p></>}
   {is === "shares" && [["Commands", 100, "26 h"], ["Models", 38, "10 h"], ["Files", 9, "2 h"]].map(([name, wide, says]) => <p class="share"><span>{name}</span><i style={`width:${wide}%`} /><span>{says}</span></p>)}
+  {is === "stats" && <div class="stats">{[["p50", "42 ms", "−12%"], ["p95", "184 ms", "+12 ms"], ["Errors", "0.4%", "14"]].map(([k, v, d]) => <div><span class="quiet">{k}</span><b>{v}</b><span class="quiet">{d}</span></div>)}</div>}
+  {is === "chart" && <svg class="chart" viewBox="0 0 220 68"><path class="grid" d="M0 12h220M0 36h220M0 60h220" /><path class="line1" d="M6 42L52 38L98 30L144 18L190 22L214 20" /><path class="line2" d="M6 52L52 51L98 50L144 46L190 48L214 47" /></svg>}
   {is === "table" && <table><tr><th>Model</th><th>Turns</th><th>Cost</th></tr><tr><td>opus</td><td>412</td><td>$96</td></tr><tr><td>haiku</td><td>37</td><td>$2</td></tr></table>}
   {is === "pick" && <p class="pick">Label<span class="key">needs-review<svg viewBox="0 0 16 16"><path d="M5 6.5l3 3 3-3" /></svg></span></p>}
   {is === "buttons" && <p class="keys"><span class="key first">Split them up</span><span class="key">Open the report</span></p>}
@@ -63,6 +65,13 @@ const lines = {
   .drawn .share { display: grid; grid-template-columns: 72px 1fr 32px; gap: 10px; align-items: center; }
   .share i { height: 9px; border-radius: 0 3px 3px 0; background: var(--sl-color-gray-3); }
   .share span:last-child { text-align: right; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stats div { display: grid; gap: 2px; }
+  .stats b { font-size: 0.9rem; }
+  .chart { width: 100%; height: auto; }
+  .chart .grid { stroke: var(--sl-color-gray-5); stroke-width: 1; }
+  .chart .line1 { stroke: var(--needs-you, #f0b341); stroke-width: 1.75; }
+  .chart .line2 { stroke: var(--news); stroke-width: 1.5; }
   .drawn table { display: table; width: 100%; margin: 0; border-collapse: collapse; }
   .drawn :is(th, td) { padding: 3px 0; border: 0; text-align: right; font-weight: 400; }
   .drawn :is(th, td):first-child { text-align: left; }

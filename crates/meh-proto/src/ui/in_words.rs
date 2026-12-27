@@ -1,6 +1,6 @@
 use super::{
-    Around, Button, CheckRow, Gate, GraphBox, Icon, PrGroup, PullRequestView, Row, Said, Standing,
-    View,
+    Around, Button, ChartMarker, ChartSeries, ChartUnit, CheckRow, Gate, GraphBox, Icon, PrGroup,
+    PullRequestView, Row, Said, Standing, Stat, Tone, View,
 };
 use crate::event::PullRequest;
 
@@ -62,6 +62,14 @@ impl View {
             Self::Shares { shares } => {
                 lines(shares.iter().map(|it| format!("{}: {}", it.label, it.says)))
             }
+            Self::Stats { stats } => lines(stats.iter().map(stat)),
+            Self::Chart {
+                label,
+                labels,
+                series,
+                markers,
+                unit,
+            } => chart(label, labels, series, markers, *unit),
             Self::Table { head, rows } => {
                 let all = [head].into_iter().chain(rows);
                 lines(all.map(|cells| cells.join(" | ")))
@@ -152,11 +160,82 @@ fn icon(icon: Icon) -> &'static str {
     }
 }
 
+fn tone(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Good => "good",
+        Tone::Warn => "warn",
+        Tone::Bad => "bad",
+        Tone::Unknown => "",
+    }
+}
+
+fn stat(stat: &Stat) -> String {
+    let about = [
+        stat.detail.clone(),
+        stat.tone.map(tone).unwrap_or_default().to_owned(),
+    ];
+    beside(&format!("{}: {}", stat.label, stat.value), &about)
+}
+
+fn chart_value(value: Option<f64>, unit: Option<ChartUnit>) -> String {
+    let Some(value) = value else {
+        return "-".to_owned();
+    };
+    match unit {
+        Some(ChartUnit::Ms) => format!("{value} ms"),
+        Some(ChartUnit::Percent) => format!("{value}%"),
+        Some(ChartUnit::Usd) => format!("${value}"),
+        Some(ChartUnit::Count | ChartUnit::Unknown) | None => value.to_string(),
+    }
+}
+
+fn chart(
+    label: &str,
+    labels: &[String],
+    series: &[ChartSeries],
+    markers: &[ChartMarker],
+    unit: Option<ChartUnit>,
+) -> String {
+    let range = match (labels.first(), labels.last()) {
+        (Some(first), Some(last)) => format!("{first} to {last}"),
+        _ => String::new(),
+    };
+    let head = match (label.is_empty(), range.is_empty()) {
+        (false, false) => format!("{label} ({range})"),
+        (false, true) => label.to_owned(),
+        (true, false) => range,
+        (true, true) => String::new(),
+    };
+    let series_lines = series.iter().map(|its| {
+        let values: Vec<_> = its
+            .values
+            .iter()
+            .map(|value| chart_value(*value, unit))
+            .collect();
+        let name = beside(
+            &its.label,
+            &[its.tone.map(tone).unwrap_or_default().to_owned()],
+        );
+        format!("- {name}: {}", values.join(", "))
+    });
+    let marker_lines = markers.iter().map(|marker| {
+        let at = labels.get(marker.at).map(String::as_str).unwrap_or("");
+        let about = [at.to_owned(), marker.detail.clone()];
+        format!("- {}", beside(&marker.label, &about))
+    });
+    lines(
+        std::iter::once(head)
+            .chain(series_lines)
+            .chain(marker_lines),
+    )
+}
+
 fn row(row: &Row) -> String {
     let counts = row.counts.map(|(more, less)| format!("+{more} -{less}"));
     let thread = row.thread.as_ref().map(|id| format!("thread {id}"));
     let about = [
         row.icon.map(icon).unwrap_or_default().to_owned(),
+        row.tone.map(tone).unwrap_or_default().to_owned(),
         row.detail.clone(),
         row.says.clone(),
         counts.unwrap_or_default(),

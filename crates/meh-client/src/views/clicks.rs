@@ -55,6 +55,7 @@ impl ClickIn for ClickInPanel {
             panel: self.panel.clone(),
             at: self.at.clone(),
             page_hash: None,
+            supports_prompt: false,
         }
     }
 
@@ -126,6 +127,7 @@ impl Clicks<ClickInPanel> {
             action,
             at,
             user_activation: true,
+            supports_prompt: true,
         };
         Self {
             page,

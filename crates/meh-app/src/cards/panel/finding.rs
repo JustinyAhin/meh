@@ -91,7 +91,7 @@ fn way_to(row: Bounds<Pixels>, panel: Bounds<Pixels>) -> Pixels {
     }
 }
 
-fn first_that_fits(labels: &[usize], room: f32) -> usize {
+pub(crate) fn first_that_fits(labels: &[usize], room: f32) -> usize {
     let wide = |letters: usize| letters as f32 * LETTER + BETWEEN;
     let all: f32 = labels.iter().copied().map(wide).sum();
     if all <= room {

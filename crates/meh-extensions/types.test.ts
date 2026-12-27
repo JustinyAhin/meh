@@ -1,14 +1,20 @@
-import { extension, ui, type Account, type AccountPage, type Asks, type Box, type Button, type ClickedThread, type Extension, type IconName, type Meh, type Motion, type OpenTarget, type Page, type Platform, type Project, type Radius, type Row, type Size, type Theme } from "meh";
+import { extension, ui, type Account, type AccountPage, type Asks, type Box, type Button, type Chart, type ClickedThread, type Extension, type IconName, type Meh, type Motion, type OpenTarget, type Page, type Platform, type Project, type Radius, type Row, type Size, type Stat, type Theme, type Tone } from "meh";
 
 const asks = ui.button("Rename", "renames", { ask: { label: "Name" } });
 const plain: Button = ui.button("Send", "sends", { about: 1 });
 const [head, rows]: [string[], string[][]] = [["Page"], []];
 const start = ui.text("Start");
 
-ui.buttons(asks, plain, ui.link("More", "https://acme.dev"), false);
+ui.buttons(asks, plain, ui.link("More", "https://acme.dev"), ui.prompt("Investigate", "Check error", { source: "acme/api", primary: true }), false);
 ui.buttons([plain, false], ui.link("More", "https://acme.dev"));
 ui.column([start, false], undefined, ui.quiet("more"));
-ui.rows([{ title: "cart.ts", buttons: [plain, ui.button("Send", "sends"), ui.link("More", "https://acme.dev")] }]);
+ui.rows([{ title: "cart.ts", tone: "warn", buttons: [plain, ui.button("Send", "sends"), ui.link("More", "https://acme.dev"), ui.prompt("Ask", "Look at cart.ts")] }]);
+const stats: Stat[] = [{ label: "Errors", value: "142", detail: "+18%", tone: "bad" }];
+const chart: Chart = { label: "Latency", labels: ["00:00", "01:00"], series: [{ label: "p95", values: [120, null], tone: "warn" }], markers: [{ at: 1, label: "v2", detail: "Deploy" }], unit: "ms" };
+const tone: Tone = "good";
+ui.stats(stats);
+ui.chart(chart);
+void tone;
 // @ts-expect-error
 ui.rows([{ title: "cart.ts", buttons: [asks] }]);
 

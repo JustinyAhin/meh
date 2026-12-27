@@ -94,15 +94,19 @@ struct PanelButtonView: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.openURL) private var openURL
 
+    private var isLocal: Bool { button.link != nil || button.prompt != nil }
+
     var body: some View {
         PlainButton(words: button.label, isMain: button.primary, isWide: isWide, action: press)
-            .disabled(button.link == nil && gateway.looks.clicking == on.place)
-            .allowsHitTesting(button.link != nil || !on.waits)
+            .disabled(!isLocal && gateway.looks.clicking == on.place)
+            .allowsHitTesting(isLocal || !on.waits)
     }
 
     private func press() {
         if let link = button.link {
             if let url = URL(string: link) { openURL(url) }
+        } else if let prompt = button.prompt {
+            gateway.openPrompt(text: prompt.text, source: prompt.source)
         } else {
             button.press(on, typed: typed, through: gateway, taken: taken)
         }

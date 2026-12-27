@@ -787,6 +787,16 @@ final class Gateway {
         meh_phone_ask(phone, asked)
     }
 
+    func openPrompt(text: String, source: String?) {
+        if !unsaved.isEmpty { keepDrafts() }
+        tell([
+            "ask": "open_prompt",
+            "text": text,
+            "source": source ?? NSNull(),
+            "attaching_new": isArriving(Self.newThread),
+        ])
+    }
+
     func glass(_ does: [String: Any]) -> GlassDrawn? {
         guard let phone, let data = try? JSONSerialization.data(withJSONObject: does),
             let asked = String(data: data, encoding: .utf8)

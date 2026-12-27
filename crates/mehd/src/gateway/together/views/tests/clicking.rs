@@ -54,6 +54,7 @@ impl Desk {
             at: None,
             page_hash: None,
             user_activation: true,
+            supports_prompt: false,
         }
     }
 

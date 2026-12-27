@@ -714,7 +714,7 @@ impl Extension {
 
     fn may_be_drawn(&self, call: &Call, drawn: &Drawn) -> Result<(), String> {
         let is_panel = matches!(call, Call::Panel { .. });
-        let is_new = drawn.around.search.is_some() || !drawn.around.trail.is_empty();
+        let is_page = matches!(call, Call::Page { .. } | Call::PageOfAccount { .. });
         let files = drawn.view.files();
         if drawn.view.is_only_for_meh() {
             return Err("an extension can't open a page or a terminal".to_owned());
@@ -726,15 +726,30 @@ impl Extension {
             return Err("only a panel can have ui.file, or code that saves".to_owned());
         }
         self.is.may_show(&files)?;
-        if is_new && !is_panel {
-            return Err("only a panel can have ui.search, or a trail. To find rows that are there, give ui.rows a find".to_owned());
+        if drawn.around.search.is_some() && !is_panel {
+            return Err(
+                "only a panel can have ui.search. To find rows that are there, give ui.rows a find"
+                    .to_owned(),
+            );
+        }
+        if !drawn.around.trail.is_empty() && !is_panel && !is_page {
+            return Err("only a panel or a page can have a trail".to_owned());
+        }
+        if !drawn.around.trail.is_empty() && is_page {
+            self.is.check_ui_kit_api("a trail on a page")?;
+        }
+        if drawn.view.uses_api_19() {
+            self.is
+                .check_ui_kit_api("ui.stats, ui.chart, ui.prompt and row tone")?;
+        }
+        if matches!(call, Call::Settings { .. }) && drawn.view.has_prompts() {
+            return Err("settings can't have prompt buttons".to_owned());
         }
         let search = drawn.around.search.as_ref();
         if let Some(why) = search.and_then(Search::mistake) {
             return Err(why.to_owned());
         }
         self.is.may_draw(&drawn.around)?;
-        let is_page = matches!(call, Call::Page { .. } | Call::PageOfAccount { .. });
         if is_page && drawn.view.has_actions() {
             return Err("a page can't have buttons with an action, only a panel can".to_owned());
         }

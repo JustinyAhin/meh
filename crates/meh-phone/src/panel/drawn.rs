@@ -8,7 +8,7 @@ use meh_client::{
     find::is_many,
     views::{
         CHANGE, FILE, Leads, Pick, Then, To, leads_to,
-        numbers::{last_said, placed},
+        numbers::{chart_layout, last_said, placed},
         unfolding_rows,
     },
 };
@@ -286,6 +286,59 @@ fn drawn(view: &View, around: &Around) -> Value {
             let shares = shares
                 .map(|(its, long)| json!({"label": its.label, "says": its.says, "share": long}));
             json!({"view": "shares", "shares": shares.collect::<Vec<_>>()})
+        }
+        View::Chart {
+            label,
+            labels,
+            series,
+            markers,
+            unit,
+        } => {
+            let layout = chart_layout(labels, series, *unit);
+            let series: Vec<_> = layout
+                .series
+                .into_iter()
+                .map(|its| {
+                    json!({
+                        "label": its.label,
+                        "tone": its.tone,
+                        "points": its.points,
+                        "values": its.values,
+                    })
+                })
+                .collect();
+            let markers: Vec<_> = markers
+                .iter()
+                .filter(|marker| marker.at < labels.len())
+                .map(|marker| {
+                    json!({
+                        "at": marker.at,
+                        "label": marker.label,
+                        "detail": marker.detail,
+                    })
+                })
+                .collect();
+            let x_ticks: Vec<_> = layout
+                .x_ticks
+                .into_iter()
+                .map(|tick| {
+                    json!({
+                        "index": tick.index,
+                        "position": tick.position,
+                        "label": tick.label,
+                    })
+                })
+                .collect();
+            json!({
+                "view": "chart",
+                "label": label,
+                "labels": labels,
+                "y_ticks": layout.y_ticks,
+                "x_ticks": x_ticks,
+                "series": series,
+                "markers": markers,
+                "last": layout.last,
+            })
         }
         View::Graph { .. }
         | View::Html(_)
@@ -588,6 +641,56 @@ mod tests {
                 "thing": "file:assets/pawn.glb",
                 "name": "pawn.glb",
             })
+        );
+    }
+
+    #[test]
+    fn stats_chart_tone_and_prompt_serialize_for_phones() {
+        let all = view(json!({
+            "view": "column",
+            "children": [
+                {"view": "stats", "stats": [{"label": "Errors", "value": "142", "detail": "+18%", "tone": "bad"}]},
+                {
+                    "view": "chart",
+                    "label": "Latency",
+                    "labels": ["00:00", "01:00", "02:00"],
+                    "series": [{"label": "p95", "values": [40, null, 80], "tone": "warn"}],
+                    "markers": [{"at": 2, "label": "v2", "detail": "Deploy"}],
+                    "unit": "ms"
+                },
+                {"view": "rows", "rows": [{"title": "CALC-4", "tone": "bad", "buttons": [{"label": "Investigate", "prompt": {"text": "Check CALC-4", "source": "acme/api"}, "primary": true}]}]}
+            ]
+        }));
+        let shown = whole(&all);
+        assert_eq!(shown["children"][0]["view"], "stats");
+        assert_eq!(shown["children"][0]["stats"][0]["tone"], "bad");
+        assert_eq!(shown["children"][1]["view"], "chart");
+        assert_eq!(
+            shown["children"][1]["y_ticks"],
+            json!(["0 ms", "50 ms", "100 ms"])
+        );
+        assert_eq!(
+            shown["children"][1]["series"][0]["points"],
+            json!([0.4_f32, null, 0.8_f32])
+        );
+        assert_eq!(
+            shown["children"][1]["series"][0]["values"],
+            json!(["40 ms", "–", "80 ms"])
+        );
+        assert_eq!(shown["children"][1]["last"], 2);
+        let x_ticks = shown["children"][1]["x_ticks"].as_array().expect("x_ticks");
+        assert_eq!(x_ticks.len(), 3);
+        assert_eq!(x_ticks[0]["index"], 0);
+        assert_eq!(x_ticks[0]["label"], "00:00");
+        assert!((x_ticks[0]["position"].as_f64().unwrap() - (1.0 / 6.0)).abs() < 1e-4);
+        assert_eq!(x_ticks[1]["index"], 1);
+        assert!((x_ticks[1]["position"].as_f64().unwrap() - 0.5).abs() < 1e-4);
+        assert_eq!(x_ticks[2]["index"], 2);
+        assert!((x_ticks[2]["position"].as_f64().unwrap() - (5.0 / 6.0)).abs() < 1e-4);
+        assert_eq!(shown["children"][2]["rows"][0]["tone"], "bad");
+        assert_eq!(
+            shown["children"][2]["rows"][0]["buttons"][0]["prompt"],
+            json!({"text": "Check CALC-4", "source": "acme/api"})
         );
     }
 }

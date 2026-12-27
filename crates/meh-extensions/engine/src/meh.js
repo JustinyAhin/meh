@@ -49,6 +49,21 @@ export const ui = {
   file: (path) => view("file")({ path }),
   meter: (label, percent) => view("meter")({ label, percent }),
   shares: (shares) => view("shares")({ shares }),
+  stats: (stats) => view("stats")({ stats }),
+  chart: ({ label, labels, series, markers, unit } = {}) => {
+    if (Array.isArray(series)) {
+      for (const item of series) {
+        if (item && Array.isArray(item.values)) {
+          for (const value of item.values) {
+            if (typeof value === "number" && !Number.isFinite(value)) {
+              throw new Error("each series in ui.chart needs a finite non-negative number or null for every label");
+            }
+          }
+        }
+      }
+    }
+    return view("chart")({ label, labels, series, markers, unit });
+  },
   table: (head, rows) => view("table")({ head, rows }),
   nothing: (title, text) => view("nothing")({ title, text }),
   pick: (label, choices, { chosen, does, none, create, detail } = {}) =>
@@ -56,4 +71,5 @@ export const ui = {
   buttons: (...buttons) => view("buttons")({ buttons: buttons.flat().filter(Boolean) }),
   button: (label, does, { about, ...more } = {}) => ({ label, action: { does, about }, ...more }),
   link: (label, link) => ({ label, link }),
+  prompt: (label, text, { source, primary } = {}) => ({ label, prompt: { text, source }, primary }),
 };

@@ -2,6 +2,7 @@ package tools.meh.phone
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,12 +65,18 @@ private fun Modifier.leavesWordsRoom() = layout { its, within ->
 private fun Words(row: JSONObject, modifier: Modifier) {
     val look = LocalLook.current
     val isPath = row.bool("mono")
+    val tone = row.str("tone")
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            row.str("title"), style = if (isPath) Type.code else Type.sans(Size.control, FontWeight.SemiBold),
-            color = look.text, maxLines = 1,
-            overflow = if (isPath) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (tone == "good" || tone == "warn" || tone == "bad") {
+                Box(Modifier.size(6.dp).background(panelToneColor(tone, look), CircleShape))
+            }
+            Text(
+                row.str("title"), style = if (isPath) Type.code else Type.sans(Size.control, FontWeight.SemiBold),
+                color = look.text, maxLines = 1,
+                overflow = if (isPath) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis
+            )
+        }
         val detail = row.str("detail")
         if (detail.isNotEmpty()) {
             Text(detail, color = look.quiet, style = Type.note, maxLines = 3, overflow = TextOverflow.Ellipsis)

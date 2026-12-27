@@ -867,6 +867,7 @@ impl Mock {
                     of,
                     at,
                     page_hash,
+                    ..
                 } = parse(body)?;
                 let on = (extension.as_str(), of.into());
                 let page =

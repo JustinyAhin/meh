@@ -166,6 +166,12 @@ fn clicks(button: &Button, typed: Option<&str>) -> Result<Then, String> {
     let label = &button.label;
     let action = match &button.does {
         Does::Link(url) => return Err(format!("{label:?} is a link to {url}")),
+        Does::Prompt(prompt) => {
+            return match &prompt.source {
+                Some(source) => Err(format!("{label:?} opens a prompt for {source}")),
+                None => Err(format!("{label:?} opens a prompt")),
+            };
+        }
         Does::Action(action) => action,
     };
     let Some(asks) = &button.ask else {

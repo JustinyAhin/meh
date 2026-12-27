@@ -410,6 +410,14 @@
               "label": "Read more",
               "link": "https://acme.dev/more",
               "primary": false
+            },
+            {
+              "label": "Investigate",
+              "prompt": {
+                "text": "Look into cart.ts latency",
+                "source": "acme/shop"
+              },
+              "primary": false
             }
           ]
         }
@@ -601,6 +609,14 @@
               "label": "Read more",
               "link": "https://acme.dev/more",
               "primary": false
+            },
+            {
+              "label": "Investigate",
+              "prompt": {
+                "text": "Look into cart.ts latency",
+                "source": "acme/shop"
+              },
+              "primary": false
             }
           ]
         }
@@ -776,6 +792,7 @@
             },
             {
               "icon": null,
+              "tone": "warn",
               "title": "cart.ts",
               "mono": true,
               "detail": "edited",
@@ -825,6 +842,51 @@
             }
           ],
           "find": "Filter"
+        },
+        {
+          "view": "stats",
+          "stats": [
+            {
+              "label": "Errors",
+              "value": "14",
+              "detail": "+2 today",
+              "tone": "bad"
+            },
+            {
+              "label": "Latency",
+              "value": "48 ms",
+              "detail": "p95",
+              "tone": "good"
+            }
+          ]
+        },
+        {
+          "view": "chart",
+          "label": "Latency",
+          "labels": [
+            "00:00",
+            "01:00",
+            "02:00"
+          ],
+          "series": [
+            {
+              "label": "p95",
+              "values": [
+                42.0,
+                null,
+                68.0
+              ],
+              "tone": "warn"
+            }
+          ],
+          "markers": [
+            {
+              "at": 2,
+              "label": "v2.1",
+              "detail": "Deploy"
+            }
+          ],
+          "unit": "ms"
         },
         {
           "view": "meter",

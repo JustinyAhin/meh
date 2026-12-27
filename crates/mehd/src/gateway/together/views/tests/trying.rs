@@ -56,6 +56,7 @@ impl Desk {
             at: None,
             page_hash: None,
             user_activation: true,
+            supports_prompt: false,
         };
         let by = self.gateway.lets_in(device, &[Scope::Operate]).unwrap();
         let clicked = click_in_panel(self.gateway.clone(), by, asked);

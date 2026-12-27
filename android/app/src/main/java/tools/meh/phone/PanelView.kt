@@ -5,7 +5,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -216,6 +218,15 @@ private fun LooksAt(
         WithPicks(menu) {
             Column(Modifier.fillMaxSize().comesIn(isThere = wasHtml), horizontalAlignment = Alignment.CenterHorizontally) {
                 above(shown, on, ::push)
+                val trailSteps = shown?.rows("trail").orEmpty()
+                if (trailSteps.isNotEmpty()) {
+                    PanelTrailBar(
+                        trailSteps,
+                        on.waits,
+                        ::push,
+                        (if (isHtml) Modifier else inside).fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
                 val view = shown?.obj("view")
                 val opacity by animateFloatAsState(
                     if (shown?.bool("is_old") == true) 0.5f else 1f,
@@ -239,6 +250,37 @@ private fun LooksAt(
                         shown?.bool("is_loading") == true -> PanelLoading()
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelTrailBar(
+    steps: List<JSONObject>,
+    waits: Boolean,
+    push: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val look = LocalLook.current
+    Row(
+        modifier.horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        steps.forEachIndexed { index, step ->
+            if (index > 0) {
+                Text("/", style = Type.code, color = look.quiet)
+            }
+            val isLast = index == steps.lastIndex
+            val label = step.str("label")
+            val open = if (step.isNull("open")) "" else step.str("open")
+            if (!isLast && open.isNotEmpty()) {
+                Box(Modifier.press(!waits) { push(open) }) {
+                    Text(label, style = Type.code, color = look.quiet, maxLines = 1)
+                }
+            } else {
+                Text(label, style = Type.code, color = look.text, maxLines = 1)
             }
         }
     }

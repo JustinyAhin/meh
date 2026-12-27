@@ -49,9 +49,16 @@ declare module "meh" {
   export type Button = { readonly label: string };
   type AskingButton = Button & { readonly ask: Asks | undefined };
   export type Icon = "folder" | "file" | "passed" | "failed" | "running" | "skipped" | "person";
+  export type Tone = "good" | "warn" | "bad";
+  export type Stat = { label: string; value: string; detail?: string; tone?: Tone };
+  export type ChartUnit = "ms" | "percent" | "count" | "usd";
+  export type ChartSeries = { label: string; values: (number | null)[]; tone?: Tone };
+  export type ChartMarker = { at: number; label: string; detail?: string };
+  export type Chart = { label?: string; labels: string[]; series: ChartSeries[]; markers?: ChartMarker[]; unit?: ChartUnit };
   export type Row<At = Plain> = {
     title: string;
     icon?: Icon;
+    tone?: Tone;
     mono?: boolean;
     detail?: string;
     counts?: [added: number, removed: number];
@@ -167,6 +174,8 @@ declare module "meh" {
     file(path: string): View;
     meter(label: string, percent: number): View;
     shares(shares: Share[]): View;
+    stats(stats: Stat[]): View;
+    chart(spec: Chart): View;
     table<const Head extends readonly string[]>(head: Columns<Head>, rows: string[][]): View;
     nothing(title: string, text?: string): View;
     pick(label: string, choices: Choice<Plain>[], more?: { chosen?: Plain; does?: string; none?: string; create?: Choice<Plain>; detail?: string }): View;
@@ -174,6 +183,7 @@ declare module "meh" {
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: undefined }): Button;
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: Asks }): AskingButton;
     link(label: string, url: string): Button;
+    prompt(label: string, text: string, more?: { source?: string; primary?: boolean }): Button;
   };
 
   export type Theme = "dark" | "light";

@@ -57,6 +57,7 @@ impl Shell {
             panel: panel.clone(),
             at,
             page_hash: None,
+            supports_prompt: false,
         };
         let mut clicks = Clicks::in_panel(seen, from, action).saying(said);
         if let Some((frame, request, user_activation)) = html_reply {
@@ -123,6 +124,7 @@ impl Shell {
             panel: tool.to_owned(),
             at: None,
             page_hash: None,
+            supports_prompt: false,
         };
         let clicks = Clicks::in_panel(seen, String::new(), action);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {

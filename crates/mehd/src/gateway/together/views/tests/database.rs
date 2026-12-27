@@ -92,6 +92,7 @@ async fn look_account_page(acme: &Acme, at: Option<Value>) -> Result<Looked> {
         of: PageOf::Account,
         at,
         page_hash: None,
+        supports_prompt: false,
     };
     meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await
 }
@@ -181,6 +182,7 @@ async fn revocation_during_in_flight_or_queued_render_refuses_db_write() {
                     of: PageOf::Account,
                     at: Some(json!("wait_then_write")),
                     page_hash: None,
+                    supports_prompt: false,
                 },
             )
             .await

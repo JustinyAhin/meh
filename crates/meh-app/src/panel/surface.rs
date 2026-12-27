@@ -13,7 +13,7 @@ use meh_client::{
     drafts::{Of, Posted},
     views::{Pick, To},
 };
-use meh_proto::ui::Row;
+use meh_proto::ui::{PromptTarget, Row, html_page::sanitize_prompt};
 use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -58,6 +58,7 @@ pub(crate) trait ViewHost {
     fn on_open(&self, to: To, clicked: Clicked) -> ClickFn;
     fn on_open_link(&self, url: String) -> ClickFn;
     fn on_open_link_url(&self) -> LinkFn;
+    fn on_open_prompt(&self, prompt: PromptTarget) -> ClickFn;
     fn on_act(
         &self,
         action: Value,
@@ -191,6 +192,32 @@ impl ViewHost for ShellViewHost<'_> {
         let entity = self.entity.downgrade();
         Box::new(move |url, window, cx| {
             let _ = entity.update(cx, |shell, cx| shell.open_link(url, window, cx));
+        })
+    }
+
+    fn on_open_prompt(&self, prompt: PromptTarget) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, window, cx| {
+            cx.stop_propagation();
+            let text = sanitize_prompt(&prompt.text);
+            if text.trim().is_empty() {
+                return;
+            }
+            let source = prompt.source.clone();
+            entity.update(cx, |shell, cx| {
+                let (project, source) = match shell.at {
+                    At::Extension(project, _, _) => (Some(project), None),
+                    At::PageOfAccount(ext, _) | At::ExtensionSettings(ext) => (
+                        None,
+                        source
+                            .map(|src| src.trim().to_owned())
+                            .filter(|src| !src.is_empty())
+                            .map(|src| (ext, src)),
+                    ),
+                    _ => (None, None),
+                };
+                shell.open_prompt_from_page(text, project, source, window, cx);
+            });
         })
     }
 

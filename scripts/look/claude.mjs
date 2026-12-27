@@ -43,6 +43,7 @@ const request = (method, params) =>
     send({ id: next, method, params });
   });
 
+import { writeFixture as writeUiKit } from './ui_kit.mjs';
 const examples = new URL('../../crates/meh-extensions/examples/', import.meta.url);
 const covered = [
   ['calc.py', 40],
@@ -392,11 +393,19 @@ async function turn(run, words, handover) {
     }
     if (what === 'panel') {
       const here = folders.get(run);
-      const which = ['leftovers', 'progress', 'hours'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
+      const isUiKit = words.toLowerCase().includes('ui-kit');
+      const which = isUiKit
+        ? 'ui-kit'
+        : ['leftovers', 'progress', 'hours'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
       const told = async () => {
         const { content, isError } = await tool('extension_try', { folder: `panels/${which}` });
         return `${isError ? 'It said this is wrong' : 'It said'}:\n\n\`\`\`\n${content.map(({ text }) => text).join('\n')}\n\`\`\``;
       };
+      if (isUiKit) {
+        writeUiKit(join(here, 'panels', which));
+        await say(await told());
+        return end();
+      }
       await say(await told());
       fix(here);
       writeFileSync(join(here, 'totals.py'), 'def total(all):\n    print(all)  # TODO: remove\n    return sum(all)\n');

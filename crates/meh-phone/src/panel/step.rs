@@ -84,6 +84,7 @@ impl Look {
                 panel,
                 at,
                 page_hash: None,
+                supports_prompt: false,
             })),
             Where::Page {
                 page,
@@ -95,6 +96,7 @@ impl Look {
                 of: project.map_or(PageOf::Account, |project| PageOf::Project { project }),
                 at,
                 page_hash: None,
+                supports_prompt: false,
             })),
         }
     }

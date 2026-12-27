@@ -67,6 +67,11 @@ struct LooksAt<Above: View>: View {
                 let isHtml = drawn.look?.html == true
                 VStack(spacing: 0) {
                     above(drawn.step, drawn.look, on)
+                    if let trail = drawn.look?.trail, !trail.isEmpty {
+                        PanelTrailBar(trail: trail, on: on)
+                            .padding(.horizontal, max(inset, Layout.margin))
+                            .frame(maxWidth: inset > 0 ? Layout.form : .infinity, alignment: .leading)
+                    }
                     content(drawn, on)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .opacity(drawn.look?.isOld == true ? 0.5 : 1)
@@ -133,6 +138,46 @@ struct LooksAt<Above: View>: View {
             .id([look.search?.typed, drawn.at])
         } else if drawn.look?.isLoading == true {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct PanelTrailBar: View {
+    let trail: [PanelLook.TrailStep]
+    let on: OnPanel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(Array(trail.enumerated()), id: \.offset) { index, step in
+                    if index > 0 {
+                        Text("/")
+                            .font(.code)
+                            .foregroundStyle(look.quiet)
+                    }
+                    let isLast = index == trail.count - 1
+                    if !isLast, let open = step.open {
+                        Button {
+                            on.push(open)
+                        } label: {
+                            Text(step.label)
+                                .font(.code)
+                                .foregroundStyle(look.quiet)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(on.waits)
+                        .named(step.label)
+                    } else {
+                        Text(step.label)
+                            .font(.code)
+                            .foregroundStyle(look.text)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.vertical, 6)
         }
     }
 }

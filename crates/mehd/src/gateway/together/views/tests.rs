@@ -265,6 +265,7 @@ impl Desk {
             panel: panel.to_owned(),
             at: Some(at),
             page_hash: None,
+            supports_prompt: false,
         };
         meh_testing::soon(look_at_panel(self.gateway.clone(), caller, asked)).await
     }
@@ -302,6 +303,7 @@ impl Desk {
             panel: panel.to_owned(),
             at: Some(Value::Null),
             page_hash: None,
+            supports_prompt: false,
         };
         OnScreen {
             what: Shows::Panel(asked),
@@ -538,6 +540,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
             of: PageOf::Account,
             at: None,
             page_hash: None,
+            supports_prompt: false,
         };
         meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await
     };
@@ -667,6 +670,7 @@ export default extension<AccountPage | Project>({
             of,
             at: None,
             page_hash: None,
+            supports_prompt: false,
         };
         let err = meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked))
             .await
@@ -684,6 +688,7 @@ export default extension<AccountPage | Project>({
             of: PageOf::Project { project },
             at: None,
             page_hash: None,
+            supports_prompt: false,
         },
     ))
     .await
@@ -700,6 +705,7 @@ export default extension<AccountPage | Project>({
             of: PageOf::Account,
             at: None,
             page_hash: None,
+            supports_prompt: false,
         },
     ))
     .await
@@ -713,6 +719,7 @@ export default extension<AccountPage | Project>({
             of: PageOf::Account,
             at: None,
             page_hash: None,
+            supports_prompt: false,
         },
     ))
     .await
@@ -720,4 +727,160 @@ export default extension<AccountPage | Project>({
     assert_eq!(says(default_view.clone()), "default:true");
     assert_eq!(says(traces_view.clone()), "traces:true");
     assert_ne!(default_view.from, traces_view.from);
+}
+
+#[tokio::test]
+async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[expect(dead_code, reason = "deserialization shape check")]
+    enum OldDoes {
+        Action(Value),
+        Link(String),
+    }
+
+    #[derive(serde::Deserialize)]
+    struct OldButton {
+        #[expect(dead_code, reason = "deserialization shape check")]
+        label: String,
+        #[serde(flatten)]
+        does: OldDoes,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(default)]
+    #[derive(Default)]
+    struct OldRow {
+        title: String,
+        buttons: Vec<OldButton>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "view", rename_all = "snake_case")]
+    enum OldView {
+        Column {
+            children: Vec<OldView>,
+        },
+        Rows {
+            rows: Vec<OldRow>,
+        },
+        Buttons {
+            buttons: Vec<OldButton>,
+        },
+        #[serde(other)]
+        Unknown,
+    }
+
+    let manifest = json!({
+        "name": "kit",
+        "description": "UI kit",
+        "extensions": {"tools.meh": {
+            "api": 19,
+            "panel": {"name": "Kit", "icon": "box"},
+            "page": {"name": "Kit", "icon": "box", "of": "project"},
+        }},
+    });
+    let code = r#"
+        import { extension, ui } from "meh";
+        const draw = () => ui.column(
+            ui.stats([{ label: "Errors", value: "12", tone: "bad" }]),
+            ui.chart({ labels: ["00:00", "01:00"], series: [{ label: "p95", values: [10, 20] }], unit: "ms" }),
+            ui.rows([{
+                title: "CALC-4",
+                tone: "bad",
+                buttons: [
+                    ui.prompt("Investigate", "Check CALC-4", { primary: true }),
+                    ui.link("Docs", "https://acme.example"),
+                ],
+            }]),
+            ui.buttons(
+                ui.prompt("Fix it", "Fix CALC-4"),
+                ui.link("More", "https://acme.example/more"),
+            ),
+        );
+        export default extension({
+            panel: { render: draw },
+            page: { render: draw },
+        });
+    "#;
+    let desk = Desk::with(Package::new(manifest.to_string(), code));
+    let extension = TOY.to_owned();
+    let project = desk
+        .gateway
+        .with(|core| core.view().index().threads[&desk.thread].project);
+
+    let old_panel = meh_testing::soon(look_at_panel(
+        desk.gateway.clone(),
+        desk.on_the_phone(),
+        LookAtPanel {
+            thread: desk.thread,
+            panel: extension.clone(),
+            at: None,
+            page_hash: None,
+            supports_prompt: false,
+        },
+    ))
+    .await
+    .unwrap();
+    let Saw::View(old_panel_view) = old_panel.is else {
+        panic!("expected view, got {:?}", old_panel.is);
+    };
+    let old_parsed: OldView =
+        serde_json::from_value(serde_json::to_value(&old_panel_view).unwrap()).unwrap();
+    let OldView::Column { children } = old_parsed else {
+        panic!("expected column");
+    };
+    assert!(matches!(children[0], OldView::Unknown));
+    assert!(matches!(children[1], OldView::Unknown));
+    let OldView::Rows { rows } = &children[2] else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows[0].title, "CALC-4");
+    assert_eq!(rows[0].buttons.len(), 1);
+    assert!(matches!(rows[0].buttons[0].does, OldDoes::Link(_)));
+    let OldView::Buttons { buttons } = &children[3] else {
+        panic!("expected buttons");
+    };
+    assert_eq!(buttons.len(), 1);
+    assert!(matches!(buttons[0].does, OldDoes::Link(_)));
+
+    let old_page = meh_testing::soon(look_at_page(
+        desk.gateway.clone(),
+        desk.on_the_phone(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: None,
+            of: PageOf::Project { project },
+            at: None,
+            page_hash: None,
+            supports_prompt: false,
+        },
+    ))
+    .await
+    .unwrap();
+    let Saw::View(old_page_view) = old_page.is else {
+        panic!("expected page view");
+    };
+    assert!(
+        serde_json::from_value::<OldView>(serde_json::to_value(&old_page_view).unwrap()).is_ok()
+    );
+
+    let new_page = meh_testing::soon(look_at_page(
+        desk.gateway.clone(),
+        desk.on_the_phone(),
+        LookAtPage {
+            extension,
+            page: None,
+            of: PageOf::Project { project },
+            at: None,
+            page_hash: None,
+            supports_prompt: true,
+        },
+    ))
+    .await
+    .unwrap();
+    let Saw::View(new_page_view) = new_page.is else {
+        panic!("expected new page view");
+    };
+    assert!(new_page_view.has_prompts());
 }

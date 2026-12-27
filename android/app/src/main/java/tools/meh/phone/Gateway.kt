@@ -301,6 +301,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun ask(type: String, vararg pairs: Pair<String, Any?>) = ask(json("ask" to type, *pairs))
 
+    fun openPrompt(text: String, source: String?) {
+        keepDrafts()
+        ask("open_prompt", "text" to text, "source" to source, "attaching_new" to isArriving("new"))
+    }
+
     fun ask(request: JSONObject) = Native.ask(phone, request.toString())
 
     fun glass(does: JSONObject): JSONObject? = Native.glass(phone, does.toString())?.let { JSONObject(it) }

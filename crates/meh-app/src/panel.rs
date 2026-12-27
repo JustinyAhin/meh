@@ -675,6 +675,7 @@ impl Shell {
                     panel,
                     at: None,
                     page_hash: None,
+                    supports_prompt: false,
                 })
             })
             .flatten();

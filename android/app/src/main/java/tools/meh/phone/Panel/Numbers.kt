@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -23,15 +24,18 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
@@ -251,6 +255,279 @@ fun PanelTable(node: JSONObject) {
                 for (column in 1..widths.lastIndex) {
                     val end = if (column == widths.lastIndex) inside else 0.dp
                     Column(column, dp(widths[column]), top, PaddingValues(start = besideWideCell, end = end))
+                }
+            }
+        }
+    }
+}
+
+fun panelToneColor(tone: String, look: Look): Color = when (tone) {
+    "good" -> look.added
+    "warn" -> look.needsYou
+    "bad" -> look.failed
+    else -> look.quiet
+}
+
+private fun chartSeriesColor(index: Int, tone: String, look: Look): Color = when (tone) {
+    "good" -> look.added
+    "warn" -> look.needsYou
+    "bad" -> look.failed
+    else -> when (index) {
+        0 -> look.needsYou
+        1 -> look.news
+        2 -> look.failed
+        3 -> look.added
+        else -> look.quiet
+    }
+}
+
+@Composable
+fun PanelStats(node: JSONObject) {
+    val look = LocalLook.current
+    val stats = remember(node) { node.rows("stats") }
+    if (stats.isEmpty()) return
+    val cols = when {
+        stats.size <= 2 -> stats.size
+        stats.size == 3 -> 3
+        else -> 2
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Rounded.popup)).background(look.line),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        for (row in stats.chunked(cols)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                for (stat in row) {
+                    val tone = stat.str("tone")
+                    val detail = stat.str("detail")
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().background(look.panel).padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(stat.str("label"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            stat.str("value"),
+                            style = Type.figures.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                            color = look.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (detail.isNotEmpty()) {
+                            Text(
+                                detail,
+                                style = Type.figures.copy(fontSize = Size.note),
+                                color = if (tone.isEmpty()) look.quiet else panelToneColor(tone, look),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private class ChartSeriesData(node: JSONObject) {
+    val label = node.str("label")
+    val tone = node.str("tone")
+    val points: List<Float?> = node.optJSONArray("points").let { arr ->
+        List(arr?.length() ?: 0) { if (arr == null || arr.isNull(it)) null else arr.optDouble(it).toFloat() }
+    }
+    val values = node.strings("values")
+}
+
+private class ChartMarkerData(node: JSONObject) {
+    val at = node.optInt("at", -1)
+    val label = node.str("label")
+    val detail = node.str("detail")
+}
+
+private class ChartXTickData(node: JSONObject) {
+    val position = node.optDouble("position", 0.0).toFloat()
+    val label = node.str("label")
+}
+
+@Composable
+fun PanelChart(node: JSONObject) {
+    val look = LocalLook.current
+    val label = node.str("label")
+    val labels = remember(node) { node.strings("labels") }
+    val yTicks = remember(node) { node.strings("y_ticks") }
+    val xTicks = remember(node) { node.rows("x_ticks").map(::ChartXTickData) }
+    val series = remember(node) { node.rows("series").map(::ChartSeriesData) }
+    val markers = remember(node) { node.rows("markers").map(::ChartMarkerData) }
+    val last = node.optInt("last", (labels.size - 1).coerceAtLeast(0))
+    var selected by rememberSaveable(label, labels.size) { mutableIntStateOf(last) }
+    val active = selected.coerceIn(0, (labels.size - 1).coerceAtLeast(0))
+    fun reads(index: Int) {
+        if (labels.isNotEmpty()) selected = index.coerceIn(labels.indices)
+    }
+
+    val readout = remember(active, labels, series, markers) {
+        val parts = mutableListOf<String>()
+        labels.getOrNull(active)?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        for (s in series) {
+            s.values.getOrNull(active)?.let { value ->
+                parts.add(if (s.label.isEmpty()) value else "${s.label} $value")
+            }
+        }
+        for (m in markers) {
+            if (m.at == active) {
+                parts.add(if (m.detail.isEmpty()) m.label else "${m.label}: ${m.detail}")
+            }
+        }
+        parts.joinToString(" · ")
+    }
+
+    val finger = Modifier.pointerInput(labels.size) {
+        fun readsX(x: Float) = reads((x / size.width.coerceAtLeast(1) * labels.size).toInt())
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val slid = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+            if (slid == null) {
+                val up = currentEvent.changes.find { it.id == down.id && it.changedToUp() } ?: return@awaitEachGesture
+                if ((up.position - down.position).getDistance() < viewConfiguration.touchSlop) readsX(up.position.x)
+                return@awaitEachGesture
+            }
+            readsX(slid.position.x)
+            horizontalDrag(slid.id) {
+                readsX(it.position.x)
+                it.consume()
+            }
+        }
+    }
+
+    val semantics = Modifier.clearAndSetSemantics {
+        contentDescription = label.ifEmpty { "Chart" }
+        stateDescription = readout
+        if (labels.size > 1) {
+            progressBarRangeInfo = ProgressBarRangeInfo(active.toFloat(), 0f..labels.lastIndex.toFloat(), (labels.size - 2).coerceAtLeast(0))
+            setProgress { reads(it.roundToInt()); true }
+        }
+    }
+
+    Card {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (label.isNotEmpty() || series.any { it.label.isNotEmpty() }) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (label.isNotEmpty()) {
+                        Text(
+                            label,
+                            Modifier.weight(1f, fill = false),
+                            style = Type.sans(Size.control, FontWeight.Medium),
+                            color = look.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        series.forEachIndexed { index, s ->
+                            if (s.label.isNotEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(10.dp, 2.dp).background(chartSeriesColor(index, s.tone, look), CircleShape))
+                                    Text(s.label, style = Type.note, color = look.quiet, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (readout.isNotEmpty()) {
+                Text(
+                    readout,
+                    Modifier.clearAndSetSemantics {},
+                    style = Type.figures.copy(fontSize = Size.note),
+                    color = look.quiet,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.weight(1f).height(148.dp).then(semantics).then(finger)) {
+                    val count = labels.size.coerceAtLeast(1)
+                    val step = size.width / count
+                    val top = 6.dp.toPx()
+                    val bottom = size.height - 6.dp.toPx()
+                    val mid = (top + bottom) / 2f
+                    val gridStroke = 1.dp.toPx()
+                    for (y in listOf(top, mid, bottom)) {
+                        drawLine(look.line, Offset(0f, y), Offset(size.width, y), strokeWidth = gridStroke)
+                    }
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                    for (m in markers) {
+                        if (m.at in 0 until count) {
+                            val x = step * (m.at + 0.5f)
+                            drawLine(look.quiet, Offset(x, top + 3.dp.toPx()), Offset(x, bottom), strokeWidth = gridStroke, pathEffect = dashEffect)
+                            drawCircle(look.quiet, 2.5.dp.toPx(), Offset(x, top))
+                        }
+                    }
+                    val guideX = step * (active + 0.5f)
+                    drawLine(look.quiet.copy(alpha = 0.35f), Offset(guideX, top), Offset(guideX, bottom), strokeWidth = gridStroke)
+                    series.forEachIndexed { index, s ->
+                        val color = chartSeriesColor(index, s.tone, look)
+                        val strokeWidth = (if (index == 0) 1.8f else 1.5f).dp.toPx()
+                        val path = Path()
+                        var isOn = false
+                        s.points.forEachIndexed { at, share ->
+                            if (share != null) {
+                                val x = step * (at + 0.5f)
+                                val y = bottom - share * (bottom - top)
+                                if (isOn) path.lineTo(x, y) else {
+                                    path.moveTo(x, y)
+                                    path.lineTo(x + 0.01f, y)
+                                }
+                                isOn = true
+                            } else {
+                                isOn = false
+                            }
+                        }
+                        drawPath(path, color, style = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        s.points.getOrNull(active)?.let { share ->
+                            val y = bottom - share * (bottom - top)
+                            drawCircle(color, 3.5.dp.toPx(), Offset(guideX, y))
+                        }
+                    }
+                }
+                if (yTicks.size == 3) {
+                    Column(
+                        Modifier.width(52.dp).height(148.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        val tickStyle = Type.code.copy(fontSize = 11.sp)
+                        Text(yTicks[2], style = tickStyle, color = look.quiet, maxLines = 1)
+                        Text(yTicks[1], style = tickStyle, color = look.quiet, maxLines = 1)
+                        Text(yTicks[0], style = tickStyle, color = look.quiet, maxLines = 1)
+                    }
+                }
+            }
+            if (xTicks.isNotEmpty()) {
+                val tickStyle = Type.code.copy(fontSize = 11.sp)
+                Layout(
+                    modifier = Modifier.fillMaxWidth().padding(end = 60.dp),
+                    content = {
+                        for (tick in xTicks) {
+                            Text(tick.label, style = tickStyle, color = look.quiet, maxLines = 1)
+                        }
+                    }
+                ) { measurables, constraints ->
+                    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                    val placeables = measurables.map { it.measure(loose) }
+                    val height = placeables.maxOfOrNull { it.height } ?: 0
+                    val width = constraints.maxWidth
+                    layout(width, height) {
+                        placeables.forEachIndexed { index, placeable ->
+                            val pos = xTicks.getOrNull(index)?.position ?: 0f
+                            val x = (width * pos - placeable.width / 2f).roundToInt()
+                                .coerceIn(0, (width - placeable.width).coerceAtLeast(0))
+                            placeable.place(x, 0)
+                        }
+                    }
                 }
             }
         }

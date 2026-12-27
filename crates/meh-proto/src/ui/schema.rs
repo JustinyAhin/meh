@@ -1,4 +1,7 @@
-use super::{Around, Html, View};
+use super::{
+    Around, Html, PromptTarget, View,
+    html_page::{MAX_PROMPT_CHARS, MAX_SOURCE_LEN},
+};
 use crate::schema::{also, written};
 use serde_json::{Value, json};
 
@@ -6,6 +9,7 @@ const THREAD: &str = "^[0-7][0-9A-HJKMNP-TV-Z]{25}$";
 
 pub fn schema() -> Value {
     let mut all = written::<View>("What an extension draws", |generator| {
+        let _ = generator.subschema_for::<PromptTarget>();
         generator.subschema_for::<Around>()
     });
     let is_there =
@@ -16,6 +20,8 @@ pub fn schema() -> Value {
     let button = json!({"$ref": "#/definitions/Button"});
     let action = json!({"type": "object", "additionalProperties": false, "required": ["does"],
         "properties": {"does": {"type": "string"}, "about": true}});
+    let prompt = json!({"$ref": "#/definitions/PromptTarget"});
+    let non_blank = json!({"minLength": 1, "pattern": "\\S"});
     for (at, more) in [
         ("Row", json!({"not": both})),
         (
@@ -24,11 +30,29 @@ pub fn schema() -> Value {
         ),
         (
             "Button/properties",
-            json!({"action": action, "link": {"type": "string"}}),
+            json!({"action": action, "link": {"type": "string"}, "prompt": prompt}),
         ),
         (
             "Button",
-            json!({"oneOf": [{"required": ["action"]}, {"required": ["link"]}]}),
+            json!({"oneOf": [{"required": ["action"]}, {"required": ["link"]}, {"required": ["prompt"]}]}),
+        ),
+        (
+            "PromptTarget/properties/text",
+            json!({"minLength": 1, "maxLength": MAX_PROMPT_CHARS, "pattern": "\\S"}),
+        ),
+        (
+            "PromptTarget/properties/source",
+            json!({
+                "minLength": 1,
+                "maxLength": MAX_SOURCE_LEN,
+                "pattern": "^[^\u{0000}-\u{001f}\u{007f}-\u{009f}]*[^\\s\u{0000}-\u{001f}\u{007f}-\u{009f}][^\u{0000}-\u{001f}\u{007f}-\u{009f}]*$"
+            }),
+        ),
+        ("Stat/properties/label", non_blank.clone()),
+        ("Stat/properties/value", non_blank),
+        (
+            "ChartSeries/properties/values/items",
+            json!({"minimum": 0.0}),
         ),
         ("GraphBox/properties/thread", json!({"pattern": THREAD})),
         (
@@ -68,6 +92,26 @@ pub fn schema() -> Value {
             };
             let widths = [2, 3, 4, 5].map(wide);
             also(its, "", json!({"anyOf": widths}));
+        }
+        if its["properties"]["view"]["const"] == "stats" {
+            also(
+                its,
+                "/properties/stats",
+                json!({"minItems": 1, "maxItems": 6}),
+            );
+        }
+        if its["properties"]["view"]["const"] == "chart" {
+            also(
+                its,
+                "/properties/labels",
+                json!({"minItems": 2, "maxItems": 120}),
+            );
+            also(
+                its,
+                "/properties/series",
+                json!({"minItems": 1, "maxItems": 4}),
+            );
+            also(its, "/properties/markers", json!({"maxItems": 12}));
         }
     }
     let parts = ["View", "Around"].map(|its| json!({"$ref": format!("#/definitions/{its}")}));

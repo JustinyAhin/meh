@@ -105,6 +105,7 @@ impl Desk {
             panel: TOY.to_owned(),
             at: Some(at),
             page_hash,
+            supports_prompt: false,
         };
         let looks = look_at_panel(self.gateway.clone(), self.on_the_phone(), asked);
         meh_testing::soon(looks).await.unwrap()
@@ -278,6 +279,7 @@ async fn an_agent_only_reads_its_text() {
         panel: TOY.to_owned(),
         at: None,
         page_hash: None,
+        supports_prompt: false,
     };
     let read = reads_a_panel(desk.gateway.clone(), desk.on_the_laptop(), asked);
     let read = meh_testing::soon(read).await.unwrap();
@@ -320,6 +322,7 @@ async fn a_click_in_it_answers_with_the_page_as_it_is_then() {
         at: None,
         page_hash: Some(looked.page.unwrap().hash),
         user_activation: true,
+        supports_prompt: false,
     };
     let by = desk.gateway.lets_in(desk.phone, &[Scope::Operate]).unwrap();
     let clicks = super::super::clicking::click_in_panel(desk.gateway.clone(), by, asked);
@@ -357,6 +360,7 @@ async fn a_page_of_an_account_has_no_threads_and_settings_have_no_page() {
             of,
             at,
             page_hash,
+            supports_prompt: false,
         };
         let looked = look_at_page(acme.gateway.clone(), acme.caller(), asked);
         let looked = meh_testing::soon(looked).await.unwrap();

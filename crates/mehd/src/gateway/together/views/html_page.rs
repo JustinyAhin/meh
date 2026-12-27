@@ -27,7 +27,10 @@ const ONLY_WHEN_INSTALLED: &str = "it gets what threads did once it's kept";
 
 pub enum Viewer {
     Agent,
-    App { page_hash: Option<String> },
+    App {
+        page_hash: Option<String>,
+        supports_prompt: bool,
+    },
 }
 
 pub type Threads = Arc<[ThreadId]>;

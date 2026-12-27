@@ -106,6 +106,19 @@ pub fn is_valid_prompt_source(source: &str) -> bool {
         && !source.chars().any(char::is_control)
 }
 
+pub fn validate_prompt(text: &str, source: Option<&str>) -> Option<&'static str> {
+    if text.trim().is_empty() {
+        return Some("the prompt can't be empty");
+    }
+    if text.len() > MAX_PROMPT_BYTES || text.chars().count() > MAX_PROMPT_CHARS {
+        return Some("the prompt is too big");
+    }
+    if source.is_some_and(|source| !is_valid_prompt_source(source)) {
+        return Some("the prompt source isn't valid");
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -221,21 +234,7 @@ impl PageRequest {
             Self::Open {
                 target: OpenTarget::Prompt { text, source, .. },
                 ..
-            } => {
-                if text.trim().is_empty() {
-                    return Some("the prompt can't be empty");
-                }
-                if text.len() > MAX_PROMPT_BYTES || text.chars().count() > MAX_PROMPT_CHARS {
-                    return Some("the prompt is too big");
-                }
-                if source
-                    .as_deref()
-                    .is_some_and(|source| !is_valid_prompt_source(source))
-                {
-                    return Some("the prompt source isn't valid");
-                }
-                None
-            }
+            } => validate_prompt(text, source.as_deref()),
             _ => None,
         }
     }

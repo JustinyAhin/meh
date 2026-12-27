@@ -119,6 +119,7 @@ impl PanelView {
                 panel: panel.clone(),
                 at: Some(open.clone()),
                 page_hash: None,
+                supports_prompt: false,
             });
         self.unfolded_views.are(&self.hub.read(cx).board, queries);
     }
@@ -353,6 +354,7 @@ impl PanelView {
             panel: self.panel.clone(),
             at: Some(open.clone()),
             page_hash: None,
+            supports_prompt: false,
         };
         let now = self.unfolded_views.now(&query);
         if let Some(looked) = looked_in(&now) {

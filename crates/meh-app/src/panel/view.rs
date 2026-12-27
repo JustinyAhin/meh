@@ -19,7 +19,7 @@ use meh_client::{
 use meh_link::find;
 use meh_proto::{
     thread::State,
-    ui::{Button, Does, Icon, Row, View},
+    ui::{Button, Does, Icon, Row, Tone, View},
 };
 
 pub(crate) fn render_view<H: ViewHost>(
@@ -188,6 +188,17 @@ pub(crate) fn render_view<H: ViewHost>(
             numbers::meter(format!("{}.{key}", host.meter_scope()), label, *percent, cx)
         }
         View::Shares { shares } => numbers::shares(shares, cx),
+        View::Stats { stats } => numbers::stats(stats, cx),
+        View::Chart {
+            label,
+            labels,
+            series,
+            markers,
+            unit,
+        } => {
+            let holes = host.holes();
+            numbers::chart(label, labels, series, markers, *unit, &key, &holes, cx)
+        }
         View::Table { head, rows } => numbers::table(head, rows, cx),
         View::Nothing {
             title,
@@ -245,6 +256,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
     let waits = host.waits_in_view(cx);
     let click = match &button.does {
         Does::Link(url) => host.on_open_link(url.clone()),
+        Does::Prompt(prompt) => host.on_open_prompt(prompt.clone()),
         Does::Action(action) => host.on_act(
             action.clone(),
             button.confirm.clone(),
@@ -319,6 +331,11 @@ fn follow<H: ViewHost>(host: &H, to: To) -> rows::Open {
     host.on_open(to, clicked)
 }
 
+fn tone_dot(tone: Option<Tone>, look: &Look) -> Option<Div> {
+    let tone = tone.filter(|tone| *tone != Tone::Unknown)?;
+    Some(ui::dot(numbers::tone_colour(tone, look)).size(px(6.)))
+}
+
 fn render_told_row<H: ViewHost>(
     host: &H,
     row: &Row,
@@ -326,31 +343,46 @@ fn render_told_row<H: ViewHost>(
     others_open: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    let look = look(cx);
     let hub = host.hub();
     let Leads { title, mark, to } = leads_to(&hub.read(cx).index, row);
     let state = mark.map(|mark| render_mark(mark, cx));
     let icon = row.icon.filter(|_| row.thread.is_none());
-    let icon = icon.map(|icon| icon_of(icon, &look(cx)));
-    let buttons = buttons_of_row(host, row, key, cx);
+    let icon = icon.map(|icon| icon_of(icon, &look));
+    let dot = tone_dot(row.tone, &look);
+    let buttons =
+        (!row.buttons.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .children(row.buttons.iter().enumerate().map(|(at, button)| {
+                    render_view_button(host, button, format!("{key}.b{at}"), cx)
+                }))
+        });
     let holes = host.holes();
     let trend = (!row.trend.is_empty()).then(|| numbers::trend(&row.trend, key, &holes, cx));
     let says = (!row.says.is_empty()).then(|| numbers::number(row.says.clone()).flex_none());
-    let its = rows::Row::new(title)
+    let mut its = rows::Row::new(title)
         .detail(row.detail.clone())
         .below(
             row.body
                 .clone()
                 .map(|body| ui::quiet(body, cx).into_any_element()),
         )
-        .below(buttons.map(IntoElement::into_any_element))
         .show_some(state)
         .show_some(trend)
         .show_some(says)
         .a_thing()
         .others_open(others_open);
-    let its = match icon {
-        Some(icon) => its.lead(icon),
-        None => its,
+    if let Some(buttons) = buttons {
+        its = its.control(buttons);
+    }
+    its = match (icon, dot) {
+        (Some(icon), dot) => its.lead(icon).beside(dot),
+        (None, Some(dot)) => its.lead(dot),
+        (None, None) => its,
     };
     match to {
         Some(to) => {
@@ -389,6 +421,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
     let mark = mark.map(|mark| render_mark(mark, cx));
     let icon = row.icon.filter(|_| row.thread.is_none());
     let icon = mark.or_else(|| icon.map(|icon| icon_of(icon, &look)));
+    let dot = tone_dot(row.tone, &look);
     let title = if row.mono {
         mono(name.clone())
     } else {
@@ -402,6 +435,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
         .gap(px(8.))
         .min_h(px(28.))
         .children(icon)
+        .children(dot)
         .child(match is_a_place {
             true => title.flex_none().max_w(relative(0.6)).truncate(),
             false => title.flex_1().min_w_0().truncate(),

@@ -108,6 +108,7 @@ pub const SINCE_HTML: u32 = 17;
 const SINCE_WHOLE_FOLDERS: u32 = 18;
 pub const SINCE_DATABASE: u32 = 19;
 pub const SINCE_PAGES: u32 = 19;
+pub const SINCE_UI_KIT: u32 = 19;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -372,6 +373,13 @@ impl Ours {
         match self.scopes.html {
             true => Ok(()),
             false => Err(format!("{what} needs \"html\": true in scopes")),
+        }
+    }
+
+    pub fn check_ui_kit_api(&self, what: &str) -> Result<(), String> {
+        match self.api < SINCE_UI_KIT {
+            true => Err(needs_api(what, SINCE_UI_KIT)),
+            false => Ok(()),
         }
     }
 

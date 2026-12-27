@@ -6,6 +6,7 @@ import {
   type Box,
   type Button,
   type Change,
+  type Chart,
   type Choice,
   type ClickedThread,
   type Entry,
@@ -24,9 +25,11 @@ import {
   type Row,
   type Search,
   type Share,
+  type Stat,
   type State,
   type Step,
   type Thread,
+  type Tone,
   type Typed,
   type View,
 } from "meh";
@@ -54,6 +57,7 @@ const words = (typed = ""): View => {
     ui.button("Send it", "sends", { about: "cart.ts", primary: true, confirm: "Send it now?" }),
     ui.button("Rename it", "renames", { about: "cart.ts", ask: name }),
     ui.link("Read more", "https://acme.dev/more"),
+    ui.prompt("Investigate", "Look into cart.ts latency", { source: "acme/shop", primary: false }),
   ];
   const choices: Choice<number>[] = [
     { label: "A week", value: 7 },
@@ -88,10 +92,23 @@ const lists = (): View => {
     { label: "Commands", value: 3, says: "3 h" },
     { label: "Thinking", value: 1.5, says: "1.5 h" },
   ];
+  const stats: Stat[] = [
+    { label: "Errors", value: "14", detail: "+2 today", tone: "bad" },
+    { label: "Latency", value: "48 ms", detail: "p95", tone: "good" },
+  ];
+  const chart: Chart = {
+    label: "Latency",
+    labels: ["00:00", "01:00", "02:00"],
+    series: [{ label: "p95", values: [42, null, 68], tone: "warn" }],
+    markers: [{ at: 2, label: "v2.1", detail: "Deploy" }],
+    unit: "ms",
+  };
+  const tone: Tone = "warn";
   const rows: Row<At>[] = [
     ...ICONS.map((icon) => ({ title: icon, icon })),
     {
       title: "cart.ts",
+      tone,
       mono: true,
       detail: "edited",
       counts: [3, 1],
@@ -113,6 +130,8 @@ const lists = (): View => {
     { at: "words" },
     ui.column(
       ui.rows(rows, { find: "Filter" }),
+      ui.stats(stats),
+      ui.chart(chart),
       ui.meter("Covered", 81.4),
       ui.shares(shares),
       ui.table(["Page", "Time"], [["/", "1.2 s"], ["/cart", "0.4 s"]]),

@@ -315,3 +315,256 @@ private struct MeasuredTable: View {
         return (row.prefix(1) + more).joined(separator: ", ")
     }
 }
+
+func panelToneColour(_ tone: PanelTone, _ look: Look) -> Color {
+    switch tone {
+    case .good: look.added
+    case .warn: look.needsYou
+    case .bad: look.failed
+    case .unknown: look.quiet
+    }
+}
+
+private func chartSeriesColour(_ index: Int, _ tone: PanelTone?, _ look: Look) -> Color {
+    if let tone, tone != .unknown { return panelToneColour(tone, look) }
+    switch index {
+    case 0: return look.needsYou
+    case 1: return look.news
+    case 2: return look.failed
+    case 3: return look.added
+    default: return look.quiet
+    }
+}
+
+struct PanelStats: View {
+    let stats: [PanelStat]
+    @Environment(\.look) private var look
+
+    private var columns: [GridItem] {
+        let count = stats.count <= 2 ? max(stats.count, 1) : (stats.count == 3 ? 3 : 2)
+        return Array(repeating: GridItem(.flexible(), spacing: 1, alignment: .topLeading), count: count)
+    }
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 1) {
+            ForEach(Array(stats.enumerated()), id: \.offset) { _, stat in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(stat.label)
+                        .font(.note)
+                        .foregroundStyle(look.quiet)
+                        .lineLimit(1)
+                    Text(stat.value)
+                        .font(.sans(20, .semibold).monospacedDigit())
+                        .foregroundStyle(look.text)
+                        .lineLimit(1)
+                    if !stat.detail.isEmpty {
+                        Text(stat.detail)
+                            .font(.note.monospacedDigit())
+                            .foregroundStyle(stat.tone.map { panelToneColour($0, look) } ?? look.quiet)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(look.panel)
+            }
+        }
+        .background(look.line)
+        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+    }
+}
+
+struct PanelChartView: View {
+    private static let height: CGFloat = 148
+    private static let padY: CGFloat = 6
+    private static let yAxisWidth: CGFloat = 52
+
+    let chart: PanelChart
+    @State private var selected: Int?
+    @State private var plotWidth: CGFloat = 1
+    @Environment(\.look) private var look
+
+    private var active: Int {
+        let maxIndex = max(chart.labels.count - 1, 0)
+        return min(max(selected ?? chart.last, 0), maxIndex)
+    }
+
+    private var readout: String {
+        var parts: [String] = []
+        if chart.labels.indices.contains(active), !chart.labels[active].isEmpty {
+            parts.append(chart.labels[active])
+        }
+        for s in chart.series {
+            if s.values.indices.contains(active) {
+                parts.append(s.label.isEmpty ? s.values[active] : "\(s.label) \(s.values[active])")
+            }
+        }
+        for marker in chart.markers where marker.at == active {
+            parts.append(marker.detail.isEmpty ? marker.label : "\(marker.label): \(marker.detail)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !chart.label.isEmpty || chart.series.contains(where: { !$0.label.isEmpty }) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if !chart.label.isEmpty {
+                        Text(chart.label)
+                            .font(.sans(Size.control, .medium))
+                            .foregroundStyle(look.text)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 10) {
+                        ForEach(Array(chart.series.enumerated()), id: \.offset) { at, s in
+                            if !s.label.isEmpty {
+                                HStack(spacing: 5) {
+                                    Capsule()
+                                        .fill(chartSeriesColour(at, s.tone, look))
+                                        .frame(width: 10, height: 2)
+                                    Text(s.label)
+                                        .font(.note)
+                                        .foregroundStyle(look.quiet)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !readout.isEmpty {
+                Text(readout)
+                    .font(.note.monospacedDigit())
+                    .foregroundStyle(look.quiet)
+                    .lineLimit(2)
+            }
+            HStack(alignment: .center, spacing: 8) {
+                Canvas { context, size in
+                    let count = max(chart.labels.count, 1)
+                    let step = size.width / CGFloat(count)
+                    let top = Self.padY
+                    let bottom = size.height - Self.padY
+                    let mid = (top + bottom) / 2
+                    for y in [top, mid, bottom] {
+                        var grid = Path()
+                        grid.move(to: CGPoint(x: 0, y: y))
+                        grid.addLine(to: CGPoint(x: size.width, y: y))
+                        context.stroke(grid, with: .color(look.line), lineWidth: 1)
+                    }
+                    for marker in chart.markers where marker.at >= 0 && marker.at < count {
+                        let x = step * (CGFloat(marker.at) + 0.5)
+                        var line = Path()
+                        line.move(to: CGPoint(x: x, y: top + 3))
+                        line.addLine(to: CGPoint(x: x, y: bottom))
+                        context.stroke(line, with: .color(look.quiet), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        context.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: top - 2.5, width: 5, height: 5)), with: .color(look.quiet))
+                    }
+                    let guideX = step * (CGFloat(active) + 0.5)
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: guideX, y: top))
+                    guide.addLine(to: CGPoint(x: guideX, y: bottom))
+                    context.stroke(guide, with: .color(look.quiet.opacity(0.35)), lineWidth: 1)
+                    for (at, s) in chart.series.enumerated() {
+                        let colour = chartSeriesColour(at, s.tone, look)
+                        let width: CGFloat = at == 0 ? 1.8 : 1.5
+                        var path = Path()
+                        var isOn = false
+                        for (index, share) in s.points.enumerated() {
+                            guard let share else {
+                                isOn = false
+                                continue
+                            }
+                            let pt = CGPoint(
+                                x: step * (CGFloat(index) + 0.5),
+                                y: bottom - CGFloat(share) * (bottom - top)
+                            )
+                            if !isOn {
+                                path.move(to: pt)
+                                path.addLine(to: CGPoint(x: pt.x + 0.01, y: pt.y))
+                            } else {
+                                path.addLine(to: pt)
+                            }
+                            isOn = true
+                        }
+                        context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+                        if s.points.indices.contains(active), let share = s.points[active] {
+                            let pt = CGPoint(
+                                x: guideX,
+                                y: bottom - CGFloat(share) * (bottom - top)
+                            )
+                            context.fill(Path(ellipseIn: CGRect(x: pt.x - 3.5, y: pt.y - 3.5, width: 7, height: 7)), with: .color(colour))
+                        }
+                    }
+                }
+                .frame(height: Self.height)
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { plotWidth = $0 }
+                .contentShape(Rectangle())
+                .onTapGesture { scrub($0.x) }
+                .gesture(SidewaysPan(moved: scrub))
+                if chart.yTicks.count == 3 {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(chart.yTicks[2])
+                        Spacer()
+                        Text(chart.yTicks[1])
+                        Spacer()
+                        Text(chart.yTicks[0])
+                    }
+                    .font(.mono(11))
+                    .foregroundStyle(look.quiet)
+                    .frame(width: Self.yAxisWidth, height: Self.height, alignment: .trailing)
+                }
+            }
+            if !chart.xTicks.isEmpty {
+                ChartXAxis(positions: chart.xTicks.map(\.position)) {
+                    ForEach(Array(chart.xTicks.enumerated()), id: \.offset) { _, tick in
+                        Text(tick.label)
+                            .font(.mono(11))
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.trailing, Self.yAxisWidth + 8)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chart.label.isEmpty ? "Chart" : chart.label)
+        .accessibilityValue(readout)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: selected = min(active + 1, max(chart.labels.count - 1, 0))
+            case .decrement: selected = max(active - 1, 0)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func scrub(_ x: CGFloat) {
+        let count = max(chart.labels.count, 1)
+        let index = Int(x / max(plotWidth, 1) * CGFloat(count))
+        selected = min(max(index, 0), count - 1)
+    }
+}
+
+private struct ChartXAxis: SwiftUI.Layout {
+    let positions: [Double]
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        return CGSize(width: proposal.width ?? 0, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            let position = positions.indices.contains(index) ? CGFloat(positions[index]) : 0
+            let rawX = bounds.minX + bounds.width * position - size.width / 2
+            let clampedX = min(max(rawX, bounds.minX), max(bounds.minX, bounds.maxX - size.width))
+            view.place(at: CGPoint(x: clampedX, y: bounds.minY), proposal: .init(size))
+        }
+    }
+}

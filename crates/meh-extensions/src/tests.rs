@@ -302,7 +302,7 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
             "api": api, "panel": named, "page": named,
         }}});
         let draws = match api {
-            11 => format!("panel: {{ render: () => {view} }}, page: {{ render: () => {view} }}"),
+            11.. => format!("panel: {{ render: () => {view} }}, page: {{ render: () => {view} }}"),
             _ => format!("panel: () => {view}"),
         };
         let code = format!(
@@ -316,14 +316,63 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
         assert_eq!(draw(&with(11, view)).await, Ok(text("Hi")));
         let older = draw(&with(10, view)).await.unwrap_err();
         assert!(older.contains("need \"api\": 11"), "{older}");
-        let project = Project {
-            id: ProjectId::made_at(1),
-            name: "calc".into(),
-        };
-        let page = with(11, view);
-        let page = page.page(&project, None, Value::Null, nothing).await;
-        assert!(page.unwrap_err().contains("only a panel"));
     }
+    let project = Project {
+        id: ProjectId::made_at(1),
+        name: "calc".into(),
+    };
+    let page = with(11, search)
+        .page(&project, None, Value::Null, nothing)
+        .await;
+    assert!(page.unwrap_err().contains("only a panel"));
+    let page_trail_old = with(18, trail)
+        .page(&project, None, Value::Null, nothing)
+        .await;
+    assert!(page_trail_old.unwrap_err().contains("need \"api\": 19"));
+    let page_trail = with(19, trail)
+        .page(&project, None, Value::Null, nothing)
+        .await
+        .unwrap();
+    assert_eq!(page_trail.view, text("Hi"));
+    assert_eq!(page_trail.around.trail.len(), 1);
+    let prompt_view = "ui.buttons(ui.prompt(\"Investigate\", \"Check CALC-4\", { source: \"acme/api\", primary: true }))";
+    assert!(
+        with(18, prompt_view)
+            .page(&project, None, Value::Null, nothing)
+            .await
+            .unwrap_err()
+            .contains("need \"api\": 19")
+    );
+    let prompt_page = with(19, prompt_view)
+        .page(&project, None, Value::Null, nothing)
+        .await;
+    assert!(prompt_page.is_ok(), "{prompt_page:?}");
+    let nan_chart =
+        "ui.chart({ labels: [\"a\", \"b\"], series: [{ label: \"s\", values: [NaN, 1] }] })";
+    let inf_chart =
+        "ui.chart({ labels: [\"a\", \"b\"], series: [{ label: \"s\", values: [Infinity, 1] }] })";
+    for bad in [nan_chart, inf_chart] {
+        let err = draw(&with(19, bad)).await.unwrap_err();
+        assert!(err.contains("finite"), "{err}");
+    }
+    let settings_prompt = Extension::read(&Package::new(
+        json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
+            "api": 19, "name": "Toy", "settings": {},
+        }}})
+        .to_string(),
+        format!(
+            "import {{ extension, ui }} from \"meh\";\nexport default extension({{ settings: {{ render: () => {prompt_view} }} }});"
+        ),
+    ))
+    .unwrap();
+    let settings_err = settings_prompt
+        .settings(&InAccount::default(), None, nothing)
+        .await
+        .unwrap_err();
+    assert!(
+        settings_err.contains("settings can't have prompt buttons"),
+        "{settings_err}"
+    );
     let odd = "ui.search({ label: \"Find\", open: \"src\" }, ui.text(\"Hi\"))";
     assert!(
         draw(&with(11, odd))

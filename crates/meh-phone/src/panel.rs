@@ -19,6 +19,7 @@ use meh_link::api::{
     views::{ClickInPanel, LookAtPanel, Looked, Saw},
 };
 use meh_proto::{
+    extension::ExtensionId,
     id::{ProjectId, ThreadId},
     ui::{Asks, Search, View},
 };
@@ -214,6 +215,7 @@ impl OnScreen {
             panel: panel.clone(),
             at: read(at),
             page_hash: None,
+            supports_prompt: false,
         })
     }
 
@@ -273,6 +275,23 @@ impl OnScreen {
                 "search": told.search.as_ref().map(|its| json!({"label": its.label, "typed": told.typed})),
             }),
         );
+        if unfolded.is_none()
+            && let Some(looked) = looked
+            && !looked.around.trail.is_empty()
+        {
+            let trail: Vec<_> = looked
+                .around
+                .trail
+                .iter()
+                .map(|step| {
+                    json!({
+                        "label": step.label,
+                        "open": step.open.as_ref().map(text_of),
+                    })
+                })
+                .collect();
+            said["trail"] = json!(trail);
+        }
         if looked.is_some_and(|looked| looked.page.is_some()) {
             said["html"] = json!(told.trouble.is_none());
             said["is_old"] = json!(false);
@@ -318,6 +337,34 @@ impl OnScreen {
 }
 
 impl Panel {
+    pub fn prompt_context(
+        &self,
+        source: Option<String>,
+    ) -> (
+        Option<ProjectId>,
+        Option<ThreadId>,
+        Option<(ExtensionId, String)>,
+    ) {
+        match self.on.as_ref().map(|on| &on.on) {
+            Some(Where::Panel { thread, .. }) => (None, Some(*thread), None),
+            Some(Where::Page {
+                project: Some(project),
+                ..
+            }) => (Some(*project), None, None),
+            Some(Where::Page {
+                page,
+                project: None,
+                ..
+            }) => {
+                let source = source
+                    .map(|src| src.trim().to_owned())
+                    .filter(|src| !src.is_empty())
+                    .and_then(|src| page.parse::<ExtensionId>().ok().map(|ext| (ext, src)));
+                (None, None, source)
+            }
+            None => (None, None, None),
+        }
+    }
     pub fn looks_at(&mut self, now: OnScreen) {
         let had = self.on.as_ref();
         if had.is_none_or(|had| had.on != now.on) {
@@ -643,6 +690,7 @@ impl Click {
             panel: self.panel,
             at: read(&self.at),
             page_hash: None,
+            supports_prompt: false,
         };
         Ok(Clicks::in_panel(seen, self.from, action))
     }

@@ -247,6 +247,8 @@ pub struct LookAtPanel {
     pub at: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_prompt: bool,
 }
 
 endpoint!(
@@ -276,6 +278,8 @@ pub struct LookAtPage {
     pub at: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_prompt: bool,
 }
 
 endpoint!(
@@ -396,6 +400,8 @@ pub struct ClickInPanel {
     pub page_hash: Option<String>,
     #[serde(default = "is_a_click", skip_serializing_if = "Clone::clone")]
     pub user_activation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_prompt: bool,
 }
 
 fn is_a_click() -> bool {

@@ -44,6 +44,7 @@ pub enum Confirmed {
 
 struct Confirmation {
     number: u64,
+    from_html: bool,
     what: Confirmed,
 }
 
@@ -145,7 +146,13 @@ impl HtmlView {
         self.source = None;
         self.host.unload();
         self.confirmation
-            .take()
+            .take_if(|its| its.from_html)
+            .map(|_| json!({"heard": "confirm_html_action"}))
+    }
+
+    pub fn dismiss_native_confirmation(&mut self) -> Option<Value> {
+        self.confirmation
+            .take_if(|its| !its.from_html)
             .map(|_| json!({"heard": "confirm_html_action"}))
     }
 
@@ -158,6 +165,7 @@ impl HtmlView {
         self.ask_confirmation(
             question,
             CONTINUE,
+            true,
             Confirmed::Action {
                 request,
                 clicks: Box::new(clicks),
@@ -171,10 +179,12 @@ impl HtmlView {
         text: String,
         project: Option<ProjectId>,
         source: Option<PromptSource>,
+        from_html: bool,
     ) -> Value {
         self.ask_confirmation(
             question,
             "Replace",
+            from_html,
             Confirmed::Prompt {
                 text,
                 project,
@@ -183,10 +193,20 @@ impl HtmlView {
         )
     }
 
-    fn ask_confirmation(&mut self, question: &str, button: &str, what: Confirmed) -> Value {
+    fn ask_confirmation(
+        &mut self,
+        question: &str,
+        button: &str,
+        from_html: bool,
+        what: Confirmed,
+    ) -> Value {
         self.last_number += 1;
         let number = self.last_number;
-        let confirmation = Confirmation { number, what };
+        let confirmation = Confirmation {
+            number,
+            from_html,
+            what,
+        };
         if let Some(Confirmation {
             what: Confirmed::Action { request, .. },
             ..
