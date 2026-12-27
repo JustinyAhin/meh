@@ -393,7 +393,7 @@ impl Dialog {
         !self.waits
     }
 
-    fn just_opened(&self) -> bool {
+    pub fn just_opened(&self) -> bool {
         let opened = self.read_first;
         opened.is_some_and(|opened| opened.elapsed() < TOO_SOON_TO_HAVE_READ)
     }

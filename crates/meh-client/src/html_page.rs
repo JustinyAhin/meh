@@ -41,6 +41,7 @@ use std::{
 
 pub const CONTINUE: &str = "Continue";
 pub const PAGE_IS_GONE: &str = "That page isn't open any more";
+pub const PAGE_IS_COVERED: &str = "Something is open over the page";
 pub const GATEWAY_IS_AWAY: &str = "The gateway is away";
 const MAX_SAVED_STATES: usize = 64;
 const MAX_RELOADS: u8 = 1;
@@ -110,9 +111,10 @@ pub enum PageAction {
         at: Value,
         replace: bool,
     },
-    OpenThread(ThreadId),
-    OpenLink(String),
+    OpenThread(RequestRef, ThreadId),
+    OpenLink(RequestRef, String),
     OpenPrompt {
+        request: RequestRef,
         text: String,
         project: Option<ProjectId>,
         source: Option<(ExtensionId, String)>,
@@ -127,7 +129,7 @@ pub enum PageAction {
         request: RequestRef,
         read: ReadThreadDetails,
     },
-    Copy(String),
+    Copy(RequestRef, String),
     Refresh,
     KeyDown {
         key: String,
@@ -138,7 +140,21 @@ pub enum PageAction {
     },
     KeyUp(String),
     PointerDown,
+    CoverPressed,
     Loaded,
+}
+
+impl PageAction {
+    pub fn refused_when_covered(&self) -> Option<RequestRef> {
+        match self {
+            Self::OpenThread(request, _)
+            | Self::OpenLink(request, _)
+            | Self::OpenPrompt { request, .. }
+            | Self::RunAction { request, .. }
+            | Self::Copy(request, _) => Some(*request),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -163,6 +179,9 @@ pub enum FrameCommand<'a> {
         document: u64,
         message: String,
     },
+    SetCovered {
+        is_covered: bool,
+    },
     Focus,
 }
 
@@ -185,6 +204,7 @@ pub enum FrameEvent {
         #[cfg_attr(test, ts(type = "number"))]
         document: u64,
     },
+    CoverPressed,
 }
 
 pub fn runs_an_action(message: &Value) -> bool {
@@ -333,6 +353,7 @@ pub struct PageHost<V> {
     closed: Option<(PageKey, &'static str)>,
     crashes: Crashes,
     paused: bool,
+    is_covered: bool,
     reload_pending: bool,
     look_dirty: bool,
     render_dirty: bool,
@@ -354,6 +375,7 @@ impl<V: View> PageHost<V> {
             closed: None,
             crashes: Crashes::default(),
             paused: false,
+            is_covered: false,
             reload_pending: false,
             look_dirty: false,
             render_dirty: false,
@@ -386,6 +408,13 @@ impl<V: View> PageHost<V> {
         if self.is_ready {
             let message = json!(command);
             self.view.run(&format!("meh.receive({message})"));
+        }
+    }
+
+    pub fn set_covered(&mut self, is_covered: bool) {
+        if self.is_covered != is_covered {
+            self.is_covered = is_covered;
+            self.send(&FrameCommand::SetCovered { is_covered });
         }
     }
 
@@ -627,6 +656,9 @@ impl<V: View> PageHost<V> {
             self.is_ready = true;
             self.send(&FrameCommand::Start { token: &self.token });
             self.send_theme();
+            if self.is_covered {
+                self.send(&FrameCommand::SetCovered { is_covered: true });
+            }
             self.load();
             return None;
         }
@@ -634,6 +666,9 @@ impl<V: View> PageHost<V> {
             return None;
         }
         let event = FrameEvent::deserialize(message).ok()?;
+        if matches!(event, FrameEvent::CoverPressed) {
+            return self.is_covered.then_some(PageAction::CoverPressed);
+        }
         let loaded = self.loaded.as_mut()?;
         match event {
             FrameEvent::Loaded { document } if document == loaded.document => {
@@ -770,8 +805,8 @@ impl<V: View> PageHost<V> {
                 }
             }
             PageRequest::Copy { id, text } => {
-                self.post(&PageEvent::Resolved { id, result: None });
-                PageAction::Copy(text)
+                loaded.pending.insert(id);
+                PageAction::Copy(RequestRef { document, id }, text)
             }
             PageRequest::Refresh { id } => {
                 if let Some(before) = loaded.refreshing.replace(id) {
@@ -805,16 +840,21 @@ impl<V: View> PageHost<V> {
     }
 
     fn open(&mut self, id: u64, target: OpenTarget) -> Result<Option<PageAction>, &'static str> {
+        let Some(loaded) = &mut self.loaded else {
+            return Ok(None);
+        };
+        let document = loaded.document;
+        let request = RequestRef { document, id };
         let action = match target {
             OpenTarget::Thread { thread } => {
-                PageAction::OpenThread(thread.parse().map_err(|_| INVALID_THREAD)?)
+                PageAction::OpenThread(request, thread.parse().map_err(|_| INVALID_THREAD)?)
             }
             OpenTarget::Link { link } => {
                 let is_mehs = read_link(&link).is_some() || read_extension_page(&link).is_some();
                 if !is_mehs && local_port(&link).is_none() && !opens_outside(&link) {
                     return Err(INVALID_LINK);
                 }
-                PageAction::OpenLink(link)
+                PageAction::OpenLink(request, link)
             }
             OpenTarget::Prompt {
                 text,
@@ -828,9 +868,6 @@ impl<V: View> PageHost<V> {
                 if text.trim().is_empty() {
                     return Err(EMPTY_PROMPT);
                 }
-                let Some(loaded) = &self.loaded else {
-                    return Ok(None);
-                };
                 let (project, source) = match loaded.page.key.location {
                     PageLocation::Account => {
                         let source = source
@@ -851,15 +888,13 @@ impl<V: View> PageHost<V> {
                     PageLocation::Thread(_) => (None, None),
                 };
                 PageAction::OpenPrompt {
+                    request,
                     text,
                     project,
                     source,
                 }
             }
             OpenTarget::At { at, replace } => {
-                let Some(loaded) = &mut self.loaded else {
-                    return Ok(None);
-                };
                 let to = Some(at.clone()).filter(|at| !at.is_null());
                 let is_here = loaded.page.at == to && loaded.opening.is_none();
                 let before = loaded.opening.replace((id, to));
@@ -873,7 +908,7 @@ impl<V: View> PageHost<V> {
                 return Ok(Some(PageAction::OpenStep { at, replace }));
             }
         };
-        self.post(&PageEvent::Resolved { id, result: None });
+        loaded.pending.insert(id);
         Ok(Some(action))
     }
 
@@ -885,6 +920,14 @@ impl<V: View> PageHost<V> {
     }
 
     pub fn settle(&mut self, request: RequestRef, answer: Result<Value, String>) -> bool {
+        self.answer(request, answer.map(Some))
+    }
+
+    pub fn accept(&mut self, request: RequestRef) {
+        self.answer(request, Ok(None));
+    }
+
+    fn answer(&mut self, request: RequestRef, answer: Result<Option<Value>, String>) -> bool {
         let loaded = self.loaded.as_mut();
         let its = loaded.filter(|its| its.document == request.document);
         if !its.is_some_and(|its| its.pending.remove(&request.id)) {
@@ -892,10 +935,7 @@ impl<V: View> PageHost<V> {
         }
         let id = request.id;
         self.post(&match answer {
-            Ok(result) => PageEvent::Resolved {
-                id,
-                result: Some(result),
-            },
+            Ok(result) => PageEvent::Resolved { id, result },
             Err(reason) => PageEvent::Rejected { id, reason },
         });
         true

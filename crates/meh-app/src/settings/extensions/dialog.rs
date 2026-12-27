@@ -181,6 +181,10 @@ impl Shell {
         was_open
     }
 
+    pub fn has_extension_dialog(&self) -> bool {
+        self.fields.extensions.dialog.is_some()
+    }
+
     pub fn focus_extension_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let dialog = self.fields.extensions.dialog.as_ref();
         dialog.inspect(|it| it.focus.focus(window, cx)).is_some()

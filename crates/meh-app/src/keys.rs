@@ -203,16 +203,53 @@ shortcuts! {
     main "q" => Quit, "Quit";
 }
 
-#[cfg(target_os = "linux")]
-pub fn pressed_outside(pressed: &Keystroke) -> Option<Box<dyn Action>> {
+pub fn shortcut(pressed: &Keystroke) -> Option<Box<dyn Action>> {
     let mut keymap = Keymap::default();
     keymap.add_bindings(bindings());
     let shell = KeyContext::parse("Shell").ok()?;
     let (found, _) = keymap.bindings_for_input(std::slice::from_ref(pressed), &[shell]);
-    let found = found
-        .first()
-        .filter(|_| pressed.modifiers.control || pressed.key == FULL_SCREEN);
-    found.map(|binding| binding.action().boxed_clone())
+    found.first().map(|binding| binding.action().boxed_clone())
+}
+
+pub fn is_allowed_from_extensions(action: &dyn Action) -> bool {
+    let allowed: [&dyn Action; 17] = [
+        &NewThread,
+        &Jump,
+        &FindFile,
+        &NextWaiting,
+        &NextThread,
+        &PreviousThread,
+        &ThreadAbove,
+        &ThreadBelow,
+        &PreviousTab,
+        &NextTab,
+        &ToggleSidebar,
+        &ZoomIn,
+        &ZoomOut,
+        &ActualSize,
+        &OpenSettings,
+        &ShowKeys,
+        &FullScreen,
+    ];
+    let is_for_the_window = action.partial_eq(&CloseTabOrWindow) || is_for_mac_windows(action);
+    is_for_the_window
+        || action.as_any().is::<OpenNth>()
+        || allowed.iter().any(|its| its.partial_eq(action))
+}
+
+#[cfg(target_os = "macos")]
+fn is_for_mac_windows(action: &dyn Action) -> bool {
+    action.partial_eq(&Hide) || action.partial_eq(&Minimize)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_for_mac_windows(_: &dyn Action) -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+pub fn pressed_outside(pressed: &Keystroke) -> Option<Box<dyn Action>> {
+    shortcut(pressed).filter(|_| pressed.modifiers.control || pressed.key == FULL_SCREEN)
 }
 
 pub fn shown(keys: &str) -> String {
@@ -275,6 +312,58 @@ mod tests {
         assert_eq!(runs("f11").unwrap(), FullScreen.name());
         for its_own in ["escape", "ctrl-c", "ctrl-alt-k", "tab", "k"] {
             assert_eq!(runs(its_own), None, "{its_own}");
+        }
+    }
+
+    #[test]
+    fn no_shortcut_confirms_types_or_moves_a_choice() {
+        for key in [
+            "enter",
+            "space",
+            "tab",
+            "shift-tab",
+            "up",
+            "down",
+            "left",
+            "right",
+            "1",
+            "a",
+            "y",
+            "delete",
+        ] {
+            assert!(shortcut(&Keystroke::parse(key).unwrap()).is_none(), "{key}");
+        }
+        for key in ["enter", "space", "v"] {
+            for held in ["ctrl", "cmd", "alt", "shift"] {
+                let mut pressed = Keystroke::parse(key).unwrap();
+                pressed.modifiers = Keystroke::parse(held).unwrap().modifiers;
+                assert!(shortcut(&pressed).is_none(), "{held}-{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_extension_cant_talk_quit_start_a_shell_or_reach_other_windows() {
+        let refused: Vec<_> = shortcuts()
+            .into_iter()
+            .filter(|its| !is_allowed_from_extensions(&*its.action))
+            .map(|its| its.action.name())
+            .collect();
+        let expected = [
+            Talk.name(),
+            Dismiss.name(),
+            ToggleTerminal.name(),
+            Quit.name(),
+        ];
+        assert_eq!(refused, expected);
+        for binding in what_the_system_has() {
+            let name = binding.action().name();
+            if ["Close", "Dictate", "HideOthers", "All"]
+                .iter()
+                .any(|its| name.contains(its))
+            {
+                assert!(!is_allowed_from_extensions(binding.action()), "{name}");
+            }
         }
     }
 

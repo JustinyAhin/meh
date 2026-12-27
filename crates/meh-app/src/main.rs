@@ -35,6 +35,7 @@ mod names;
 mod notifications;
 mod over;
 mod page;
+mod page_keys;
 mod panel;
 mod peek;
 mod picker;

@@ -40,6 +40,9 @@ function receive(command: FrameCommand) {
     case "load":
       load(command.document, command.url, command.title);
       break;
+    case "set_covered":
+      document.documentElement.toggleAttribute("data-covered", command.is_covered);
+      break;
     case "focus":
       loaded?.frame.focus();
       break;
@@ -61,6 +64,10 @@ addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => 
   if (!("view" in data) || !port || loaded.port) return;
   loaded.port = port;
   send({ type: "loaded", document: from });
+});
+
+addEventListener("pointerdown", ({ isTrusted }) => {
+  if (isTrusted && document.documentElement.hasAttribute("data-covered")) send({ type: "cover_pressed" });
 });
 
 Object.defineProperty(window, "meh", { value: { receive } });

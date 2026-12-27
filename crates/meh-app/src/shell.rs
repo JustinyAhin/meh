@@ -21,6 +21,7 @@ use crate::{
     names::{self, PageAt},
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
+    page_keys::KeySource,
     panel::{InProjects, Region, Side},
     peek::Peek,
     places::Places,
@@ -79,7 +80,6 @@ use std::{
 
 const MINUTE_MS: u64 = 60_000;
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
-const PAUSE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum At {
@@ -245,7 +245,7 @@ pub struct Shell {
     left_unread: Option<ThreadId>,
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
-    taking_keys: Task<()>,
+    pub taking_keys: Task<()>,
     pub escape: Escape,
     pub prompt_enter_guard: PromptEnterGuard,
     pub talk: Option<Talk>,
@@ -1396,6 +1396,7 @@ impl Shell {
                 shift,
             } => {
                 self.key_from_page(
+                    KeySource::Conversation(thread),
                     key,
                     Modifiers {
                         control: *ctrl,
@@ -1444,43 +1445,10 @@ impl Shell {
     }
 
     pub fn a_page_was_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.leave_over(window, cx) {
+        let just_opened = matches!(&self.over, Some(Over::Dialog(dialog)) if dialog.just_opened());
+        if !just_opened && self.leave_over(window, cx) {
             cx.notify();
         }
-    }
-
-    pub fn key_from_page(
-        &mut self,
-        key: &str,
-        modifiers: Modifiers,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.point_top(window, cx);
-        if !matches!(key, "F4" | "F11") {
-            self.taking_keys = cx.spawn_in(window, async move |shell, cx| {
-                cx.background_executor().timer(PAUSE).await;
-                let _ = shell.update(cx, |shell, cx| shell.let_go_of_page(cx));
-            });
-        }
-        if key == "Escape" && !modifiers.modified() {
-            return self.escape("page", window, cx);
-        }
-        let name = match key {
-            " " => "space".into(),
-            key => key.trim_start_matches("Arrow").to_lowercase(),
-        };
-        let typed = (key.chars().count() == 1 && !modifiers.control && !modifiers.platform)
-            .then(|| key.to_owned());
-        let keystroke = Keystroke {
-            modifiers,
-            key: name,
-            key_char: typed,
-        };
-        window.on_next_frame(move |window, cx| {
-            window.dispatch_keystroke(keystroke, cx);
-        });
-        cx.notify();
     }
 
     pub fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2132,6 +2100,7 @@ impl Render for Shell {
         self.places.next();
         self.sync_visible_cards(window, cx);
         self.sync_html_page(window, cx);
+        self.cover_pages(cx);
         for (_, bounds) in self
             .card_webs(cx)
             .into_iter()

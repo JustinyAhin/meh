@@ -42,7 +42,7 @@ use meh_client::{
     },
     html_page::{
         CONTINUE, GATEWAY_IS_AWAY, PAGE_IS_GONE, Page as HtmlPage, PageAction, PageHost,
-        PageLocation,
+        PageLocation, RequestRef,
     },
     opening::Opening,
     outbox::is_starting,
@@ -679,9 +679,15 @@ impl PanelView {
                     html.update(cx, |html, cx| html.focus_once_loaded(cx));
                 }
             }
-            PageAction::OpenThread(thread) => cx.emit(CardEvent::OpenThread(*thread)),
-            PageAction::OpenLink(url) => cx.emit(CardEvent::OpenLink(url.clone())),
-            PageAction::Copy(text) => cx.emit(CardEvent::Copy(text.clone())),
+            PageAction::OpenThread(request, thread) => {
+                emit_from_page(frame, *request, CardEvent::OpenThread(*thread), cx);
+            }
+            PageAction::OpenLink(request, url) => {
+                emit_from_page(frame, *request, CardEvent::OpenLink(url.clone()), cx);
+            }
+            PageAction::Copy(request, text) => {
+                emit_from_page(frame, *request, CardEvent::Copy(text.clone()), cx);
+            }
             PageAction::Refresh => {
                 let hub = self.hub.read(cx);
                 if hub.link.is_none() || hub.board.has_lost_its_gateway() {
@@ -693,14 +699,18 @@ impl PanelView {
                 }
             }
             PageAction::OpenPrompt {
+                request,
                 text,
                 project,
                 source,
-            } => cx.emit(CardEvent::OpenPrompt {
-                text: text.clone(),
-                project: *project,
-                source: source.clone(),
-            }),
+            } => {
+                let prompt = CardEvent::OpenPrompt {
+                    text: text.clone(),
+                    project: *project,
+                    source: source.clone(),
+                };
+                emit_from_page(frame, *request, prompt, cx);
+            }
             PageAction::RunAction {
                 request,
                 action,
@@ -717,23 +727,24 @@ impl PanelView {
                 let action = action.clone();
                 let user_activation = *user_activation;
                 let Some(question) = confirm.clone() else {
-                    cx.emit(CardEvent::RunPanelAction(Box::new(PanelAction {
+                    let run = CardEvent::RunPanelAction(Box::new(PanelAction {
                         thread: self.thread,
                         panel: self.panel.clone(),
                         at: clicked.at,
                         from: clicked.from,
                         action,
                         said: None,
-                        html_reply: Some((frame, request, user_activation)),
-                    })));
-                    return;
+                        html_reply: Some((frame.clone(), request, user_activation)),
+                    }));
+                    return emit_from_page(frame, request, run, cx);
                 };
                 let (sure, is_sure) = oneshot::channel();
-                cx.emit(CardEvent::Confirm {
+                let confirm = CardEvent::Confirm {
                     question,
                     button: CONTINUE.to_owned(),
                     reply: RefCell::new(Some(sure)),
-                });
+                };
+                emit_from_page(frame.clone(), request, confirm, cx);
                 let thread = self.thread;
                 let panel = self.panel.clone();
                 cx.spawn_in(window, async move |this, cx| {
@@ -778,14 +789,16 @@ impl PanelView {
                     function: false,
                 };
                 cx.emit(CardEvent::KeyFromPage {
+                    panel: self.panel.clone(),
                     key: key.clone(),
                     modifiers,
                 });
             }
-            PageAction::KeyUp(key) => cx.emit(CardEvent::KeyUpFromPage(key.to_lowercase())),
-            PageAction::PointerDown => {
+            PageAction::KeyUp(key) => cx.emit(CardEvent::KeyUpInPage(key.to_lowercase())),
+            PageAction::PointerDown => cx.emit(CardEvent::PageUsed),
+            PageAction::CoverPressed => {
                 cx.emit(CardEvent::PageUsed);
-                cx.emit(CardEvent::PointerDownInPage);
+                cx.emit(CardEvent::CoverPressed);
             }
         }
     }
@@ -1511,6 +1524,20 @@ impl ViewHost for PanelViewHost<'_> {
     }
 }
 
+fn emit_from_page(
+    frame: WeakEntity<Frame>,
+    request: RequestRef,
+    event: CardEvent,
+    cx: &mut Context<PanelView>,
+) {
+    let event = Box::new(event);
+    cx.emit(CardEvent::FromPage {
+        frame,
+        request,
+        event,
+    });
+}
+
 fn in_the_middle(picture: &Arc<Image>, cx: &App) -> AnyElement {
     let picture = img(picture.clone())
         .max_w_full()
@@ -1690,6 +1717,13 @@ impl OpenCard for PanelCard {
     fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
         self.entity
             .update(cx, |view, cx| view.render_body(ctx, window, cx))
+    }
+
+    fn set_covered(&mut self, is_covered: bool, cx: &mut App) {
+        if let Some((html, _)) = &self.entity.read(cx).html {
+            let html = html.clone();
+            html.update(cx, |html, cx| html.set_covered(is_covered, cx));
+        }
     }
 
     fn surface(&self, cx: &App) -> Option<WebSurface> {

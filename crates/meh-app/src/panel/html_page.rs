@@ -2,6 +2,7 @@ use crate::{
     html_page::Frame,
     over::then,
     page::InWindow,
+    page_keys::KeySource,
     shell::{At, Shell},
     ui::{self, sentence},
 };
@@ -10,8 +11,8 @@ use meh_client::{
     board::Board,
     drafts::Of,
     html_page::{
-        GATEWAY_IS_AWAY, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey, PageLocation,
-        RequestRef,
+        GATEWAY_IS_AWAY, PAGE_IS_COVERED, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey,
+        PageLocation, RequestRef,
     },
     query::{Fresh, Shows},
 };
@@ -208,6 +209,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(request) = action.refused_when_covered()
+            && self.refuses_when_covered(&frame, request, cx)
+        {
+            return;
+        }
+        let accept = |request: &RequestRef, cx: &mut Context<Self>| {
+            let _ = frame.update(cx, |frame, _| frame.accept(*request));
+        };
         match action {
             PageAction::OpenStep { at, replace } => {
                 let clicked = self.view_now();
@@ -228,18 +237,29 @@ impl Shell {
                 }
             }
             PageAction::Loaded => self.html.update(cx, |html, cx| html.focus_once_loaded(cx)),
-            PageAction::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
-            PageAction::OpenLink(url) => self.open_link(url, window, cx),
-            PageAction::Copy(text) => {
+            PageAction::OpenThread(request, thread) => {
+                accept(request, cx);
+                self.go(At::Thread(*thread), window, cx);
+            }
+            PageAction::OpenLink(request, url) => {
+                accept(request, cx);
+                self.open_link(url, window, cx);
+            }
+            PageAction::Copy(request, text) => {
+                accept(request, cx);
                 #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
             PageAction::Refresh => self.refresh_html_page(cx),
             PageAction::OpenPrompt {
+                request,
                 text,
                 project,
                 source,
-            } => self.open_prompt_from_page(text.clone(), *project, source.clone(), window, cx),
+            } => {
+                accept(request, cx);
+                self.open_prompt_from_page(text.clone(), *project, source.clone(), window, cx);
+            }
             PageAction::RunAction { request, .. } => {
                 let gone = Err(PAGE_IS_GONE.to_owned());
                 let _ = frame.update(cx, |frame, _| frame.settle(*request, gone));
@@ -262,14 +282,29 @@ impl Shell {
                     platform: *meta,
                     function: false,
                 };
-                self.key_from_page(key, modifiers, window, cx);
+                self.key_from_page(KeySource::ExtensionPage, key, modifiers, window, cx);
             }
-            PageAction::KeyUp(key) => self.a_key_was_released(&key.to_lowercase(), cx),
-            PageAction::PointerDown => {
+            PageAction::KeyUp(key) => self.talk_key_was_released(&key.to_lowercase(), cx),
+            PageAction::PointerDown => self.is_used_in_a_page(cx),
+            PageAction::CoverPressed => {
                 self.is_used_in_a_page(cx);
                 self.a_page_was_pressed(window, cx);
             }
         }
+    }
+
+    pub fn refuses_when_covered(
+        &self,
+        frame: &WeakEntity<Frame>,
+        request: RequestRef,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_covered = self.covers_pages(KeySource::ExtensionPage, cx);
+        if is_covered {
+            let refused = Err(PAGE_IS_COVERED.to_owned());
+            let _ = frame.update(cx, |frame, _| frame.settle(request, refused));
+        }
+        is_covered
     }
 
     fn refresh_html_page(&mut self, cx: &mut Context<Self>) {

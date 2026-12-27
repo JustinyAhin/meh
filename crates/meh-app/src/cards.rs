@@ -148,11 +148,17 @@ pub enum CardEvent {
         wants: Wants,
     },
     KeyFromPage {
+        panel: String,
         key: String,
         modifiers: Modifiers,
     },
-    KeyUpFromPage(String),
-    PointerDownInPage,
+    FromPage {
+        frame: WeakEntity<Frame>,
+        request: RequestRef,
+        event: Box<CardEvent>,
+    },
+    KeyUpInPage(String),
+    CoverPressed,
     PageUsed,
     RunPanelAction(Box<PanelAction>),
     ReadThreadDetails {
@@ -178,6 +184,8 @@ pub trait OpenCard {
     fn shown(&mut self, _window: &mut Window, _cx: &mut App) {}
 
     fn hidden(&mut self, _window: &mut Window, _cx: &mut App) {}
+
+    fn set_covered(&mut self, _is_covered: bool, _cx: &mut App) {}
 
     fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement;
 

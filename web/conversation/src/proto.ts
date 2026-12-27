@@ -195,12 +195,14 @@ export type FrameCommand =
   | { "type": "set_theme", theme: Theme, background: string }
   | { "type": "load", document: number, url: string, title: string }
   | { "type": "post", document: number, message: string }
+  | { "type": "set_covered", is_covered: boolean }
   | { "type": "focus" };
 
 export type FrameEvent =
   | { "type": "loaded", document: number }
   | { "type": "message", document: number, message: string, user_activation: boolean }
-  | { "type": "navigated_away", document: number };
+  | { "type": "navigated_away", document: number }
+  | { "type": "cover_pressed" };
 
 export type FrameOf = { "is": "card", at: BlockRef } | { "is": "model" };
 

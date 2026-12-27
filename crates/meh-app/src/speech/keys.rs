@@ -5,10 +5,15 @@ use std::time::{Duration, Instant};
 const REPEAT_FOLLOWS_RELEASE_WITHIN: Duration = Duration::from_millis(40);
 const LIFTS_THE_OTHER_WITHIN: Duration = Duration::from_millis(150);
 const KEY: &str = "i";
+const SECONDARY: &str = if cfg!(target_os = "macos") {
+    "meta"
+} else {
+    "control"
+};
 
 #[derive(Default)]
 pub struct TalkKey {
-    is_down: bool,
+    pub is_down: bool,
     lifts: Option<Task<()>>,
     let_go: Option<Instant>,
 }
@@ -25,7 +30,20 @@ impl Shell {
         match key {
             "escape" => self.escape.release(Instant::now()),
             "enter" => self.prompt_enter_guard.release_enter(Instant::now()),
-            KEY if self.talk_key.is_down => {
+            _ => self.talk_key_was_released(key, cx),
+        }
+    }
+
+    pub fn talk_key_was_released(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.talk_key.is_down {
+            return;
+        }
+        match key {
+            SECONDARY => {
+                self.talk_key.let_go = Some(Instant::now());
+                self.talk_key_lifted(cx);
+            }
+            KEY => {
                 self.talk_key.lifts = Some(cx.spawn(async move |shell, cx| {
                     let timer = cx
                         .background_executor()

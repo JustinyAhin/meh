@@ -208,6 +208,10 @@ impl Composer {
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Shell>) {
         self.field.update(cx, |field, cx| field.focus(window, cx));
     }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.field.focus_handle(cx).is_focused(window)
+    }
 }
 
 pub fn draft_of(at: At) -> Option<Of> {
@@ -961,7 +965,7 @@ impl Shell {
             .context_stack()
             .iter()
             .any(|context| context.contains("Input"));
-        let here = self.composer.field.focus_handle(cx).is_focused(window);
+        let here = self.composer.is_focused(window, cx);
         self.running(cx)
             .filter(|_| self.is_composer_empty(cx) && (here || !is_typing))
     }

@@ -96,6 +96,27 @@ test("a click in one page isn't one in the next", async () => {
   assert.deepEqual((await page.messages()).map((it) => it.user_activation), [false]);
 });
 
+test("while something is over the page, a real press goes to the page around it", async () => {
+  const code = "window.presses = 0; addEventListener('pointerdown', () => { window.presses += 1; });";
+  const page = await pages.open({ code, html: '<button id="real">Real</button>' });
+  const covers = () => page.tab.run("return posted.filter((it) => it.type === 'cover_pressed').length");
+  await page.tab.run("document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  await page.command({ type: "set_covered", is_covered: true });
+  await page.tab.run("document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  assert.equal(await covers(), 0);
+  await page.tab.until("return document.elementFromPoint(20, 20) === document.documentElement || document.elementFromPoint(20, 20) === document.body");
+  await page.tab.run("await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  const press = { x: 20, y: 20, button: "left", clickCount: 1 };
+  await page.tab.send("Input.dispatchMouseEvent", { type: "mousePressed", ...press });
+  await page.tab.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
+  await page.tab.until("return posted.some((it) => it.type === 'cover_pressed')");
+  assert.equal(await page.tab.inFrame("return window.presses"), 0);
+  await page.command({ type: "set_covered", is_covered: false });
+  await page.tab.clickInFrame("#real");
+  assert.equal(await page.tab.inFrame("return window.presses"), 1);
+  assert.equal(await covers(), 1);
+});
+
 test("a shortcut is a key that was pressed, and the browser says so of each but Escape", async () => {
   const pressed: [string, number, number, boolean][] = [["k", 2, 75, true], ["k", 4, 75, true], ["Tab", 2, 9, true], ["F11", 0, 122, true], ["Escape", 0, 27, false]];
   for (const [key, modifiers, windowsVirtualKeyCode, counts] of pressed) {

@@ -310,6 +310,10 @@ impl HtmlView {
         self.with_host(cx, |host| host.set_look(&look));
     }
 
+    pub fn set_covered(&self, is_covered: bool, cx: &mut Context<Self>) {
+        self.with_host(cx, |host| host.set_covered(is_covered));
+    }
+
     pub fn pause(&mut self, cx: &mut Context<Self>) {
         self.paused = true;
         if let Some(frame) = self.frame().cloned() {

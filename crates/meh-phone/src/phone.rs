@@ -2275,12 +2275,19 @@ impl Actor {
                 self.panel.open_html_step(&self.board, at, replace);
                 self.dirty = true;
             }
-            Some(PageAction::OpenThread(thread)) => self.open_thread_from_html(thread),
-            Some(PageAction::OpenLink(url)) => match meh_client::read_link(&url) {
-                Some(thread) => self.open_thread_from_html(thread),
-                None => self.open_link(&url),
-            },
-            Some(PageAction::Copy(text)) => {
+            Some(PageAction::OpenThread(request, thread)) => {
+                self.html.accept(request);
+                self.open_thread_from_html(thread);
+            }
+            Some(PageAction::OpenLink(request, url)) => {
+                self.html.accept(request);
+                match meh_client::read_link(&url) {
+                    Some(thread) => self.open_thread_from_html(thread),
+                    None => self.open_link(&url),
+                }
+            }
+            Some(PageAction::Copy(request, text)) => {
+                self.html.accept(request);
                 self.tell(json!({"heard": "copy", "text": text}));
             }
             Some(PageAction::Refresh) => {
@@ -2293,10 +2300,14 @@ impl Actor {
                 }
             }
             Some(PageAction::OpenPrompt {
+                request,
                 text,
                 project,
                 source,
-            }) => self.open_prompt_from_html(text, project, source, attaching_new),
+            }) => {
+                self.html.accept(request);
+                self.open_prompt_from_html(text, project, source, attaching_new);
+            }
             Some(PageAction::RunAction {
                 request,
                 action,
@@ -2327,7 +2338,12 @@ impl Actor {
                     let _ = done.send(Done::HtmlDetailsRead(request, details));
                 });
             }
-            Some(PageAction::KeyDown { .. } | PageAction::KeyUp(_) | PageAction::PointerDown) => {
+            Some(
+                PageAction::KeyDown { .. }
+                | PageAction::KeyUp(_)
+                | PageAction::PointerDown
+                | PageAction::CoverPressed,
+            ) => {
                 self.you.uses();
             }
         }

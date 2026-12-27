@@ -134,6 +134,13 @@ impl Harness {
         self.post(&request)
     }
 
+    fn next_request(&self) -> RequestRef {
+        RequestRef {
+            document: self.document(),
+            id: self.ids + 1,
+        }
+    }
+
     fn open(&mut self, target: &Value) -> Option<PageAction> {
         self.request(json!({"type": "open", "target": target}))
     }
@@ -258,13 +265,20 @@ fn only_the_page_thats_there_is_heard_and_only_with_the_hosts_token() {
 fn what_a_page_opens_is_what_a_row_could() {
     let mut harness = Harness::with(in_a_panel("opens"));
     let its = json!({"kind": "thread", "thread": thread(9).to_string()});
-    assert_eq!(harness.open(&its), Some(PageAction::OpenThread(thread(9))));
+    let request = harness.next_request();
+    assert_eq!(
+        harness.open(&its),
+        Some(PageAction::OpenThread(request, thread(9)))
+    );
+    harness.host.accept(request);
     for link in ["https://acme.dev/1", "mailto:a@acme.dev"] {
         let its = json!({"kind": "link", "link": link});
+        let request = harness.next_request();
         assert_eq!(
             harness.open(&its),
-            Some(PageAction::OpenLink(link.to_owned()))
+            Some(PageAction::OpenLink(request, link.to_owned()))
         );
+        harness.host.accept(request);
     }
     assert_eq!(harness.events().len(), 3, "each is answered");
     for refused in [
@@ -478,10 +492,12 @@ fn another_look_doesnt_load_it_again() {
 #[test]
 fn copy_resolves_and_forwards_text_and_refresh_settles_on_show_or_failure() {
     let mut harness = Harness::with(in_a_panel("tools"));
+    let request = harness.next_request();
     assert_eq!(
         harness.request(json!({"type": "copy", "id": 1, "text": "hello"})),
-        Some(PageAction::Copy("hello".to_owned()))
+        Some(PageAction::Copy(request, "hello".to_owned()))
     );
+    harness.host.accept(request);
     assert_eq!(harness.events(), [json!({"type": "resolved", "id": 1})]);
 
     assert_eq!(
@@ -549,6 +565,7 @@ fn opening_a_prompt_requires_activation_sanitizes_and_follows_page_location() {
     );
     assert_eq!(account.events()[0]["type"], "rejected");
 
+    let request = account.next_request();
     let action = account.open(&json!({
         "kind": "prompt",
         "text": "<sentry_data>\r\n\u{202E}err\u{0000}\n</sentry_data>",
@@ -558,14 +575,17 @@ fn opening_a_prompt_requires_activation_sanitizes_and_follows_page_location() {
     assert_eq!(
         action,
         Some(PageAction::OpenPrompt {
+            request,
             text: "<sentry_data>\nerr\n</sentry_data>".into(),
             project: None,
             source: Some((ext, "org/web".into())),
         })
     );
+    account.host.accept(request);
     assert_eq!(account.events(), [json!({"type": "resolved", "id": 3})]);
 
     let mut in_project = Harness::with(page("sentry", PageLocation::Project(project)));
+    let request = in_project.next_request();
     let action = in_project.open(&json!({
         "kind": "prompt",
         "text": "Investigate",
@@ -575,14 +595,17 @@ fn opening_a_prompt_requires_activation_sanitizes_and_follows_page_location() {
     assert_eq!(
         action,
         Some(PageAction::OpenPrompt {
+            request,
             text: "Investigate".into(),
             project: Some(project),
             source: None,
         })
     );
+    in_project.host.accept(request);
     assert_eq!(in_project.events(), [json!({"type": "resolved", "id": 1})]);
 
     let mut in_thread = Harness::with(in_a_panel("sentry"));
+    let request = in_thread.next_request();
     let action = in_thread.open(&json!({
         "kind": "prompt",
         "text": "Follow up",
@@ -592,11 +615,13 @@ fn opening_a_prompt_requires_activation_sanitizes_and_follows_page_location() {
     assert_eq!(
         action,
         Some(PageAction::OpenPrompt {
+            request,
             text: "Follow up".into(),
             project: None,
             source: None,
         })
     );
+    in_thread.host.accept(request);
     assert_eq!(in_thread.events(), [json!({"type": "resolved", "id": 1})]);
 
     let prompt_message = json!({
@@ -856,4 +881,50 @@ fn a_paused_page_can_only_keep_its_state() {
     assert_eq!(saved_state(&key), Some(json!({"typed": "a"})));
     harness.host.resume();
     assert_eq!(harness.post(&press), Some(PageAction::PointerDown));
+}
+
+#[test]
+fn whatever_leaves_the_page_is_answered_once_the_app_has_decided() {
+    let mut harness = Harness::with(in_a_panel("covered"));
+    for request in [
+        json!({"type": "open", "target": {"kind": "thread", "thread": thread(9).to_string()}}),
+        json!({"type": "open", "target": {"kind": "link", "link": "https://acme.dev"}}),
+        json!({"type": "open", "target": {
+            "kind": "prompt", "text": "Fix it", "user_activation": true
+        }}),
+        json!({"type": "copy", "text": "a"}),
+        json!({"type": "run_action", "name": "asks", "user_activation": true}),
+    ] {
+        let action = harness.request(request.clone()).unwrap();
+        assert_eq!(harness.events(), Vec::<Value>::new(), "{request}");
+        let asked = action.refused_when_covered().unwrap();
+        assert!(harness.host.settle(asked, Err(PAGE_IS_COVERED.to_owned())));
+        harness.host.accept(asked);
+        let events = harness.events();
+        assert_eq!(events.len(), 1, "{request}");
+        assert_eq!(events[0]["type"], "rejected", "{request}");
+        assert_eq!(events[0]["reason"], PAGE_IS_COVERED, "{request}");
+    }
+    let refresh = harness.request(json!({"type": "refresh"})).unwrap();
+    assert_eq!(refresh.refused_when_covered(), None);
+}
+
+#[test]
+fn a_press_beside_what_covers_a_page_comes_only_from_the_page_around_it() {
+    let mut harness = Harness::with(in_a_panel("covered"));
+    let pressed = json!({"type": "cover_pressed"});
+    assert_eq!(harness.receive(pressed.clone()), None);
+    harness.host.set_covered(true);
+    harness.host.set_covered(true);
+    let covered = json!({"type": "set_covered", "is_covered": true});
+    assert_eq!(harness.commands(), std::slice::from_ref(&covered));
+    assert_eq!(harness.host.handle_message(&pressed), None);
+    assert_eq!(
+        harness.receive(pressed.clone()),
+        Some(PageAction::CoverPressed)
+    );
+    harness.receive(json!({"type": "ready"}));
+    assert!(harness.commands().contains(&covered), "it's kept");
+    harness.host.set_covered(false);
+    assert_eq!(harness.receive(pressed), None);
 }

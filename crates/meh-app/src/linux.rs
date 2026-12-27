@@ -47,6 +47,8 @@ fn what_pages_need(kernel: &str, has_nvidia: bool) -> Vec<&'static str> {
 }
 
 #[cfg(test)]
+pub mod mock_shell;
+#[cfg(test)]
 pub mod screen;
 #[cfg(test)]
 mod tests {

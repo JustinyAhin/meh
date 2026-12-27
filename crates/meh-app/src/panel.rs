@@ -29,6 +29,7 @@ use crate::{
     names::InPage,
     over::{Line as MenuLine, Sits, then},
     page::Page,
+    page_keys::KeySource,
     shell::{At, Shell},
     titlebar,
     ui::{self, sentence},
@@ -238,6 +239,15 @@ impl Shell {
         threads
     }
 
+    pub fn cover_pages(&mut self, cx: &mut Context<Self>) {
+        let is_covered = self.covers_pages(KeySource::ExtensionPage, cx);
+        self.html
+            .update(cx, |html, cx| html.set_covered(is_covered, cx));
+        for (_, card) in self.cards.iter_mut() {
+            card.set_covered(is_covered, cx);
+        }
+    }
+
     pub fn let_go_of_cards(&self, cx: &App) {
         for (web, _) in self.card_webs(cx) {
             web.let_go();
@@ -257,6 +267,11 @@ impl Shell {
         let thread = self.side.thread?;
         let key = self.side.tabs.main_at.clone()?;
         Some(CardId::new(thread, key))
+    }
+
+    fn is_in_the_active_tab(&self, panel: &str) -> bool {
+        let active = self.side.tabs.main_at.as_ref();
+        active.is_some_and(|key| key.tool() == Some(panel))
     }
 
     pub fn has_active_tab(&self) -> bool {
@@ -441,17 +456,43 @@ impl Shell {
             #[cfg(target_os = "linux")]
             CardEvent::ReleasePage => self.let_go_of_page(cx),
             #[cfg(target_os = "linux")]
-            CardEvent::WebShortcut(action) => window.dispatch_action(action.boxed_clone(), cx),
+            CardEvent::WebShortcut(action) => {
+                self.run_shortcut(KeySource::Preview, action.boxed_clone(), window, cx);
+            }
             CardEvent::PageWants {
                 page,
                 thread,
                 wants,
             } => self.page_wants(page, *thread, wants, window, cx),
-            CardEvent::KeyFromPage { key, modifiers } => {
-                self.key_from_page(key, *modifiers, window, cx);
+            CardEvent::KeyFromPage {
+                panel,
+                key,
+                modifiers,
+            } => {
+                let source = match self.is_in_the_active_tab(panel) {
+                    true => KeySource::ExtensionTab,
+                    false => KeySource::ExtensionPage,
+                };
+                self.key_from_page(source, key, *modifiers, window, cx);
             }
-            CardEvent::KeyUpFromPage(key) => self.a_key_was_released(key, cx),
-            CardEvent::PointerDownInPage => self.a_page_was_pressed(window, cx),
+            CardEvent::FromPage {
+                frame,
+                request,
+                event,
+            } => {
+                if self.refuses_when_covered(frame, *request, cx) {
+                    return;
+                }
+                if !matches!(
+                    **event,
+                    CardEvent::Confirm { .. } | CardEvent::RunPanelAction(_)
+                ) {
+                    let _ = frame.update(cx, |frame, _| frame.accept(*request));
+                }
+                self.handle_card_event(event, window, cx);
+            }
+            CardEvent::KeyUpInPage(key) => self.talk_key_was_released(key, cx),
+            CardEvent::CoverPressed => self.a_page_was_pressed(window, cx),
             CardEvent::PageUsed => self.is_used_in_a_page(cx),
             CardEvent::RunPanelAction(action) => self.run_panel_action(
                 action.thread,
