@@ -3,10 +3,17 @@ use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 pub const MOST_ROWS: usize = 6;
+pub const MOST_PARTS: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetActivity {
     pub since: Periods,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_from_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_until_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -29,9 +36,21 @@ pub struct Amounts {
     pub commits: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PartCounts {
+    pub projects: u64,
+    pub profiles: u64,
+    pub models: u64,
+    pub devices: u64,
+    pub threads: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Activity {
+    pub has_bounds: bool,
+    pub part_counts: PartCounts,
     pub all: Amounts,
     pub details: Details,
     pub starts: Vec<u64>,
@@ -72,4 +91,5 @@ pub struct Details {
     pub turns_with_commits_counted: u64,
     pub turns_blocked: u64,
     pub turns_with_blocks_counted: u64,
+    pub priced_tokens: u64,
 }

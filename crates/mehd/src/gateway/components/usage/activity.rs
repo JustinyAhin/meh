@@ -1,7 +1,7 @@
 use super::{Book, Parents, capped, id, latest_parents};
 use crate::gateway::base::db::{self, Stored as Kept};
 use meh_link::api::{
-    activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
+    activity::{Activity, Amounts, Details, GetActivity, MOST_PARTS, Part, PartCounts},
     ancestors,
     usage::{Did, Made, TurnUsed},
 };
@@ -226,7 +226,7 @@ impl<Id: Clone + Eq + std::hash::Hash + Ord> Sums<Id> {
         for of in by {
             let mut some: Vec<_> = all.iter().filter(|(_, sum)| of(sum) > 0).collect();
             some.sort_by(|(a, one), (b, other)| of(other).cmp(&of(one)).then(a.cmp(b)));
-            kept.extend(some.into_iter().take(MOST_ROWS).cloned());
+            kept.extend(some.into_iter().take(MOST_PARTS).cloned());
         }
         let part = |(id, amounts)| Part {
             id,
@@ -251,8 +251,10 @@ impl Book {
             let db = db.transaction()?;
             let only = Only::of(asked, knows);
             let starts: Vec<_> = asked.since.starts().iter().copied().map(capped).collect();
-            let ends = starts.iter().skip(1).copied().chain([i64::MAX]);
+            let chart_end = asked.until_ms.map(capped).unwrap_or(i64::MAX);
+            let ends = starts.iter().skip(1).copied().chain([chart_end]);
             let mut found = Activity {
+                has_bounds: true,
                 starts: asked.since.starts().to_vec(),
                 ..Activity::default()
             };
@@ -268,7 +270,17 @@ impl Book {
                 })?;
                 found.periods.push(its);
             }
-            let whole = only.between(&starts[0], &i64::MAX);
+            let whole_from = asked
+                .focus_from_ms
+                .map(capped)
+                .unwrap_or(starts[0])
+                .max(starts[0]);
+            let whole_to = asked
+                .focus_until_ms
+                .map(capped)
+                .unwrap_or(chart_end)
+                .min(chart_end);
+            let whole = only.between(&whole_from, &whole_to);
             found.details = details(&db, &whole)?;
             parts(&db, &whole, knows, &mut found)?;
             Ok(found)
@@ -283,7 +295,9 @@ fn details(db: &Connection, whole: &[&dyn ToSql; 6]) -> Kept<Details> {
              coalesce(sum(steps), 0), coalesce(sum(failed), 0), coalesce(sum(compacted), 0),
              coalesce(sum(asked), 0), coalesce(sum(added), 0), coalesce(sum(removed), 0),
              count(steps), count(commits), sum(cost_micros),
-             coalesce(sum(was_blocked), 0), count(was_blocked)
+             coalesce(sum(was_blocked), 0), count(was_blocked),
+             coalesce(sum(CASE WHEN cost_micros IS NOT NULL
+                 THEN input + output + cache_read + cache_write ELSE 0 END), 0)
          FROM used WHERE {ASKED_FOR}"
     ))?;
     Ok(query.query_row(&whole[..], |row| {
@@ -305,6 +319,7 @@ fn details(db: &Connection, whole: &[&dyn ToSql; 6]) -> Kept<Details> {
             cost_micros: row.get::<_, Option<i64>>(14)?.map(i64::cast_unsigned),
             turns_blocked: number(row, 15)?,
             turns_with_blocks_counted: number(row, 16)?,
+            priced_tokens: number(row, 17)?,
             subthreads: 0,
         })
     })?)
@@ -359,6 +374,13 @@ fn parts(
     let subthreads: HashSet<_> = each.iter().map(|(id, _)| id).collect();
     let subthreads = subthreads.iter().filter(|id| parents.contains_key(id));
     found.details.subthreads = subthreads.count() as u64;
+    found.part_counts = PartCounts {
+        projects: by_project.0.len() as u64,
+        profiles: by_profile.0.len() as u64,
+        models: by_model.0.len() as u64,
+        devices: by_device.0.len() as u64,
+        threads: by_thread.0.len() as u64,
+    };
     found.all = all.0.remove(&()).map(|(sum, _)| sum).unwrap_or_default();
     found.projects = by_project.most();
     found.profiles = by_profile.most();

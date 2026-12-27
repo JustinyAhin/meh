@@ -127,6 +127,9 @@ async fn activity_says_what_was_done_by_whom_and_still_counts_whats_gone() {
     until_used(&remote.app, 1).await;
     let asks = |project| GetActivity {
         since: Periods::starting(vec![0]).unwrap(),
+        until_ms: None,
+        focus_from_ms: None,
+        focus_until_ms: None,
         project,
         profile: None,
         model: None,

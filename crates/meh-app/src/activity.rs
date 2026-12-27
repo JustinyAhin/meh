@@ -1,5 +1,5 @@
 use crate::{
-    look::look,
+    look::{look, mix},
     names::Named as _,
     notifications::centred,
     rows::{segment, segments},
@@ -9,23 +9,29 @@ use crate::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     activity::{
-        Asked, Bar, By, Fact, Measure, Opens, Range, Row, agent_facts, bars, beside, headline,
-        is_unknown, rows, token_facts, whats_missing,
+        Asked, By, Chart, Coverage, Fact, FilterChip, FilterKind, Granularity, Measure, Opens,
+        Range, Row, TokenPart, TokenTone, agent_facts, beside, breakdown, chart, coverage,
+        estimated_cost, headline, is_unknown, measure_tooltip, token_parts,
     },
     query::Shows,
 };
-use meh_link::api::activity::{Activity, MOST_ROWS};
+use meh_link::api::activity::Activity;
 
 const CHART: f32 = 140.;
-const ROW: f32 = 32.;
-const NARROW: usize = 60;
-const MEASURE: Pixels = px(124.);
+const ROW: f32 = 30.;
+const NARROW: usize = 28;
+const MEASURE: Pixels = px(120.);
+const ACTIVITY_SEARCH: &str = "activity-breakdown";
 
 #[derive(Default)]
 pub struct View {
     pub asked: Asked,
     measure: Measure,
     by: By,
+    hovered_bar: Option<usize>,
+    expanded: bool,
+    focus_search: bool,
+    coverage_open: bool,
 }
 
 impl Shell {
@@ -43,6 +49,10 @@ impl Shell {
             range: self.fields.activity.asked.range,
             ..asked
         };
+        self.fields.activity.hovered_bar = None;
+        self.fields.activity.expanded = false;
+        self.fields.activity.focus_search = false;
+        self.clear_search(ACTIVITY_SEARCH);
         self.go(At::Activity, window, cx);
         self.follow_whats_shown(cx);
         cx.notify();
@@ -54,12 +64,12 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn render_activity(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.activity_shown();
         let content = match &shown {
             Shows::Here { answer, .. } | Shows::Before { answer, .. } => {
                 let is_old = matches!(shown, Shows::Before { is_slow: true, .. });
-                let found = self.render_what_was_done(answer, cx);
+                let found = self.render_what_was_done(answer, window, cx);
                 found.when(is_old, |found| found.opacity(ui::OLD))
             }
             Shows::Not { why } => div().child(ui::quiet(why.clone(), cx)),
@@ -70,7 +80,7 @@ impl Shell {
         let page = div()
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(px(20.))
             .pb(px(40.))
             .child(self.render_activity_head(cx))
             .child(content);
@@ -80,42 +90,32 @@ impl Shell {
             .overflow_y_scroll()
             .text_color(look(cx).text)
             .text_size(ui::CONTROL)
+            .font_features(ui::even_digits())
             .child(centred(page))
             .into_any_element()
     }
 
     fn render_activity_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let asked = &self.fields.activity.asked;
-        let only = asked.only(&self.hub.read(cx).index);
-        let only = only.into_iter().map(|(by, name)| {
-            let label = format!("Show every {}", by.name().to_lowercase());
-            let remove = ui::icon_button(("everything", by as usize), "x", label, &self.holes, cx);
-            let remove = remove.on_click(cx.listener(move |shell, _, _, cx| {
-                shell.asks_for(|view| view.asked.forget(by), cx);
-            }));
-            div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .h(px(28.))
-                .pl(px(10.))
-                .rounded(px(6.))
-                .bg(look(cx).raise)
-                .child(div().min_w_0().truncate().child(name))
-                .child(remove)
-        });
-        let only: Vec<_> = only.collect();
+        let chips = asked.chips(&self.hub.read(cx).index);
         let shown = self.activity_shown();
         let why_old = shown.here().and_then(|_| shown.why_not());
         let why_old = why_old.map(|why| ui::quiet(why, cx).whitespace_nowrap());
         let range = asked.range;
-        let ranges =
-            Range::ALL.map(|it| {
-                segment(("range", it as usize), it.name(), it == range, cx).on_click(cx.listener(
-                    move |shell, _, _, cx| shell.asks_for(|view| view.asked.range = it, cx),
-                ))
-            });
-        div()
+        let ranges = Range::ALL.map(|it| {
+            segment(("range", it as usize), it.name(), it == range, cx).on_click(cx.listener(
+                move |shell, _, _, cx| {
+                    shell.asks_for(
+                        |view| {
+                            view.asked.set_range(it);
+                            view.hovered_bar = None;
+                        },
+                        cx,
+                    );
+                },
+            ))
+        });
+        let top = div()
             .flex()
             .items_center()
             .justify_between()
@@ -129,33 +129,124 @@ impl Shell {
                     .min_w_0()
                     .gap(px(10.))
                     .child(heading("Activity"))
-                    .children(only)
                     .children(why_old),
             )
-            .child(segments(ranges, cx))
-    }
-
-    fn render_what_was_done(&self, found: &Activity, cx: &mut Context<Self>) -> Div {
-        let measure = self.fields.activity.measure;
-        let bars = bars(found, measure);
-        let facts = div()
-            .flex()
-            .gap(px(36.))
-            .child(render_facts("Tokens", token_facts(found), vec![], cx))
-            .child(render_facts(
-                "Agents",
-                agent_facts(found),
-                whats_missing(found),
-                cx,
-            ));
+            .child(segments(ranges, cx));
+        let has_chips = !chips.is_empty();
+        let chip_row = has_chips.then(|| self.render_filter_chips(chips, cx));
         div()
             .flex()
             .flex_col()
-            .gap(px(28.))
+            .gap(px(8.))
+            .child(top)
+            .children(chip_row)
+    }
+
+    fn render_filter_chips(
+        &self,
+        chips: Vec<FilterChip>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let many = chips.len() > 1;
+        let look = look(cx);
+        let items = chips.into_iter().enumerate().map(|(at, chip)| {
+            let kind = chip.kind;
+            let remove =
+                ui::icon_button(("chip-clear", at), "x", chip.clear_label, &self.holes, cx)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.clear_search(ACTIVITY_SEARCH);
+                        shell.asks_for(
+                            |view| {
+                                match kind {
+                                    FilterKind::Time => view.asked.clear_time(),
+                                    FilterKind::By(by) => {
+                                        view.asked.forget(by);
+                                        view.by = by;
+                                    }
+                                }
+                                view.expanded = false;
+                                view.focus_search = false;
+                                view.hovered_bar = None;
+                            },
+                            cx,
+                        );
+                    }));
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .h(px(28.))
+                .pl(px(10.))
+                .rounded(px(6.))
+                .bg(look.raise)
+                .text_size(px(13.))
+                .child(div().min_w_0().truncate().child(chip.label))
+                .child(remove)
+        });
+        let clear_all = many.then(|| {
+            div()
+                .id("activity-clear-all")
+                .role(Role::Button)
+                .named("Clear all filters")
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .h(px(28.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .text_color(look.quiet)
+                .cursor_pointer()
+                .hover(|style| style.bg(look.raise).text_color(look.text))
+                .ring(look.focus)
+                .child("Clear all")
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.clear_search(ACTIVITY_SEARCH);
+                    shell.asks_for(
+                        |view| {
+                            view.asked.clear_filters();
+                            view.by = By::Project;
+                            view.hovered_bar = None;
+                            view.expanded = false;
+                            view.focus_search = false;
+                        },
+                        cx,
+                    );
+                }))
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .children(items)
+            .children(clear_all)
+    }
+
+    fn render_what_was_done(
+        &mut self,
+        found: &Activity,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let now = meh_client::now_ms();
+        let view = &self.fields.activity;
+        let built_chart = chart(found, &view.asked, view.measure, now);
+        let facts = div()
+            .flex()
+            .gap(px(36.))
+            .child(self.render_token_details(found, cx))
+            .child(render_agent_facts(agent_facts(found), cx));
+        let cov = coverage(found).map(|cov| self.render_coverage(cov, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
             .child(self.render_measures(found, cx))
-            .child(self.render_bars(bars, cx))
-            .child(self.render_parts(found, cx))
+            .child(self.render_chart(built_chart, cx))
+            .child(self.render_breakdown(found, window, cx))
             .child(facts)
+            .children(cov)
     }
 
     fn render_measures(
@@ -167,6 +258,7 @@ impl Shell {
         let chosen = self.fields.activity.measure;
         let each = Measure::ALL.map(|measure| {
             let on = measure == chosen;
+            let tip = measure_tooltip(found, measure);
             div()
                 .id(("measure", measure as usize))
                 .role(Role::RadioButton)
@@ -180,11 +272,12 @@ impl Shell {
                 .cursor_pointer()
                 .lit(on.then_some(look.raise_2), look.raise)
                 .ring(look.focus)
-                .child(measure.name())
+                .tooltip(ui::tip(tip, &self.holes))
+                .child(div().text_size(px(13.)).truncate().child(measure.name()))
                 .child(
                     div()
-                        .text_size(px(24.))
-                        .line_height(relative(1.3))
+                        .text_size(px(23.))
+                        .line_height(relative(1.35))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(headline(found, measure)),
@@ -195,7 +288,13 @@ impl Shell {
                         .truncate(),
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.asks_for(|view| view.measure = measure, cx);
+                    shell.asks_for(
+                        |view| {
+                            view.measure = measure;
+                            view.hovered_bar = None;
+                        },
+                        cx,
+                    );
                 }))
         });
         div()
@@ -206,18 +305,88 @@ impl Shell {
             .children(each)
     }
 
-    fn render_bars(&self, bars: Vec<Bar>, cx: &App) -> impl IntoElement + use<> {
+    fn render_chart(&self, built: Chart, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let measure = self.fields.activity.measure;
-        let between = if bars.len() > NARROW { 0.5 } else { 1. };
-        let marks: Vec<_> = bars.iter().map(|bar| bar.mark.clone()).collect();
-        let columns = bars.into_iter().enumerate().map(|(at, bar)| {
+        let view = &self.fields.activity;
+        let hovered = view
+            .hovered_bar
+            .and_then(|at| built.bars.get(at))
+            .map(|bar| bar.readout.clone());
+        let readout = hovered.unwrap_or_else(|| built.description.clone());
+        let gran_toggle = (view.asked.range == Range::Week).then(|| {
+            let active = view.asked.granularity;
+            let items = Granularity::ALL.map(|it| {
+                segment(("granularity", it as usize), it.name(), it == active, cx).on_click(
+                    cx.listener(move |shell, _, _, cx| {
+                        shell.asks_for(
+                            |view| {
+                                view.asked.set_granularity(it);
+                                view.hovered_bar = None;
+                            },
+                            cx,
+                        );
+                    }),
+                )
+            });
+            segments(items, cx)
+        });
+        let header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .min_h(px(30.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(12.))
+                    .min_w_0()
+                    .child(title(built.heading.clone()))
+                    .child(ui::quiet(readout, cx).text_size(px(12.)).truncate()),
+            )
+            .children(gran_toggle);
+
+        let show_labels = built.show_bar_labels;
+        let dense = built.is_dense;
+        let can_filter = built.can_filter_time;
+        let between = if built.bars.len() > NARROW { 0.5 } else { 1. };
+        let marks: Vec<_> = built
+            .bars
+            .iter()
+            .map(|bar| (bar.mark.clone(), bar.is_selected))
+            .collect();
+        let columns = built.bars.into_iter().enumerate().map(|(at, bar)| {
             let height = if bar.share > 0. {
                 (bar.share * CHART).max(2.)
             } else {
                 0.
             };
-            div()
+            let label = (show_labels && bar.share > 0.).then(|| {
+                div()
+                    .px(px(3.))
+                    .mb(px(4.))
+                    .bg(look.ink)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
+                    .child(bar.value.clone())
+            });
+            let bar_color = if bar.is_selected { look.text } else { look.bar };
+            let rect = div()
+                .h(px(height))
+                .bg(bar_color)
+                .group_hover("bar", |el| el.bg(look.text));
+            let rect = if show_labels {
+                rect.w(relative(0.56)).max_w(px(50.)).rounded_t(px(3.))
+            } else {
+                rect.w_full()
+                    .max_w(px(24.))
+                    .rounded_t(px(if height >= 4. { 2. } else { 0. }))
+            };
+            let clicked = bar.clone();
+            let col = div()
                 .id(("bar", at))
                 .group("bar")
                 .flex_1()
@@ -228,26 +397,56 @@ impl Shell {
                 .justify_end()
                 .items_center()
                 .px(px(between))
-                .tooltip(ui::tip(bar.says, &self.holes))
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(24.))
-                        .h(px(height))
-                        .rounded_t(px(if height >= 4. { 2. } else { 0. }))
-                        .bg(look.bar)
-                        .group_hover("bar", |bar| bar.bg(look.text)),
-                )
+                .tooltip(ui::tip(bar.readout.clone(), &self.holes))
+                .children(label)
+                .child(rect)
+                .on_hover(cx.listener(move |shell, over: &bool, _, cx| {
+                    let next = if *over {
+                        Some(at)
+                    } else if shell.fields.activity.hovered_bar == Some(at) {
+                        None
+                    } else {
+                        return;
+                    };
+                    if shell.fields.activity.hovered_bar != next {
+                        shell.fields.activity.hovered_bar = next;
+                        cx.notify();
+                    }
+                }));
+            if !can_filter {
+                return col;
+            }
+            col.role(Role::Button)
+                .named(bar.readout)
+                .when(!dense, |el| el.tab_index(0).ring(look.focus))
+                .cursor_pointer()
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    let bar = clicked.clone();
+                    shell.asks_for(
+                        |view| {
+                            view.asked.toggle_bar(&bar);
+                            view.hovered_bar = None;
+                        },
+                        cx,
+                    );
+                }))
         });
-        let has_all = marks.iter().all(Option::is_some);
-        let marks = marks.into_iter().map(|mark| {
+
+        let has_all = marks.iter().all(|(mark, _)| mark.is_some());
+        let mark_els = marks.into_iter().map(|(mark, selected)| {
             let mark = mark.map(|mark| {
+                let text = if selected {
+                    div().text_color(look.text).child(mark)
+                } else {
+                    ui::quiet(mark, cx)
+                };
                 div()
                     .absolute()
                     .left_0()
-                    .when(has_all, |mark| mark.right_0().text_center())
+                    .when(has_all && !dense, |mark| mark.right_0().text_center())
                     .whitespace_nowrap()
-                    .child(ui::quiet(mark, cx).text_size(px(12.)))
+                    .text_size(px(12.))
+                    .child(text)
             });
             div()
                 .relative()
@@ -256,42 +455,199 @@ impl Shell {
                 .h(px(16.))
                 .children(mark)
         });
+
+        let has_axis = !built.axis_top.is_empty();
+        let y_axis = has_axis.then(|| {
+            div()
+                .w(px(40.))
+                .flex_none()
+                .h(px(CHART + 12.))
+                .my(px(-6.))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .items_end()
+                .text_size(px(11.))
+                .line_height(px(12.))
+                .child(ui::quiet(built.axis_top, cx))
+                .child(ui::quiet(built.axis_mid, cx))
+                .child(ui::quiet("0", cx))
+        });
+
+        let grid_top = has_axis.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .border_t_1()
+                .border_color(look.line)
+        });
+        let grid_mid = has_axis.then(|| {
+            div()
+                .absolute()
+                .top(px(CHART / 2.))
+                .left_0()
+                .right_0()
+                .border_t_1()
+                .border_color(look.line)
+        });
+
+        let plot = div()
+            .relative()
+            .h(px(CHART))
+            .border_b_1()
+            .border_color(look.line)
+            .children(grid_top)
+            .children(grid_mid)
+            .child(div().absolute().inset_0().flex().children(columns));
+
         div()
             .id("bars")
-            .role(Role::Image)
-            .aria_label(format!("{} over time", measure.name()))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(10.))
+            .child(header)
             .child(
-                div()
-                    .h(px(CHART))
-                    .flex()
-                    .border_b_1()
-                    .border_color(look.line)
-                    .children(columns),
+                div().flex().gap(px(8.)).children(y_axis).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(plot)
+                        .child(div().flex().children(mark_els)),
+                ),
             )
-            .child(div().flex().children(marks))
     }
 
-    fn render_parts(&self, found: &Activity, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let view = &self.fields.activity;
-        let (chosen, measure) = (view.by, view.measure);
-        let by = By::ALL.map(|by| {
-            segment(("by", by as usize), by.name(), by == chosen, cx).on_click(
-                cx.listener(move |shell, _, _, cx| shell.asks_for(|view| view.by = by, cx)),
-            )
-        });
-        let rows = rows(found, &view.asked, chosen, measure);
-        let is_empty = rows.is_empty();
-        let nothing = match is_unknown(found, measure) {
-            true => "Not counted yet",
-            false => "Nothing yet",
+    fn render_breakdown(
+        &mut self,
+        found: &Activity,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (chosen, measure, expanded, focus_search) = {
+            let view = &mut self.fields.activity;
+            let focus = std::mem::take(&mut view.focus_search);
+            (view.by, view.measure, view.expanded, focus)
         };
-        let rows = rows.into_iter().enumerate();
-        let rows: Vec<_> = rows
-            .map(|(at, row)| self.render_part(at, row, cx))
+        let pre = {
+            let hub = self.hub.read(cx);
+            breakdown(
+                found,
+                &self.fields.activity.asked,
+                &hub.index,
+                chosen,
+                measure,
+                expanded,
+                "",
+            )
+        };
+        let search_placeholder = format!("Search {}", chosen.plural());
+        let search = if expanded && pre.can_search {
+            self.search_box(
+                ACTIVITY_SEARCH,
+                search_placeholder.into(),
+                focus_search,
+                window,
+                cx,
+            )
+        } else {
+            Default::default()
+        };
+        let shown = if search.is_on() {
+            let hub = self.hub.read(cx);
+            breakdown(
+                found,
+                &self.fields.activity.asked,
+                &hub.index,
+                chosen,
+                measure,
+                expanded,
+                &search.typed,
+            )
+        } else {
+            pre
+        };
+        let by = By::ALL.map(|by| {
+            segment(("by", by as usize), by.name(), by == chosen, cx).on_click(cx.listener(
+                move |shell, _, _, cx| {
+                    shell.clear_search(ACTIVITY_SEARCH);
+                    shell.asks_for(
+                        |view| {
+                            view.by = by;
+                            view.expanded = false;
+                            view.focus_search = false;
+                        },
+                        cx,
+                    );
+                },
+            ))
+        });
+
+        let is_empty = shown.rows.is_empty();
+        let has_percent = shown.rows.iter().any(|row| row.percent.is_some());
+        let nothing = if search.is_on() {
+            "No matches"
+        } else if is_unknown(found, measure) {
+            "Not counted yet"
+        } else {
+            "Nothing yet"
+        };
+        let name_width = if chosen == By::Thread {
+            px(260.)
+        } else {
+            px(180.)
+        };
+        let rows: Vec<_> = shown
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, row)| self.render_part(at, row, has_percent, name_width, cx))
             .collect();
+
+        let look = look(cx);
+        let toggle = shown.toggle_label.map(|label| {
+            let should_focus = shown.can_search;
+            div()
+                .id("activity-search-toggle")
+                .role(Role::Button)
+                .named(label.clone())
+                .tab_index(0)
+                .text_size(px(12.))
+                .text_color(look.quiet)
+                .cursor_pointer()
+                .hover(|style| style.text_color(look.text))
+                .ring(look.focus)
+                .child(label)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    let next = !shell.fields.activity.expanded;
+                    if !next {
+                        shell.clear_search(ACTIVITY_SEARCH);
+                    }
+                    shell.fields.activity.expanded = next;
+                    shell.fields.activity.focus_search = next && should_focus;
+                    cx.notify();
+                }))
+        });
+
+        let summary = shown
+            .summary
+            .map(|words| ui::quiet(words, cx).text_size(px(13.)));
+
+        let footer = (!is_empty || search.is_on() || expanded).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .pt(px(4.))
+                .child(ui::quiet(shown.hint, cx).text_size(px(12.)))
+                .children(toggle)
+        });
+
         div()
             .flex()
             .flex_col()
@@ -303,52 +659,95 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .gap(px(8.))
-                    .child(title(format!("{} by", measure.name())))
+                    .child(title(shown.heading))
                     .child(segments(by, cx)),
             )
-            .child(
-                div()
-                    .h(px(ROW * MOST_ROWS as f32))
-                    .mx(px(-8.))
-                    .children(rows)
-                    .when(is_empty, |all| {
-                        all.child(ui::quiet(nothing, cx).px(px(8.)).py(px(7.)))
-                    }),
-            )
+            .children(summary)
+            .children(search.field)
+            .child(div().mx(px(-8.)).children(rows).when(is_empty, |all| {
+                all.child(ui::quiet(nothing, cx).px(px(8.)).py(px(7.)))
+            }))
+            .children(footer)
     }
 
-    fn render_part(&self, at: usize, row: Row, cx: &mut Context<Self>) -> AnyElement {
+    fn render_part(
+        &self,
+        at: usize,
+        row: Row,
+        has_percent: bool,
+        name_width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
+        let value = if row.is_other {
+            ui::quiet(row.says, cx)
+        } else {
+            div().child(row.says)
+        };
+        let percent = has_percent.then(|| {
+            ui::quiet(row.percent.unwrap_or_else(|| "–".into()), cx)
+                .w(px(50.))
+                .flex_none()
+                .text_right()
+                .text_size(px(12.))
+        });
+        let tip = row.name.clone();
         let line = div()
             .id(("part", at))
+            .group("part")
             .flex()
             .items_center()
-            .gap(px(14.))
+            .gap(px(12.))
             .h(px(ROW))
             .px(px(8.))
             .rounded(px(6.))
-            .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
+            .text_size(px(13.))
+            .tooltip(ui::tip(tip, &self.holes))
             .child(
-                div().w(px(220.)).flex_none().child(
+                div()
+                    .w(name_width)
+                    .flex_none()
+                    .truncate()
+                    .when(row.is_other, |el| el.text_color(look.quiet))
+                    .child(row.name.clone()),
+            )
+            .child(
+                div().flex_1().min_w(px(60.)).child(
                     div()
-                        .h(px(8.))
+                        .h(px(7.))
                         .w(relative(row.share.max(0.01)))
                         .rounded_r(px(4.))
-                        .bg(look.bar),
+                        .bg(look.bar)
+                        .group_hover("part", |el| el.bg(look.text)),
                 ),
             )
-            .child(ui::quiet(row.says, cx).w(px(72.)).flex_none().text_right());
+            .child(value.w(px(72.)).flex_none().text_right())
+            .children(percent);
         let line = match row.opens {
             Opens::Nothing => {
-                let line = line.border_1().border_color(transparent_black());
                 return line.into_any_element();
             }
             Opens::Thread(thread) => line.on_click(cx.listener(move |shell, _, window, cx| {
                 shell.go(At::Thread(thread), window, cx);
             })),
-            Opens::Only(asked) => line.on_click(cx.listener(move |shell, _, _, cx| {
+            Opens::Only(asked, pivot) => line.on_click(cx.listener(move |shell, _, _, cx| {
                 let asked = (*asked).clone();
-                shell.asks_for(|view| view.asked = asked, cx);
+                shell.clear_search(ACTIVITY_SEARCH);
+                shell.asks_for(
+                    |view| {
+                        view.asked = asked;
+                        view.by = pivot;
+                        view.expanded = false;
+                        view.focus_search = false;
+                        view.hovered_bar = None;
+                    },
+                    cx,
+                );
+            })),
+            Opens::Expand => line.on_click(cx.listener(|shell, _, _, cx| {
+                shell.fields.activity.expanded = true;
+                shell.fields.activity.focus_search = true;
+                cx.notify();
             })),
         };
         line.role(Role::Link)
@@ -359,34 +758,186 @@ impl Shell {
             .ring(look.focus)
             .into_any_element()
     }
+
+    fn render_token_details(&self, found: &Activity, cx: &App) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let parts = token_parts(found);
+        let total: u64 = parts.iter().map(|it| it.amount).sum();
+        let strip = (total > 0).then(|| {
+            let segments = parts.iter().filter(|it| it.amount > 0).map(|part| {
+                let tone = token_tone_color(part.tone, &look);
+                let share = part.amount as f32 / total as f32;
+                let tip = format!("{} · {}", part.name, part.percent);
+                div()
+                    .id(("token-seg", part.tone as usize))
+                    .h_full()
+                    .w(relative(share))
+                    .min_w(px(3.))
+                    .bg(tone)
+                    .tooltip(ui::tip(tip, &self.holes))
+            });
+            div()
+                .flex()
+                .gap(px(2.))
+                .h(px(6.))
+                .w_full()
+                .rounded(px(2.))
+                .overflow_hidden()
+                .mt(px(8.))
+                .mb(px(8.))
+                .children(segments)
+        });
+        let rows = parts.into_iter().map(|part: TokenPart| {
+            let swatch = div()
+                .size(px(7.))
+                .rounded(px(2.))
+                .flex_none()
+                .bg(token_tone_color(part.tone, &look));
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .h(px(28.))
+                .text_size(px(13.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(swatch)
+                        .child(part.name),
+                )
+                .child(ui::quiet(part.says, cx))
+        });
+        let cost = estimated_cost(found).map(|amount| {
+            div()
+                .mt(px(12.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(look.raise)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(div().text_size(px(13.)).child("Estimated API cost"))
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(amount),
+                        ),
+                )
+                .child(
+                    ui::quiet("Known rates only. Your bill may differ.", cx)
+                        .text_size(px(12.))
+                        .mt(px(4.)),
+                )
+        });
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(title("Tokens"))
+            .children(strip)
+            .children(rows)
+            .children(cost)
+    }
+
+    fn render_coverage(&self, cov: Coverage, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let open = self.fields.activity.coverage_open;
+        let toggle = div()
+            .id("activity-coverage")
+            .role(Role::Button)
+            .aria_expanded(open)
+            .named("Data coverage")
+            .tab_index(0)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .cursor_pointer()
+            .ring(look.focus)
+            .child(title("Data coverage"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(ui::quiet(cov.summary, cx).text_size(px(12.)))
+                    .child(
+                        ui::icon(if open { "minus" } else { "plus" })
+                            .size(px(14.))
+                            .text_color(look.quiet),
+                    ),
+            )
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.fields.activity.coverage_open = !shell.fields.activity.coverage_open;
+                cx.notify();
+            }));
+        let details = open.then(|| {
+            let rows = cov.rows.into_iter().map(|(name, says)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(26.))
+                    .text_size(px(13.))
+                    .child(name)
+                    .child(ui::quiet(says, cx))
+            });
+            div()
+                .flex()
+                .flex_col()
+                .pt(px(8.))
+                .children(rows)
+                .child(ui::quiet(cov.note, cx).text_size(px(12.)).pt(px(6.)))
+        });
+        div()
+            .rounded(px(8.))
+            .bg(look.raise)
+            .px(px(12.))
+            .py(px(10.))
+            .child(toggle)
+            .children(details)
+    }
+}
+
+fn token_tone_color(tone: TokenTone, look: &crate::look::Look) -> Rgba {
+    match tone {
+        TokenTone::CacheRead => mix(look.ink, look.text, 0.52),
+        TokenTone::CacheWrite => mix(look.ink, look.text, 0.36),
+        TokenTone::Output => mix(look.ink, look.text, 0.88),
+        TokenTone::NewInput => mix(look.ink, look.text, 0.24),
+    }
 }
 
 fn title(words: impl Into<SharedString>) -> Div {
-    div().font_weight(FontWeight::SEMIBOLD).child(words.into())
+    div()
+        .text_size(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(words.into())
 }
 
-fn render_facts(
-    name: &'static str,
-    facts: Vec<Fact>,
-    missing: Vec<String>,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let facts = facts.into_iter().map(|(name, says)| {
+fn render_agent_facts(facts: Vec<Fact>, cx: &App) -> impl IntoElement + use<> {
+    let rows = facts.into_iter().map(|(name, says)| {
         div()
             .flex()
             .items_center()
             .justify_between()
-            .h(px(30.))
+            .gap(px(8.))
+            .h(px(28.))
+            .text_size(px(13.))
             .child(name)
             .child(ui::quiet(says, cx))
     });
-    let missing = missing
-        .into_iter()
-        .map(|words| ui::quiet(words, cx).text_size(px(12.)).pt(px(4.)));
     div()
         .flex_1()
         .min_w_0()
-        .child(title(name))
-        .children(facts)
-        .children(missing)
+        .child(title("Agents").mb(px(6.)))
+        .children(rows)
 }

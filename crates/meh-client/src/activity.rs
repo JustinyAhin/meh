@@ -1,4 +1,5 @@
 use crate::{
+    find::is_many,
     link::BoxFuture,
     query::{Gets, Query, Version},
     words,
@@ -6,19 +7,22 @@ use crate::{
 use meh_link::{
     api::{
         Endpoint as _, Index,
-        activity::{Activity, Amounts, GetActivity, MOST_ROWS, Part},
+        activity::{Activity, Amounts, GetActivity, MOST_PARTS, MOST_ROWS, Part},
         usage::Periods,
     },
     client::ClientError,
+    find::score,
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 
-const HOUR: u64 = 60 * 60 * 1000;
+const MINUTE: u64 = 60 * 1000;
+const HOUR: u64 = 60 * MINUTE;
 const A_DAY_AT_MOST: u64 = 25 * HOUR;
 const A_WEEK_AT_MOST: u64 = 8 * words::DAY_MS;
 const MONTHS: usize = 120;
 const FEWEST_MONTHS: usize = 12;
 const EACH_MONTH_NAMED: usize = 18;
+const MAX_SEARCH_ROWS: usize = 30;
 const SOON_MS: u64 = 10_000;
 const LATER_MS: u64 = 60_000;
 
@@ -47,7 +51,7 @@ impl Range {
         let noon = words::start_of_day(now) + words::DAY_MS / 2;
         let day = |back: u64| words::start_of_day(noon - back * words::DAY_MS);
         match self {
-            Self::Week => (day(6)..=now).step_by(HOUR as usize).collect(),
+            Self::Week => (0..7).rev().map(day).collect(),
             Self::Month => (0..30).rev().map(day).collect(),
             Self::Year => (0..52).rev().map(|week| day(week * 7 + 6)).collect(),
             Self::All => {
@@ -60,25 +64,88 @@ impl Range {
         }
     }
 
+    pub fn hourly_starts(self, now: u64) -> Vec<u64> {
+        let noon = words::start_of_day(now) + words::DAY_MS / 2;
+        let start = words::start_of_day(noon - 6 * words::DAY_MS);
+        (start..=now).step_by(HOUR as usize).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Granularity {
+    #[default]
+    Daily,
+    Hourly,
+}
+
+impl Granularity {
+    pub const ALL: [Self; 2] = [Self::Daily, Self::Hourly];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Daily => "Daily",
+            Self::Hourly => "Hourly",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Interval {
+    pub from_ms: u64,
+    pub until_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PeriodScale {
+    Hour,
+    Day,
+    Week,
+    Month,
+}
+
+impl PeriodScale {
     fn of(starts: &[u64]) -> Self {
         let apart = match starts {
             [first, second, ..] => second.saturating_sub(*first),
             _ => HOUR,
         };
-        match apart {
-            apart if apart <= HOUR => Self::Week,
-            apart if apart <= A_DAY_AT_MOST => Self::Month,
-            apart if apart <= A_WEEK_AT_MOST => Self::Year,
-            _ => Self::All,
+        Self::of_span(apart)
+    }
+
+    fn of_span(span: u64) -> Self {
+        match span {
+            span if span <= HOUR => Self::Hour,
+            span if span <= A_DAY_AT_MOST => Self::Day,
+            span if span <= A_WEEK_AT_MOST => Self::Week,
+            _ => Self::Month,
+        }
+    }
+
+    fn unit_name(self) -> &'static str {
+        match self {
+            Self::Hour => "hour",
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
         }
     }
 
     fn says(self, start: u64) -> String {
         let how = match self {
-            Self::Week => "%a %-d %b, %H:%M",
-            Self::Month => "%a %-d %b",
-            Self::Year => "Week of %-d %b",
-            Self::All => "%b %Y",
+            Self::Hour => "%a %-d %b, %H:%M",
+            Self::Day => "%a %-d %b",
+            Self::Week => "Week of %-d %b",
+            Self::Month => "%b %Y",
+        };
+        words::local(start).strftime(how).to_string()
+    }
+
+    fn chip_label(self, start: u64) -> String {
+        let how = match self {
+            Self::Hour => "%a %-d · %H:%M",
+            Self::Day => "%a %-d %b",
+            Self::Week => "Week of %-d %b",
+            Self::Month => "%b %Y",
         };
         words::local(start).strftime(how).to_string()
     }
@@ -86,14 +153,25 @@ impl Range {
     fn marks(self, start: u64, bars: usize) -> Option<String> {
         let at = words::local(start);
         let how = match self {
-            Self::Week if at.hour() == 0 => "%a %-d",
-            Self::Month if at.strftime("%u").to_string() == "1" => "%-d %b",
-            Self::Year if at.day() <= 7 => "%b",
-            Self::All if at.month() == 1 => "%Y",
-            Self::All if bars <= EACH_MONTH_NAMED => "%b",
+            Self::Hour if bars <= 25 && at.hour() % 4 == 0 => "%H:%M",
+            Self::Hour if bars > 25 && at.hour() == 0 => "%a %-d",
+            Self::Day if bars <= 7 => "%a %-d",
+            Self::Day if at.strftime("%u").to_string() == "1" => "%-d %b",
+            Self::Week if at.day() <= 7 => "%b",
+            Self::Month if at.month() == 1 => "%Y",
+            Self::Month if bars <= EACH_MONTH_NAMED => "%b",
             _ => return None,
         };
         Some(at.strftime(how).to_string())
+    }
+
+    fn next_start(self, start: u64) -> u64 {
+        match self {
+            Self::Hour => start.saturating_add(HOUR),
+            Self::Day => next_day(start),
+            Self::Week => days_after(start, 7),
+            Self::Month => next_month(start),
+        }
     }
 }
 
@@ -101,6 +179,30 @@ fn start_of_month(ms: u64) -> u64 {
     let day = words::local(ms).day().unsigned_abs();
     let noon = words::start_of_day(ms) + words::DAY_MS / 2;
     words::start_of_day(noon - u64::from(day - 1) * words::DAY_MS)
+}
+
+fn next_day(start: u64) -> u64 {
+    words::start_of_day(start + words::DAY_MS + words::DAY_MS / 2)
+}
+
+fn days_after(start: u64, days: u64) -> u64 {
+    words::start_of_day(start + days * words::DAY_MS + words::DAY_MS / 2)
+}
+
+fn next_month(start: u64) -> u64 {
+    start_of_month(start + 32 * words::DAY_MS)
+}
+
+fn day_hourly_starts(day_ms: u64, now: u64) -> (Vec<u64>, u64) {
+    let end = next_day(day_ms);
+    let last = end.saturating_sub(HOUR).min(now);
+    let starts: Vec<_> = (day_ms..=last).step_by(HOUR as usize).collect();
+    let starts = if starts.is_empty() {
+        vec![day_ms]
+    } else {
+        starts
+    };
+    (starts, end)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -124,11 +226,21 @@ impl Measure {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Work => "Work",
+            Self::Work => "Agent time",
             Self::Tokens => "Tokens",
-            Self::Messages => "Messages",
-            Self::Threads => "Threads",
+            Self::Messages => "Your messages",
+            Self::Threads => "Active threads",
             Self::Commits => "Commits",
+        }
+    }
+
+    pub fn summary_unit(self) -> &'static str {
+        match self {
+            Self::Work => "agent time",
+            Self::Tokens => "tokens",
+            Self::Messages => "messages",
+            Self::Threads => "active threads",
+            Self::Commits => "commits",
         }
     }
 
@@ -144,11 +256,17 @@ impl Measure {
 
     pub fn says(self, amount: u64) -> String {
         match self {
-            Self::Work if amount >= 10 * HOUR => format!("{} h", (amount + HOUR / 2) / HOUR),
+            Self::Work if amount >= 10 * HOUR => {
+                format!("{} h", words::grouped((amount + HOUR / 2) / HOUR))
+            }
             Self::Work => words::spent(amount),
             Self::Tokens => words::tokens(amount),
             Self::Messages | Self::Threads | Self::Commits => words::grouped(amount),
         }
+    }
+
+    pub fn is_additive(self) -> bool {
+        !matches!(self, Self::Threads)
     }
 }
 
@@ -180,11 +298,56 @@ impl By {
             Self::Thread => "Thread",
         }
     }
+
+    pub fn singular(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Profile => "profile",
+            Self::Model => "model",
+            Self::Device => "device",
+            Self::Thread => "thread",
+        }
+    }
+
+    pub fn plural(self) -> &'static str {
+        match self {
+            Self::Project => "projects",
+            Self::Profile => "profiles",
+            Self::Model => "models",
+            Self::Device => "devices",
+            Self::Thread => "threads",
+        }
+    }
+
+    pub fn next_after_filter(self, asked: &Asked) -> Self {
+        match self {
+            Self::Project => Self::Thread,
+            Self::Thread => Self::Thread,
+            _ if asked.project.is_none() => Self::Project,
+            _ => Self::Thread,
+        }
+    }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterKind {
+    Time,
+    By(By),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterChip {
+    pub kind: FilterKind,
+    pub label: String,
+    pub clear_label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Asked {
     pub range: Range,
+    pub granularity: Granularity,
+    pub day_ms: Option<u64>,
+    pub focus: Option<Interval>,
     pub project: Option<ProjectId>,
     pub profile: Option<ProfileId>,
     pub model: Option<String>,
@@ -192,15 +355,159 @@ pub struct Asked {
 }
 
 impl Asked {
+    fn period_bounds(&self, now: u64) -> (Vec<u64>, Option<u64>) {
+        match (self.range, self.granularity, self.day_ms) {
+            (Range::Week, Granularity::Hourly, Some(day_ms)) => {
+                let (starts, end) = day_hourly_starts(day_ms, now);
+                (starts, Some(end))
+            }
+            (Range::Week, Granularity::Hourly, None) => (self.range.hourly_starts(now), None),
+            _ => (self.range.starts(now), None),
+        }
+    }
+
     pub fn request(&self, now: u64) -> GetActivity {
-        let since = Periods::starting(self.range.starts(now));
+        let (starts, until_ms) = self.period_bounds(now);
+        let since = Periods::starting(starts);
         GetActivity {
             since: since.expect("a range is in order, and not too long"),
+            until_ms,
+            focus_from_ms: self.focus.map(|it| it.from_ms),
+            focus_until_ms: self.focus.map(|it| it.until_ms),
             project: self.project,
             profile: self.profile,
             model: self.model.clone(),
             device: self.device,
         }
+    }
+
+    pub fn set_range(&mut self, range: Range) {
+        self.range = range;
+        self.granularity = Granularity::Daily;
+        self.day_ms = None;
+        self.focus = None;
+    }
+
+    pub fn set_granularity(&mut self, granularity: Granularity) {
+        if self.range != Range::Week || self.granularity == granularity {
+            return;
+        }
+        match granularity {
+            Granularity::Daily => {
+                let focused_day = self
+                    .day_ms
+                    .or_else(|| self.focus.map(|it| words::start_of_day(it.from_ms)));
+                self.granularity = Granularity::Daily;
+                self.day_ms = None;
+                self.focus = focused_day.map(|from_ms| Interval {
+                    from_ms,
+                    until_ms: next_day(from_ms),
+                });
+            }
+            Granularity::Hourly => {
+                let drilled_day = self
+                    .focus
+                    .map(|it| words::start_of_day(it.from_ms))
+                    .or(self.day_ms);
+                self.granularity = Granularity::Hourly;
+                self.day_ms = drilled_day;
+                self.focus = None;
+            }
+        }
+    }
+
+    pub fn toggle_bar(&mut self, bar: &Bar) {
+        let interval = Interval {
+            from_ms: bar.from_ms,
+            until_ms: bar.until_ms,
+        };
+        let bar_scale = PeriodScale::of_span(bar.until_ms.saturating_sub(bar.from_ms));
+        match (self.range, bar_scale) {
+            (Range::Week, PeriodScale::Day) => {
+                if self.focus == Some(interval)
+                    || (self.day_ms == Some(bar.from_ms) && self.focus.is_none())
+                {
+                    self.clear_time();
+                } else {
+                    self.day_ms = Some(bar.from_ms);
+                    self.granularity = Granularity::Hourly;
+                    self.focus = None;
+                }
+            }
+            (Range::Week, PeriodScale::Hour) => {
+                if let Some(day_ms) = self.day_ms {
+                    let day_end = next_day(day_ms);
+                    if bar.from_ms < day_ms || bar.from_ms >= day_end {
+                        self.day_ms = Some(words::start_of_day(bar.from_ms));
+                    }
+                }
+                if self.focus == Some(interval) {
+                    self.focus = None;
+                } else {
+                    self.focus = Some(interval);
+                }
+            }
+            (Range::Month, PeriodScale::Day)
+            | (Range::Year, PeriodScale::Week)
+            | (Range::All, PeriodScale::Month) => {
+                if self.focus == Some(interval) {
+                    self.focus = None;
+                } else {
+                    self.focus = Some(interval);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn clear_time(&mut self) {
+        self.day_ms = None;
+        self.focus = None;
+        self.granularity = Granularity::Daily;
+    }
+
+    pub fn clear_filters(&mut self) {
+        self.clear_time();
+        self.project = None;
+        self.profile = None;
+        self.model = None;
+        self.device = None;
+    }
+
+    pub fn is_filtered_by(&self, by: By) -> bool {
+        match by {
+            By::Project => self.project.is_some(),
+            By::Profile => self.profile.is_some(),
+            By::Model => self.model.is_some(),
+            By::Device => self.device.is_some(),
+            By::Thread => false,
+        }
+    }
+
+    pub fn chips(&self, index: &Index) -> Vec<FilterChip> {
+        let mut chips = vec![];
+        if let Some(focus) = self.focus {
+            let scale = PeriodScale::of_span(focus.until_ms.saturating_sub(focus.from_ms));
+            chips.push(FilterChip {
+                kind: FilterKind::Time,
+                label: scale.chip_label(focus.from_ms),
+                clear_label: "Show the full range".into(),
+            });
+        } else if let Some(day_ms) = self.day_ms {
+            chips.push(FilterChip {
+                kind: FilterKind::Time,
+                label: PeriodScale::Day.chip_label(day_ms),
+                clear_label: "Show all 7 days".into(),
+            });
+        }
+        for (by, label) in self.only(index) {
+            chips.push(FilterChip {
+                kind: FilterKind::By(by),
+                label,
+                clear_label: format!("Show every {}", by.singular()),
+            });
+        }
+        chips
     }
 
     pub fn only(&self, index: &Index) -> Vec<(By, String)> {
@@ -227,7 +534,7 @@ impl Asked {
         let model = self
             .model
             .as_deref()
-            .map(|model| (By::Model, called(model)));
+            .map(|model| (By::Model, words::any_model(index, model)));
         [project, profile, model, device]
             .into_iter()
             .flatten()
@@ -245,13 +552,6 @@ impl Asked {
     }
 }
 
-fn called(model: &str) -> String {
-    match model {
-        "" => "Default model".into(),
-        name => name.into(),
-    }
-}
-
 impl Query for Asked {
     type Answer = Activity;
 
@@ -259,15 +559,22 @@ impl Query for Asked {
 
     fn key(&self) -> String {
         format!(
-            "{:?} {:?} {:?} {:?} {:?}",
-            self.range, self.project, self.profile, self.model, self.device
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            self.range,
+            self.granularity,
+            self.day_ms,
+            self.focus,
+            self.project,
+            self.profile,
+            self.model,
+            self.device
         )
     }
 
     fn version(&self, index: &Index) -> Version {
         let ended = index.threads.values().map(|its| its.summary.last_active_ms);
-        let starts = self.range.starts(crate::now_ms());
-        let when = (starts.first(), starts.last());
+        let (starts, until_ms) = self.period_bounds(crate::now_ms());
+        let when = (starts.first().copied(), starts.last().copied(), until_ms);
         let threads = index.threads.iter();
         let parents = threads.filter_map(|(id, its)| Some((id, its.summary.parent?)));
         let parents: Vec<_> = parents.collect();
@@ -289,8 +596,9 @@ impl Query for Asked {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Opens {
-    Only(Box<Asked>),
+    Only(Box<Asked>, By),
     Thread(ThreadId),
+    Expand,
     Nothing,
 }
 
@@ -298,32 +606,250 @@ pub enum Opens {
 pub struct Row {
     pub name: String,
     pub says: String,
+    pub percent: Option<String>,
     pub share: f32,
     pub opens: Opens,
+    pub is_other: bool,
 }
 
-pub fn rows(found: &Activity, asked: &Asked, by: By, measure: Measure) -> Vec<Row> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Breakdown {
+    pub heading: String,
+    pub summary: Option<String>,
+    pub hint: String,
+    pub toggle_label: Option<String>,
+    pub can_search: bool,
+    pub rows: Vec<Row>,
+    pub total_rows: usize,
+}
+
+fn known_part_count(found: &Activity, by: By, returned: usize) -> usize {
+    let reported = match by {
+        By::Project => found.part_counts.projects,
+        By::Profile => found.part_counts.profiles,
+        By::Model => found.part_counts.models,
+        By::Device => found.part_counts.devices,
+        By::Thread => found.part_counts.threads,
+    } as usize;
+    reported.max(returned)
+}
+
+pub fn breakdown(
+    found: &Activity,
+    asked: &Asked,
+    index: &Index,
+    by: By,
+    measure: Measure,
+    expanded: bool,
+    search: &str,
+) -> Breakdown {
+    let heading = format!("{} by {}", measure.name(), by.singular());
+    let all_rows = raw_rows(found, asked, index, by, measure);
+    let returned_rows = all_rows.len();
+    let total_rows = known_part_count(found, by, returned_rows);
+    let can_search = is_many(total_rows);
+    let total = measure.of(&found.all);
+    let is_partition = measure.is_additive() || matches!(by, By::Project | By::Thread);
+    let show_percent = total > 0 && is_partition;
+
+    let summary = build_summary(asked, index, by, measure, &all_rows, total, show_percent);
+    let toggle_label = if expanded {
+        Some(if can_search {
+            "Close search".into()
+        } else {
+            "Show fewer".into()
+        })
+    } else if can_search {
+        Some(format!("Search {}", by.plural()))
+    } else if returned_rows > MOST_ROWS {
+        Some(format!("Show all {}", by.plural()))
+    } else {
+        None
+    };
+
+    let typed = search.trim();
+    if expanded {
+        let filtered: Vec<_> = if typed.is_empty() {
+            all_rows
+        } else {
+            all_rows
+                .into_iter()
+                .filter(|(name, _, _)| score(typed, name, "").is_some())
+                .collect()
+        };
+        let matched_total = filtered.len();
+        let shown: Vec<_> = filtered.into_iter().take(MAX_SEARCH_ROWS).collect();
+        let top = shown.first().map_or(1, |(_, amount, _)| (*amount).max(1));
+        let rows: Vec<_> = shown
+            .into_iter()
+            .map(|(name, amount, opens)| Row {
+                name,
+                says: measure.says(amount),
+                percent: show_percent.then(|| share_percent(amount, total)),
+                share: amount as f32 / top as f32,
+                opens,
+                is_other: false,
+            })
+            .collect();
+        let hint = if total_rows > returned_rows && returned_rows >= MOST_PARTS {
+            format!(
+                "Showing top {} of {} {} — search covers the top {}",
+                rows.len(),
+                words::grouped(total_rows as u64),
+                by.plural(),
+                MOST_PARTS
+            )
+        } else if matched_total > rows.len() {
+            format!(
+                "Showing top {} of {} matches — narrow your search",
+                rows.len(),
+                words::grouped(matched_total as u64)
+            )
+        } else {
+            default_hint(asked, by)
+        };
+        return Breakdown {
+            heading,
+            summary,
+            hint,
+            toggle_label,
+            can_search,
+            rows,
+            total_rows,
+        };
+    }
+
+    let top = all_rows
+        .first()
+        .map_or(1, |(_, amount, _)| (*amount).max(1));
+    let shown_count = all_rows.len().min(MOST_ROWS);
+    let shown_sum: u64 = all_rows
+        .iter()
+        .take(shown_count)
+        .map(|(_, amount, _)| *amount)
+        .sum();
+    let mut rows: Vec<_> = all_rows
+        .into_iter()
+        .take(MOST_ROWS)
+        .map(|(name, amount, opens)| Row {
+            name,
+            says: measure.says(amount),
+            percent: show_percent.then(|| share_percent(amount, total)),
+            share: amount as f32 / top as f32,
+            opens,
+            is_other: false,
+        })
+        .collect();
+
+    let remainder = if is_partition {
+        total.saturating_sub(shown_sum)
+    } else {
+        0
+    };
+    if total_rows > MOST_ROWS && remainder > 0 {
+        rows.push(Row {
+            name: format!("Other {}", by.plural()),
+            says: measure.says(remainder),
+            percent: show_percent.then(|| share_percent(remainder, total)),
+            share: remainder as f32 / top as f32,
+            opens: Opens::Expand,
+            is_other: true,
+        });
+    }
+
+    Breakdown {
+        heading,
+        summary,
+        hint: default_hint(asked, by),
+        toggle_label,
+        can_search,
+        rows,
+        total_rows,
+    }
+}
+
+fn default_hint(asked: &Asked, by: By) -> String {
+    match by {
+        By::Thread => "Select a thread to open it".into(),
+        _ if asked.is_filtered_by(by) => format!("Showing this {}", by.singular()),
+        _ => format!("Select a {} to filter Activity", by.singular()),
+    }
+}
+
+fn build_summary(
+    asked: &Asked,
+    index: &Index,
+    by: By,
+    measure: Measure,
+    rows: &[(String, u64, Opens)],
+    total: u64,
+    show_percent: bool,
+) -> Option<String> {
+    if asked.is_filtered_by(by) {
+        let name = asked
+            .only(index)
+            .into_iter()
+            .find(|(kind, _)| *kind == by)
+            .map(|(_, name)| name)?;
+        return Some(format!("Showing {name}"));
+    }
+    if !show_percent || total == 0 || rows.len() < 2 {
+        return None;
+    }
+    let first = rows[0].1 as f64 / total as f64;
+    if rows.len() >= 3 {
+        let second = rows[1].1 as f64 / total as f64;
+        let combined = first + second;
+        if first < 0.85 && second >= 0.15 && combined >= 0.70 {
+            let pct = (combined * 100.).round() as u64;
+            return Some(format!(
+                "{} and {} accounted for {pct}% of {}.",
+                rows[0].0,
+                rows[1].0,
+                measure.summary_unit()
+            ));
+        }
+    }
+    if first >= 0.50 {
+        let pct = (first * 100.).round() as u64;
+        return Some(format!(
+            "{} accounted for {pct}% of {}.",
+            rows[0].0,
+            measure.summary_unit()
+        ));
+    }
+    None
+}
+
+fn raw_rows(
+    found: &Activity,
+    asked: &Asked,
+    index: &Index,
+    by: By,
+    measure: Measure,
+) -> Vec<(String, u64, Opens)> {
     let only = |change: &dyn Fn(&mut Asked)| {
         let mut next = asked.clone();
         change(&mut next);
-        Opens::Only(Box::new(next))
+        let pivot = by.next_after_filter(&next);
+        Opens::Only(Box::new(next), pivot)
     };
     match by {
-        By::Project => most(&found.projects, measure, "Removed", |id| {
+        By::Project => sorted_parts(&found.projects, measure, "Removed", |id| {
             only(&|next| next.project = Some(*id))
         }),
-        By::Profile => most(&found.profiles, measure, "Removed", |id| {
+        By::Profile => sorted_parts(&found.profiles, measure, "Removed", |id| {
             only(&|next| next.profile = Some(*id))
         }),
-        By::Device => most(&found.devices, measure, "Removed", |id| {
+        By::Device => sorted_parts(&found.devices, measure, "Removed", |id| {
             only(&|next| next.device = Some(*id))
         }),
         By::Model => {
             let named = found.models.iter().map(|part| Part {
-                name: Some(called(&part.id)),
+                name: Some(words::any_model(index, &part.id)),
                 ..part.clone()
             });
-            most(&named.collect::<Vec<_>>(), measure, "", |id| {
+            sorted_parts(&named.collect::<Vec<_>>(), measure, "", |id| {
                 only(&|next| next.model = Some(id.clone()))
             })
         }
@@ -334,7 +860,7 @@ pub fn rows(found: &Activity, asked: &Asked, by: By, measure: Measure) -> Vec<Ro
                     .iter()
                     .any(|it| it.id == *id && it.name.is_some())
             };
-            most(
+            sorted_parts(
                 &found.threads,
                 measure,
                 "Deleted thread",
@@ -347,52 +873,236 @@ pub fn rows(found: &Activity, asked: &Asked, by: By, measure: Measure) -> Vec<Ro
     }
 }
 
-fn most<Id: Ord>(
+fn sorted_parts<Id: Ord>(
     parts: &[Part<Id>],
     measure: Measure,
     unnamed: &str,
     opens: impl Fn(&Id) -> Opens,
-) -> Vec<Row> {
+) -> Vec<(String, u64, Opens)> {
     let amount = |part: &Part<Id>| measure.of(&part.amounts);
     let mut parts: Vec<_> = parts.iter().filter(|part| amount(part) > 0).collect();
     parts.sort_by(|a, b| amount(b).cmp(&amount(a)).then(a.id.cmp(&b.id)));
-    let top = parts.first().map_or(1, |part| amount(part));
-    let rows = parts.into_iter().take(MOST_ROWS).map(|part| Row {
-        name: part.name.clone().unwrap_or_else(|| unnamed.to_owned()),
-        says: measure.says(amount(part)),
-        share: amount(part) as f32 / top as f32,
-        opens: opens(&part.id),
-    });
-    rows.collect()
+    parts
+        .into_iter()
+        .map(|part| {
+            let name = part.name.clone().unwrap_or_else(|| unnamed.to_owned());
+            (name, amount(part), opens(&part.id))
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
+    pub from_ms: u64,
+    pub until_ms: u64,
     pub share: f32,
-    pub says: String,
+    pub value: String,
+    pub readout: String,
     pub mark: Option<String>,
+    pub is_selected: bool,
 }
 
-pub fn bars(found: &Activity, measure: Measure) -> Vec<Bar> {
-    let range = Range::of(&found.starts);
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chart {
+    pub heading: String,
+    pub description: String,
+    pub axis_mid: String,
+    pub axis_top: String,
+    pub show_bar_labels: bool,
+    pub is_dense: bool,
+    pub can_filter_time: bool,
+    pub bars: Vec<Bar>,
+}
+
+pub fn chart(found: &Activity, asked: &Asked, measure: Measure, now: u64) -> Chart {
+    let scale = PeriodScale::of(&found.starts);
     let amounts: Vec<_> = found.periods.iter().map(|its| measure.of(its)).collect();
-    let top = amounts.iter().copied().max().unwrap_or(0).max(1);
     let is_empty = |amount: &&u64| **amount == 0;
-    let before = match range {
-        Range::All => match amounts.iter().take_while(is_empty).count() {
+    let before = match scale {
+        PeriodScale::Month => match amounts.iter().take_while(is_empty).count() {
             all if all == amounts.len() => all.saturating_sub(FEWEST_MONTHS),
             some => some,
         },
         _ => 0,
     };
-    let count = amounts.len() - before;
-    let each = found.starts.iter().copied().zip(amounts).skip(before);
-    let bars = each.map(|(start, amount)| Bar {
-        share: amount as f32 / top as f32,
-        says: format!("{}, {}", measure.says(amount), range.says(start)),
-        mark: range.marks(start, count),
-    });
-    bars.collect()
+    let shown_starts = &found.starts[before..];
+    let shown_amounts = &amounts[before..];
+    let count = shown_starts.len();
+    let show_bar_labels = scale == PeriodScale::Day && count <= 7;
+    let is_dense = count > 28;
+    let peak = shown_amounts.iter().copied().max().unwrap_or(0);
+    let headroom = if show_bar_labels { 1.19 } else { 1.05 };
+    let axis_max = nice_ceiling(measure, peak, headroom);
+    let (axis_top, axis_mid) = if peak == 0 {
+        (String::new(), String::new())
+    } else {
+        (
+            format_axis(measure, axis_max),
+            format_axis(measure, axis_max / 2),
+        )
+    };
+    let bars = shown_starts
+        .iter()
+        .copied()
+        .zip(shown_amounts.iter().copied())
+        .enumerate()
+        .map(|(at, (start, amount))| {
+            let until_ms = shown_starts
+                .get(at + 1)
+                .copied()
+                .unwrap_or_else(|| scale.next_start(start));
+            let value = measure.says(amount);
+            let readout = format!("{} · {value}", scale.says(start));
+            let is_selected = found.has_bounds
+                && asked
+                    .focus
+                    .is_some_and(|it| it.from_ms == start && it.until_ms == until_ms);
+            Bar {
+                from_ms: start,
+                until_ms,
+                share: if peak == 0 {
+                    0.
+                } else {
+                    (amount as f32 / axis_max as f32).clamp(0., 1.)
+                },
+                value,
+                readout,
+                mark: scale.marks(start, count),
+                is_selected,
+            }
+        })
+        .collect();
+    let heading = format!("{} per {}", measure.name(), scale.unit_name());
+    let description = chart_description(found, asked, shown_starts, scale, now);
+    Chart {
+        heading,
+        description,
+        axis_mid,
+        axis_top,
+        show_bar_labels,
+        is_dense,
+        can_filter_time: found.has_bounds,
+        bars,
+    }
+}
+
+fn chart_description(
+    found: &Activity,
+    asked: &Asked,
+    starts: &[u64],
+    scale: PeriodScale,
+    now: u64,
+) -> String {
+    let (Some(&first), Some(&last)) = (starts.first(), starts.last()) else {
+        return String::new();
+    };
+    let chart_end = scale.next_start(last);
+    if found.has_bounds
+        && let Some(focus) = asked.focus
+        && focus.from_ms >= first
+        && focus.from_ms < chart_end
+    {
+        let focus_scale = PeriodScale::of_span(focus.until_ms.saturating_sub(focus.from_ms));
+        return focus_scale.chip_label(focus.from_ms);
+    }
+    match (scale, starts.len()) {
+        (PeriodScale::Hour, ..=25) => {
+            let label = PeriodScale::Day.says(first);
+            if words::same_day(first, now) {
+                format!("{label} · Today so far")
+            } else {
+                label
+            }
+        }
+        (PeriodScale::Hour, _) | (PeriodScale::Day, ..=7) => {
+            let span = format_date_span(first, last);
+            if words::same_day(last, now) {
+                let today = words::local(now).strftime("%A").to_string();
+                format!("{span} · {today} so far")
+            } else {
+                span
+            }
+        }
+        (PeriodScale::Day, _) => format_date_span(first, last),
+        (PeriodScale::Week, _) => "Last 52 weeks".into(),
+        (PeriodScale::Month, _) => {
+            let (a, b) = (words::local(first), words::local(last));
+            if a.year() == b.year() {
+                a.strftime("%Y").to_string()
+            } else {
+                format!("{} – {}", a.strftime("%b %Y"), b.strftime("%b %Y"))
+            }
+        }
+    }
+}
+
+fn format_date_span(first: u64, last: u64) -> String {
+    let (a, b) = (words::local(first), words::local(last));
+    if a.year() == b.year() && a.month() == b.month() {
+        format!("{}–{}", a.strftime("%b %-d"), b.strftime("%-d"))
+    } else if a.year() == b.year() {
+        format!("{} – {}", a.strftime("%b %-d"), b.strftime("%b %-d"))
+    } else {
+        format!("{} – {}", a.strftime("%b %-d %Y"), b.strftime("%b %-d %Y"))
+    }
+}
+
+fn nice_ceiling(measure: Measure, peak: u64, headroom: f64) -> u64 {
+    if peak == 0 {
+        return 1;
+    }
+    if measure == Measure::Work {
+        let unit = if peak >= HOUR {
+            HOUR
+        } else if peak >= MINUTE {
+            MINUTE
+        } else {
+            1000
+        };
+        let scaled = (peak as f64 / unit as f64) * headroom;
+        let nice = nice_even_number(scaled);
+        return (nice * unit as f64).round().max(2. * unit as f64) as u64;
+    }
+    let scaled = peak as f64 * headroom;
+    nice_even_number(scaled).round().max(2.) as u64
+}
+
+fn nice_even_number(value: f64) -> f64 {
+    if value <= 2. {
+        return 2.;
+    }
+    let magnitude = 10f64.powf(value.log10().floor());
+    let norm = value / magnitude;
+    let step = match norm {
+        ..=1.2 => 1.2,
+        ..=1.6 => 1.6,
+        ..=2.0 => 2.0,
+        ..=3.0 if magnitude >= 10. => 3.0,
+        ..=4.0 => 4.0,
+        ..=6.0 => 6.0,
+        ..=8.0 => 8.0,
+        _ => 10.0,
+    };
+    let result = step * magnitude;
+    if result < 10. {
+        (result / 2.).ceil() * 2.
+    } else {
+        result
+    }
+}
+
+fn format_axis(measure: Measure, value: u64) -> String {
+    match measure {
+        Measure::Work if value >= HOUR => {
+            let hours = value as f64 / HOUR as f64;
+            trim_zeros(format!("{hours:.1}")) + "h"
+        }
+        Measure::Work if value >= MINUTE => format!("{}m", (value + MINUTE / 2) / MINUTE),
+        Measure::Work => format!("{}s", value / 1000),
+        Measure::Tokens | Measure::Messages | Measure::Threads | Measure::Commits => {
+            compact_count(value)
+        }
+    }
 }
 
 pub fn is_unknown(found: &Activity, measure: Measure) -> bool {
@@ -416,19 +1126,76 @@ pub fn beside(found: &Activity, measure: Measure) -> String {
     let details = &found.details;
     match measure {
         _ if is_unknown(found, measure) => "not counted yet".into(),
-        Measure::Work => "by agents".into(),
+        Measure::Work => "Across agents".into(),
+        Measure::Tokens if found.all.tokens == 0 => "No tokens".into(),
         Measure::Tokens => format!(
             "{} from cache",
             percent(details.cache_read, found.all.tokens)
         ),
-        Measure::Messages => "from you".into(),
+        Measure::Messages => "Sent to agents".into(),
         Measure::Threads if details.subthreads == 1 => "1 subthread".into(),
         Measure::Threads => format!("{} subthreads", words::grouped(details.subthreads)),
         Measure::Commits => format!(
             "+{} −{}",
-            words::grouped(details.added),
-            words::grouped(details.removed)
+            compact_count(details.added),
+            compact_count(details.removed)
         ),
+    }
+}
+
+pub fn measure_tooltip(found: &Activity, measure: Measure) -> String {
+    let its = &found.details;
+    match measure {
+        Measure::Work => "Time adds up across parallel agents, excluding recorded rests.".into(),
+        Measure::Tokens => "Includes cache reads and writes, new input and output.".into(),
+        Measure::Messages => "Messages you sent to agents.".into(),
+        Measure::Threads => "Distinct active threads, including subthreads.".into(),
+        Measure::Commits => {
+            let lines = format!(
+                "+{} −{} lines.",
+                words::grouped(its.added),
+                words::grouped(its.removed)
+            );
+            if its.turns > 0 && its.turns_with_commits_counted < its.turns {
+                let cov = coverage_percent(its.turns_with_commits_counted, its.turns);
+                format!("{lines} Commits counted for {cov} of turns.")
+            } else {
+                lines
+            }
+        }
+    }
+}
+
+fn compact_count(n: u64) -> String {
+    match n {
+        0..1_000 => words::grouped(n),
+        1_000..999_500 => trim_zeros(format!("{:.1}", n as f64 / 1e3)) + "k",
+        999_500..999_995_000 => trim_zeros(format!("{:.2}", n as f64 / 1e6)) + "M",
+        _ => trim_zeros(format!("{:.2}", n as f64 / 1e9)) + "B",
+    }
+}
+
+fn trim_zeros(mut number: String) -> String {
+    if number.contains('.') {
+        while number.ends_with('0') {
+            number.pop();
+        }
+        if number.ends_with('.') {
+            number.pop();
+        }
+    }
+    number
+}
+
+fn share_percent(part: u64, whole: u64) -> String {
+    if part == 0 {
+        return "0%".into();
+    }
+    let share = part as f64 * 100. / whole.max(1) as f64;
+    match share {
+        ..0.01 => "<0.01%".into(),
+        ..1. => format!("{share:.2}%"),
+        _ => format!("{share:.1}%"),
     }
 }
 
@@ -443,19 +1210,64 @@ fn percent(part: u64, whole: u64) -> String {
     }
 }
 
+fn coverage_percent(counted: u64, whole: u64) -> String {
+    if whole == 0 || counted == 0 {
+        return "0%".into();
+    }
+    if counted >= whole {
+        return "100%".into();
+    }
+    let share = counted as f64 * 100. / whole as f64;
+    match share {
+        ..0.1 => "Under 0.1%".into(),
+        99.9.. => "Over 99.9%".into(),
+        99.0.. => "Over 99%".into(),
+        _ => format!("{share:.0}%"),
+    }
+}
+
 pub type Fact = (&'static str, String);
 
-pub fn token_facts(found: &Activity) -> Vec<Fact> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenTone {
+    CacheRead,
+    CacheWrite,
+    Output,
+    NewInput,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TokenPart {
+    pub name: &'static str,
+    pub amount: u64,
+    pub says: String,
+    pub percent: String,
+    pub tone: TokenTone,
+}
+
+pub fn token_parts(found: &Activity) -> Vec<TokenPart> {
     let its = &found.details;
-    let mut facts = vec![
-        ("Read from cache", words::tokens(its.cache_read)),
-        ("Written to cache", words::tokens(its.cache_write)),
-        ("Output", words::tokens(its.output)),
-        ("New input", words::tokens(its.input)),
-    ];
-    let cost = its.cost_micros.filter(|cost| *cost > 0);
-    facts.extend(cost.map(|cost| ("At API prices, where known", words::dollars(cost))));
-    facts
+    let total = found.all.tokens.max(1);
+    [
+        ("Read from cache", its.cache_read, TokenTone::CacheRead),
+        ("Written to cache", its.cache_write, TokenTone::CacheWrite),
+        ("Output", its.output, TokenTone::Output),
+        ("New input", its.input, TokenTone::NewInput),
+    ]
+    .into_iter()
+    .map(|(name, amount, tone)| TokenPart {
+        name,
+        amount,
+        says: words::tokens(amount),
+        percent: share_percent(amount, total),
+        tone,
+    })
+    .collect()
+}
+
+pub fn estimated_cost(found: &Activity) -> Option<String> {
+    let cost = found.details.cost_micros.filter(|cost| *cost > 0)?;
+    Some(words::dollars(cost))
 }
 
 pub fn agent_facts(found: &Activity) -> Vec<Fact> {
@@ -464,35 +1276,91 @@ pub fn agent_facts(found: &Activity) -> Vec<Fact> {
         ("Turns", words::grouped(its.turns)),
         ("Longest turn", words::spent(its.longest_ms)),
     ];
-    if its.turns_with_blocks_counted > 0 {
-        let share = percent(its.turns_blocked, its.turns_with_blocks_counted);
-        facts.push(("Turns blocked by safeguards", share));
-    }
     if its.turns_counted > 0 {
         facts.extend([
             ("Steps", words::grouped(its.steps)),
-            ("Steps that failed", percent(its.failed, its.steps)),
-            ("Compacted", words::grouped(its.compacted)),
+            ("Failed steps", percent(its.failed, its.steps)),
+        ]);
+    }
+    if its.turns_with_blocks_counted > 0 {
+        let share = words::capital(&percent(its.turns_blocked, its.turns_with_blocks_counted));
+        facts.push(("Blocked turns", share));
+    }
+    if its.turns_counted > 0 {
+        facts.extend([
+            ("Context compactions", words::grouped(its.compacted)),
             ("Questions for you", words::grouped(its.asked)),
         ]);
     }
     facts
 }
 
-pub fn whats_missing(found: &Activity) -> Vec<String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coverage {
+    pub summary: String,
+    pub rows: Vec<Fact>,
+    pub note: &'static str,
+}
+
+pub fn coverage(found: &Activity) -> Option<Coverage> {
     let its = &found.details;
-    let lacks = |what: &str, counted: u64| {
-        let missing = its.turns.saturating_sub(counted);
-        let share = percent(missing, its.turns);
-        (missing > 0).then(|| format!("{what} aren't known for {share} of turns"))
+    if its.turns == 0 {
+        return None;
+    }
+    let steps_cov = coverage_percent(its.turns_counted, its.turns);
+    let commits_cov = coverage_percent(its.turns_with_commits_counted, its.turns);
+    let blocks_cov = coverage_percent(its.turns_with_blocks_counted, its.turns);
+    let pricing_cov = if found.all.tokens == 0 {
+        "100%".into()
+    } else if !found.has_bounds {
+        "Unknown".into()
+    } else {
+        coverage_percent(its.priced_tokens, found.all.tokens)
     };
-    let lacks = [
-        lacks("Steps and messages", its.turns_counted),
-        lacks("Commits", its.turns_with_commits_counted),
-        lacks("Blocks by safeguards", its.turns_with_blocks_counted)
-            .filter(|_| its.turns_with_blocks_counted > 0),
+
+    let pricing_incomplete =
+        found.all.tokens > 0 && (!found.has_bounds || its.priced_tokens < found.all.tokens);
+    let has_gap = its.turns_counted < its.turns
+        || its.turns_with_commits_counted < its.turns
+        || (its.turns_with_blocks_counted > 0 && its.turns_with_blocks_counted < its.turns)
+        || pricing_incomplete;
+    if !has_gap {
+        return None;
+    }
+
+    let mut parts = vec![];
+    if its.turns_counted < its.turns && steps_cov != "Over 99.9%" {
+        parts.push(format!("Steps counted for {steps_cov} of turns"));
+    }
+    if its.turns_with_commits_counted < its.turns {
+        parts.push(format!("Commits counted for {commits_cov} of turns"));
+    }
+    if its.turns_with_blocks_counted > 0 && its.turns_with_blocks_counted < its.turns {
+        parts.push(format!("Safeguards for {blocks_cov}"));
+    }
+    if parts.is_empty() && pricing_incomplete {
+        parts.push(format!("API pricing: {pricing_cov}"));
+    }
+    let summary = if parts.is_empty() {
+        format!("Steps counted for {steps_cov} of turns")
+    } else {
+        parts.join(" · ")
+    };
+
+    let mut rows = vec![
+        ("Steps and messages", steps_cov),
+        ("Commits and line changes", commits_cov),
     ];
-    lacks.into_iter().flatten().collect()
+    if its.turns_with_blocks_counted > 0 {
+        rows.push(("Safeguards", blocks_cov));
+    }
+    rows.push(("API pricing", pricing_cov));
+
+    Some(Coverage {
+        summary,
+        rows,
+        note: "Rates use only turns with recorded data. Missing counts can lower totals.",
+    })
 }
 
 #[cfg(test)]

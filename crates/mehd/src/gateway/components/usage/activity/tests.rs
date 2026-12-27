@@ -27,6 +27,9 @@ fn id<T: FromStr<Err: Debug>>(number: u64) -> T {
 fn asks(starts: &[u64]) -> GetActivity {
     GetActivity {
         since: Periods::starting(starts.to_vec()).unwrap(),
+        until_ms: None,
+        focus_from_ms: None,
+        focus_until_ms: None,
         project: None,
         profile: None,
         model: None,
@@ -304,4 +307,44 @@ fn profiles_with_one_key_are_one() {
     };
     let second = book.activity(&second, &knows).unwrap();
     assert_eq!((second.all.tokens, second.starts), (2, vec![0]));
+}
+
+#[test]
+fn until_and_focus_scope_totals_without_changing_periods() {
+    let folder = Folder::new();
+    let book = book(&folder);
+    let priced = Usage {
+        output: 40,
+        cost_micros: Some(500),
+        ..Usage::default()
+    };
+    let turns = [
+        turn(1, 1, HOUR, priced),
+        turn(2, 2, 2 * HOUR, used(20)),
+        turn(3, 3, 4 * HOUR, used(10)),
+    ];
+    book.take(id(1), "a", &turns).unwrap();
+    let bounded = GetActivity {
+        until_ms: Some(3 * HOUR),
+        ..asks(&[0, HOUR, 2 * HOUR])
+    };
+    let found = look(&book, &bounded);
+    let period_tokens: Vec<_> = found.periods.iter().map(|it| it.tokens).collect();
+    assert_eq!(period_tokens, [0, 40, 20]);
+    assert_eq!(found.all.tokens, 60);
+    assert_eq!(found.details.priced_tokens, 40);
+    assert_eq!(found.details.cost_micros, Some(500));
+
+    let focused = GetActivity {
+        until_ms: Some(3 * HOUR),
+        focus_from_ms: Some(2 * HOUR),
+        focus_until_ms: Some(3 * HOUR),
+        ..asks(&[0, HOUR, 2 * HOUR])
+    };
+    let found = look(&book, &focused);
+    let period_tokens: Vec<_> = found.periods.iter().map(|it| it.tokens).collect();
+    assert_eq!(period_tokens, [0, 40, 20]);
+    assert_eq!(found.all.tokens, 20);
+    assert_eq!(found.details.turns, 1);
+    assert_eq!(found.details.priced_tokens, 0);
 }

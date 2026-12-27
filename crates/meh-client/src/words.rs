@@ -164,15 +164,32 @@ fn plan_name(plan: &str) -> String {
     capital(&plan.replace('_', " "))
 }
 
+fn model_fallback(id: &str) -> String {
+    if id.is_empty() || id == EVERY_DEVICE_TAKES {
+        "Default model".into()
+    } else if id.chars().all(char::is_alphabetic) {
+        plan_name(id)
+    } else {
+        id.to_owned()
+    }
+}
+
 pub fn model(index: &Index, profile: ProfileId, id: &str) -> String {
     let models = index.models.get(&profile);
     let its = models.and_then(|its| its.all.iter().find(|its| its.model.id == id));
     match its {
         Some(its) => its.model.name.clone(),
-        None if id.is_empty() || id == EVERY_DEVICE_TAKES => "Default model".into(),
-        None if id.chars().all(char::is_alphabetic) => plan_name(id),
-        None => id.to_owned(),
+        None => model_fallback(id),
     }
+}
+
+pub fn any_model(index: &Index, id: &str) -> String {
+    for offered in index.models.values() {
+        if let Some(found) = offered.all.iter().find(|it| it.model.id == id) {
+            return found.model.name.clone();
+        }
+    }
+    model_fallback(id)
 }
 
 pub fn choice(index: &Index, profile: ProfileId, choice: &ModelChoice) -> String {

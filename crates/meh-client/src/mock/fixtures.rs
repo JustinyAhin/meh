@@ -7,7 +7,7 @@ use crate::{
 use meh_link::{
     api::{
         ConnectorSignIn, GitHub, Index, Listed, Notification, OnScreen, States, WorkerInfo,
-        activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
+        activity::{Activity, Amounts, Details, GetActivity, Part, PartCounts},
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
         flags::{Evidence, Flag, FlagEntry, Icon},
         members::{Answer, Question},
@@ -1768,9 +1768,12 @@ pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
     };
     let state = &index.state;
     let starts = asked.since.starts().len() as u64;
-    let periods = (0..starts).map(|at| match at % 24 {
-        0..8 => Amounts::default(),
-        hour => sample((at * 7 + hour * 5) % 13),
+    let periods = (0..starts).map(|at| {
+        if starts > 35 && at % 24 < 8 {
+            Amounts::default()
+        } else {
+            sample(((at * 7 + 3) % 13) + 2)
+        }
     });
     fn parts<'a, Id: Clone + 'a>(
         ids: impl Iterator<Item = (&'a Id, String)>,
@@ -1781,7 +1784,7 @@ pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
             name: Some(name),
             amounts: sample(200 / (at + 1)),
         };
-        (0..).zip(ids).take(MOST_ROWS).map(part).collect()
+        (0..).zip(ids).take(100).map(part).collect()
     }
     let threads = index.threads.iter();
     let used = state.profiles.values().map(|its| its.harness);
@@ -1796,7 +1799,38 @@ pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
             name: None,
             amounts: sample(weight),
         });
+    let projects = parts(
+        state
+            .projects
+            .iter()
+            .map(|(id, its)| (id, its.name.clone())),
+        sample,
+    );
+    let profiles = parts(
+        state
+            .profiles
+            .iter()
+            .map(|(id, its)| (id, its.name.clone())),
+        sample,
+    );
+    let models: Vec<_> = models.collect();
+    let devices = parts(
+        state.devices.iter().map(|(id, its)| (id, its.name.clone())),
+        sample,
+    );
+    let threads = parts(
+        threads.map(|(id, its)| (id, its.summary.title.clone())),
+        sample,
+    );
     Activity {
+        has_bounds: true,
+        part_counts: PartCounts {
+            projects: projects.len() as u64,
+            profiles: profiles.len() as u64,
+            models: models.len() as u64,
+            devices: devices.len() as u64,
+            threads: threads.len() as u64,
+        },
         all: sample(420),
         details: Details {
             input: 44_000_000,
@@ -1817,32 +1851,15 @@ pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
             turns_with_commits_counted: 900,
             turns_blocked: 5,
             turns_with_blocks_counted: 1_700,
+            priced_tokens: 3_400_000_000,
         },
         starts: asked.since.starts().to_vec(),
         periods: periods.collect(),
-        projects: parts(
-            state
-                .projects
-                .iter()
-                .map(|(id, its)| (id, its.name.clone())),
-            sample,
-        ),
-        profiles: parts(
-            state
-                .profiles
-                .iter()
-                .map(|(id, its)| (id, its.name.clone())),
-            sample,
-        ),
-        models: models.collect(),
-        devices: parts(
-            state.devices.iter().map(|(id, its)| (id, its.name.clone())),
-            sample,
-        ),
-        threads: parts(
-            threads.map(|(id, its)| (id, its.summary.title.clone())),
-            sample,
-        ),
+        projects,
+        profiles,
+        models,
+        devices,
+        threads,
     }
 }
 

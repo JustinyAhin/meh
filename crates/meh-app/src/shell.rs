@@ -2016,7 +2016,7 @@ impl Shell {
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
-            At::Activity => (self.render_activity(cx), false),
+            At::Activity => (self.render_activity(window, cx), false),
             At::Extension(project, id, page) => {
                 (self.render_in_project(project, id, page, window, cx), false)
             }
