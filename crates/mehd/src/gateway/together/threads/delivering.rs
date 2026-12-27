@@ -8,7 +8,7 @@ use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::{Did, Failed, Next},
-        components::threads::{self, wakes},
+        components::threads::{self, trigger_job_if_ready},
         shared::api::{Reached, may_go_on, where_it_runs},
     },
 };
@@ -54,7 +54,7 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
     if threads::is_starting(view, thread) {
         if can_start(view, thread) {
             let key = Key::new(Kind::HeldMessages, thread.to_string());
-            threads::runs(view, key, move |gateway| delivers_all(gateway, thread));
+            threads::trigger_job(view, key, move |gateway| delivers_all(gateway, thread));
         }
         return;
     }
@@ -71,8 +71,8 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
         let key = Key::new(Kind::HeldMessages, thread.to_string());
         let does = move |gateway| delivers_all(gateway, thread);
         match is_off {
-            true => threads::runs(view, key, does),
-            false => wakes(view, key, on, does),
+            true => threads::trigger_job(view, key, does),
+            false => trigger_job_if_ready(view, key, on, does),
         }
     }
 }
@@ -209,7 +209,7 @@ async fn tells(
         Reached::Answered(Err(_)) if gateway.with(|core| is_restarting(&core.view(), on)) => {
             Told::Away
         }
-        Reached::Answered(Err(gone)) if threads::has_no_such_thread(&gone) => Told::Did,
+        Reached::Answered(Err(gone)) if threads::is_thread_missing(&gone) => Told::Did,
         Reached::Answered(Err(error)) => match for_good(&error) {
             Some(why) => Told::Not(why),
             None => return Err(error.into()),

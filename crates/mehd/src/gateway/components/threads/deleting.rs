@@ -1,7 +1,7 @@
 use super::{
     State,
     listing::forget,
-    owed::{hears_it, tells_each},
+    pending_work::{dispatch_each, trigger_device_job_if_ready},
     starts, store,
 };
 use crate::gateway::{
@@ -135,16 +135,16 @@ pub fn has_deleted(step: &Step, thread: ThreadId, on: DeviceId) -> Result<()> {
 }
 
 pub fn deletes_there(view: &mut View, on: DeviceId) {
-    hears_it(view, Kind::Deletions, on, deletes);
+    trigger_device_job_if_ready(view, Kind::Deletions, on, deletes);
 }
 
 async fn deletes(gateway: Gateway, on: DeviceId) -> Did {
-    let owed = gateway.with(|core| core.view().read(|db| store::deletions(db, on)))?;
-    let owed = owed.into_iter().map(|thread| (thread, ())).collect();
+    let pending = gateway.with(|core| core.view().read(|db| store::deletions(db, on)))?;
+    let pending = pending.into_iter().map(|thread| (thread, ())).collect();
     let order = |thread, &(): &()| {
         let delete = order::Thread::new(thread, ThreadCommand::Delete);
         Ok(Some((delete.into(), EACH_WITHIN)))
     };
     let its_report_settles_it = |_, &(): &()| Ok(());
-    tells_each(&gateway, (None, on), owed, order, its_report_settles_it).await
+    dispatch_each(&gateway, (None, on), pending, order, its_report_settles_it).await
 }

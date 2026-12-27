@@ -7,7 +7,7 @@ mod files;
 mod following;
 mod held;
 mod listing;
-mod owed;
+mod pending_work;
 mod reading;
 mod requests;
 mod screens;
@@ -47,7 +47,10 @@ pub use listing::{
     join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
     with_news_of_their_pull_request,
 };
-pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};
+pub use pending_work::{
+    dispatch_each, is_thread_missing, trigger_device_job_if_ready, trigger_job,
+    trigger_job_if_ready,
+};
 #[cfg(test)]
 pub use reading::read_trail;
 pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events};

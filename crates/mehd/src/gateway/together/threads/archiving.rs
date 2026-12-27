@@ -144,7 +144,7 @@ fn has_done(core: &mut Core, thread: ThreadId, wanted: Option<Wanted>) -> Result
 
 pub fn archives_there(view: &mut View, on: DeviceId) {
     if !threads::wanted_on(view, on).is_empty() {
-        threads::hears_it(view, Kind::Archiving, on, does_whats_wanted);
+        threads::trigger_device_job_if_ready(view, Kind::Archiving, on, does_whats_wanted);
     }
 }
 
@@ -155,7 +155,7 @@ async fn does_whats_wanted(gateway: Gateway, on: DeviceId) -> Did {
         Ok((now == Some(*wanted)).then(|| wanted.order(thread)))
     };
     let did = |thread, wanted: &Wanted| gateway.with(|core| has_done(core, thread, Some(*wanted)));
-    threads::tells_each(&gateway, (None, on), owed, order, did).await
+    threads::dispatch_each(&gateway, (None, on), owed, order, did).await
 }
 
 fn wants(core: &mut Core, during: While, all: Vec<(ThreadId, Wanted)>) -> Result<()> {

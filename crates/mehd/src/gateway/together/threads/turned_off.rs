@@ -5,7 +5,7 @@ use super::{
 use crate::gateway::{
     Gateway, View,
     base::work::Did,
-    components::threads::{self, tells_each},
+    components::threads::{self, dispatch_each},
     shared::api::may_go_on,
 };
 use meh_link::api::{ThreadCommand, order, work::Kind};
@@ -42,7 +42,7 @@ fn still_going(view: &View, on: DeviceId) -> Vec<(ThreadId, ())> {
 
 pub fn stops_there(view: &mut View, on: DeviceId) {
     if !view.links_as(on).stops_agents_itself() && !still_going(view, on).is_empty() {
-        threads::hears_it(view, Kind::TurnedOff, on, stops_all);
+        threads::trigger_device_job_if_ready(view, Kind::TurnedOff, on, stops_all);
     }
 }
 
@@ -56,5 +56,5 @@ async fn stops_all(gateway: Gateway, on: DeviceId) -> Did {
         let order = stops.map(|command| order::Thread::new(thread, command).into());
         Ok(order.map(|order| (order, GIVES_UP_AFTER)))
     };
-    tells_each(&gateway, (Some(own), on), going, order, |_, ()| Ok(())).await
+    dispatch_each(&gateway, (Some(own), on), going, order, |_, ()| Ok(())).await
 }
