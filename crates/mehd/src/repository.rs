@@ -12,8 +12,9 @@ mod uncommitted;
 mod worktree_include;
 
 use crate::{
-    git::{self, GitError, Result, commit_at, git, git_with, run},
+    git::{self, GitError, Result, commit_at, git, run},
     git_proxy::GitProxy,
+    remote_git::Read,
 };
 use meh_proto::remote::github_repository;
 use std::{
@@ -196,7 +197,13 @@ pub fn clone(remote: &str, to: &Path, git_proxy: Option<&GitProxy>) -> Result<()
         remote.as_ref(),
         to.as_os_str(),
     ];
-    git_with(Path::new("."), args, git_proxy).map(drop)
+    let clone = Read {
+        dir: Path::new("/"),
+        remote,
+        clones_to: Some(to),
+        limit: None,
+    };
+    clone.run(&args, git_proxy).map(drop)
 }
 
 pub fn top(path: &Path) -> Result<PathBuf> {

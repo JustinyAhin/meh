@@ -1,6 +1,6 @@
 use super::{Worktree, own_branch};
 use crate::{
-    git::{GitError, Result, git, git_with},
+    git::{self, GitError, Result, git, run},
     git_proxy::GitProxy,
 };
 
@@ -17,7 +17,12 @@ pub fn push(tree: &Worktree, git_proxy: Option<&GitProxy>) -> Result<()> {
     let own = own_branch(&tree.branch);
     let to = format!("{own}:{own}");
     let args = ["push", "--quiet", "--set-upstream", "origin", &to];
-    let pushed = git_with(&tree.path, args, git_proxy);
+    let command = git::command();
+    let command = match git_proxy {
+        Some(git_proxy) => git_proxy.leads(command),
+        None => command,
+    };
+    let pushed = run(command, &tree.path, args);
     pushed.map(drop).map_err(|error| why_not(tree, error))
 }
 

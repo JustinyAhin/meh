@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     formatting::error_string,
+    git_proxy::ProxyUse,
     habitat,
     home::Home,
     log_error, repository,
@@ -300,7 +301,7 @@ impl LocalDevice {
                 format!("{name} has no remote to clone it from, so it can only be moved")
             })?;
             let _one_at_a_time = self.0.repos.cloning.lock().await;
-            self.clone_at(remote, to.clone())
+            self.clone_at(remote, to.clone(), ProxyUse::IfTheComputersGitCant)
                 .await
                 .map_err(|why| format!("couldn't clone {name} to {shown}: {why}"))?;
             self.set_checkout(project, to)?;
@@ -343,16 +344,21 @@ impl LocalDevice {
         Ok((project.name.clone(), project.remote.clone()))
     }
 
-    async fn clone_at(&self, remote: String, to: PathBuf) -> Result<(), String> {
+    async fn clone_at(&self, remote: String, to: PathBuf, used: ProxyUse) -> Result<(), String> {
         let toward = Toward::Url(remote.clone());
-        let git_proxy = self.git_proxy(&self.0.user, toward).await;
+        let git_proxy = self.git_proxy(&self.0.user, toward, used).await;
         let cloned = move || clones::clone(&remote, &to, git_proxy.as_ref());
         meh_telemetry::blocking(cloned)
             .await
             .map_err(error_string)?
     }
 
-    async fn clone_here(&self, name: &str, remote: String) -> Result<PathBuf, String> {
+    async fn clone_here(
+        &self,
+        name: &str,
+        remote: String,
+        used: ProxyUse,
+    ) -> Result<PathBuf, String> {
         let folder = self.clones_folder()?;
         if !folder.is_dir() {
             return Err(format!(
@@ -369,7 +375,10 @@ impl LocalDevice {
         let cloned = match spot {
             None => Err("every name for it is taken".to_owned()),
             Some(Spot::Here(path)) => Ok(path),
-            Some(Spot::Free(path)) => self.clone_at(remote, path.clone()).await.map(|()| path),
+            Some(Spot::Free(path)) => self
+                .clone_at(remote, path.clone(), used)
+                .await
+                .map(|()| path),
         };
         cloned.map_err(|why| format!("couldn't clone {name} here: {why}"))
     }
@@ -433,8 +442,9 @@ impl LocalDevice {
         &self,
         project: ProjectId,
         parent: Option<ThreadId>,
+        used: ProxyUse,
     ) -> Result<PathBuf, String> {
-        let repo = self.checkout(project).await?;
+        let repo = self.checkout(project, used).await?;
         let worker = &self.0.worker;
         let parent = parent.filter(|it| worker.project(*it).is_ok_and(|its| its == project));
         match parent {
@@ -443,7 +453,7 @@ impl LocalDevice {
         }
     }
 
-    async fn checkout(&self, project: ProjectId) -> Result<PathBuf, String> {
+    async fn checkout(&self, project: ProjectId, used: ProxyUse) -> Result<PathBuf, String> {
         if let Ok(Some(path)) = self.known_checkout(project) {
             return Ok(path);
         }
@@ -453,10 +463,10 @@ impl LocalDevice {
         }
         let (name, remote) = self.name_and_remote(project)?;
         let remote = remote.ok_or_else(|| format!("{name} isn't on this device"))?;
-        let path = self.clone_here(&name, remote).await?;
+        let path = self.clone_here(&name, remote, used).await?;
         self.add_checkout(project, path)?;
-        let used = self.known_checkout(project)?;
-        used.ok_or_else(|| format!("{name} isn't on this device"))
+        let known = self.known_checkout(project)?;
+        known.ok_or_else(|| format!("{name} isn't on this device"))
     }
 
     pub(super) async fn find_checkout(

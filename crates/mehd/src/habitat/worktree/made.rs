@@ -58,7 +58,7 @@ fn at_ms(line: &str) -> u64 {
 }
 
 fn ask(tree: &Worktree, args: &[&str]) -> Result<String> {
-    let said = git_within(LOOKS_WITHIN, &tree.path, args, None)?;
+    let said = git_within(LOOKS_WITHIN, &tree.path, args)?;
     Ok(String::from_utf8_lossy(&said).into_owned())
 }
 

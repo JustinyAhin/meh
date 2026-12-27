@@ -16,13 +16,29 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{io, path::Path};
+use std::{io, path::Path, process::Command};
 use tokio::{net::TcpListener, task::AbortHandle};
 
 const PASSWORD_ENV: &str = "MEH_PASSAGE_KEY";
 const USER: &str = "meh";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProxyUse {
+    IfTheComputersGitCant,
+    Always,
+}
+
+impl ProxyUse {
+    pub fn to_read(for_a_sandbox: bool) -> Self {
+        match for_a_sandbox {
+            true => Self::Always,
+            false => Self::IfTheComputersGitCant,
+        }
+    }
+}
+
 pub struct GitProxy {
+    pub used: ProxyUse,
     address: String,
     password: String,
     remote_url: String,
@@ -48,6 +64,7 @@ impl GitProxy {
         gateway_client: GatewayClient,
         folder: &Path,
         toward: Toward,
+        used: ProxyUse,
     ) -> Option<Self> {
         let folder = folder.to_owned();
         let find = move || on_github(&folder, &toward);
@@ -55,11 +72,15 @@ impl GitProxy {
         if !gateway_client.can_proxy(&remote.repository).await {
             return None;
         }
-        let proxy = Self::serve(gateway_client, remote).await;
+        let proxy = Self::serve(gateway_client, remote, used).await;
         log_error("couldn't open a way to GitHub", proxy)
     }
 
-    async fn serve(gateway_client: GatewayClient, remote: Remote) -> io::Result<Self> {
+    async fn serve(
+        gateway_client: GatewayClient,
+        remote: Remote,
+        used: ProxyUse,
+    ) -> io::Result<Self> {
         let Remote {
             written,
             repository,
@@ -77,6 +98,7 @@ impl GitProxy {
             let _ = axum::serve(listener, router).await;
         });
         Ok(Self {
+            used,
             address,
             password,
             remote_url: written,
@@ -85,7 +107,15 @@ impl GitProxy {
         })
     }
 
-    pub fn git_config(&self) -> Vec<String> {
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    pub fn repository(&self) -> &str {
+        &self.repository
+    }
+
+    fn git_config(&self) -> Vec<String> {
         let (address, remote, repository) = (&self.address, &self.remote_url, &self.repository);
         let proxy_url = format!("url.{address}/{repository}.git");
         let helper = format!("credential.{address}.helper");
@@ -102,8 +132,22 @@ impl GitProxy {
         settings.flat_map(|it| ["-c".to_owned(), it]).collect()
     }
 
-    pub fn credential(&self) -> (&'static str, &str) {
-        (PASSWORD_ENV, &self.password)
+    pub fn leads(&self, mut git: Command) -> Command {
+        git.args(self.git_config())
+            .env(PASSWORD_ENV, &self.password);
+        git
+    }
+
+    #[cfg(test)]
+    pub fn pretend(address: &str, password: &str, remote_url: &str, repository: &str) -> Self {
+        Self {
+            used: ProxyUse::IfTheComputersGitCant,
+            address: address.to_owned(),
+            password: password.to_owned(),
+            remote_url: remote_url.to_owned(),
+            repository: repository.to_owned(),
+            server: tokio::spawn(async {}).abort_handle(),
+        }
     }
 }
 
@@ -164,7 +208,9 @@ mod tests {
             written: "https://github.com/acme/api.git".into(),
             repository: "acme/api".into(),
         };
-        let proxy = GitProxy::serve(gateway_client, remote).await.unwrap();
+        let proxy = GitProxy::serve(gateway_client, remote, ProxyUse::Always)
+            .await
+            .unwrap();
         let at = proxy.address.strip_prefix("http://").unwrap();
         let key = STANDARD.encode(format!("{USER}:{}", proxy.password));
         for up in ["..", "%2e%2e", ".%2E"] {

@@ -76,6 +76,53 @@ pub fn without_settings(git: Command) -> Command {
     git
 }
 
+fn passed_to_windows(before: &str) -> String {
+    let before = before.split(':').filter(|name| !name.is_empty());
+    let ours = [
+        "GCM_INTERACTIVE",
+        "GH_PROMPT_DISABLED",
+        "SSH_ASKPASS_REQUIRE",
+    ];
+    before.chain(ours).collect::<Vec<_>>().join(":")
+}
+
+pub fn without_traces(mut git: Command) -> Command {
+    for name in [
+        "GIT_TRACE",
+        "GIT_TRACE2",
+        "GIT_TRACE2_EVENT",
+        "GIT_TRACE2_PERF",
+        "GIT_TRACE_CURL",
+        "GIT_TRACE_PACKET",
+        "GIT_TRACE_SETUP",
+    ] {
+        git.env(name, "0");
+    }
+    git.env_remove("GIT_CURL_VERBOSE");
+    git
+}
+
+pub fn without_prompts(mut git: Command) -> Command {
+    if std::env::var_os("WSL_DISTRO_NAME").is_some() {
+        let passed_on = std::env::var("WSLENV").unwrap_or_default();
+        git.env("WSLENV", passed_to_windows(&passed_on));
+    }
+    git.args(["-c", "credential.interactive=false"])
+        .env_remove("SSH_ASKPASS")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .env("GIT_ASKPASS", "")
+        .env("GCM_INTERACTIVE", "never")
+        .env("GH_PROMPT_DISABLED", "1");
+    git
+}
+
+pub fn without_display(mut git: Command) -> Command {
+    for name in ["DISPLAY", "WAYLAND_DISPLAY"] {
+        git.env_remove(name);
+    }
+    git
+}
+
 pub fn limited(mut git: Command) -> Command {
     git.env("GIT_ALLOC_LIMIT", LARGEST_IN_MEMORY);
     git
@@ -117,11 +164,30 @@ pub fn run_within<S: AsRef<OsStr>>(
     run_for(Some(limit), git, dir, args)
 }
 
+pub fn probe<S: AsRef<OsStr>>(
+    limit: Duration,
+    git: Command,
+    dir: &Path,
+    args: impl IntoIterator<Item = S>,
+) -> Result<Vec<u8>> {
+    run_and_judge(Some(limit), git, dir, args, |_, _| true)
+}
+
 fn run_for<S: AsRef<OsStr>>(
+    limit: Option<Duration>,
+    git: Command,
+    dir: &Path,
+    args: impl IntoIterator<Item = S>,
+) -> Result<Vec<u8>> {
+    run_and_judge(limit, git, dir, args, is_an_answer)
+}
+
+fn run_and_judge<S: AsRef<OsStr>>(
     limit: Option<Duration>,
     mut git: Command,
     dir: &Path,
     args: impl IntoIterator<Item = S>,
+    is_an_answer: fn(&str, Option<i32>) -> bool,
 ) -> Result<Vec<u8>> {
     let args: Vec<S> = args.into_iter().collect();
     let verb = verb(&args);
@@ -142,11 +208,27 @@ fn run_for<S: AsRef<OsStr>>(
         meh_telemetry::exited(&span, code);
     }
     if !out.status.success() {
-        return Err(GitError::Git(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
+        let said = String::from_utf8_lossy(&out.stderr);
+        return Err(GitError::Git(without_secrets_in_urls(said.trim())));
     }
     Ok(out.stdout)
+}
+
+fn without_secrets_in_urls(said: &str) -> String {
+    let mut kept = String::with_capacity(said.len());
+    let mut rest = said;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        kept.push_str(before);
+        let ends = |c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"');
+        let host = &after[..after.find(ends).unwrap_or(after.len())];
+        let after = &after[host.rfind('@').map_or(0, |at| at + 1)..];
+        let ends = |c: char| c.is_whitespace() || matches!(c, '\'' | '"');
+        let (url, others) = after.split_at(after.find(ends).unwrap_or(after.len()));
+        kept.push_str(url.split('?').next().unwrap_or_default());
+        rest = others;
+    }
+    kept + rest
 }
 
 fn is_an_answer(verb: &str, code: Option<i32>) -> bool {
@@ -205,6 +287,35 @@ mod tests {
         ] {
             assert_eq!(is_an_answer(verb, code), is_answer, "{verb} {code:?}");
         }
+    }
+
+    #[test]
+    fn what_git_said_never_has_a_name_or_a_key_from_an_address() {
+        for (said, kept) in [
+            (
+                "fatal: could not read Password for 'https://ghp_secret@github.com': no",
+                "fatal: could not read Password for 'https://github.com': no",
+            ),
+            (
+                "'https://dana:its-secret@github.com/acme/api.git/' and ssh://git@host/a@b",
+                "'https://github.com/acme/api.git/' and ssh://host/a@b",
+            ),
+            ("git@github.com: refused", "git@github.com: refused"),
+            (
+                "'https://github.com/acme/api.git/?key=its-secret' and \"http://a?b\" no?",
+                "'https://github.com/acme/api.git/' and \"http://a\" no?",
+            ),
+            ("https://", "https://"),
+        ] {
+            assert_eq!(without_secrets_in_urls(said), kept);
+        }
+    }
+
+    #[test]
+    fn windows_programs_are_told_to_ask_nothing_too() {
+        let ours = "GCM_INTERACTIVE:GH_PROMPT_DISABLED:SSH_ASKPASS_REQUIRE";
+        assert_eq!(passed_to_windows(""), ours);
+        assert_eq!(passed_to_windows("A/p:B"), format!("A/p:B:{ours}"));
     }
 
     #[test]

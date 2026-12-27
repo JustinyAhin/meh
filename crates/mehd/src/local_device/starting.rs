@@ -2,6 +2,7 @@ use super::LocalDevice;
 use crate::{
     files::CanSee,
     formatting::error_string,
+    git_proxy::ProxyUse,
     habitat::{self, LivesIn, NewSandbox, sandbox::layout::SandboxLayout},
     repository::{self, Toward},
     search_path,
@@ -108,14 +109,15 @@ impl LocalDevice {
             let habitat = worker.habitat_of(parent, &local);
             Ok::<_, WorkerError>((local, habitat))
         });
-        let repo = match &parent {
-            Some(Ok((parent, _))) if is_chat => parent.repo.clone(),
-            _ if is_chat => self.start_chat(start.id).await?,
-            _ => self.repo_for(start.project, start.parent).await?,
-        };
         let is_sandboxed = match &parent {
             Some(Ok((parent, _))) => matches!(parent.lives_in, LivesIn::Sandbox(_)),
             _ => habitat == HabitatKind::Sandbox,
+        };
+        let used = ProxyUse::to_read(is_sandboxed);
+        let repo = match &parent {
+            Some(Ok((parent, _))) if is_chat => parent.repo.clone(),
+            _ if is_chat => self.start_chat(start.id).await?,
+            _ => self.repo_for(start.project, start.parent, used).await?,
         };
         let at = repo.clone();
         let from = if is_folder {
@@ -128,7 +130,7 @@ impl LocalDevice {
                     .map_err(error_string)?,
                 (Some(Err(_)), Some(commits)) => {
                     let commit = commits.commit.clone();
-                    let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
+                    let git_proxy = self.git_proxy(&at, Toward::Fetching, used).await;
                     let receive =
                         move || repository::receive(&at, &commits, None, git_proxy.as_ref());
                     meh_telemetry::blocking(receive)
@@ -139,7 +141,7 @@ impl LocalDevice {
                 }
                 (Some(Err(error)), None) => return Err(error_string(error).into()),
                 (None, _) => {
-                    let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
+                    let git_proxy = self.git_proxy(&at, Toward::Fetching, used).await;
                     meh_telemetry::blocking(move || {
                         repository::start_point(&at, git_proxy.as_ref())
                     })
@@ -214,7 +216,9 @@ impl LocalDevice {
         Ok(NewSandbox {
             layout: SandboxLayout::for_thread(&home.rooms(), thread),
             stores: home.stores(),
-            git_proxy: self.git_proxy(repo, Toward::Fetching).await,
+            git_proxy: self
+                .git_proxy(repo, Toward::Fetching, ProxyUse::Always)
+                .await,
         })
     }
 

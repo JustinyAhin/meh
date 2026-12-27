@@ -1,8 +1,9 @@
 use super::objects::{change_refs, existing};
 use crate::{
-    git::{Result, exact, fed, git, git_within, is_full_id, run, without_settings},
+    git::{Result, exact, fed, git, is_full_id, run, without_settings},
     git_proxy::GitProxy,
     private::remove_if_there,
+    remote_git::{GIVES_UP, Read},
     repository::{fetch, one_at_a_time},
 };
 use std::{
@@ -12,7 +13,6 @@ use std::{
     time::Duration,
 };
 
-const GIVES_UP: [&str; 4] = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=10"];
 const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const COPIED_WITHIN: Duration = Duration::from_secs(30 * 60);
 const MOST_PACKS: usize = 50;
@@ -92,11 +92,14 @@ pub struct There {
 }
 
 pub fn ask_the_remote(repo: &Path, git_proxy: Option<&GitProxy>, which: &[&str]) -> Result<There> {
-    let ask = GIVES_UP
-        .into_iter()
-        .chain(["ls-remote", "--symref", "origin"]);
-    let ask = ask.chain(which.iter().copied());
-    let said = git_within(ANSWERS_WITHIN, repo, ask, git_proxy)?;
+    let ask = [&GIVES_UP[..], &["ls-remote", "--symref", "origin"], which].concat();
+    let look = Read {
+        dir: repo,
+        remote: "origin",
+        clones_to: None,
+        limit: Some(ANSWERS_WITHIN),
+    };
+    let said = look.run(&ask, git_proxy)?;
     let mut there = There::default();
     for line in String::from_utf8_lossy(&said).lines() {
         let Some((what, name)) = line.split_once('\t') else {

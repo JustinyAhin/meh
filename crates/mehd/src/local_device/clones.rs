@@ -1,5 +1,5 @@
 use super::folder_guard::FolderGuard;
-use crate::{git_proxy::GitProxy, habitat, repository};
+use crate::{git_proxy::GitProxy, habitat, remote_git::says_what_to_do, repository};
 use meh_link::{
     api::{CloneFolder, FoundRepository},
     shared::{self, same_remote},
@@ -106,8 +106,11 @@ pub fn clone(remote: &str, to: &Path, git_proxy: Option<&GitProxy>) -> Result<()
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let unfinished = to.with_file_name(format!(".{name}{UNFINISHED}"));
     let _ = std::fs::remove_dir_all(&unfinished);
-    let cloned = repository::clone(remote, &unfinished, git_proxy)
-        .map_err(|error| format!("{error}. Does this device have access to it?"));
+    let cloned = repository::clone(remote, &unfinished, git_proxy);
+    let cloned = cloned.map_err(|error| match says_what_to_do(&error) {
+        true => error.to_string(),
+        false => format!("{error}. Does this device have access to it?"),
+    });
     let moved =
         cloned.and_then(|()| std::fs::rename(&unfinished, to).map_err(|error| error.to_string()));
     if moved.is_err() {

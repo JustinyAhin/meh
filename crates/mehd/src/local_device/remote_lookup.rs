@@ -1,5 +1,6 @@
 use crate::{
     formatting::error_string,
+    git_proxy::ProxyUse,
     habitat,
     local_device::LocalDevice,
     repository::{self, Toward},
@@ -315,7 +316,9 @@ impl LocalDevice {
             commits.branch.trim_start_matches("meh/")
         );
         let to = name.clone();
-        let git_proxy = self.git_proxy(&repo, Toward::Fetching).await;
+        let is_sandboxed = self.worker().is_sandboxed(here).map_err(error_string)?;
+        let used = ProxyUse::to_read(is_sandboxed);
+        let git_proxy = self.git_proxy(&repo, Toward::Fetching, used).await;
         let receive = move || repository::receive(&repo, &commits, Some(&to), git_proxy.as_ref());
         meh_telemetry::blocking(receive)
             .await

@@ -1,10 +1,11 @@
 use crate::{
     formatting::error_string,
     gateway_client::GatewayClient,
-    git_proxy::GitProxy,
+    git_proxy::{GitProxy, ProxyUse},
     install::Asks,
     local_device::{LocalDevice, NO_GATEWAY},
     repository::Toward,
+    search_path,
     worker::WorkerError,
 };
 use meh_link::{
@@ -118,8 +119,14 @@ impl LocalDevice {
         *self.0.gateway_client.lock().unwrap() = Some(gateway_client);
     }
 
-    pub(super) async fn git_proxy(&self, folder: &Path, toward: Toward) -> Option<GitProxy> {
-        GitProxy::start(self.gateway_client()?, folder, toward).await
+    pub(super) async fn git_proxy(
+        &self,
+        folder: &Path,
+        toward: Toward,
+        used: ProxyUse,
+    ) -> Option<GitProxy> {
+        search_path::first().await;
+        GitProxy::start(self.gateway_client()?, folder, toward, used).await
     }
 
     pub async fn open_pr(

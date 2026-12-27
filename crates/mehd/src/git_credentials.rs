@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::git_command::{self, GitError, fed};
+use crate::git_command::{self, GitError, fed, without_display, without_prompts};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -103,15 +103,8 @@ impl CredentialHelper {
     }
 
     fn command(&self, search_path: Option<Variable>) -> Command {
-        let mut git = git_command::command();
-        for name in ["DISPLAY", "WAYLAND_DISPLAY"] {
-            git.env_remove(name);
-        }
-        git.envs(search_path)
-            .env("GIT_ASKPASS", "")
-            .env("GCM_INTERACTIVE", "never")
-            .env("GH_PROMPT_DISABLED", "1")
-            .envs(self.environment.iter().cloned());
+        let mut git = without_display(without_prompts(git_command::command()));
+        git.envs(search_path).envs(self.environment.iter().cloned());
         git
     }
 
@@ -139,8 +132,13 @@ impl CredentialHelper {
         let git = self.command((self.search_path)().await);
         let limit = self.limit;
         let answer = meh_telemetry::blocking(move || {
-            let ask = ["-c", "credential.interactive=false", "credential", "fill"];
-            fed(limit, git, Path::new("/"), asked.as_bytes(), ask)
+            fed(
+                limit,
+                git,
+                Path::new("/"),
+                asked.as_bytes(),
+                ["credential", "fill"],
+            )
         });
         let answer = answer.await.ok()?;
         let hung =

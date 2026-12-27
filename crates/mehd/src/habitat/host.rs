@@ -7,7 +7,7 @@ use super::{
 use crate::{
     gateway_client::GatewayClient,
     git,
-    git_proxy::GitProxy,
+    git_proxy::{GitProxy, ProxyUse},
     repository::{
         self, ForAgents, Toward, agent_worktree_include_files, for_agents, worktree_include_files,
     },
@@ -141,7 +141,13 @@ impl Habitat for Host {
         Box::pin(async move {
             let git_proxy = match gateway_client {
                 Some(gateway_client) => {
-                    GitProxy::start(gateway_client, &self.tree.path, Toward::Pushing).await
+                    GitProxy::start(
+                        gateway_client,
+                        &self.tree.path,
+                        Toward::Pushing,
+                        ProxyUse::Always,
+                    )
+                    .await
                 }
                 None => None,
             };

@@ -118,7 +118,7 @@ pub fn checked_out(tree: &Worktree) -> Result<Option<String>> {
 
 pub fn commit_and_branch(tree: &Worktree) -> Option<(String, Option<String>)> {
     let args = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
-    let said = git_within(LOOKS_WITHIN, &tree.path, args, None).ok()?;
+    let said = git_within(LOOKS_WITHIN, &tree.path, args).ok()?;
     let said = String::from_utf8(said).ok()?;
     let (commit, name) = said.split_once('\n')?;
     let branch = name

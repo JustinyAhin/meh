@@ -8,7 +8,7 @@ use super::{
 use crate::{
     gateway_client::GatewayClient,
     git::Result as Done,
-    git_proxy::GitProxy,
+    git_proxy::{GitProxy, ProxyUse},
     habitat::{
         ExportError, ExportLimits, ExportedFile, Habitat, NewTree, OnUnsaved, Pushed, Question,
         Reply, Repos, Restored, StagedDeletion, WorktreeStatus,
@@ -235,7 +235,7 @@ impl Sandbox {
                 let repo = self
                     .in_repo(|repo, _| Ok::<_, WorkerError>(repo.to_owned()))
                     .await?;
-                GitProxy::start(gateway_client, &repo, Toward::Fetching).await
+                GitProxy::start(gateway_client, &repo, Toward::Fetching, ProxyUse::Always).await
             }
             None => None,
         };

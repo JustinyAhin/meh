@@ -133,7 +133,7 @@ fn bring_over(repo: &Path, private: &Path) -> Result<()> {
         .chain(only_that)
         .map(AsRef::as_ref);
     let from = [private.as_os_str(), HOME.as_ref()];
-    git_within(CHECKED_WITHIN, repo, args.chain(from), None)?;
+    git_within(CHECKED_WITHIN, repo, args.chain(from))?;
     Ok(())
 }
 

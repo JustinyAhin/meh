@@ -1,7 +1,7 @@
 mod accounts;
 mod archiving;
 mod checkouts;
-mod clones;
+pub(crate) mod clones;
 mod commands;
 mod device_info;
 mod extension_trials;

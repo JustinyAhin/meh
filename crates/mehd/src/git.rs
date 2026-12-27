@@ -1,4 +1,4 @@
-use crate::{git_command, git_proxy::GitProxy, search_path};
+use crate::{git_command, search_path};
 use std::{ffi::OsStr, path::Path, process::Command, time::Duration};
 
 pub use git_command::{GitError, Result, fed, is_full_id, limited, run, run_within};
@@ -25,33 +25,15 @@ pub fn git_bytes<S: AsRef<OsStr>>(
     dir: &Path,
     args: impl IntoIterator<Item = S>,
 ) -> Result<Vec<u8>> {
-    git_with(dir, args, None)
-}
-
-pub fn git_with<S: AsRef<OsStr>>(
-    dir: &Path,
-    args: impl IntoIterator<Item = S>,
-    git_proxy: Option<&GitProxy>,
-) -> Result<Vec<u8>> {
-    run(command_with_proxy(git_proxy), dir, args)
+    run(command(), dir, args)
 }
 
 pub fn git_within<S: AsRef<OsStr>>(
     limit: Duration,
     dir: &Path,
     args: impl IntoIterator<Item = S>,
-    git_proxy: Option<&GitProxy>,
 ) -> Result<Vec<u8>> {
-    run_within(limit, command_with_proxy(git_proxy), dir, args)
-}
-
-fn command_with_proxy(git_proxy: Option<&GitProxy>) -> Command {
-    let mut git = command();
-    if let Some(git_proxy) = git_proxy {
-        let (name, password) = git_proxy.credential();
-        git.args(git_proxy.git_config()).env(name, password);
-    }
-    git
+    run_within(limit, command(), dir, args)
 }
 
 pub fn commit_at(dir: &Path, name: &str) -> Option<String> {
@@ -68,9 +50,9 @@ mod tests {
         let folder = meh_testing::Folder::new();
         let hangs = ["-c", "alias.hangs=!sleep 600; :", "hangs"];
         let limit = Duration::from_millis(50);
-        assert!(git_within(limit, &folder, hangs, None).is_err());
+        assert!(git_within(limit, &folder, hangs).is_err());
         let ends = ["-c", "alias.ends=!echo done; :", "ends"];
-        let said = git_within(Duration::from_secs(60), &folder, ends, None);
+        let said = git_within(Duration::from_secs(60), &folder, ends);
         assert_eq!(said.unwrap(), b"done\n");
     }
 

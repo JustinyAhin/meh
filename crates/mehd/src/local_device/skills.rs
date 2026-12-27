@@ -12,6 +12,7 @@ use crate::{
     adapter::skills::in_packs,
     formatting::error_string,
     git::GitError,
+    git_proxy::ProxyUse,
     home::Home,
     log_error,
     packs::{about::shortened, is_a_name, is_a_sum, sum_of},
@@ -253,7 +254,9 @@ impl LocalDevice {
             };
         };
         let fetch = async {
-            let git_proxy = self.git_proxy(&repo, Toward::Fetching).await;
+            let git_proxy = self
+                .git_proxy(&repo, Toward::Fetching, ProxyUse::IfTheComputersGitCant)
+                .await;
             let at = repo.clone();
             meh_telemetry::blocking(move || repository::fetch(&at, git_proxy.as_ref())).await
         };

@@ -59,6 +59,7 @@ mod private;
 mod program_lookup;
 mod proxied;
 mod random_token;
+mod remote_git;
 mod repository;
 pub mod runner;
 pub mod search_path;
