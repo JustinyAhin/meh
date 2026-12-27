@@ -732,6 +732,14 @@ mod tests {
             return;
         }
 
+        unsafe {
+            let mut signals = std::mem::MaybeUninit::uninit();
+            let set = signals.as_mut_ptr();
+            assert_eq!(libc::sigemptyset(set), 0);
+            assert_eq!(libc::sigaddset(set, libc::SIGPIPE), 0);
+            let result = libc::pthread_sigmask(libc::SIG_UNBLOCK, set, std::ptr::null_mut());
+            assert_eq!(result, 0);
+        }
         let home = meh_testing::Folder::new();
         let (reader, mut writer) = io::pipe().unwrap();
         drop(reader);
