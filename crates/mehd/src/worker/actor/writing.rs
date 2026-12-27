@@ -56,6 +56,14 @@ impl Actor {
                 });
             }
         }
+        let replaces = change.events.iter().any(|kind| match kind {
+            EventKind::Asked { id, .. } => Some(*id) != local.elicitation,
+            EventKind::SecretAsked(_) => true,
+            _ => false,
+        });
+        if ends_the_turn(&change) || replaces {
+            self.withdraw_form(&mut local, &mut change);
+        }
         if change.events.iter().any(ends_a_turn) {
             local.asks = None;
             local.needs_secret = None;
@@ -165,6 +173,9 @@ impl Actor {
         {
             self.report(error);
             change.events.clear();
+            if let Some(local) = &mut change.local {
+                local.elicitation = self.local.elicitation;
+            }
             written = self.at_all_costs(|store| store.commit(thread, at_ms, &change));
         }
         match written {
@@ -271,6 +282,14 @@ impl Actor {
     }
 
     fn has_logged(&mut self, event: Event) {
+        if ends_a_turn(&event.kind)
+            || matches!(
+                event.kind,
+                EventKind::Paused { .. } | EventKind::SignInNeeded { .. }
+            )
+        {
+            self.cancel_calls();
+        }
         self.shared.clear_live_on_event(self.thread, &event.kind);
         self.shared.media.were_saved(self.thread, &event.kind);
         match &event.kind {

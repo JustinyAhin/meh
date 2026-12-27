@@ -1,3 +1,4 @@
+mod elicitation;
 mod skills;
 
 use super::{Asks, CONNECTORS, Net, Remote, ages, change, mehs, remote_in, sets_key, until};
@@ -49,6 +50,7 @@ struct Service {
     has_a_sign_in: Arc<AtomicBool>,
     lets_everybody_in: Arc<AtomicBool>,
     refuses: Arc<Mutex<Vec<String>>>,
+    forms: elicitation::Forms,
 }
 
 impl Service {
@@ -65,8 +67,8 @@ impl Service {
         {
             _ if its.is_down.load(Relaxed) => Err(StatusCode::SERVICE_UNAVAILABLE),
             _ if its.refuses(&asked) => Err(StatusCode::UNAUTHORIZED),
-            _ if its.lets_everybody_in.load(Relaxed) => Ok(Json(its.answers(asked).await)),
-            true => Ok(Json(its.answers(asked).await)),
+            _ if its.lets_everybody_in.load(Relaxed) => Ok(its.respond(headers, asked).await),
+            true => Ok(its.respond(headers, asked).await),
             false => Err(StatusCode::UNAUTHORIZED),
         };
         let at = format!("http://0.0.0.0:{}", service.port);
@@ -841,7 +843,12 @@ async fn a_device_that_has_to_update_misses_the_services_and_another_only_asks_f
 
     let its = bench.remote.local_device.servers(thread);
     let connector = its[0].leads();
-    let path = AskConnector { thread, connector }.path();
+    let path = AskConnector {
+        thread,
+        connector,
+        elicitation: None,
+    }
+    .path();
     let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
     let asked = serde_json::to_vec(&asked).unwrap();
     let answers = async |device: &Client| {

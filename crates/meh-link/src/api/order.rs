@@ -69,6 +69,11 @@ requests! {
         } => ();
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
+        Elicit {
+            thread: ThreadId,
+            call: meh_proto::id::QuestionId,
+            params: serde_json::Value,
+        } => serde_json::Value;
         DescribeConnector { connector: ConnectorId } => super::tools::ConnectorTools;
         CopyOfSkill {
             connector: ConnectorId,

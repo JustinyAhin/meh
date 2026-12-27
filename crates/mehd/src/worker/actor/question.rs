@@ -134,7 +134,10 @@ impl Actor {
     }
 
     fn unanswered(&self, local: &Local) -> Vec<Unanswered> {
-        let shown = self.summary.question.filter(|id| self.native != Some(*id));
+        let shown = self
+            .summary
+            .question
+            .filter(|id| self.native != Some(*id) && local.elicitation != Some(*id));
         let shown = shown.map(|id| {
             let (text, offer) = self.shared.asked(self.thread).unwrap_or_default();
             Open::Question { id, text, offer }
@@ -278,6 +281,14 @@ impl Actor {
             return Ok(());
         }
         let (asked, offer) = self.shared.asked(self.thread)?;
+        if self.local.elicitation == Some(question) {
+            let event = EventKind::QuestionWithdrawn {
+                id: question,
+                question: asked,
+                dismissed: true,
+            };
+            return self.answer_form(event, None);
+        }
         let text = format_dismissed(&asked, offer.as_ref());
         let id = format!("dismissed:{question}");
         let change = Change {
@@ -328,7 +339,9 @@ impl Actor {
                 secret.name
             ));
         }
-        self.summary.question?;
+        self.summary
+            .question
+            .filter(|id| self.local.elicitation != Some(*id))?;
         let (asked, _) = self.shared.asked(self.thread).unwrap_or_default();
         Some(format!(
             "Your question \"{asked}\" is still open. The answer comes as a message, so don't ask \

@@ -46,6 +46,7 @@ mod answering;
 mod attaching;
 mod cleaning;
 mod editing;
+mod elicitation;
 mod expiring;
 mod goals;
 mod histories;

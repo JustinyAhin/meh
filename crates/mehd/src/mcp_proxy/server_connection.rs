@@ -1,10 +1,10 @@
 use super::ServerTarget;
 use crate::{
     local_device::LocalDevice,
-    mcp::{Answer, Client, Listed, Refusal, Token, skills},
+    mcp::{Answer, Client, Elicitation, Listed, Refusal, Token, skills},
     runner::Runtime,
 };
-use meh_link::api::mcp::AskConnector;
+use meh_link::api::{mcp::AskConnector, order::Elicit};
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -28,15 +28,49 @@ impl ServerConnection {
         method: &str,
         params: Value,
     ) -> Answer {
-        match self {
-            Self::Direct(client) => client.request(method, params).await,
-            Self::Runner { slot, .. } => {
-                local_device
-                    .runtime()
-                    .local_server_request(slot, method, params)
-                    .await
+        let worker = local_device.worker();
+        let mut call = (method == "tools/call").then(|| worker.connector_call(thread));
+        let elicitation = call.as_ref().map(|call| call.id);
+        let request = Box::pin(async {
+            match self {
+                Self::Direct(client) => {
+                    let handler = elicitation
+                        .map(|call| {
+                            let worker = worker.clone();
+                            Elicitation::new(move |params| {
+                                let worker = worker.clone();
+                                async move {
+                                    worker
+                                        .elicit(Elicit {
+                                            thread,
+                                            call,
+                                            params,
+                                        })
+                                        .await
+                                }
+                            })
+                        })
+                        .unwrap_or_default();
+                    client.request_with(method, params, handler).await
+                }
+                Self::Runner { slot, .. } => {
+                    local_device
+                        .runtime()
+                        .local_server_request_with(slot, method, params, elicitation)
+                        .await
+                }
+                Self::Gateway => {
+                    call_gateway(local_device, thread, target, method, params, elicitation).await
+                }
             }
-            Self::Gateway => call_gateway(local_device, thread, target, method, params).await,
+        });
+        let Some(call) = call.as_mut() else {
+            return request.await;
+        };
+        tokio::select! {
+            biased;
+            result = request => result,
+            () = call.cancelled() => Err("the tool call was cancelled".into()),
         }
     }
 
@@ -129,6 +163,7 @@ async fn call_gateway(
     target: &ServerTarget,
     method: &str,
     params: Value,
+    elicitation: Option<meh_proto::id::QuestionId>,
 ) -> Answer {
     let gateway_client = local_device
         .gateway_client()
@@ -137,7 +172,11 @@ async fn call_gateway(
         .route_key
         .clone()
         .ok_or("meh can't tell which connector that is")?;
-    let request = AskConnector { thread, connector };
+    let request = AskConnector {
+        thread,
+        connector,
+        elicitation,
+    };
     gateway_client.call_connector(request, method, params).await
 }
 
@@ -147,15 +186,15 @@ pub async fn discover_gateway_server(
     target: &ServerTarget,
 ) -> Result<(Value, Listed), Refusal> {
     let (hello, mut listed) = tokio::try_join!(
-        call_gateway(local_device, thread, target, "initialize", json!({})),
-        call_gateway(local_device, thread, target, "tools/list", json!({})),
+        call_gateway(local_device, thread, target, "initialize", json!({}), None),
+        call_gateway(local_device, thread, target, "tools/list", json!({}), None),
     )?;
     let Value::Array(tools) = listed["tools"].take() else {
         return Err("the gateway didn't say which tools it has".into());
     };
     let mut listing = skills::Listing::of_gateway(&hello);
     while let Some(params) = listing.asks() {
-        listing.hears(call_gateway(local_device, thread, target, skills::LIST, params).await);
+        listing.hears(call_gateway(local_device, thread, target, skills::LIST, params, None).await);
     }
     let listed = Listed {
         tools,

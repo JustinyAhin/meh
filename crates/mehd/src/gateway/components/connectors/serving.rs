@@ -54,6 +54,7 @@ const LOOKED_UP_WITHIN: Duration = Duration::from_secs(30);
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const MOST_LOOKS: usize = 2;
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
+const ELICIT_WITHIN: Duration = Duration::from_secs(60 * 60);
 const LISTED_WITHIN: Duration = Duration::from_secs(10);
 const ANOTHER_SIGN_IN: &str = "somebody signed in to it again. Try again";
 const IS_OFF: &str = "it was removed";
@@ -526,16 +527,18 @@ impl<'a> Reached<'a> {
         answer
     }
 
-    async fn request(&self, method: &str, params: Value) -> Answer {
+    async fn request(&self, method: &str, params: Value, elicitation: mcp::Elicitation) -> Answer {
         let client = self.client().await?;
         self.still_may()?;
-        let first = client.request(method, params.clone()).await;
+        let first = client
+            .request_with(method, params.clone(), elicitation.clone())
+            .await;
         if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
             return self.heard(first);
         }
         let client = self.client().await?;
         self.still_may()?;
-        self.heard(client.request(method, params).await)
+        self.heard(client.request_with(method, params, elicitation).await)
     }
 
     fn addresses(&self, also: Option<&str>) -> BTreeSet<String> {
@@ -727,7 +730,7 @@ pub(super) async fn copy_of_a_skill(
         let Some(its) = its else {
             return Ok(Err(NotWhole::IsAnother(ANOTHER_VERSION.to_owned())));
         };
-        let reads = |file| reached.request("resources/read", file);
+        let reads = |file| reached.request("resources/read", file, mcp::Elicitation::default());
         match skills::fetch(&its, reads).await {
             Ok(copy) => Ok(Ok(copy)),
             Err(NotWhole::IsAnother(why)) => {
@@ -753,7 +756,13 @@ pub async fn looks_up_a_skill(
         if !skills::are_served(&reached.learned().await?.hello) {
             return Ok(false);
         }
-        let answer = reached.request(skills::GET, json!({"uri": uri})).await;
+        let answer = reached
+            .request(
+                skills::GET,
+                json!({"uri": uri}),
+                mcp::Elicitation::default(),
+            )
+            .await;
         match answer.and_then(|answer| skills::Served::at(uri, answer)) {
             Err(why) if skills::isnt_there(&why) => return Ok(false),
             its => its?,
@@ -834,8 +843,36 @@ pub async fn ask(
 ) -> Answer {
     mcp::check(&params)?;
     until_its_listed(gateway, asked.thread).await;
+    let thread = asked.thread;
+    let elicitation = asked
+        .elicitation
+        .filter(|_| method == "tools/call")
+        .map(|call| {
+            let gateway = gateway.clone();
+            mcp::Elicitation::new(move |params| {
+                let gateway = gateway.clone();
+                async move {
+                    let request = meh_link::api::order::Elicit {
+                        thread,
+                        call,
+                        params,
+                    };
+                    let form = request.into();
+                    let reply = gateway.ask_device(None, worker, None, form, ELICIT_WITHIN);
+                    reply
+                        .await
+                        .unwrap_or_else(|_| meh_harness::elicitation::cancel_result())
+                }
+            })
+        })
+        .unwrap_or_default();
     let finds = |view: &View| finds(view, worker, &asked);
-    unless_its_over(gateway, &finds, answers(gateway, &finds, method, params)).await
+    unless_its_over(
+        gateway,
+        &finds,
+        answers(gateway, &finds, method, params, elicitation),
+    )
+    .await
 }
 
 fn live(gateway: &Gateway, finds: Finds) -> std::result::Result<Arc<Service>, String> {
@@ -868,7 +905,13 @@ async fn unless_its_over<T>(
     }
 }
 
-async fn answers(gateway: &Gateway, finds: Finds<'_>, method: &str, params: Value) -> Answer {
+async fn answers(
+    gateway: &Gateway,
+    finds: Finds<'_>,
+    method: &str,
+    params: Value,
+    elicitation: mcp::Elicitation,
+) -> Answer {
     let is_a_call = method == "tools/call";
     let service = live(gateway, finds)?;
     let _one_of_its_share = match is_a_call || mcp::is_passed_on(method) {
@@ -876,7 +919,7 @@ async fn answers(gateway: &Gateway, finds: Finds<'_>, method: &str, params: Valu
         false => None,
     };
     let reached = Reached::with(gateway, finds).await?;
-    let answer = passed_on(&reached, method, params).await;
+    let answer = passed_on(&reached, method, params, elicitation).await;
     if !reached.known.tried.was_refused() {
         gateway.with(|core| {
             let mut view = core.view();
@@ -890,18 +933,23 @@ async fn answers(gateway: &Gateway, finds: Finds<'_>, method: &str, params: Valu
     answer
 }
 
-async fn passed_on(reached: &Reached<'_>, method: &str, params: Value) -> Answer {
+async fn passed_on(
+    reached: &Reached<'_>,
+    method: &str,
+    params: Value,
+    elicitation: mcp::Elicitation,
+) -> Answer {
     match method {
         "initialize" => Ok(reached.learned().await?.hello.clone()),
         "tools/list" => Ok(json!({"tools": reached.learned().await?.tools})),
         skills::LIST => Ok(json!({"skills": reached.learned().await?.skills})),
-        "tools/call" => reached.request(method, params).await,
+        "tools/call" => reached.request(method, params, elicitation).await,
         skills::GET => {
-            let answer = reached.request(method, params).await?;
+            let answer = reached.request(method, params, elicitation).await?;
             reached.looks_again_if_new(&answer["skill"]);
             Ok(answer)
         }
-        method if mcp::is_passed_on(method) => reached.request(method, params).await,
+        method if mcp::is_passed_on(method) => reached.request(method, params, elicitation).await,
         _ => Err(Refusal {
             code: rpc::NO_METHOD,
             ..Refusal::from(format!("meh doesn't support {method}"))

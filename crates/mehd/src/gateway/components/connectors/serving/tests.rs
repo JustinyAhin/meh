@@ -274,7 +274,11 @@ impl Office {
     async fn asks(&self, by: usize, thread: ThreadId, method: &str, params: Value) -> Answer {
         let worker = self.workers[by].id;
         let connector = self.leads();
-        let asked = AskConnector { thread, connector };
+        let asked = AskConnector {
+            thread,
+            connector,
+            elicitation: None,
+        };
         ask(&self.bench.gateway, worker, asked, method, params).await
     }
 
@@ -298,7 +302,11 @@ impl Office {
     fn calls_in_the_background(&self, tool: &str) -> JoinHandle<Answer> {
         let (gateway, worker) = (self.bench.gateway.clone(), self.workers[0].id);
         let (thread, connector) = (self.thread, self.leads());
-        let asked = AskConnector { thread, connector };
+        let asked = AskConnector {
+            thread,
+            connector,
+            elicitation: None,
+        };
         let params = json!({"name": tool, "arguments": {}});
         tokio::spawn(async move { ask(&gateway, worker, asked, "tools/call", params).await })
     }
@@ -419,7 +427,11 @@ async fn a_call_never_goes_to_another_connector_with_the_same_name() {
     let began_with = office.leads();
     let asks = async |office: &Office| {
         let (thread, connector) = (office.thread, began_with.clone());
-        let asked = AskConnector { thread, connector };
+        let asked = AskConnector {
+            thread,
+            connector,
+            elicitation: None,
+        };
         let (gateway, worker) = (&office.bench.gateway, office.workers[0].id);
         let find = json!({"name": "find", "arguments": {}});
         why(ask(gateway, worker, asked, "tools/call", find).await)
@@ -632,6 +644,7 @@ async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
     let asked = AskConnector {
         thread: office.thread,
         connector,
+        elicitation: None,
     };
     let find = json!({"name": "find", "arguments": {}});
     let (gateway, worker) = (&office.bench.gateway, office.workers[0].id);

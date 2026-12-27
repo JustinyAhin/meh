@@ -1,4 +1,5 @@
 mod actor;
+mod elicitation;
 pub mod offers;
 mod output;
 pub mod plans;
@@ -284,6 +285,7 @@ enum Command {
         from: Option<Sender>,
         splits_off: Option<EventKind>,
     },
+    Elicit(elicitation::Form),
     DismissQuestion(QuestionId),
     GiveSecret {
         request: SecretRequestId,
@@ -422,6 +424,7 @@ struct Shared {
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
     updates: broadcast::Sender<Update>,
+    connector_calls: Mutex<HashMap<(ThreadId, QuestionId), watch::Sender<bool>>>,
     traces: Mutex<HashMap<ThreadId, String>>,
     live_status: Mutex<HashMap<ThreadId, Live>>,
     tool_dones: Mutex<HashMap<ThreadId, u64>>,
@@ -704,6 +707,7 @@ impl Worker {
             catalog,
             runtime: runtime.clone(),
             updates,
+            connector_calls: Mutex::default(),
             traces: Mutex::default(),
             live_status: Mutex::default(),
             trails: trails::Trails::default(),

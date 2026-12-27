@@ -631,6 +631,12 @@ struct TrackedHost {
 }
 
 impl HostCall for TrackedHost {
+    fn elicit(&self, request: meh_link::api::order::Elicit) -> Work<Value> {
+        Box::pin(async move {
+            json!({"action":"accept", "content":{"thread":request.thread,"call":request.call,"message":request.params["message"]}})
+        })
+    }
+
     fn call(
         &self,
         thread: ThreadId,
@@ -984,6 +990,22 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
         .await
         .unwrap();
     let era_before = started.era.clone();
+    let call = QuestionId::made_at(1);
+    let asks = runners1
+        .runtime()
+        .local_server_request_with(&slot, "tools/call", json!({"name":"rounds"}), Some(call))
+        .await;
+    assert_eq!(asks.unwrap()["content"][0]["text"], "done");
+    let received = std::fs::read_to_string(&mcp_heard).unwrap();
+    let input = received
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|message| message["params"]["inputResponses"]["first"].is_object())
+        .unwrap();
+    assert_eq!(
+        input["params"]["inputResponses"]["first"]["content"],
+        json!({"thread":thread,"call":call,"message":"First"})
+    );
 
     let reply1 = runners1
         .runtime()

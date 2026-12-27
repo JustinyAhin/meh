@@ -66,6 +66,14 @@ impl ThreadScopedHostCall {
 }
 
 impl HostCall for ThreadScopedHostCall {
+    fn elicit(&self, request: meh_link::api::order::Elicit) -> Work<Value> {
+        if self.matches_thread(request.thread) {
+            self.host.elicit(request)
+        } else {
+            Box::pin(async { meh_harness::elicitation::cancel_result() })
+        }
+    }
+
     fn call(
         &self,
         thread: ThreadId,
@@ -623,15 +631,18 @@ impl Runtime for Arc<MultiRuntime> {
         })
     }
 
-    fn local_server_request<'a>(
+    fn local_server_request_with<'a>(
         &'a self,
         slot: &'a str,
         method: &'a str,
         params: Value,
+        elicitation: Option<meh_proto::id::QuestionId>,
     ) -> Reply<'a, Value, Refusal> {
         Box::pin(async move {
             let runtime = self.runtime_for_id(slot).map_err(Refusal::from)?;
-            runtime.local_server_request(slot, method, params).await
+            runtime
+                .local_server_request_with(slot, method, params, elicitation)
+                .await
         })
     }
 

@@ -118,6 +118,26 @@ while IFS= read -r line; do
     draws-*'"file://still"'*) answer '"contents":[{"uri":"a",'"$gif"'}]' ;;
     draws-*'"file://page"'*) answer '"contents":[{"uri":"a","mimeType":"text/html","text":"<p>hi"}]' ;;
     draws-*'"file://'*) answer '"contents":[{"uri":"a","mimeType":"text/csv","text":"a,b"}]' ;;
+    *'"name":"rounds"'*'"inputResponses"'*|*'"inputResponses"'*'"name":"rounds"'*)
+      case $line in
+        *'"requestState":"opaque"'*) answer '"resultType":"input_required","inputRequests":{"again":{"method":"elicitation/create","params":{"mode":"url"}}}' ;;
+        *) answer '"content":[{"type":"text","text":"done"}]' ;;
+      esac
+      ;;
+    *'"name":"rounds"'*) answer '"resultType":"input_required","requestState":"opaque","inputRequests":{"first":{"method":"elicitation/create","params":{"mode":"form","message":"First"}},"second":{"method":"elicitation/create","params":{"mode":"form","message":"Second"}}}' ;;
+    *'"name":"form"'*|*'"name":"confirm"'*|probing-*'"tools/list"'*)
+      case $line in
+        *'"name":"confirm"'*) printf '%s\n' '{"jsonrpc":"2.0","id":"form-1","method":"elicitation/create","params":{"message":"Continue?","requestedSchema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}}}' ;;
+        *) printf '%s\n' '{"jsonrpc":"2.0","id":"form-1","method":"elicitation/create","params":{"message":"How many?","requestedSchema":{"type":"object","properties":{"q1":{"type":"integer","minimum":2},"q2":{"type":"boolean"}},"required":["q1"]}}}' ;;
+      esac
+      while IFS= read -r reply; do
+        printf '%s\n' "$reply" >> "$heard"
+        case $reply in
+          *'"id":"form-1"'*) if [ "$speaks" = stale ]; then refuse '{"code":-32020,"message":"headers changed"}'; break; fi
+            answer '"tools":[],"content":[],"reply":'"$reply"; break ;;
+        esac
+      done
+      ;;
     *'"tools/list"'*) answer '"tools":['"$tools"'],"ttlMs":0,"cacheScope":"private"' ;;
     *'"name":"slow"'*) ;;
     *'"name":"ask"'*) answer '"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":{}}}' ;;

@@ -238,7 +238,10 @@ impl Actor {
         change.events.extend(self.sets_or_resumes_goals(&told));
         change.items.push(ItemChange::Heard(handover.clone()));
         let is_the_turns_own = local.began_with.as_ref() == Some(&handover);
-        let interrupt = local.interrupt.as_mut().filter(|_| !is_the_turns_own);
+        let interrupt = local
+            .interrupt
+            .as_mut()
+            .filter(|_| !is_the_turns_own && may_be_in_a_session(&handover));
         let is_sure = interrupt.is_none();
         if let Some(interrupt) = interrupt {
             interrupt.may_cut_off(&handover);

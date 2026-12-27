@@ -971,6 +971,9 @@ impl Runners {
         };
         let _guard = FlightGuard(self);
         let reply = match req {
+            HostRequest::Elicit(request) => HostReply::Elicited {
+                result: self.host.elicit(request).await,
+            },
             HostRequest::ToolCall {
                 call_id,
                 thread,
@@ -1945,11 +1948,12 @@ impl Runtime for Arc<Runners> {
         })
     }
 
-    fn local_server_request<'a>(
+    fn local_server_request_with<'a>(
         &'a self,
         slot: &'a str,
         method: &'a str,
         params: Value,
+        elicitation: Option<meh_proto::id::QuestionId>,
     ) -> Reply<'a, Value, Refusal> {
         Box::pin(async move {
             let conn = {
@@ -1965,6 +1969,7 @@ impl Runtime for Arc<Runners> {
                     .ok_or_else(|| Refusal::from("server isn't running"))?
             };
             let req = RunnerRequest::LocalServerRequest {
+                elicitation,
                 slot: slot.to_owned(),
                 method: method.to_owned(),
                 params,

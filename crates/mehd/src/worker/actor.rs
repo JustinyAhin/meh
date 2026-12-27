@@ -1,5 +1,6 @@
 mod agent_events;
 pub(super) mod delivery;
+mod elicitation;
 mod expiring;
 pub(super) mod folder;
 mod goal;
@@ -97,7 +98,7 @@ impl Shared {
             let (local, handed) = (store.local(thread)?, store.handed(thread)?);
             Ok::<_, StoreError>((summary, local, handed, did_something))
         })?;
-        Ok(Actor {
+        let mut actor = Actor {
             outlived: summary.asks_something() && !summary.as_stored().running,
             shared: self.clone(),
             thread,
@@ -106,6 +107,7 @@ impl Shared {
             local,
             process: Process::default(),
             native: None,
+            forms: VecDeque::new(),
             setup: None,
             unpacking: None,
             restores: vec![],
@@ -136,7 +138,9 @@ impl Shared {
             pending_script_acks: vec![],
             waiting_saved: vec![],
             reconcile: None,
-        })
+        };
+        actor.withdraw_orphan()?;
+        Ok(actor)
     }
 
     async fn after_a_panic(self: &Arc<Self>, thread: ThreadId, goes_on: bool) -> Result<Actor> {
@@ -216,6 +220,7 @@ pub(super) struct Actor {
     local: Local,
     process: Process,
     native: Option<QuestionId>,
+    forms: VecDeque<super::elicitation::Form>,
     outlived: bool,
     setup: Option<SettingUp>,
     unpacking: Option<Unpacking>,
@@ -441,13 +446,14 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
-                    if matches!(command, Command::Ask { .. } | Command::AskSecret { .. } | Command::Record { .. } | Command::ArchiveAsThread(_) | Command::Ready) {
+                    if matches!(command, Command::Elicit(_) | Command::Ask { .. } | Command::AskSecret { .. } | Command::Record { .. } | Command::ArchiveAsThread(_) | Command::Ready) {
                         self.catch_up().await;
                     }
                     self.look_soon(matches!(command, Command::ToolDone));
                     let result = self.command(command).await;
                     let _ = reply.send(result);
                 }
+                () = elicitation::closed(&mut self.forms) => self.drop_form(),
                 next = self.process.next(), if !is_behind => match next {
                     Next::Started(start) => self.has_started(start),
                     Next::Said(output) => {
@@ -510,6 +516,7 @@ impl Actor {
                 break;
             }
         }
+        self.show_form();
         if std::mem::take(&mut self.holds_a_step)
             && let Some(session) = self.process.session()
         {
@@ -673,6 +680,7 @@ impl Actor {
                     self.log(changed)?;
                 }
             }
+            Command::Elicit(form) => self.queue_form(form),
             Command::Renew => self.process.gets_new_tools(),
             Command::Ask {
                 question,
@@ -1016,6 +1024,16 @@ impl Actor {
             if asks.is_none_or(|asks| asks.only_the_person) {
                 return Err(WorkerError::OnlyThePerson);
             }
+        }
+        if self.local.elicitation == Some(question) {
+            let event = EventKind::Answered {
+                id: question,
+                answer: answer.clone(),
+                device,
+                queued: false,
+                from,
+            };
+            return self.answer_form(event, Some(&answer));
         }
         let runs_elsewhere = offer.is_some() && answer == Offer::NEW_THREAD;
         let mut local = self.next_local();
@@ -1414,6 +1432,24 @@ impl Actor {
     }
 
     fn agent_did(&mut self, kind: EventKind) {
+        if let EventKind::QuestionWithdrawn {
+            id,
+            dismissed: false,
+            ..
+        } = &kind
+            && self.native == Some(*id)
+        {
+            self.native = None;
+            if self.summary.question == Some(*id) {
+                let (question, _) = self.shared.asked(self.thread).unwrap_or_default();
+                self.record(EventKind::QuestionWithdrawn {
+                    id: *id,
+                    question,
+                    dismissed: false,
+                });
+            }
+            return;
+        }
         if !agent_events::is_allowed_agent_event(&kind) {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent said what only meh says");
             return;

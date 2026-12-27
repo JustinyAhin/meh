@@ -44,7 +44,7 @@ impl Actor {
         if !is_about_to && !runs_beside {
             return self.stop_what_it_left(None).await;
         }
-        let (before, gave_way_by) = (self.next_local(), self.gives_way_by);
+        let (mut before, gave_way_by) = (self.next_local(), self.gives_way_by);
         let mut read = vec![];
         if is_running {
             let mut local = before.clone();
@@ -53,6 +53,8 @@ impl Actor {
             self.keep(local);
         }
         if is_running && is_in_use {
+            self.cancel_forms();
+            before.elicitation = None;
             match self
                 .process
                 .interrupt(self.first_unread_handover().is_some())
@@ -274,6 +276,7 @@ impl Actor {
     }
 
     pub(super) async fn end(&mut self, all: bool) {
+        self.cancel_calls();
         let has_unread = self.first_unread_handover().is_some();
         let interrupt_if_read = self.summary.as_stored().running;
         self.setup = None;

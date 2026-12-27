@@ -179,6 +179,17 @@ impl LocalServices {
         method: &str,
         params: Value,
     ) -> Result<Value, Refusal> {
+        self.local_server_request_with(slot, method, params, |_| mcp::Elicitation::default())
+            .await
+    }
+
+    pub(super) async fn local_server_request_with(
+        &self,
+        slot: &str,
+        method: &str,
+        params: Value,
+        elicitation: impl FnOnce(ThreadId) -> mcp::Elicitation,
+    ) -> Result<Value, Refusal> {
         let server = self
             .servers
             .lock()
@@ -188,7 +199,10 @@ impl LocalServices {
             .ok_or_else(|| Refusal::from("server isn't running"))?;
         self.active_requests.fetch_add(1, Ordering::SeqCst);
         let _guard = ActiveRequestGuard(&self.active_requests);
-        server.client.request(method, params).await
+        server
+            .client
+            .request_with(method, params, elicitation(server.thread))
+            .await
     }
 
     pub async fn local_server_list_tools(&self, slot: &str) -> Result<Vec<Value>, Refusal> {

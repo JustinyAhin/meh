@@ -161,7 +161,7 @@ impl Questions {
             let pending = self.pending.remove(index).unwrap();
             settle(outputs, pending.handovers, false);
             if index == 0 {
-                self.current = None;
+                self.withdraw(outputs);
                 self.ask_next(outputs);
             }
         }
@@ -176,8 +176,18 @@ impl Questions {
         }
     }
 
+    fn withdraw(&mut self, outputs: &UnboundedSender<Output>) {
+        if let Some(id) = self.current.take() {
+            let _ = outputs.send(Output::Event(EventKind::QuestionWithdrawn {
+                id,
+                question: String::new(),
+                dismissed: false,
+            }));
+        }
+    }
+
     pub(super) fn finish(&mut self, peer: &Peer, outputs: &UnboundedSender<Output>, clean: bool) {
-        self.current = None;
+        self.withdraw(outputs);
         for pending in self.pending.drain(..) {
             if matches!(pending.fields, Fields::Form(_)) {
                 let _ = peer.respond(pending.request, form_reply(cancel_result()));

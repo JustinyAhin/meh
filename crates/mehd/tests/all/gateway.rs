@@ -170,6 +170,9 @@ fn answers(says: &Says, handover: &str, content: &[Block]) {
     };
     says.event(EventKind::TurnStarted);
     says.heard(handover);
+    if content == [Block::text("wait for connector form")] {
+        return;
+    }
     let all = [ran, Some(said), Some(end)];
     all.into_iter().flatten().for_each(|kind| says.event(kind));
 }
@@ -323,11 +326,12 @@ impl Runtime for Echoes {
             Ok(StartedLocalServer { era, hello })
         })
     }
-    fn local_server_request<'a>(
+    fn local_server_request_with<'a>(
         &'a self,
         slot: &'a str,
         method: &'a str,
         params: Value,
+        _elicitation: Option<meh_proto::id::QuestionId>,
     ) -> Reply<'a, Value, Refusal> {
         let services = self.services().services.clone();
         Box::pin(async move { services.local_server_request(slot, method, params).await })

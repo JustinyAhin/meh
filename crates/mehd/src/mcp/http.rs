@@ -1,5 +1,5 @@
 use super::{
-    Answer, Cause, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble,
+    Answer, Cause, Elicitation, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble,
     skills::{GET, LIST},
     values,
 };
@@ -344,6 +344,7 @@ impl Web {
         method: &str,
         params: Value,
         has_to_be_told_to_stop: bool,
+        elicitation: &Elicitation,
     ) -> Result<Value, Trouble> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let mut waiting = Waiting { stop: None };
@@ -354,7 +355,7 @@ impl Web {
             let (stop, _) = self.message(headers.clone(), &stop)?;
             waiting.stop = Some(stop.within(STOPPING));
         }
-        let answer = self.ask(headers, method, params, id).await;
+        let answer = self.ask(headers, method, params, id, elicitation).await;
         waiting.stop = None;
         answer
     }
@@ -365,25 +366,77 @@ impl Web {
         method: &str,
         params: Value,
         id: u64,
+        elicitation: &Elicitation,
     ) -> Result<Value, Trouble> {
         let call = json!({"jsonrpc": "2.0", "id": id, "method": method});
-        let response = self.post(headers, rpc::call(call, params)).await?;
+        let response = self.post(headers.clone(), rpc::call(call, params)).await?;
         if method == "initialize" {
             *self.session.lock().unwrap() = response.headers().get(SESSION).cloned();
         }
-        read_answer(response, id, self.room.clone()).await
+        let (send, mut prompts) = tokio::sync::mpsc::channel(16);
+        let read = read_answer(response, id, self.room.clone(), Some(send));
+        let respond = async {
+            while let Some(prompt) = prompts.recv().await {
+                self.respond(&headers, prompt, elicitation).await?;
+            }
+            Err(Trouble::no_answer(super::STOPPED))
+        };
+        tokio::select! {
+            biased;
+            result = read => result,
+            failed = respond => failed,
+        }
+    }
+
+    async fn respond(
+        &self,
+        headers: &HeaderMap,
+        mut prompt: Value,
+        elicitation: &Elicitation,
+    ) -> Result<(), Trouble> {
+        let mut reply = json!({"jsonrpc": "2.0", "id": prompt["id"]});
+        match prompt["method"].as_str() {
+            Some("elicitation/create") => {
+                reply["result"] = meh_harness::elicitation::cancel_result();
+                let (stop, _) = self.message(headers.clone(), &reply)?;
+                let mut waiting = Waiting {
+                    stop: Some(stop.within(STOPPING)),
+                };
+                reply["result"] = elicitation.request(prompt["params"].take()).await;
+                if reply["result"]["action"] == "cancel" {
+                    return Err(Trouble::no_answer("the tool call was cancelled"));
+                }
+                waiting.stop = None;
+            }
+            Some("ping") => reply["result"] = json!({}),
+            _ => reply["error"] = json!({"code": rpc::NO_METHOD, "message": "Method not found"}),
+        }
+        self.post(headers.clone(), reply)
+            .await
+            .map(drop)
+            .map_err(|why| Trouble::no_answer(why.refusal.message))
     }
 }
 
-async fn read_answer(response: Response, id: u64, room: Option<Room>) -> Result<Value, Trouble> {
-    let answer = reads(response, id, room).await;
+async fn read_answer(
+    response: Response,
+    id: u64,
+    room: Option<Room>,
+    prompts: Option<tokio::sync::mpsc::Sender<Value>>,
+) -> Result<Value, Trouble> {
+    let answer = reads(response, id, room, prompts).await;
     answer.map_err(|why| Trouble {
         may_have_happened: !why.is_from_the_server,
         ..why
     })
 }
 
-async fn reads(mut response: Response, id: u64, room: Option<Room>) -> Result<Value, Trouble> {
+async fn reads(
+    mut response: Response,
+    id: u64,
+    room: Option<Room>,
+    prompts: Option<tokio::sync::mpsc::Sender<Value>>,
+) -> Result<Value, Trouble> {
     let mut taken = Taken { room, held: None };
     let streams = response
         .headers()
@@ -399,10 +452,18 @@ async fn reads(mut response: Response, id: u64, room: Option<Room>) -> Result<Va
         taken.takes(chunk.len())?;
         for data in events.read(&chunk)? {
             values::count(data.as_bytes())?;
-            if let Some(answer) = serde_json::from_str(&data)
-                .ok()
-                .and_then(|reply| answer(reply, id))
-            {
+            let Ok(reply) = serde_json::from_str::<Value>(&data) else {
+                continue;
+            };
+            if reply.get("method").is_some() {
+                if !reply["id"].is_null()
+                    && let Some(prompts) = &prompts
+                {
+                    prompts
+                        .try_send(reply)
+                        .map_err(|_| "it asked too many questions at once")?;
+                }
+            } else if let Some(answer) = answer(reply, id) {
                 return answer;
             }
         }
@@ -411,7 +472,7 @@ async fn reads(mut response: Response, id: u64, room: Option<Room>) -> Result<Va
 }
 
 pub async fn answer_of_the_gateway(response: Response, id: u64, is_a_call: bool) -> Answer {
-    let answer = read_answer(response, id, None).await;
+    let answer = read_answer(response, id, None, None).await;
     answer.map_err(|why| {
         if why.is_from_the_server {
             return Refusal {
@@ -492,7 +553,7 @@ fn refused(error: &Value) -> Trouble {
 }
 
 fn answer(mut reply: Value, id: u64) -> Option<Result<Value, Trouble>> {
-    if reply["id"] != id {
+    if reply["id"] != id || reply.get("method").is_some() {
         return None;
     }
     Some(match reply.get("error") {
@@ -623,7 +684,13 @@ mod tests {
             settings: "",
         });
         web.unwrap()
-            .request(HeaderMap::new(), "tools/call", json!({}), false)
+            .request(
+                HeaderMap::new(),
+                "tools/call",
+                json!({}),
+                false,
+                &Elicitation::default(),
+            )
             .await
     }
 
@@ -660,8 +727,16 @@ mod tests {
                 settings: "",
             });
             let web = web.unwrap();
-            let asked = web.request(HeaderMap::new(), "tools/call", json!({}), false);
-            let refused = asked.await.unwrap_err();
+            let refused = web
+                .request(
+                    HeaderMap::new(),
+                    "tools/call",
+                    json!({}),
+                    false,
+                    &Elicitation::default(),
+                )
+                .await
+                .unwrap_err();
             assert_eq!(refused.refusal.message, why);
             assert!(refused.may_have_happened);
         }

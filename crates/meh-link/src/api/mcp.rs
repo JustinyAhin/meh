@@ -55,6 +55,8 @@ impl Links {
 pub struct AskConnector {
     pub thread: ThreadId,
     pub connector: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elicitation: Option<meh_proto::id::QuestionId>,
 }
 
 impl AskConnector {

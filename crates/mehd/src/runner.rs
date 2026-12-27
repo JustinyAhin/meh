@@ -61,6 +61,9 @@ pub struct CallContext {
 }
 
 pub trait HostCall: Send + Sync {
+    fn elicit(&self, _request: meh_link::api::order::Elicit) -> Work<Value> {
+        Box::pin(async { meh_harness::elicitation::decline_result() })
+    }
     fn call(
         &self,
         thread: ThreadId,
@@ -342,9 +345,18 @@ pub trait Runtime: Send + Sync {
     }
     fn local_server_request<'a>(
         &'a self,
+        slot: &'a str,
+        method: &'a str,
+        params: Value,
+    ) -> Reply<'a, Value, Refusal> {
+        self.local_server_request_with(slot, method, params, None)
+    }
+    fn local_server_request_with<'a>(
+        &'a self,
         _slot: &'a str,
         _method: &'a str,
         _params: Value,
+        _elicitation: Option<QuestionId>,
     ) -> Reply<'a, Value, Refusal> {
         Box::pin(async { Err("local servers aren't supported".into()) })
     }

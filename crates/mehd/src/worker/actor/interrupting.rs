@@ -191,6 +191,7 @@ impl Actor {
         local.interrupt.get_or_insert_default().asks();
         self.keep(local);
         self.gives_way_by = Some(Instant::now() + GIVES_WAY_WITHIN);
+        self.cancel_forms();
         let has_unread = self.first_unread_handover().is_some();
         if self.process.interrupt(has_unread).await != InterruptOutcome::Interrupted {
             self.ends_to_go_on().await;

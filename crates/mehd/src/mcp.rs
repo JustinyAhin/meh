@@ -3,7 +3,7 @@ use era::{Greeted, Speaks};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -44,6 +44,26 @@ const TOO_LONG: &str = "it took too long";
 const TOO_LARGE: &str = "it sent more than 32 MB at once, which meh doesn't take";
 
 const MAY_HAVE_HAPPENED: &str = "It may have happened anyway, so check before you call it again";
+
+type Elicit = dyn Fn(Value) -> meh_harness::Work<Value> + Send + Sync;
+
+#[derive(Clone, Default)]
+pub struct Elicitation(Option<Arc<Elicit>>);
+
+impl Elicitation {
+    pub fn new<F: Future<Output = Value> + Send + 'static>(
+        ask: impl Fn(Value) -> F + Send + Sync + 'static,
+    ) -> Self {
+        Self(Some(Arc::new(move |params| Box::pin(ask(params)))))
+    }
+
+    async fn request(&self, params: Value) -> Value {
+        match &self.0 {
+            Some(ask) => ask(params).await,
+            None => meh_harness::elicitation::decline_result(),
+        }
+    }
+}
 
 pub type Answer = Result<Value, Refusal>;
 
@@ -293,26 +313,58 @@ impl Client {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Answer {
-        let mut answer = self.ask(method, params.clone()).await;
+        self.request_with(method, params, Elicitation::default())
+            .await
+    }
+
+    pub async fn request_with(
+        &self,
+        method: &str,
+        params: Value,
+        mut elicitation: Elicitation,
+    ) -> Answer {
+        let prompted = Arc::new(AtomicBool::new(false));
+        if let Some(ask) = elicitation.0.take() {
+            let hidden = self.hidden.clone();
+            let invoked = prompted.clone();
+            elicitation = Elicitation::new(move |mut form| {
+                invoked.store(true, Ordering::Relaxed);
+                hidden.leave(&mut form);
+                ask(form)
+            });
+        }
+        let mut answer = self.ask(method, params.clone(), elicitation.clone()).await;
         let headers_differ = |why: &Trouble| why.refusal.code == era::HEADERS_DIFFER;
-        if method == "tools/call" && answer.as_ref().is_err_and(headers_differ) {
+        if method == "tools/call"
+            && answer.as_ref().is_err_and(headers_differ)
+            && !prompted.load(Ordering::Relaxed)
+        {
             self.list_tools().await?;
-            answer = self.ask(method, params).await;
+            answer = self.ask(method, params, elicitation).await;
         }
         answer.map_err(|why| {
             let may_have_happened = method == "tools/call" && why.may_have_happened;
-            Refusal {
-                may_have_happened,
-                ..why.for_whoever_asked(&self.hidden)
+            let mut refusal = why.for_whoever_asked(&self.hidden);
+            refusal.may_have_happened = may_have_happened;
+            if prompted.load(Ordering::Relaxed) {
+                refusal.wants_a_new_greeting = false;
             }
+            refusal
         })
     }
 
-    async fn ask(&self, method: &str, params: Value) -> Result<Value, Trouble> {
+    async fn ask(
+        &self,
+        method: &str,
+        params: Value,
+        elicitation: Elicitation,
+    ) -> Result<Value, Trouble> {
         let tool = (method == "tools/call" && self.puts_parameters_in_headers())
             .then(|| self.tool(&params["name"]))
             .flatten();
-        let sent = self.speaks.send(&self.link, method, params, tool.as_ref());
+        let sent = self
+            .speaks
+            .send(&self.link, method, params, tool.as_ref(), elicitation);
         let answer = sent.await.map(|mut answer| {
             self.credentials.leave(&mut answer);
             answer
@@ -358,7 +410,7 @@ impl Client {
         unseen.0 = None;
         let mut its = skills::Listing::of(&self.hello);
         while let Some(params) = its.asks() {
-            let answer = self.ask(skills::LIST, params).await;
+            let answer = self.ask(skills::LIST, params, Elicitation::default()).await;
             its.hears(answer.map_err(|why| why.for_whoever_asked(&self.hidden)));
         }
         listed.skills = its.found();
@@ -374,7 +426,7 @@ impl Client {
             } else {
                 json!({"cursor": cursor})
             };
-            let reply = self.ask("tools/list", params).await;
+            let reply = self.ask("tools/list", params, Elicitation::default()).await;
             let mut reply = reply.map_err(|why| why.for_whoever_asked(&self.hidden))?;
             let its = self.speaks.fresh_for_ms(&reply);
             fresh_for_ms = fresh_for_ms.into_iter().chain(its).min();

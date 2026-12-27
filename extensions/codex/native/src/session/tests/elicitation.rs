@@ -86,6 +86,12 @@ async fn dropped(outputs: &mut Outputs, question: QuestionId) {
     );
 }
 
+async fn withdrawn(outputs: &mut Outputs, expected: QuestionId) {
+    assert!(matches!(outputs.recv().await,
+        Some(Output::Event(EventKind::QuestionWithdrawn { id, dismissed: false, .. })) if id == expected
+    ));
+}
+
 async fn finished(outputs: &mut Outputs) {
     assert!(matches!(
         outputs.recv().await,
@@ -293,6 +299,7 @@ async fn interruption_cancels_pending_and_queued_forms_and_ignores_late_confirma
     };
     let (result, ()) = tokio::join!(session.interrupt(), serve);
     result.unwrap();
+    withdrawn(&mut outputs, second).await;
     dropped(&mut outputs, first).await;
     dropped(&mut outputs, sent).await;
     assert!(matches!(
@@ -320,6 +327,7 @@ async fn clean_turn_end_confirms_only_submitted_forms_and_cancels_unfinished_one
     let second = asked(&mut outputs, "b").await;
     fake.say(turn("turn/completed", "completed")).await;
     reply(&mut fake, 2, "cancel", Value::Null).await;
+    withdrawn(&mut outputs, second).await;
     dropped(&mut outputs, first).await;
     heard(&mut outputs, sent).await;
     finished(&mut outputs).await;
@@ -342,6 +350,7 @@ async fn disconnect_drops_partial_and_submitted_answers_before_cutoff() {
     let second = asked(&mut outputs, "b").await;
     fake.writer.shutdown().await.unwrap();
     reply(&mut fake, 2, "cancel", Value::Null).await;
+    withdrawn(&mut outputs, second).await;
     dropped(&mut outputs, first).await;
     dropped(&mut outputs, sent).await;
     assert!(matches!(outputs.recv().await, Some(Output::CutOff(_))));
@@ -364,6 +373,7 @@ async fn server_withdrawal_discards_partial_input_and_skips_withdrawn_queued_for
     fake.say(resolved("main", 2)).await;
     fake.say(resolved("main", 1)).await;
     dropped(&mut outputs, first).await;
+    withdrawn(&mut outputs, second).await;
     let next = asked(&mut outputs, "next").await;
     assert!(matches!(
         session.answer(second, "yes"),

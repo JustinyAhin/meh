@@ -1,6 +1,6 @@
 use super::{
-    APPS, Cause, Link, PAGE, Place, Refusal, STOPPED, TOO_LONG, Trouble, hidden::Hidden, mirrored,
-    skills::SKILLS,
+    APPS, Cause, Elicitation, Link, PAGE, Place, Refusal, STOPPED, TOO_LONG, Trouble,
+    hidden::Hidden, mirrored, skills::SKILLS,
 };
 use crate::rpc;
 use meh_cards::said::{CARD, LARGEST_FILE};
@@ -86,7 +86,13 @@ async fn greet_and_only_ask_if_refused(link: &Link) -> Result<Greeted, Trouble> 
         Err(why) => why,
     };
     let speaks = Speaks::newest();
-    let question = speaks.send(link, "server/discover", json!({}), None);
+    let question = speaks.send(
+        link,
+        "server/discover",
+        json!({}),
+        None,
+        Elicitation::default(),
+    );
     let answer = timeout(ANSWERING, question).await;
     match answer.map_or(Probed::Handshake, read_probe) {
         Probed::Stateless(greeted) => Ok(greeted),
@@ -97,7 +103,13 @@ async fn greet_and_only_ask_if_refused(link: &Link) -> Result<Greeted, Trouble> 
 
 async fn ask_before_greeting(link: &Link) -> Greeting {
     let speaks = Speaks::newest();
-    let mut question = pin!(speaks.send(link, "server/discover", json!({}), None));
+    let mut question = pin!(speaks.send(
+        link,
+        "server/discover",
+        json!({}),
+        None,
+        Elicitation::default()
+    ));
     let mut stopped = pin!(stops(link));
     let in_time = tokio::select! {
         biased;
@@ -167,7 +179,9 @@ async fn shake_hands(link: &Link) -> Result<Greeted, Trouble> {
         "capabilities": capabilities(),
         "clientInfo": who_we_are(),
     });
-    let hello = speaks.send(link, "initialize", asked, None).await?;
+    let hello = speaks
+        .send(link, "initialize", asked, None, Elicitation::default())
+        .await?;
     speaks.version = hello["protocolVersion"].as_str().map(str::to_owned);
     match link {
         Link::Program(program) => program.notify("notifications/initialized", json!({}))?,
@@ -225,7 +239,7 @@ fn is_only_said_by_newer_servers(code: i64) -> bool {
 }
 
 fn capabilities() -> Value {
-    json!({"extensions": {
+    json!({"elicitation": {"form": {}}, "extensions": {
         APPS: {"mimeTypes": [PAGE]},
         CARD: {"largestFile": LARGEST_FILE},
         SKILLS: {},
@@ -250,19 +264,62 @@ impl Speaks {
         method: &str,
         params: Value,
         tool: Option<&Value>,
+        elicitation: Elicitation,
     ) -> Result<Value, Trouble> {
         super::check(&params)?;
-        let params = self.with_our_protocol(params);
-        let result = match link {
-            Link::Program(program) => program.request(method, params).await?,
-            Link::Web(web) => {
-                let headers = self.headers(method, &params, tool)?;
-                let has_to_be_told_to_stop = self.era == Era::Handshake && method != "initialize";
-                web.request(headers, method, params, has_to_be_told_to_stop)
-                    .await?
-            }
+        let mut params = self.with_our_protocol(params);
+        let handshake = self.era == Era::Handshake;
+        let handler = if handshake {
+            elicitation.clone()
+        } else {
+            Elicitation::default()
         };
-        self.read(result)
+        for round in 0..=16 {
+            let sent = match link {
+                Link::Program(program) => program.request(method, params.clone(), &handler).await,
+                Link::Web(web) => {
+                    let headers = self.headers(method, &params, tool)?;
+                    let stop = handshake && method != "initialize";
+                    Box::pin(web.request(headers, method, params.clone(), stop, &handler)).await
+                }
+            };
+            let mut result = sent?;
+            if handshake || result["resultType"] != "input_required" {
+                return self.read(result);
+            }
+            let Some(requests) = result["inputRequests"].as_object() else {
+                return self.read(result);
+            };
+            if round == 16 {
+                return Err("it asked for input too many times".into());
+            }
+            if method != "tools/call"
+                || requests.is_empty()
+                || requests
+                    .values()
+                    .any(|one| one["method"] != "elicitation/create")
+                || result
+                    .get("requestState")
+                    .is_some_and(|state| !state.is_string())
+            {
+                return self.read(result);
+            }
+            let mut responses = json!({});
+            for (key, request) in requests {
+                let response = elicitation.request(request["params"].clone()).await;
+                if response["action"] == "cancel" {
+                    return Err("the tool call was cancelled".into());
+                }
+                responses[key] = response;
+            }
+            params["inputResponses"] = responses;
+            if let Some(state) = result.get_mut("requestState") {
+                params["requestState"] = state.take();
+            } else if let Some(all) = params.as_object_mut() {
+                all.remove("requestState");
+            }
+        }
+        unreachable!()
     }
 
     pub async fn end(&self, link: &Link) {

@@ -331,7 +331,7 @@ async fn every_request_to_a_newer_program_says_who_asks() {
         assert_eq!(meta[format!("{META}/clientInfo")]["name"], "meh");
         assert_eq!(
             meta[format!("{META}/clientCapabilities")],
-            json!({"extensions": {
+            json!({"elicitation": {"form": {}}, "extensions": {
                 APPS: {"mimeTypes": [PAGE]}, SKILLS: {},
                 "tools.meh/card": {"largestFile": 20 * 1024 * 1024},
             }})
@@ -464,13 +464,117 @@ async fn a_server_from_the_future_is_an_error_that_says_so() {
 }
 
 #[tokio::test]
-async fn a_result_that_asks_for_more_is_an_error() {
+async fn elicitation_during_discovery_is_declined() {
+    let program = Program::that("probing");
+    let client = program.connect(Some(Era::Handshake)).await;
+    meh_testing::soon(client.list_tools()).await.unwrap();
+    let heard = program.heard();
+    assert_eq!(
+        heard[0]["params"]["capabilities"]["elicitation"],
+        json!({"form": {}})
+    );
+    assert_eq!(heard.last().unwrap()["result"], json!({"action":"decline"}));
+}
+
+#[tokio::test]
+async fn a_session_error_after_elicitation_never_replays_the_call() {
+    let program = Program::that("stale");
+    let client = program.connect(Some(Era::Handshake)).await;
+    let handler = Elicitation::new(|_| async { json!({"action":"decline"}) });
+    let error = client
+        .request_with("tools/call", json!({"name":"confirm"}), handler)
+        .await
+        .unwrap_err();
+    assert!(!error.wants_a_new_greeting);
+    assert_eq!(
+        program
+            .heard()
+            .iter()
+            .filter(|v| v["method"] == "tools/call")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn dropping_a_stdio_call_cancels_its_elicitation_once() {
+    let program = Program::that("old");
+    let client = program.connect(None).await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let asking = started.clone();
+    let handler = Elicitation::new(move |_| {
+        asking.notify_one();
+        std::future::pending()
+    });
+    tokio::select! {
+        result = client.request_with("tools/call", json!({"name":"form"}), handler) => panic!("{result:?}"),
+        () = started.notified() => {}
+    }
+    client.request("tools/call", find()).await.unwrap();
+    let replies: Vec<_> = program
+        .heard()
+        .into_iter()
+        .filter(|msg| msg["id"] == "form-1")
+        .collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["result"], json!({"action":"cancel"}));
+}
+
+#[tokio::test]
+async fn stateless_elicitation_echoes_only_the_latest_inputs_and_opaque_state() {
+    let program = Program::that("new");
+    let client = program.connect(None).await;
+    let handler = Elicitation::new(|form| async move {
+        if form["mode"] == "form" {
+            json!({"action":"accept","content":{"answer":form["message"]}})
+        } else {
+            json!({"action":"decline"})
+        }
+    });
+    let original = json!({"name":"rounds","arguments":{"a":1}});
+    let result = client
+        .request_with("tools/call", original, handler)
+        .await
+        .unwrap();
+    assert_eq!(text(&result), "done");
+    let calls: Vec<_> = program
+        .heard()
+        .into_iter()
+        .filter(|msg| msg["method"] == "tools/call")
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert_ne!(calls[0]["id"], calls[1]["id"]);
+    assert_ne!(calls[1]["id"], calls[2]["id"]);
+    assert_eq!(calls[1]["params"]["requestState"], "opaque");
+    assert_eq!(
+        calls[1]["params"]["inputResponses"],
+        json!({
+            "first":{"action":"accept","content":{"answer":"First"}},
+            "second":{"action":"accept","content":{"answer":"Second"}}
+        })
+    );
+    assert_eq!(calls[2]["params"]["arguments"], json!({"a":1}));
+    assert!(calls[2]["params"].get("requestState").is_none());
+    assert_eq!(
+        calls[2]["params"]["inputResponses"],
+        json!({"again":{"action":"decline"}})
+    );
+}
+
+#[tokio::test]
+async fn repeated_input_requests_after_decline_are_bounded() {
     let program = Program::that("new");
     let client = program.connect(None).await;
     let asked = client.request("tools/call", json!({"name": "ask"})).await;
-    let expected = "it wants something before it goes on, which meh doesn't support: \
-                    elicitation/create";
-    assert_eq!(asked.unwrap_err().message, expected);
+    assert_eq!(
+        asked.unwrap_err().message,
+        "it asked for input too many times"
+    );
+    let heard = program.heard();
+    assert_eq!(
+        heard.last().unwrap()["params"]["inputResponses"]["who"],
+        json!({"action":"decline"})
+    );
 }
 
 #[tokio::test]

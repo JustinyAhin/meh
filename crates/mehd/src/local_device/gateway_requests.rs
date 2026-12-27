@@ -120,6 +120,9 @@ impl Session {
             What::CopyOfSkill(skill) => {
                 answer(skill, |its| local_device.copy_of_a_skill(its)).await
             }
+            What::Elicit(request) => {
+                answer(request, async |its| fine(worker.elicit(its).await)).await
+            }
             What::DescribeConnector(describe) => answer_now(describe, |its| {
                 local_device.describe_connector(its.connector)
             }),

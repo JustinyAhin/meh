@@ -60,6 +60,7 @@ impl Actor {
 
     pub(super) async fn detach_for_restart(&mut self) {
         self.is_quitting = true;
+        self.cancel_forms();
         self.finish_unpacking().await;
         if let Err(error) = self.write_unsaved() {
             self.report(&error);
@@ -74,6 +75,7 @@ impl Actor {
 
     pub(super) async fn stop_for_shutdown(&mut self) {
         self.is_quitting = true;
+        self.cancel_forms();
         self.finish_unpacking().await;
         if let Err(error) = self.write_unsaved() {
             self.report(&error);
@@ -103,6 +105,7 @@ impl Actor {
     }
 
     fn clear_agent_state(&mut self, local: &mut Local) {
+        self.cancel_calls();
         self.native = None;
         self.drops_its_interrupt(local);
         if let Some(counted) = self.process.leave() {

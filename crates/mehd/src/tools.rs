@@ -801,6 +801,16 @@ impl Tools {
 }
 
 impl HostCall for Arc<Tools> {
+    fn elicit(&self, request: meh_link::api::order::Elicit) -> Work<Value> {
+        let device = self.local_device().cloned();
+        Box::pin(async move {
+            match device {
+                Ok(device) => device.worker().elicit(request).await,
+                Err(_) => meh_harness::elicitation::cancel_result(),
+            }
+        })
+    }
+
     fn ask_server(
         &self,
         thread: ThreadId,

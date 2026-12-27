@@ -240,7 +240,11 @@ impl Shop {
     ) -> impl Future<Output = Answer> + Send + 'static {
         let (gateway, worker) = (self.gateway(), self.worker.id);
         let connector = self.its().leads();
-        let asked = AskConnector { thread, connector };
+        let asked = AskConnector {
+            thread,
+            connector,
+            elicitation: None,
+        };
         async move { ask(&gateway, worker, asked, method, params).await }
     }
 

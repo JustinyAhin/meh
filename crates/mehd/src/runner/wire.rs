@@ -495,6 +495,8 @@ pub enum RunnerRequest {
         spec: Box<LocalServerSpec>,
     },
     LocalServerRequest {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elicitation: Option<QuestionId>,
         slot: String,
         method: String,
         #[serde(default)]
@@ -688,6 +690,7 @@ pub enum RunnerPush {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "host", rename_all = "snake_case")]
 pub enum HostRequest {
+    Elicit(meh_link::api::order::Elicit),
     ToolCall {
         call_id: CallId,
         thread: ThreadId,
@@ -722,6 +725,7 @@ pub enum HostRequest {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "host_reply", rename_all = "snake_case")]
 pub enum HostReply {
+    Elicited { result: Value },
     Tool { value: Value },
     Server { result: Result<Value, WireRefusal> },
     Command { result: Result<Option<Run>, String> },
@@ -1334,9 +1338,25 @@ mod tests {
         assert_wire_json(
             r#"{"op":"local_server_request","slot":"s1","method":"tools/call","params":{"name":"x"}}"#,
             &RunnerRequest::LocalServerRequest {
+                elicitation: None,
                 slot: "s1".to_owned(),
                 method: "tools/call".to_owned(),
                 params: json!({"name": "x"}),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"local_server_request","slot":"s1","method":"tools/call","params":{},"elicitation":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}"#,
+            &RunnerRequest::LocalServerRequest {
+                elicitation: Some(question),
+                slot: "s1".to_owned(),
+                method: "tools/call".to_owned(),
+                params: json!({}),
+            },
+        );
+        assert_wire_json(
+            r#"{"host_reply":"elicited","result":{"action":"cancel"}}"#,
+            &HostReply::Elicited {
+                result: json!({"action":"cancel"}),
             },
         );
         assert_wire_json(
@@ -1724,6 +1744,14 @@ mod tests {
                 name: "user_notify".to_owned(),
                 arguments: json!({"message": "hi"}),
             },
+        );
+        assert_wire_json(
+            r#"{"host":"elicit","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","call":"01ARZ3NDEKTSV4RRFFQ69G5FAW","params":{}}"#,
+            &HostRequest::Elicit(meh_link::api::order::Elicit {
+                thread,
+                call: "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap(),
+                params: json!({}),
+            }),
         );
         assert_wire_json(
             r#"{"host":"server_call","call_id":"c2","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":4,"replayed":false,"name":"gh","method":"tools/call","params":{}}"#,

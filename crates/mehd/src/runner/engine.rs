@@ -620,13 +620,33 @@ impl Engine {
                 }
             }
             RunnerRequest::LocalServerRequest {
+                elicitation,
                 slot,
                 method,
                 params,
             } => {
                 let result = self
                     .services
-                    .local_server_request(&slot, &method, params)
+                    .local_server_request_with(&slot, &method, params, |thread| {
+                        let Some(call) = elicitation else {
+                            return crate::mcp::Elicitation::default();
+                        };
+                        let conn = conn.clone();
+                        crate::mcp::Elicitation::new(move |params| {
+                            let conn = conn.clone();
+                            async move {
+                                let request = HostRequest::Elicit(meh_link::api::order::Elicit {
+                                    thread,
+                                    call,
+                                    params,
+                                });
+                                match conn.request(&request).await {
+                                    Ok(HostReply::Elicited { result }) => result,
+                                    _ => meh_harness::elicitation::cancel_result(),
+                                }
+                            }
+                        })
+                    })
                     .await
                     .map_err(WireRefusal::from);
                 let closed = self.services.local_server_is_closed(&slot);
@@ -883,7 +903,7 @@ impl Engine {
                     match &mut req {
                         HostRequest::ToolCall { replayed, .. }
                         | HostRequest::ServerCall { replayed, .. } => *replayed = was_dispatched,
-                        HostRequest::RunCommand { .. } => {}
+                        HostRequest::RunCommand { .. } | HostRequest::Elicit(_) => {}
                     }
                     (id.clone(), req)
                 })
@@ -1103,7 +1123,9 @@ impl Engine {
             Ok(HostReply::Error { message }) => {
                 json!({"isError": true, "content": [{"type": "text", "text": message}]})
             }
-            Ok(HostReply::Server { .. } | HostReply::Command { .. }) => {
+            Ok(
+                HostReply::Server { .. } | HostReply::Command { .. } | HostReply::Elicited { .. },
+            ) => {
                 json!({"isError": true, "content": [{"type": "text", "text": "unexpected host reply"}]})
             }
             Err(message) => {
@@ -1140,7 +1162,7 @@ impl Engine {
         match self.submit_host_call(call_id, info, request).await {
             Ok(HostReply::Server { result }) => result.map_err(Refusal::from),
             Ok(HostReply::Error { message }) => Err(message.into()),
-            Ok(HostReply::Tool { .. } | HostReply::Command { .. }) => {
+            Ok(HostReply::Tool { .. } | HostReply::Command { .. } | HostReply::Elicited { .. }) => {
                 Err("unexpected host reply".into())
             }
             Err(message) => Err(message.into()),
@@ -1164,7 +1186,7 @@ impl Engine {
         match self.submit_host_call(call_id, info, request).await? {
             HostReply::Command { result } => result,
             HostReply::Error { message } => Err(message),
-            HostReply::Tool { .. } | HostReply::Server { .. } => {
+            HostReply::Tool { .. } | HostReply::Server { .. } | HostReply::Elicited { .. } => {
                 Err("unexpected host reply".to_owned())
             }
         }
@@ -1403,6 +1425,13 @@ impl Engine {
                 Output::Heard { handover, is_saved } => {
                     self.push_durable(&entry, DurableOutput::Heard { handover, is_saved })
                 }
+                Output::Dropped(handover) if is_an_answer(&handover) => self.push_durable(
+                    &entry,
+                    DurableOutput::Heard {
+                        handover,
+                        is_saved: true,
+                    },
+                ),
                 Output::Dropped(handover) => {
                     self.push_durable(&entry, DurableOutput::Dropped(handover))
                 }
@@ -1473,6 +1502,13 @@ impl Engine {
                 id, blocks: true, ..
             }) => {
                 state.pending_question = Some(*id);
+            }
+            DurableOutput::Event(EventKind::QuestionWithdrawn {
+                id,
+                dismissed: false,
+                ..
+            }) => {
+                state.pending_question.take_if(|its| its == id);
             }
             DurableOutput::Session(id) => state.session_id = id.clone(),
             DurableOutput::Heard { handover, .. } | DurableOutput::Dropped(handover) => {
@@ -2309,6 +2345,30 @@ mod tests {
             assert_eq!(dropped.is_some(), is_dropped, "{answer:?}: {said:?}");
             assert!(dropped < at(&over), "{said:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_adapter_discarding_a_partial_answer_settles_it_without_redelivery() {
+        let bench = Bench::new();
+        let say = bench.runs("run", Agent::NeverAnswers);
+        let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
+        let question = QuestionId::made_at(1);
+        let handover = question.to_string();
+        bench
+            .engine
+            .answer(1, "run", question, "taken", false)
+            .await;
+        say.send(Output::Dropped(handover.clone())).unwrap();
+        drop(say);
+        soon(entry.drained.notified()).await;
+        let state = entry.state.lock().unwrap();
+        assert_eq!(
+            state.unacked[0].output,
+            DurableOutput::Heard {
+                handover,
+                is_saved: true
+            }
+        );
     }
 
     #[tokio::test]
