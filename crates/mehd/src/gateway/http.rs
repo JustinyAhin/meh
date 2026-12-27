@@ -58,12 +58,12 @@ use tokio_rustls::TlsAcceptor;
 use tower_service::Service as _;
 use tracing::{Instrument, field::Empty};
 
+mod compression;
 mod extract;
-mod squeezing;
 mod unreadable;
 
+use compression::compress_response;
 use extract::{Json, Path, Query};
-use squeezing::squeezes;
 
 const QUIET: Duration = Duration::from_secs(15);
 const PONG: Duration = Duration::from_secs(20);
@@ -195,7 +195,10 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 
 pub(crate) fn router(gateway: Gateway, routes: Routes) -> Router {
     let workers = Router::new()
-        .route("/link/orders", get(orders).layer(from_fn(squeezes)))
+        .route(
+            "/link/orders",
+            get(orders).layer(from_fn(compress_response)),
+        )
         .route("/link/reports", post(reports))
         .route("/link/streams/{to}", post(streamed))
         .route(ENCLOSED, get(enclosed))
@@ -210,7 +213,7 @@ pub(crate) fn router(gateway: Gateway, routes: Routes) -> Router {
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .route_layer(from_fn_with_state(gateway.clone(), only_workers));
     workers
-        .merge(routes.into_router().route_layer(from_fn(squeezes)))
+        .merge(routes.into_router().route_layer(from_fn(compress_response)))
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)
         .layer(from_fn_with_state(gateway.clone(), if_theres_room))
