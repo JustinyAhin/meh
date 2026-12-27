@@ -1,5 +1,5 @@
 import { clock } from "../clock.ts";
-import { el, icon, patch } from "../dom.ts";
+import { el, icon, patch, setIcon } from "../dom.ts";
 import { type ViewContext, drawParts } from "../item-view.ts";
 import type { PlacedStep } from "../items.ts";
 import { open as opens } from "../motion.ts";
@@ -17,6 +17,7 @@ export class TaskRow {
   #printed: Printed | null = null;
   #progress: WorkflowProgress | null = null;
   #steps: readonly PlacedStep[] = [];
+  #mark: HTMLElement;
   #time = el("span", { class: "took" });
   #title: HTMLButtonElement;
   #latest = el("span", { class: "latest-line" });
@@ -34,17 +35,22 @@ export class TaskRow {
     this.#task = task;
     this.#context = context;
     this.#workflow = new WorkflowSteps(context);
-    const mark = el("span", { class: "mark", title: "Running in the background" }, icon("background"));
+    this.#mark = el("span", { class: "mark", title: "Running in the background" });
+    setIcon(this.#mark, task.helper === undefined ? "run" : "background");
     this.#title = el("button", { class: "title", title: task.subject, onclick: () => this.#toggle() }, task.subject);
     this.#title.setAttribute("aria-expanded", "false");
     this.#tail.tabIndex = 0;
     const bar = el("div", { class: "bar" }, this.#when, this.#stopButton());
     this.#output = el("div", { class: "output", hidden: true }, bar, this.#detail);
-    this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, this.#time, icon("opens"), this.#output);
+    this.el = el("li", { class: "task" }, this.#mark, this.#title, this.#latest, this.#time, icon("opens"), this.#output);
   }
 
   get id(): string {
     return this.#task.id;
+  }
+
+  get isOpen(): boolean {
+    return !this.#output.hidden;
   }
 
   take(task: BackgroundTask) {
@@ -73,7 +79,10 @@ export class TaskRow {
     const { since_ms: since, helper } = this.#task;
     const progress = this.#progress;
     const isOpen = !this.#output.hidden;
+    const isCommand = helper === undefined && !progress;
     say(this.#time, since === undefined ? "" : running(now - since));
+    setIcon(this.#mark, isCommand ? "run" : "background");
+    this.el.classList.toggle("is-command", isCommand);
     this.el.classList.toggle("is-workflow", !!progress);
     this.el.classList.toggle("is-agents", !!(progress || helper));
     this.#detail.hidden = !(progress || helper || this.#printed);

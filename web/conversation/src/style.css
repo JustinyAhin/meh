@@ -152,11 +152,15 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .act code, .step-line code { font-size: 12px; color: inherit; }
 .going, .subthreads { list-style: none; padding: 4px; border-radius: var(--corner-card); background: var(--raise); font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .going { margin: 0 calc(-1 * var(--bleed)) 14px 0; }
+.going-summary > .act { line-height: 20px; }
+.going-summary + .going { margin-top: 2px; }
 .subthreads { margin-right: var(--hang, 0px); }
 :is(.going, .subthreads) > li { position: relative; display: grid; align-items: center; gap: 0 calc(var(--indent) - var(--mark)); padding: 5px calc(var(--bleed) - 4px); border-radius: var(--corner-control); }
 :is(.going, .subthreads) .mark { display: grid; place-items: center; }
 .task { grid-template-columns: var(--mark) minmax(0, auto) minmax(0, 1fr) auto auto; }
 .task .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task.is-command .title { font-family: var(--mono); font-size: 13px; font-weight: 400; }
+.task.is-command > .mark .icon { stroke: var(--ring); }
 .task .latest-line { font-size: 12px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .task .took { min-width: 3ch; text-align: right; }
 .task .output { grid-column: 2 / -1; position: relative; z-index: 1; gap: 0; margin: 2px 0 4px; }

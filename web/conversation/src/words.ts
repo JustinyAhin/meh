@@ -414,13 +414,23 @@ function threadNames(text: string, threads: readonly Id[]): Sender[] {
   return titles.map((title, at) => ({ thread: threads[at]!, title }));
 }
 
-export function waiting(wait: Wait, now: number): (string | Sender)[] {
+export function waiting(wait: Wait, now: number, isShown = false): (string | Sender)[] {
   const until = `, until ${clockOn(wait.until_ms, now)}.`;
+  if (isShown && wait.for.what === "threads") {
+    return [`Waiting for ${wait.for.threads.length === 1 ? "it" : "them"}${until}`];
+  }
   const [first, second] = wait.for.what === "threads" ? threadNames(wait.text, wait.for.threads) : [];
   if (!first) return [`Waiting for ${wait.text}${until}`];
   const rest = wait.text.slice(first.title.length + 1);
   if (!second) return ['Waiting for "', first, rest + until];
   return ['Waiting for "', first, '" and "', second, `"${until}`];
+}
+
+export function goingSummary(working: number, later: number, offline: number, tasks: number): string {
+  const subthreads = working + later + offline;
+  const parts = [subthreads && count(subthreads, "subthread"), tasks && count(tasks, "background task")].filter(Boolean);
+  const verb = working > 0 || tasks > 0 ? "running" : later > 0 ? "waiting" : "offline";
+  return `${parts.join(", ")} ${verb}`;
 }
 
 export function goesOn({ text, at_ms }: WakeUp, now: number): string {

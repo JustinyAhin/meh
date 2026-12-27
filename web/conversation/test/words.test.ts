@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, whyNotGoing, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, goingSummary, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, whyNotGoing, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -207,15 +207,29 @@ test("what it waits for says until when", () => {
   assert.deepEqual(waiting(wait, today), [`Waiting for checks on #482, until ${c18}.`]);
 });
 
-test("the threads it waits for can be opened by their names", () => {
+test("the threads it waits for can be opened by their names, or shortened when already shown", () => {
   const until = `, until ${clock(at(18, 0))}.`;
   const said = (text: string, ...threads: string[]) => waiting({ id: "w", for: { what: "threads", threads }, text, until_ms: at(18, 0) }, today);
+  const shown = (...threads: string[]) => waiting({ id: "w", for: { what: "threads", threads }, text: '"Test it"', until_ms: at(18, 0) }, today, true);
   const [a, b] = [{ thread: "a", title: 'Say "hi" and "bye"' }, { thread: "b", title: "Test it" }];
   assert.deepEqual(said('"Say "hi" and "bye""', "a"), ['Waiting for "', a, `"${until}`]);
   assert.deepEqual(said('"Test it" and "Ship it"', "b", "c"), ['Waiting for "', b, '" and "', { thread: "c", title: "Ship it" }, `"${until}`]);
   assert.deepEqual(said('"Test it" and 2 other threads', "b", "c", "d"), ['Waiting for "', b, `" and 2 other threads${until}`]);
   assert.deepEqual(said('"Say "hi" and "bye"" and "Test it"', "a", "b"), [`Waiting for "Say "hi" and "bye"" and "Test it"${until}`]);
   assert.deepEqual(said("them", "a"), [`Waiting for them${until}`]);
+  assert.deepEqual(shown("b"), [`Waiting for it${until}`]);
+  assert.deepEqual(shown("b", "c"), [`Waiting for them${until}`]);
+});
+
+test("the mid-turn summary counts subthreads and background tasks", () => {
+  assert.equal(goingSummary(1, 0, 0, 0), "1 subthread running");
+  assert.equal(goingSummary(2, 0, 0, 0), "2 subthreads running");
+  assert.equal(goingSummary(0, 2, 0, 0), "2 subthreads waiting");
+  assert.equal(goingSummary(0, 0, 1, 0), "1 subthread offline");
+  assert.equal(goingSummary(0, 0, 2, 0), "2 subthreads offline");
+  assert.equal(goingSummary(0, 0, 0, 1), "1 background task running");
+  assert.equal(goingSummary(2, 0, 0, 1), "2 subthreads, 1 background task running");
+  assert.equal(goingSummary(1, 1, 1, 2), "3 subthreads, 2 background tasks running");
 });
 
 test("attachments say what made them", () => {

@@ -11,7 +11,7 @@ import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { CLEARS_THOUGHT, CLEARS_TROUBLE } from "./live-status.ts";
 import { Log } from "./log.ts";
-import { awaited, type Picture } from "./items.ts";
+import { type Picture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
@@ -365,12 +365,12 @@ function drawAside() {
   const late = sending.filter((message) => waitsInTray(message) && !message.from).map(inTray);
   drawReason();
   tray.aims(summary!.goal);
-  const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
+  const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${isInATurn} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, does);
-  waits.update(isInATurn ? [] : awaited(waitsFor, turns.going), isInATurn ? [] : wakeUps);
-  going.update(turns.going, background);
+  waits.update(isInATurn ? [] : waitsFor, isInATurn ? [] : wakeUps, turns.going, background);
+  going.update(turns.going, background, isInATurn);
 }
 
 let saidWhy = false;
@@ -620,7 +620,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     frames.clear();
     leaveAll();
     wholeStage = null;
-    if (id !== thread) tray.clear();
+    if (id !== thread) {
+      tray.clear();
+      going.clear();
+    }
     menu.close();
     if (viewer.open) viewer.close();
     if (id !== thread) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type PlacedStep, type Turn, awaited, isPending, isUnseen, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
+import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, isUnseen, lead, picturesIn, shownResults, stretches, waitsForShown } from "../src/items.ts";
 import type { Archived, Block, Event, EventKind, GoalEnd, Made, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
@@ -310,23 +310,28 @@ test("a subthread is in the conversation once it has a result, and a line in the
   assert.deepEqual(is(shown(of(said("m"), finished))), ["message", "said"]);
 });
 
-test("only subthreads that need you show above the message box, oldest first", () => {
+test("what's still going is what the gateway says, with what needs you first and then the oldest", () => {
   const turns = turnsOf(you("a"), started, begin("s"), said("m"), finished);
   turns.showSubthreads({ a: now("working", { began_ms: 2 }), b: now("working", { began_ms: 1 }), c: now("needs_you", { began_ms: 3 }), d: now("later", { began_ms: 0 }), e: now("quiet"), f: now("unread"), g: now("failed"), h: now("needs_you", { began_ms: 1 }) });
-  assert.deepEqual(turns.going.map(({ thread }) => thread), ["h", "c"]);
+  assert.deepEqual(turns.going.map(({ thread }) => thread), ["h", "c", "d", "b", "a"]);
   turns.showSubthreads({});
   assert.deepEqual(turns.going, []);
 });
 
-test("a wait for subthreads that need you isn't said again, while a wait for working ones stays", () => {
+test("a wait shortens only when its threads are the exact ones shown above", () => {
   const turns = turnsOf(you("a"), started, begin("s"), said("m"), finished);
-  const waits: Wait[] = [{ id: "w", for: { what: "threads", threads: ["s"] }, text: "them", until_ms: 0 }, { id: "c", for: { what: "checks" }, text: "checks", until_ms: 0 }];
-  const left = () => awaited(waits, turns.going).map(({ id }) => id);
-  assert.deepEqual(left(), ["w", "c"]);
+  const wait = (...threads: string[]): Wait => ({ id: "w", for: { what: "threads", threads }, text: "them", until_ms: 0 });
+  const checks: Wait = { id: "c", for: { what: "checks" }, text: "checks", until_ms: 0 };
+  const task = { id: "b1", subject: "npm test" };
+  assert.equal(waitsForShown(wait("s"), turns.going, []), false);
+  assert.equal(waitsForShown(checks, turns.going, []), false);
   turns.showSubthreads({ s: now("working") });
-  assert.deepEqual(left(), ["w", "c"]);
-  turns.showSubthreads({ s: now("needs_you") });
-  assert.deepEqual(left(), ["c"]);
+  assert.equal(waitsForShown(wait("s"), turns.going, []), true);
+  assert.equal(waitsForShown(wait("s"), turns.going, [task]), false);
+  turns.showSubthreads({ s: now("working"), t: now("needs_you") });
+  assert.equal(waitsForShown(wait("s"), turns.going, []), false);
+  assert.equal(waitsForShown(wait("s", "t"), turns.going, []), true);
+  assert.equal(waitsForShown(wait("s", "u"), turns.going, []), false);
 });
 
 test("a result of a subthread that began in a turn that isn't here has its name and time", () => {
