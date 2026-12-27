@@ -321,6 +321,8 @@ pub struct Local {
     pub asks: Option<Question>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elicitation: Option<meh_proto::id::QuestionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_form: Option<meh_proto::id::QuestionId>,
     #[serde(default)]
     pub unshown: Option<Question>,
     #[serde(default)]

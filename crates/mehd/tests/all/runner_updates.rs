@@ -1651,6 +1651,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                                 run_id: "old-run-1".to_owned(),
                                 thread: t_old,
                                 output: SessionOutput::Durable(NumberedOutput {
+                                    form: false,
                                     seq: 2,
                                     output: DurableOutput::Event(EventKind::AgentMessage {
                                         id: meh_proto::id::MessageId::made_at(2),
@@ -1662,6 +1663,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                                 run_id: "old-run-1".to_owned(),
                                 thread: t_old,
                                 output: SessionOutput::Durable(NumberedOutput {
+                                    form: false,
                                     seq: 3,
                                     output: DurableOutput::Event(EventKind::turn_finished(
                                         TurnEnd::Finished,
@@ -1685,6 +1687,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                                 run_id: "old-run-1".to_owned(),
                                 thread: t_old,
                                 output: SessionOutput::Durable(NumberedOutput {
+                                    form: false,
                                     seq: 4,
                                     output: DurableOutput::Ended { error: None },
                                 }),

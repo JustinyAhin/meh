@@ -45,13 +45,16 @@ async fn running() -> (Session, Outputs, Fake) {
 }
 
 async fn asked(outputs: &mut Outputs, expected: &str) -> QuestionId {
-    let next = outputs.recv().await;
-    let Some(Output::Event(EventKind::Asked {
+    let next = match outputs.recv().await {
+        Some(Output::FormQuestion(event) | Output::Event(event)) => event,
+        other => panic!("expected {expected}, got {other:?}"),
+    };
+    let EventKind::Asked {
         id,
         question,
         blocks: true,
         ..
-    })) = next
+    } = next
     else {
         panic!("expected {expected}, got {next:?}")
     };
@@ -117,7 +120,7 @@ async fn validates_in_order_and_keeps_typed_answers_across_retries() {
     );
     request["params"]["requestedSchema"]["required"] = json!(["q1", "q2"]);
     fake.say(request).await;
-    let Some(Output::Event(EventKind::Asked {
+    let Some(Output::FormQuestion(EventKind::Asked {
         id: first,
         question,
         choices,
@@ -276,6 +279,27 @@ async fn settles_only_the_matching_request_and_drops_unconfirmed_answers_on_fail
         Some(Output::Event(EventKind::Responded(response))) if response.cut_off
     ));
     finished(&mut outputs).await;
+}
+
+#[tokio::test]
+async fn failed_interrupt_preserves_native_input_and_allows_new_forms() {
+    let (session, mut outputs, mut fake) = running().await;
+    fake.say(native("open")).await;
+    let id = asked(&mut outputs, "open").await;
+    let refuse = async {
+        let request = fake.next().await;
+        assert_eq!(request["method"], "turn/interrupt");
+        fake.say(json!({"id":request["id"],"error":{"code":-32000,"message":"busy"}}))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.interrupt(), refuse);
+    assert!(result.is_err());
+    session.answer(id, "yes").unwrap();
+    assert_eq!(fake.next().await["id"], "open");
+    fake.say(publish("new")).await;
+    let question = asked(&mut outputs, "Publish?").await;
+    session.dismiss(question, "").unwrap();
+    reply(&mut fake, "new", "decline", Value::Null).await;
 }
 
 #[tokio::test]

@@ -28,9 +28,13 @@ impl Actor {
     }
 
     pub(super) fn withdraw_form(&self, local: &mut Local, change: &mut Change) {
-        if let Some(id) = local.elicitation.take()
-            && self.summary.question == Some(id)
-        {
+        if let Some(id) = local.elicitation.take() {
+            self.withdraw_field(id, change);
+        }
+    }
+
+    pub(super) fn withdraw_field(&self, id: QuestionId, change: &mut Change) {
+        if self.summary.question == Some(id) {
             let (question, _) = self.shared.asked(self.thread).unwrap_or_default();
             let next = std::mem::take(change);
             change.events.push(EventKind::QuestionWithdrawn {
@@ -44,11 +48,7 @@ impl Actor {
 
     pub(super) fn cancel_calls(&mut self) {
         let mut calls = self.shared.connector_calls.lock().unwrap();
-        for form in self.forms.drain(..) {
-            if let Some(cancel) = calls.get(&(self.thread, form.call)) {
-                cancel.send_replace(true);
-            }
-        }
+        self.forms.clear();
         calls.retain(|(thread, _), _| *thread != self.thread);
     }
 
@@ -79,7 +79,8 @@ impl Actor {
                 .connector_calls
                 .lock()
                 .unwrap()
-                .contains_key(&(self.thread, form.call))
+                .get(&(self.thread, form.call))
+                .is_some_and(|cancelled| form.sequence.is_none_or(|seq| seq > *cancelled.borrow()))
     }
 
     pub(super) fn queue_form(&mut self, form: Form) {

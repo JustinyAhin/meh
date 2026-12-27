@@ -219,6 +219,10 @@ fn text_of(verb: &str, content: &[Block]) -> String {
 
 impl Fake {
     fn durable(&self, output: DurableOutput) {
+        self.numbered(output, false);
+    }
+
+    fn numbered(&self, output: DurableOutput, form: bool) {
         let mut script = self.0.lock().unwrap();
         script.next_seq += 1;
         let seq = script.next_seq;
@@ -226,7 +230,7 @@ impl Fake {
             .say
             .as_ref()
             .unwrap()
-            .send(SessionOutput::Durable(NumberedOutput { seq, output }))
+            .send(SessionOutput::Durable(NumberedOutput { form, seq, output }))
             .unwrap();
     }
 

@@ -915,11 +915,23 @@ impl Session {
             let params = json!({"threadId": self.thread, "turnId": turn});
             state.interrupted = true;
             if let Some(outputs) = self.outputs.upgrade() {
-                state.questions.finish(&self.peer, &outputs, false);
+                state.questions.interrupt(&self.peer, &outputs);
             }
             params
         };
-        self.peer.request("turn/interrupt", params).await?;
+        let result = self.peer.request("turn/interrupt", params.clone()).await;
+        let mut state = self.state.lock().unwrap();
+        if state.turn.as_deref() == params["turnId"].as_str() {
+            state.interrupted = result.is_ok();
+            if let Some(outputs) = self.outputs.upgrade() {
+                if state.interrupted {
+                    state.questions.finish(&self.peer, &outputs, false);
+                } else {
+                    state.questions.ask_next(&outputs);
+                }
+            }
+        }
+        result?;
         Ok(())
     }
 

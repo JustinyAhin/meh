@@ -120,6 +120,10 @@ impl Session {
             What::CopyOfSkill(skill) => {
                 answer(skill, |its| local_device.copy_of_a_skill(its)).await
             }
+            What::CancelElicitation(request) => answer_now(request, |its| {
+                worker.cancel_elicitation(its);
+                fine(())
+            }),
             What::Elicit(request) => {
                 answer(request, async |its| fine(worker.elicit(its).await)).await
             }

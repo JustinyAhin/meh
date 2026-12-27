@@ -636,6 +636,7 @@ impl Engine {
                             let conn = conn.clone();
                             async move {
                                 let request = HostRequest::Elicit(meh_link::api::order::Elicit {
+                                    sequence: None,
                                     thread,
                                     call,
                                     params,
@@ -1425,13 +1426,9 @@ impl Engine {
                 Output::Heard { handover, is_saved } => {
                     self.push_durable(&entry, DurableOutput::Heard { handover, is_saved })
                 }
-                Output::Dropped(handover) if is_an_answer(&handover) => self.push_durable(
-                    &entry,
-                    DurableOutput::Heard {
-                        handover,
-                        is_saved: true,
-                    },
-                ),
+                Output::FormQuestion(event) => {
+                    self.number_output(&entry, DurableOutput::Event(event), true)
+                }
                 Output::Dropped(handover) => {
                     self.push_durable(&entry, DurableOutput::Dropped(handover))
                 }
@@ -1484,6 +1481,10 @@ impl Engine {
     }
 
     fn push_durable(&self, entry: &SessionEntry, output: DurableOutput) {
+        self.number_output(entry, output, false);
+    }
+
+    fn number_output(&self, entry: &SessionEntry, output: DurableOutput, form: bool) {
         let attached = self.attached.lock().unwrap();
         let mut state = entry.state.lock().unwrap();
         if state.dismissed {
@@ -1524,7 +1525,7 @@ impl Engine {
             }
             _ => {}
         }
-        let numbered = NumberedOutput { seq, output };
+        let numbered = NumberedOutput { form, seq, output };
         state.unacked.push_back(numbered.clone());
         if let Some(link) = attached.as_ref().filter(|link| link.began) {
             let _ = link.conn.send_push(&RunnerPush::SessionOutput {
@@ -2236,7 +2237,11 @@ mod tests {
                     Some(RunnerPush::SessionOutput {
                         run_id: "run".into(),
                         thread: bench.thread,
-                        output: SessionOutput::Durable(NumberedOutput { seq, output }),
+                        output: SessionOutput::Durable(NumberedOutput {
+                            form: false,
+                            seq,
+                            output
+                        }),
                     })
                 );
             }
@@ -2348,7 +2353,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_adapter_discarding_a_partial_answer_settles_it_without_redelivery() {
+    async fn an_adapter_dropping_an_answer_does_not_confirm_delivery() {
         let bench = Bench::new();
         let say = bench.runs("run", Agent::NeverAnswers);
         let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
@@ -2362,13 +2367,7 @@ mod tests {
         drop(say);
         soon(entry.drained.notified()).await;
         let state = entry.state.lock().unwrap();
-        assert_eq!(
-            state.unacked[0].output,
-            DurableOutput::Heard {
-                handover,
-                is_saved: true
-            }
-        );
+        assert_eq!(state.unacked[0].output, DurableOutput::Dropped(handover));
     }
 
     #[tokio::test]

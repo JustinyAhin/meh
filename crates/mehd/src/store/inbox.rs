@@ -696,6 +696,11 @@ impl Store {
                      WHERE wait.thread = ?1 AND wait.state IN ('waiting', 'handed')
                      AND wait.id GLOB 'wait:*' AND its.id GLOB 'over:' || seen.key || ':*'
                  )
+             )
+             UNION ALL
+             SELECT seq FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'answered'
+             AND NOT EXISTS (
+                 SELECT 1 FROM inbox WHERE thread = ?1 AND id = 'answer:' || (events.body ->> '$.id')
              )",
         )?;
         let rows = query.query_map([thread.to_string()], |row| row.get::<_, i64>(0))?;

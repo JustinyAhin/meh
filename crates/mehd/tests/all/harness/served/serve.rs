@@ -115,7 +115,7 @@ impl Serves {
 
     fn said(&self, output: Output) -> Said {
         match output {
-            Output::Event(event) => event_said(event),
+            Output::Event(event) | Output::FormQuestion(event) => event_said(event),
             Output::Live(live) => live_said(live),
             Output::Quota(readings) => {
                 let one = |its: meh_proto::quota::Reading| wire::Limit {

@@ -8,6 +8,7 @@ fn single(thread: ThreadId, call: QuestionId) -> Elicit {
         "type":"object", "properties":{"ok":{"type":"boolean"}}, "required":["ok"]
     }});
     Elicit {
+        sequence: None,
         thread,
         call,
         params,
@@ -66,6 +67,7 @@ async fn stdio_elicitation_validates_in_order_and_dismissal_discards_partial_con
             async move {
                 worker
                     .elicit(Elicit {
+                        sequence: None,
                         thread,
                         call,
                         params,
@@ -116,6 +118,80 @@ async fn stdio_elicitation_validates_in_order_and_dismissal_discards_partial_con
     }
     assert_eq!(bench.fake.heard(), ["send one"]);
     client.end().await;
+    bench.finish().await;
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "again").await;
+    bench.started().await;
+    bench.started_over().await;
+    assert!(!so_far(bench.fake.heard().last().unwrap()).contains("The person answered"));
+}
+
+#[tokio::test]
+async fn a_native_form_refusal_never_replays_an_answer_as_chat() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let id = QuestionId::made_at(1);
+    let event = EventKind::Asked {
+        id,
+        question: "Draft?".into(),
+        choices: vec![],
+        pick: None,
+        blocks: true,
+        offer: None,
+    };
+    bench.fake.numbered(DurableOutput::Event(event), true);
+    assert_eq!(bench.field().await, id);
+    bench.fake.0.lock().unwrap().wont_answer = Some(NotSent::Refused("gone".into()));
+    bench.submit(thread, id, "private draft").await.unwrap();
+    bench.fake.durable(DurableOutput::Dropped(id.to_string()));
+    bench.finish().await;
+    assert_eq!(bench.waiting(thread), 0);
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "again").await;
+    bench.started().await;
+    bench.started_over().await;
+    assert!(!bench.fake.heard().last().unwrap().contains("private draft"));
+}
+
+#[tokio::test]
+async fn an_out_of_order_withdrawal_only_cancels_its_own_form() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let call = bench.worker.connector_call(thread);
+    let cancel = meh_link::api::order::CancelElicitation {
+        thread,
+        call: call.id,
+        sequence: 1,
+    };
+    bench.worker.cancel_elicitation(cancel.clone());
+    let mut request = single(thread, call.id);
+    request.sequence = Some(1);
+    assert_eq!(
+        bench.worker.elicit(request.clone()).await,
+        json!({"action":"cancel"})
+    );
+    request.sequence = Some(2);
+    let pending = bench.form(request);
+    let id = bench.field().await;
+    bench.worker.cancel_elicitation(cancel);
+    bench.submit(thread, id, "yes").await.unwrap();
+    assert_eq!(pending.await.unwrap()["action"], "accept");
+}
+
+#[tokio::test]
+async fn stopping_before_the_prompt_aborts_the_call() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let mut call = bench.worker.connector_call(thread);
+    bench.worker.stop_turn(thread).await.unwrap();
+    meh_testing::soon(call.cancelled()).await;
+    assert_eq!(
+        bench.worker.elicit(single(thread, call.id)).await,
+        json!({"action":"cancel"})
+    );
 }
 
 #[tokio::test]

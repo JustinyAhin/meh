@@ -79,17 +79,17 @@ impl Questions {
         QuestionId::made_at(self.last_ms)
     }
 
-    fn ask_next(&mut self, outputs: &UnboundedSender<Output>) {
+    pub(super) fn ask_next(&mut self, outputs: &UnboundedSender<Output>) {
         if self.current.is_some() || self.pending.is_empty() {
             return;
         }
         let id = self.next_id();
         let event = match &self.pending[0].fields {
-            Fields::UserInput(questions) => user_input(id, &questions[0]),
-            Fields::Form(fields) => fields[0].to_asked(id),
+            Fields::UserInput(questions) => Output::Event(user_input(id, &questions[0])),
+            Fields::Form(fields) => Output::FormQuestion(fields[0].to_asked(id)),
         };
         self.current = Some(id);
-        let _ = outputs.send(Output::Event(event));
+        let _ = outputs.send(event);
     }
 
     pub(super) fn respond(
@@ -125,8 +125,9 @@ impl Questions {
                 if let Err(error) = fields[0].record_answer(text, &mut pending.answers) {
                     let retry = self.next_id();
                     let _ = outputs.send(heard(question.to_string()));
-                    let _ =
-                        outputs.send(Output::Event(fields[0].to_asked_with_error(retry, &error)));
+                    let _ = outputs.send(Output::FormQuestion(
+                        fields[0].to_asked_with_error(retry, &error),
+                    ));
                     self.current = Some(retry);
                     self.pending.push_front(pending);
                     return Ok(());
@@ -183,6 +184,26 @@ impl Questions {
                 question: String::new(),
                 dismissed: false,
             }));
+        }
+    }
+
+    pub(super) fn interrupt(&mut self, peer: &Peer, outputs: &UnboundedSender<Output>) {
+        if matches!(
+            self.pending.front().map(|p| &p.fields),
+            Some(Fields::Form(_))
+        ) {
+            self.withdraw(outputs);
+        }
+        for pending in std::mem::take(&mut self.pending) {
+            if matches!(pending.fields, Fields::Form(_)) {
+                let _ = peer.respond(pending.request, form_reply(cancel_result()));
+                settle(outputs, pending.handovers, false);
+            } else {
+                self.pending.push_back(pending);
+            }
+        }
+        for submitted in self.in_flight.extract_if(.., |s| !s.user_input) {
+            settle(outputs, submitted.handovers, false);
         }
     }
 

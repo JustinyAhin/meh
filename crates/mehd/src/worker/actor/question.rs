@@ -222,10 +222,14 @@ impl Actor {
         dismissed: bool,
         mut change: Change,
     ) -> Result<()> {
-        change.items.push(ItemChange::Hand {
-            ids: vec![id],
-            handover: question.to_string(),
-        });
+        if self.local.native_form == Some(question) {
+            change.items.clear();
+        } else {
+            change.items.push(ItemChange::Hand {
+                ids: vec![id],
+                handover: question.to_string(),
+            });
+        }
         self.commit(change)?;
         self.passes_on_the_answer(question, answer, dismissed).await;
         Ok(())
@@ -288,6 +292,9 @@ impl Actor {
                 dismissed: true,
             };
             return self.answer_form(event, None);
+        }
+        if self.local.native_form == Some(question) && !self.holds_its_turn(question) {
+            return Err(WorkerError::NotRunning);
         }
         let text = format_dismissed(&asked, offer.as_ref());
         let id = format!("dismissed:{question}");

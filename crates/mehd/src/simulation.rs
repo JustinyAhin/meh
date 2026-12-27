@@ -90,7 +90,11 @@ impl FakeAgentRuntime {
         let next = state.next_seq.entry(thread).or_default();
         *next += 1;
         let seq = *next;
-        let _ = state.outputs[&thread].send(SessionOutput::Durable(NumberedOutput { seq, output }));
+        let _ = state.outputs[&thread].send(SessionOutput::Durable(NumberedOutput {
+            form: false,
+            seq,
+            output,
+        }));
     }
 
     fn say(&self, thread: ThreadId, kind: EventKind) {

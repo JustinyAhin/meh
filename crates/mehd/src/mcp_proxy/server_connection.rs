@@ -42,6 +42,7 @@ impl ServerConnection {
                                 async move {
                                     worker
                                         .elicit(Elicit {
+                                            sequence: None,
                                             thread,
                                             call,
                                             params,
@@ -70,7 +71,7 @@ impl ServerConnection {
         tokio::select! {
             biased;
             result = request => result,
-            () = call.cancelled() => Err("the tool call was cancelled".into()),
+            () = call.cancelled() => Err(Refusal::no_answer("the tool call was cancelled")),
         }
     }
 

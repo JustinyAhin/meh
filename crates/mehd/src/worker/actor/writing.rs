@@ -61,8 +61,18 @@ impl Actor {
             EventKind::SecretAsked(_) => true,
             _ => false,
         });
-        if ends_the_turn(&change) || replaces {
+        let ends = ends_the_turn(&change);
+        if ends || replaces {
             self.withdraw_form(&mut local, &mut change);
+        }
+        if ends && let Some(id) = local.native_form.take() {
+            self.withdraw_field(id, &mut change);
+        }
+        for event in &change.events {
+            if let EventKind::Answered { id, .. } | EventKind::QuestionWithdrawn { id, .. } = event
+            {
+                local.native_form.take_if(|current| current == id);
+            }
         }
         if change.events.iter().any(ends_a_turn) {
             local.asks = None;
@@ -175,6 +185,7 @@ impl Actor {
             change.events.clear();
             if let Some(local) = &mut change.local {
                 local.elicitation = self.local.elicitation;
+                local.native_form = self.local.native_form;
             }
             written = self.at_all_costs(|store| store.commit(thread, at_ms, &change));
         }

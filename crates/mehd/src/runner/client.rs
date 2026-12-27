@@ -1035,6 +1035,7 @@ impl Runners {
                     SessionOutput::Durable(NumberedOutput {
                         seq,
                         output: DurableOutput::Ended { .. },
+                        ..
                     }) => Some(*seq),
                     _ => None,
                 };
@@ -1644,6 +1645,7 @@ impl Runtime for Arc<Runners> {
                                 if let SessionOutput::Durable(NumberedOutput {
                                     seq,
                                     output: DurableOutput::Ended { .. },
+                                    ..
                                 }) = &item
                                 {
                                     ended_seq = Some(*seq);

@@ -276,7 +276,11 @@ impl Speaks {
         };
         for round in 0..=16 {
             let sent = match link {
-                Link::Program(program) => program.request(method, params.clone(), &handler).await,
+                Link::Program(program) => {
+                    program
+                        .request(method, params.clone(), handshake.then_some(&handler))
+                        .await
+                }
                 Link::Web(web) => {
                     let headers = self.headers(method, &params, tool)?;
                     let stop = handshake && method != "initialize";
@@ -308,7 +312,7 @@ impl Speaks {
             for (key, request) in requests {
                 let response = elicitation.request(request["params"].clone()).await;
                 if response["action"] == "cancel" {
-                    return Err("the tool call was cancelled".into());
+                    return Err(Trouble::no_answer("the tool call was cancelled"));
                 }
                 responses[key] = response;
             }

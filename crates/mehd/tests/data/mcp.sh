@@ -126,6 +126,10 @@ while IFS= read -r line; do
       ;;
     *'"name":"rounds"'*) answer '"resultType":"input_required","requestState":"opaque","inputRequests":{"first":{"method":"elicitation/create","params":{"mode":"form","message":"First"}},"second":{"method":"elicitation/create","params":{"mode":"form","message":"Second"}}}' ;;
     *'"name":"form"'*|*'"name":"confirm"'*|probing-*'"tools/list"'*)
+      if [ "$speaks" = withdraw ]; then
+        printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"elicitation/create","params":{"message":"obsolete"}}'
+        say notifications/cancelled '"requestId":5'
+      fi
       case $line in
         *'"name":"confirm"'*) printf '%s\n' '{"jsonrpc":"2.0","id":"form-1","method":"elicitation/create","params":{"message":"Continue?","requestedSchema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}}}' ;;
         *) printf '%s\n' '{"jsonrpc":"2.0","id":"form-1","method":"elicitation/create","params":{"message":"How many?","requestedSchema":{"type":"object","properties":{"q1":{"type":"integer","minimum":2},"q2":{"type":"boolean"}},"required":["q1"]}}}' ;;

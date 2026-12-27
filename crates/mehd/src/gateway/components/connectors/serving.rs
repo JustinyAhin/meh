@@ -29,7 +29,12 @@ use crate::{
 };
 use axum::response::Response;
 use meh_link::{
-    api::{ConnectorUse, mcp::AskConnector, tools::ConnectorTools},
+    api::{
+        ConnectorUse,
+        mcp::AskConnector,
+        order::{CancelElicitation, Elicit},
+        tools::ConnectorTools,
+    },
     keyed::Sender,
     place,
     shared::{McpServer, State as Settings, Whose},
@@ -39,7 +44,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -834,6 +842,28 @@ pub async fn until_its_listed(gateway: &Gateway, thread: ThreadId) {
     let _ = timeout(LISTED_WITHIN, comes).await;
 }
 
+struct PendingForm {
+    gateway: Gateway,
+    worker: DeviceId,
+    cancel: Option<CancelElicitation>,
+}
+
+impl Drop for PendingForm {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let gateway = self.gateway.clone();
+            let worker = self.worker;
+            runtime.spawn(async move {
+                let what = cancel.into();
+                let sent = gateway.ask_device(None, worker, None, what, LOOKED_UP_WITHIN);
+                let _ = sent.await;
+            });
+        }
+    }
+}
+
 pub async fn ask(
     gateway: &Gateway,
     worker: DeviceId,
@@ -849,19 +879,36 @@ pub async fn ask(
         .filter(|_| method == "tools/call")
         .map(|call| {
             let gateway = gateway.clone();
+            let next = AtomicU64::new(1);
             mcp::Elicitation::new(move |params| {
                 let gateway = gateway.clone();
+                let sequence = next.fetch_add(1, Ordering::Relaxed);
                 async move {
-                    let request = meh_link::api::order::Elicit {
+                    let cancel = CancelElicitation {
                         thread,
                         call,
+                        sequence,
+                    };
+                    let mut pending = PendingForm {
+                        gateway: gateway.clone(),
+                        worker,
+                        cancel: Some(cancel),
+                    };
+                    let request = Elicit {
+                        thread,
+                        call,
+                        sequence: Some(sequence),
                         params,
                     };
                     let form = request.into();
                     let reply = gateway.ask_device(None, worker, None, form, ELICIT_WITHIN);
-                    reply
-                        .await
-                        .unwrap_or_else(|_| meh_harness::elicitation::cancel_result())
+                    match reply.await {
+                        Ok(result) => {
+                            pending.cancel = None;
+                            result
+                        }
+                        Err(_) => meh_harness::elicitation::cancel_result(),
+                    }
                 }
             })
         })

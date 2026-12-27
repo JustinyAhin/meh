@@ -86,7 +86,7 @@ fn odd(dice: &mut StdRng) -> Value {
 pub fn can_be_passed_on(outputs: &[Output]) {
     for output in outputs {
         match output {
-            Output::Event(event) => comes_through(event),
+            Output::Event(event) | Output::FormQuestion(event) => comes_through(event),
             Output::Live(live) => comes_through(live),
             Output::Quota(readings) => comes_through(readings),
             _ => {}
@@ -130,6 +130,9 @@ impl Heard {
                 (self.in_turn, self.question) = (false, None);
             }
             Output::Event(EventKind::Asked {
+                id, blocks: true, ..
+            })
+            | Output::FormQuestion(EventKind::Asked {
                 id, blocks: true, ..
             }) => self.question = Some(id),
             Output::Event(EventKind::Step(step)) => {

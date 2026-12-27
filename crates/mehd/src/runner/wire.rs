@@ -127,6 +127,8 @@ pub enum DurableOutput {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NumberedOutput {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub form: bool,
     pub seq: u64,
     pub output: DurableOutput,
 }
@@ -899,7 +901,11 @@ mod tests {
         let mut seq = 0;
         let mut durable = |output| {
             seq += 1;
-            SessionOutput::Durable(NumberedOutput { seq, output })
+            SessionOutput::Durable(NumberedOutput {
+                form: false,
+                seq,
+                output,
+            })
         };
         for output in [
             durable(DurableOutput::Event(EventKind::TurnStarted)),
@@ -1048,6 +1054,7 @@ mod tests {
             run_id: "r1".to_owned(),
             thread: ThreadId::made_at(1),
             output: SessionOutput::Durable(NumberedOutput {
+                form: false,
                 seq: 8,
                 output: DurableOutput::Event(EventKind::TurnStarted),
             }),
@@ -1748,6 +1755,7 @@ mod tests {
         assert_wire_json(
             r#"{"host":"elicit","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","call":"01ARZ3NDEKTSV4RRFFQ69G5FAW","params":{}}"#,
             &HostRequest::Elicit(meh_link::api::order::Elicit {
+                sequence: None,
                 thread,
                 call: "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap(),
                 params: json!({}),
@@ -1899,6 +1907,7 @@ mod tests {
                     run_id: "run1".to_owned(),
                     thread,
                     output: SessionOutput::Durable(NumberedOutput {
+                        form: false,
                         seq,
                         output: DurableOutput::Event(kind),
                     }),
@@ -1912,6 +1921,7 @@ mod tests {
                 run_id: "run1".to_owned(),
                 thread,
                 output: SessionOutput::Durable(NumberedOutput {
+                    form: false,
                     seq: 20,
                     output: DurableOutput::Heard {
                         handover: "h1".to_owned(),
@@ -1926,6 +1936,7 @@ mod tests {
                 run_id: "run1".to_owned(),
                 thread,
                 output: SessionOutput::Durable(NumberedOutput {
+                    form: false,
                     seq: 21,
                     output: DurableOutput::SendFailed {
                         handover: "h2".to_owned(),
@@ -1941,6 +1952,7 @@ mod tests {
                 run_id: "run1".to_owned(),
                 thread,
                 output: SessionOutput::Durable(NumberedOutput {
+                    form: false,
                     seq: 22,
                     output: DurableOutput::AnswerFailed {
                         question,

@@ -424,7 +424,7 @@ struct Shared {
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
     updates: broadcast::Sender<Update>,
-    connector_calls: Mutex<HashMap<(ThreadId, QuestionId), watch::Sender<bool>>>,
+    connector_calls: Mutex<HashMap<(ThreadId, QuestionId), watch::Sender<u64>>>,
     traces: Mutex<HashMap<ThreadId, String>>,
     live_status: Mutex<HashMap<ThreadId, Live>>,
     tool_dones: Mutex<HashMap<ThreadId, u64>>,

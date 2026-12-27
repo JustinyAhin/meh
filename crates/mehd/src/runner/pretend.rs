@@ -67,7 +67,11 @@ impl Says {
 
     fn durable(&self, output: DurableOutput) {
         let seq = self.last.fetch_add(1, Ordering::Relaxed) + 1;
-        let numbered = NumberedOutput { seq, output };
+        let numbered = NumberedOutput {
+            form: false,
+            seq,
+            output,
+        };
         let _ = self.tells.send(SessionOutput::Durable(numbered));
     }
 }

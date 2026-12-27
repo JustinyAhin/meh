@@ -69,7 +69,14 @@ requests! {
         } => ();
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
+        CancelElicitation {
+            thread: ThreadId,
+            call: meh_proto::id::QuestionId,
+            sequence: u64,
+        } => ();
         Elicit {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            sequence: Option<u64>,
             thread: ThreadId,
             call: meh_proto::id::QuestionId,
             params: serde_json::Value,

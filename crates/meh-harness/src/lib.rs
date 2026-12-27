@@ -104,6 +104,7 @@ pub fn now_ms() -> u64 {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
+    FormQuestion(EventKind),
     Event(EventKind),
     Live(Live),
     Quota(Vec<Reading>),

@@ -1025,6 +1025,9 @@ impl Actor {
                 return Err(WorkerError::OnlyThePerson);
             }
         }
+        if self.local.native_form == Some(question) && !is_native {
+            return Err(WorkerError::NotRunning);
+        }
         if self.local.elicitation == Some(question) {
             let event = EventKind::Answered {
                 id: question,
@@ -1277,7 +1280,7 @@ impl Actor {
 
     async fn output(&mut self, output: Option<SessionOutput>) {
         match output {
-            Some(SessionOutput::Durable(NumberedOutput { seq, output })) => {
+            Some(SessionOutput::Durable(NumberedOutput { seq, output, form })) => {
                 let run_id = self.process.run_id().map(str::to_owned);
                 if let Some(run_id) = &run_id
                     && seq > 0
@@ -1296,7 +1299,7 @@ impl Actor {
                 match output {
                     DurableOutput::Event(mut kind) => {
                         self.shared.media.describe(kind.content_mut()).await;
-                        self.agent_did(kind);
+                        self.agent_did(kind, form);
                     }
                     DurableOutput::Session(session) => {
                         let mut local = self.next_local();
@@ -1431,15 +1434,15 @@ impl Actor {
         self.look_soon(false);
     }
 
-    fn agent_did(&mut self, kind: EventKind) {
+    fn agent_did(&mut self, kind: EventKind, form: bool) {
         if let EventKind::QuestionWithdrawn {
             id,
             dismissed: false,
             ..
         } = &kind
-            && self.native == Some(*id)
+            && (self.native == Some(*id) || self.next_local().native_form == Some(*id))
         {
-            self.native = None;
+            self.native.take_if(|current| current == id);
             if self.summary.question == Some(*id) {
                 let (question, _) = self.shared.asked(self.thread).unwrap_or_default();
                 self.record(EventKind::QuestionWithdrawn {
@@ -1532,6 +1535,7 @@ impl Actor {
                 id, blocks: true, ..
             } => {
                 self.native = Some(*id);
+                local.native_form = form.then_some(*id);
                 change.events.push(kind);
             }
             EventKind::Asked {

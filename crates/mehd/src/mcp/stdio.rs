@@ -1,6 +1,7 @@
 use super::{
     Cause, Elicitation, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble,
     last_words::{LastWords, Words},
+    prompts::Prompts,
     values,
 };
 use crate::{
@@ -9,10 +10,9 @@ use crate::{
     processes::{self, Environment},
     rpc::{self, Incoming, Peer, RpcError},
 };
-use meh_harness::elicitation::{cancel_result, decline_result};
+use meh_harness::elicitation::decline_result;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -21,7 +21,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{process::Command, sync::mpsc};
+use tokio::{process::Command, sync::oneshot};
 
 pub struct Start {
     pub name: String,
@@ -69,38 +69,16 @@ pub struct Run {
 pub const LISTENING_AGAIN: Duration = Duration::from_secs(60);
 const NOT_LISTENING: u64 = 0;
 
-type Requests = Mutex<HashMap<u64, mpsc::Sender<Prompt>>>;
-
-struct Prompt {
-    peer: Peer,
-    id: Option<Value>,
-    params: Value,
-}
-
-impl Drop for Prompt {
-    fn drop(&mut self) {
-        if let Some(id) = self.id.take() {
-            let _ = self.peer.respond(id, cancel_result());
-        }
-    }
-}
-
-fn elicit(requests: &Requests, peer: &Peer, id: Value, params: Value) {
-    let requests = requests.lock().unwrap();
-    if requests.len() != 1 {
-        let _ = peer.respond(id, decline_result());
-        return;
-    }
-    let prompt = Prompt {
-        peer: peer.clone(),
-        id: Some(id),
-        params,
-    };
-    let _ = requests.values().next().unwrap().try_send(prompt);
+#[derive(Default)]
+struct Requests {
+    prompts: Option<Prompts>,
+    needs_ping: bool,
+    ping: Option<(u64, oneshot::Sender<()>)>,
 }
 
 pub struct Program {
-    requests: Arc<Requests>,
+    requests: Arc<Mutex<Requests>>,
+    handshake: tokio::sync::Mutex<()>,
     peer: Peer,
     listening: Arc<AtomicU64>,
     last_words: LastWords,
@@ -109,7 +87,7 @@ pub struct Program {
 }
 
 struct Waiting<'a> {
-    requests: &'a Requests,
+    requests: Option<&'a Mutex<Requests>>,
     notify: bool,
     peer: &'a Peer,
     id: u64,
@@ -117,8 +95,12 @@ struct Waiting<'a> {
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
-        self.requests.lock().unwrap().remove(&self.id);
         let is_unanswered = self.peer.stop_waiting_for(self.id);
+        if let Some(requests) = self.requests {
+            let mut requests = requests.lock().unwrap();
+            requests.prompts = None;
+            requests.needs_ping = is_unanswered && self.notify;
+        }
         if is_unanswered && self.notify {
             let which = json!({"requestId": self.id});
             let _ = self.peer.notify("notifications/cancelled", which);
@@ -150,7 +132,7 @@ impl Program {
         let check = |message: &[u8]| values::count(message).map(drop);
         let (peer, mut incoming) =
             rpc::connect_within(LARGEST_ANSWER as u64, check, stdout, stdin, None);
-        let requests = Arc::new(Requests::default());
+        let requests = Arc::new(Mutex::new(Requests::default()));
         let active = requests.clone();
         let answering = peer.clone();
         let changed = peer.news();
@@ -165,7 +147,13 @@ impl Program {
                         let _ = answering.respond(id, json!({}));
                     }
                     Incoming::Request { id, method, params } if method == "elicitation/create" => {
-                        elicit(&active, &answering, id, params);
+                        let mut requests = active.lock().unwrap();
+                        if let Some(prompts) = &mut requests.prompts {
+                            let _ = prompts
+                                .send(json!({"id":id,"params":params}), Some(answering.clone()));
+                        } else {
+                            let _ = answering.respond(id, decline_result());
+                        }
                     }
                     Incoming::Request { id, method, .. } => {
                         let _ = answering.refuse(id, &method);
@@ -178,6 +166,9 @@ impl Program {
                             }
                         }
                         "notifications/cancelled" => {
+                            if let Some(prompts) = &mut active.lock().unwrap().prompts {
+                                prompts.cancel(&params["requestId"]);
+                            }
                             let which = params["requestId"].as_u64();
                             if which == Some(listens.load(Ordering::Relaxed)) {
                                 answering.stop_waiting_for(listens.load(Ordering::Relaxed));
@@ -185,15 +176,23 @@ impl Program {
                         }
                         _ => {}
                     },
-                    Incoming::Reply { .. } => {}
+                    Incoming::Reply { id, .. } => {
+                        if let Some((_, pong)) =
+                            active.lock().unwrap().ping.take_if(|(ping, _)| *ping == id)
+                        {
+                            let _ = pong.send(());
+                        }
+                    }
                 }
             }
+            active.lock().unwrap().ping = None;
             if let Some(callback) = &on_closed {
                 callback();
             }
         });
         Ok(Self {
             requests,
+            handshake: tokio::sync::Mutex::new(()),
             peer,
             listening,
             last_words,
@@ -206,7 +205,7 @@ impl Program {
         &self,
         method: &str,
         params: Value,
-        elicitation: &Elicitation,
+        elicitation: Option<&Elicitation>,
     ) -> Result<Value, Trouble> {
         let asked = self.ask(method, params, elicitation).await;
         if let Err(why @ (RpcError::Closed | RpcError::Unanswered)) = &asked {
@@ -237,25 +236,53 @@ impl Program {
         &self,
         method: &str,
         params: Value,
-        elicitation: &Elicitation,
+        elicitation: Option<&Elicitation>,
     ) -> Result<Value, RpcError> {
-        let (send, mut prompts) = mpsc::channel(16);
+        let Some(elicitation) = elicitation else {
+            let asked = self.peer.ask(method, params)?;
+            let _waiting = Waiting {
+                requests: None,
+                notify: true,
+                peer: &self.peer,
+                id: asked.id,
+            };
+            return asked.answer.await;
+        };
+        let _guard = self.handshake.lock().await;
+        if self.requests.lock().unwrap().needs_ping {
+            let (pong, heard) = oneshot::channel();
+            {
+                let mut requests = self.requests.lock().unwrap();
+                let ping = self.peer.request_in_order("ping", json!({}))?;
+                requests.ping = Some((ping, pong));
+            }
+            tokio::time::timeout(Duration::from_secs(10), heard)
+                .await
+                .map_err(|_| RpcError::NotTaken(super::TOO_LONG))?
+                .map_err(|_| RpcError::Closed)?;
+        }
+        let (send, mut prompts) = Prompts::channel();
         let asked = {
             let mut requests = self.requests.lock().unwrap();
             let asked = self.peer.ask(method, params)?;
-            requests.insert(asked.id, send);
+            requests.prompts = Some(send);
             asked
         };
         let _waiting = Waiting {
             peer: &self.peer,
-            requests: &self.requests,
+            requests: Some(&self.requests),
             notify: method != "initialize",
             id: asked.id,
         };
         let respond = async {
             while let Some(mut prompt) = prompts.recv().await {
-                let result = elicitation.request(prompt.params.take()).await;
-                self.peer.respond(prompt.id.take().unwrap(), result)?;
+                let result = tokio::select! {
+                    biased;
+                    _ = prompt.cancelled.changed() => continue,
+                    result = elicitation.request(prompt.message["params"].take()) => result,
+                };
+                prompt.peer = None;
+                self.peer.respond(prompt.message["id"].take(), result)?;
             }
             Err(RpcError::Closed)
         };

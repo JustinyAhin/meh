@@ -9,7 +9,12 @@ use tokio::sync::mpsc;
 
 #[derive(Clone, Default)]
 pub(super) struct Forms {
-    streams: Arc<Mutex<BTreeMap<u64, mpsc::UnboundedSender<String>>>>,
+    streams: Arc<Mutex<BTreeMap<u64, PendingCall>>>,
+}
+
+struct PendingCall {
+    id: u64,
+    stream: mpsc::UnboundedSender<String>,
 }
 
 struct Stream(mpsc::UnboundedReceiver<String>);
@@ -44,7 +49,11 @@ impl Service {
                 }
             }});
             send.send(format!("data: {prompt}\n\n")).unwrap();
-            self.forms.streams.lock().unwrap().insert(id, send);
+            self.forms
+                .streams
+                .lock()
+                .unwrap()
+                .insert(id, PendingCall { id, stream: send });
             return (
                 [("Content-Type", "text/event-stream")],
                 Body::from_stream(Stream(receive)),
@@ -56,7 +65,8 @@ impl Service {
             assert_eq!(headers["mcp-protocol-version"], "2025-06-18");
             assert_eq!(headers["authorization"], KEY);
             let id = asked["id"].as_u64().unwrap();
-            let stream = self.forms.streams.lock().unwrap().remove(&id).unwrap();
+            let PendingCall { id, stream } =
+                self.forms.streams.lock().unwrap().remove(&id).unwrap();
             let text = asked["result"].to_string();
             let reply =
                 json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":text}]}});
@@ -145,6 +155,43 @@ async fn shared_connector_elicitation_routes_sse_answers_dismissals_and_stops() 
         serde_json::from_str::<Value>(text(&result)).unwrap(),
         json!({"action":"accept","content":{"ok":true}})
     );
+    let continued = bench.prompt(one, "Withdraw?");
+    let old = bench.question(one, "Withdraw?").await;
+    {
+        let mut streams = bench.service.forms.streams.lock().unwrap();
+        let (id, pending) = streams.pop_first().unwrap();
+        let cancel =
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}});
+        let next = json!({"jsonrpc":"2.0","id":id+1000,"method":"elicitation/create","params":{
+            "message":"Replacement?", "requestedSchema":{"type":"object","properties":{"ok":{"type":"boolean"}}}
+        }});
+        pending
+            .stream
+            .send(format!("data: {cancel}\n\ndata: {next}\n\n"))
+            .unwrap();
+        streams.insert(id + 1000, pending);
+    }
+    let worker = remote.local_device.worker();
+    let replacement = meh_testing::until(
+        async || worker.asks(one).unwrap(),
+        |asked| asked.as_ref().is_some_and(|asked| asked.id != old),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replacement.question, "Replacement?");
+    remote
+        .app
+        .ask(DismissQuestion {
+            thread: one,
+            question: replacement.id,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        text(&continued.await.unwrap().unwrap()),
+        r#"{"action":"decline"}"#
+    );
+
     let stopped = bench.prompt(one, "Interrupt?");
     bench.question(one, "Interrupt?").await;
     remote.app.ask(StopThread { thread: one }).await.unwrap();

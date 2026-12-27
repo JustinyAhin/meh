@@ -1,5 +1,6 @@
 use super::{
     Answer, Cause, Elicitation, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble,
+    prompts::{Prompt, Prompts},
     skills::{GET, LIST},
     values,
 };
@@ -373,7 +374,7 @@ impl Web {
         if method == "initialize" {
             *self.session.lock().unwrap() = response.headers().get(SESSION).cloned();
         }
-        let (send, mut prompts) = tokio::sync::mpsc::channel(16);
+        let (send, mut prompts) = Prompts::channel();
         let read = read_answer(response, id, self.room.clone(), Some(send));
         let respond = async {
             while let Some(prompt) = prompts.recv().await {
@@ -391,9 +392,10 @@ impl Web {
     async fn respond(
         &self,
         headers: &HeaderMap,
-        mut prompt: Value,
+        mut request: Prompt,
         elicitation: &Elicitation,
     ) -> Result<(), Trouble> {
+        let prompt = &mut request.message;
         let mut reply = json!({"jsonrpc": "2.0", "id": prompt["id"]});
         match prompt["method"].as_str() {
             Some("elicitation/create") => {
@@ -402,7 +404,14 @@ impl Web {
                 let mut waiting = Waiting {
                     stop: Some(stop.within(STOPPING)),
                 };
-                reply["result"] = elicitation.request(prompt["params"].take()).await;
+                reply["result"] = tokio::select! {
+                    biased;
+                    _ = request.cancelled.changed() => {
+                        waiting.stop = None;
+                        return Ok(());
+                    }
+                    result = elicitation.request(prompt["params"].take()) => result,
+                };
                 if reply["result"]["action"] == "cancel" {
                     return Err(Trouble::no_answer("the tool call was cancelled"));
                 }
@@ -422,7 +431,7 @@ async fn read_answer(
     response: Response,
     id: u64,
     room: Option<Room>,
-    prompts: Option<tokio::sync::mpsc::Sender<Value>>,
+    prompts: Option<Prompts>,
 ) -> Result<Value, Trouble> {
     let answer = reads(response, id, room, prompts).await;
     answer.map_err(|why| Trouble {
@@ -435,7 +444,7 @@ async fn reads(
     mut response: Response,
     id: u64,
     room: Option<Room>,
-    prompts: Option<tokio::sync::mpsc::Sender<Value>>,
+    mut prompts: Option<Prompts>,
 ) -> Result<Value, Trouble> {
     let mut taken = Taken { room, held: None };
     let streams = response
@@ -456,12 +465,12 @@ async fn reads(
                 continue;
             };
             if reply.get("method").is_some() {
-                if !reply["id"].is_null()
-                    && let Some(prompts) = &prompts
-                {
-                    prompts
-                        .try_send(reply)
-                        .map_err(|_| "it asked too many questions at once")?;
+                if let Some(prompts) = &mut prompts {
+                    if reply["method"] == "notifications/cancelled" {
+                        prompts.cancel(&reply["params"]["requestId"]);
+                    } else if !reply["id"].is_null() {
+                        prompts.send(reply, None)?;
+                    }
                 }
             } else if let Some(answer) = answer(reply, id) {
                 return answer;

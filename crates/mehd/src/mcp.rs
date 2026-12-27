@@ -12,6 +12,7 @@ mod hidden;
 mod http;
 mod last_words;
 mod mirrored;
+mod prompts;
 pub mod skills;
 mod stdio;
 #[cfg(test)]
@@ -321,18 +322,17 @@ impl Client {
         &self,
         method: &str,
         params: Value,
-        mut elicitation: Elicitation,
+        elicitation: Elicitation,
     ) -> Answer {
         let prompted = Arc::new(AtomicBool::new(false));
-        if let Some(ask) = elicitation.0.take() {
-            let hidden = self.hidden.clone();
-            let invoked = prompted.clone();
-            elicitation = Elicitation::new(move |mut form| {
-                invoked.store(true, Ordering::Relaxed);
-                hidden.leave(&mut form);
-                ask(form)
-            });
-        }
+        let hidden = self.hidden.clone();
+        let invoked = prompted.clone();
+        let elicitation = Elicitation::new(move |mut form| {
+            invoked.store(true, Ordering::Relaxed);
+            hidden.leave(&mut form);
+            let handler = elicitation.clone();
+            async move { handler.request(form).await }
+        });
         let mut answer = self.ask(method, params.clone(), elicitation.clone()).await;
         let headers_differ = |why: &Trouble| why.refusal.code == era::HEADERS_DIFFER;
         if method == "tools/call"

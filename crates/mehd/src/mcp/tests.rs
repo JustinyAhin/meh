@@ -497,6 +497,75 @@ async fn a_session_error_after_elicitation_never_replays_the_call() {
 }
 
 #[tokio::test]
+async fn declining_by_default_does_not_replay_a_stale_session() {
+    let program = Program::that("stale");
+    let client = program.connect(Some(Era::Handshake)).await;
+    let error = client
+        .request("tools/call", json!({"name":"confirm"}))
+        .await
+        .unwrap_err();
+    assert!(!error.wants_a_new_greeting);
+    assert_eq!(
+        program
+            .heard()
+            .iter()
+            .filter(|v| v["method"] == "tools/call")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn concurrent_stdio_calls_keep_their_own_prompts_and_skip_cancelled_requests() {
+    let program = Program::that("withdraw");
+    let client = program.connect(Some(Era::Handshake)).await;
+    let call = |name: &'static str| {
+        let handler = Elicitation::new(move |params| async move {
+            if params["message"] == "obsolete" {
+                std::future::pending::<()>().await;
+            }
+            json!({"action":"accept","content":{"caller":name,"question":params["message"]}})
+        });
+        client.request_with("tools/call", json!({"name":name}), handler)
+    };
+    let (one, two) = meh_testing::soon(async { tokio::join!(call("form"), call("confirm")) }).await;
+    assert_eq!(
+        one.unwrap()["reply"]["result"]["content"],
+        json!({"caller":"form","question":"How many?"})
+    );
+    assert_eq!(
+        two.unwrap()["reply"]["result"]["content"],
+        json!({"caller":"confirm","question":"Continue?"})
+    );
+    assert!(
+        !program
+            .heard()
+            .iter()
+            .any(|v| v["id"] == 5 && v.get("result").is_some())
+    );
+}
+
+#[tokio::test]
+async fn cancellation_during_stateless_continuation_warns_about_side_effects() {
+    let program = Program::that("new");
+    let client = program.connect(None).await;
+    let handler = Elicitation::new(|_| async { json!({"action":"cancel"}) });
+    let error = client
+        .request_with("tools/call", json!({"name":"rounds"}), handler)
+        .await
+        .unwrap_err();
+    assert!(error.may_have_happened);
+    assert_eq!(
+        program
+            .heard()
+            .iter()
+            .filter(|v| v["method"] == "tools/call")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn dropping_a_stdio_call_cancels_its_elicitation_once() {
     let program = Program::that("old");
     let client = program.connect(None).await;

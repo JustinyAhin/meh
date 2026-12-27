@@ -73,6 +73,7 @@ async fn a_lower_limit_takes_the_place_of_a_thread_with_more_to_do() {
     bench.worker.shared.slots.set_most(1);
     agent_of_one
         .send(SessionOutput::Durable(NumberedOutput {
+            form: false,
             seq: 0,
             output: DurableOutput::Event(finished(TurnEnd::Finished)),
         }))
@@ -209,6 +210,7 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
 
     agent_of_one
         .send(SessionOutput::Durable(NumberedOutput {
+            form: false,
             seq: 0,
             output: DurableOutput::Event(EventKind::TurnStarted),
         }))
@@ -222,6 +224,7 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
 
     agent_of_two
         .send(SessionOutput::Durable(NumberedOutput {
+            form: false,
             seq: 0,
             output: DurableOutput::Event(finished(TurnEnd::Finished)),
         }))
@@ -234,6 +237,7 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
 
     agent_of_one
         .send(SessionOutput::Durable(NumberedOutput {
+            form: false,
             seq: 0,
             output: DurableOutput::Event(finished(TurnEnd::Finished)),
         }))
@@ -254,6 +258,7 @@ async fn a_thread_that_begins_by_itself_doesnt_wait_in_line_for_its_own_place() 
     bench.line(|room| in_line(room, one)).await;
     agent_of_one
         .send(SessionOutput::Durable(NumberedOutput {
+            form: false,
             seq: 0,
             output: DurableOutput::Event(EventKind::TurnStarted),
         }))
@@ -262,6 +267,7 @@ async fn a_thread_that_begins_by_itself_doesnt_wait_in_line_for_its_own_place() 
     bench.finish().await;
     agent_of_one
         .send(SessionOutput::Durable(NumberedOutput {
+            form: false,
             seq: 0,
             output: DurableOutput::Event(finished(TurnEnd::Finished)),
         }))
