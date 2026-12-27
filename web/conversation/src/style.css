@@ -144,8 +144,6 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .inside { padding-left: var(--indent); }
 .line.inside { display: block; }
 .line.inside > .mark { display: none; }
-.now-line.inside { display: flex; gap: 8px; }
-.now-line.inside > .mark { display: flex; order: 1; }
 :is(.act, .step-line):hover:enabled { color: var(--text); }
 :is(.act, .step-line):disabled { cursor: default; }
 :is(.act, .step-line):disabled > .is-opens { display: none; }
@@ -204,9 +202,12 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .in-columns .said > .told:first-child { flex-shrink: 1000; }
 .in-columns .now { color: var(--text); }
 .rest { grid-template-columns: var(--mark) minmax(0, 1fr); }
-.now-line { font-variant-numeric: tabular-nums; }
-.now-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.now-thought:not([hidden]), .now-thought-inline { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.now-line { display: flex; flex-direction: column; gap: 6px; font-variant-numeric: tabular-nums; }
+.now-thought { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 21px; color: var(--faint); }
+.now-status { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto; gap: calc(var(--indent) - var(--mark)); }
+.now-status .mark { display: flex; padding-top: 3px; }
+.now-line.inside .now-status { display: flex; gap: 8px; }
+.now-line.inside .now-status > .mark { display: flex; order: 1; }
 .now-line .says code { font-size: 12px; color: inherit; }
 
 .made { display: flex; flex-wrap: wrap; gap: 10px; font-size: var(--control); line-height: 20px; font-variant-numeric: tabular-nums; }

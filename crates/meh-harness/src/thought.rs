@@ -2,13 +2,12 @@ use crate::Output;
 use meh_proto::event::Live;
 
 const MAX_BUFFER_BYTES: usize = 16 * 1024;
-const MAX_SUMMARY_CHARS: usize = 240;
-const FALLBACK_CHARS: usize = 120;
+const MAX_SUMMARY_CHARS: usize = 360;
+const FALLBACK_CHARS: usize = 80;
 
 #[derive(Default)]
 pub struct ThoughtLine {
     buffer: String,
-    first_sentence: Option<String>,
     emitted: Option<String>,
     started: bool,
 }
@@ -16,7 +15,6 @@ pub struct ThoughtLine {
 impl ThoughtLine {
     pub fn clear(&mut self) {
         self.buffer.clear();
-        self.first_sentence = None;
         self.emitted = None;
         self.started = false;
     }
@@ -30,9 +28,6 @@ impl ThoughtLine {
     pub fn push(&mut self, chunk: &str) -> Option<Output> {
         if !chunk.is_empty() {
             self.buffer.push_str(chunk);
-            if self.first_sentence.is_none() {
-                self.first_sentence = extract_first_sentence(&self.buffer);
-            }
             trim_buffer(&mut self.buffer);
         }
         let summary = self.summary();
@@ -49,13 +44,13 @@ impl ThoughtLine {
     }
 
     fn summary(&self) -> Option<String> {
-        if let Some(heading) = latest_heading(&self.buffer) {
-            return clean_summary(&plain_text(&heading));
+        let (heading, body) = latest_section(&self.buffer);
+        if let Some(excerpt) =
+            extract_paragraph_summary(&body, heading.is_some(), self.emitted.is_none())
+        {
+            return Some(excerpt);
         }
-        if let Some(sentence) = &self.first_sentence {
-            return Some(sentence.clone());
-        }
-        fallback_prefix(&self.buffer)
+        heading.and_then(|heading| clean_summary(&plain_text(&heading)))
     }
 }
 
@@ -74,13 +69,14 @@ fn trim_buffer(buffer: &mut String) {
     }
 }
 
-fn latest_heading(markdown: &str) -> Option<String> {
+fn latest_section(markdown: &str) -> (Option<String>, String) {
     let mut heading = None;
+    let mut body = String::new();
     let mut fence: Option<(char, usize)> = None;
-    let mut rest = markdown;
-    while let Some((line, after)) = rest.split_once('\n') {
-        rest = after;
-        let line = line.trim_end_matches('\r');
+    let normalized = markdown.replace("\r\n", "\n").replace('\r', "\n");
+    let parts: Vec<&str> = normalized.split('\n').collect();
+    for (idx, line) in parts.iter().enumerate() {
+        let is_last = idx + 1 == parts.len();
         let trimmed = line.trim_start();
         if let Some((marker, count)) = fence {
             if is_closing_fence(trimmed, marker, count) {
@@ -94,9 +90,15 @@ fn latest_heading(markdown: &str) -> Option<String> {
         }
         if let Some(found) = heading_line(line) {
             heading = Some(found.to_owned());
+            body.clear();
+            continue;
+        }
+        body.push_str(line);
+        if !is_last {
+            body.push('\n');
         }
     }
-    heading
+    (heading, body)
 }
 
 fn opening_fence(trimmed: &str) -> Option<(char, usize)> {
@@ -130,34 +132,94 @@ fn heading_line(line: &str) -> Option<&str> {
     (!inner.is_empty() && !inner.contains('*')).then_some(inner)
 }
 
-fn extract_first_sentence(text: &str) -> Option<String> {
-    let cleaned = plain_text(text);
-    let trimmed = cleaned.trim_start();
-    if trimmed.is_empty() {
-        return None;
+fn extract_paragraph_summary(
+    body: &str,
+    has_heading: bool,
+    allow_fallback: bool,
+) -> Option<String> {
+    let mut paragraphs: Vec<(String, bool)> = Vec::new();
+    let mut current = String::new();
+    for line in body.split('\n') {
+        if line.trim().is_empty() {
+            if !current.trim().is_empty() {
+                paragraphs.push((std::mem::take(&mut current), true));
+            }
+        } else {
+            if !current.is_empty() {
+                current.push('\n');
+            }
+            current.push_str(line);
+        }
     }
-    if let Some(end) = sentence_end(trimmed) {
-        return clean_summary(&trimmed[..end]);
+    if !current.trim().is_empty() {
+        paragraphs.push((current, false));
     }
-    if let Some((before, _)) = text.trim_start().split_once("\n\n") {
-        let plain = plain_text(before);
-        if !plain.trim().is_empty() {
+    for (idx, (paragraph, closed)) in paragraphs.iter().enumerate().rev() {
+        let plain = collapse_whitespace(&plain_text(paragraph));
+        if plain.is_empty() {
+            continue;
+        }
+        if let Some(sentences) = complete_sentences(&plain) {
+            return Some(sentences);
+        }
+        if *closed {
             return clean_summary(&plain);
+        }
+        if idx == 0 && !has_heading && allow_fallback && plain.chars().count() >= FALLBACK_CHARS {
+            return fallback_prefix(&plain);
         }
     }
     None
 }
 
-fn fallback_prefix(text: &str) -> Option<String> {
-    let cleaned = plain_text(text);
-    let trimmed = cleaned.trim();
-    if trimmed.chars().count() < FALLBACK_CHARS {
+fn complete_sentences(text: &str) -> Option<String> {
+    let ends = sentence_ends(text);
+    if ends.is_empty() {
         return None;
     }
-    clean_summary(trimmed)
+    let mut chosen = ends[0];
+    for &end in &ends {
+        if text[..end].chars().count() <= MAX_SUMMARY_CHARS {
+            chosen = end;
+        } else {
+            break;
+        }
+    }
+    clean_summary(&text[..chosen])
 }
 
-fn sentence_end(text: &str) -> Option<usize> {
+fn fallback_prefix(text: &str) -> Option<String> {
+    if text.chars().count() < FALLBACK_CHARS {
+        return None;
+    }
+    let mut cut = text
+        .char_indices()
+        .nth(FALLBACK_CHARS - 1)
+        .map_or(text.len(), |(idx, _)| idx);
+    if let Some(space) = text[..cut].rfind(' ')
+        && space > cut / 2
+    {
+        cut = space;
+    }
+    let prefix = text[..cut].trim_end();
+    (!prefix.is_empty()).then(|| format!("{prefix}…"))
+}
+
+fn is_abbreviation(before: &str) -> bool {
+    let lower = before.to_ascii_lowercase();
+    for abbr in ["e.g", "i.e", "vs", "cf"] {
+        if let Some(rest) = lower.strip_suffix(abbr)
+            && rest.chars().last().is_none_or(|c| !c.is_alphanumeric())
+        {
+            return true;
+        }
+    }
+    let trimmed = before.trim_start();
+    !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit())
+}
+
+fn sentence_ends(text: &str) -> Vec<usize> {
+    let mut ends = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
         if matches!(ch, '。' | '！' | '？') {
@@ -170,9 +232,13 @@ fn sentence_end(text: &str) -> Option<usize> {
                     break;
                 }
             }
-            return Some(end);
+            ends.push(end);
+            continue;
         }
         if matches!(ch, '.' | '?' | '!') {
+            if ch == '.' && is_abbreviation(&text[..idx]) {
+                continue;
+            }
             let mut end = idx + ch.len_utf8();
             while let Some(&(_, next)) = chars.peek() {
                 if matches!(next, '"' | '\'' | '”' | '’' | ')') {
@@ -182,12 +248,14 @@ fn sentence_end(text: &str) -> Option<usize> {
                     break;
                 }
             }
-            if chars.peek().is_some_and(|&(_, next)| next.is_whitespace()) {
-                return Some(end);
+            let at_end = chars.peek().is_none();
+            let before_space = chars.peek().is_some_and(|&(_, next)| next.is_whitespace());
+            if before_space || (at_end && (ch != '.' || text[..idx].contains(' '))) {
+                ends.push(end);
             }
         }
     }
-    None
+    ends
 }
 
 fn plain_text(input: &str) -> String {
@@ -283,8 +351,12 @@ fn strip_emphasis(input: &str) -> String {
     out
 }
 
+fn collapse_whitespace(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn clean_summary(input: &str) -> Option<String> {
-    let collapsed: String = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = collapse_whitespace(input);
     if collapsed.is_empty() {
         return None;
     }
@@ -316,18 +388,26 @@ mod tests {
     }
 
     #[test]
-    fn latest_completed_heading_wins_and_updates_in_place() {
+    fn heading_emits_immediately_then_advances_to_body_and_next_heading() {
         let mut thought = ThoughtLine::default();
         assert_eq!(summary_of(thought.push("**Checking")), Some(None));
         assert_eq!(
-            summary_of(thought.push(" delivery**\n")),
+            summary_of(thought.push(" delivery**")),
             Some(Some("Checking delivery".into()))
         );
-        assert_eq!(summary_of(thought.push("Looking at session.rs.\n\n")), None);
+        assert_eq!(summary_of(thought.push("\nLooking at ")), None);
+        assert_eq!(
+            summary_of(thought.push("session.rs.\n\n")),
+            Some(Some("Looking at session.rs.".into()))
+        );
         assert_eq!(summary_of(thought.push("**Updating")), None);
         assert_eq!(
-            summary_of(thought.push(" read point**\nMore detail.")),
+            summary_of(thought.push(" read point**\n")),
             Some(Some("Updating read point".into()))
+        );
+        assert_eq!(
+            summary_of(thought.push("More detail here.")),
+            Some(Some("More detail here.".into()))
         );
     }
 
@@ -341,17 +421,45 @@ mod tests {
     }
 
     #[test]
-    fn plain_prose_emits_first_sentence_once() {
+    fn single_and_multi_sentence_prose_streams_cleanly_without_trailing_space() {
         let mut thought = ThoughtLine::default();
         assert_eq!(
             summary_of(thought.push("Initial layout reveals ")),
             Some(None)
         );
         assert_eq!(
-            summary_of(thought.push("generic clutter. Rebuilding from real span aggregates.")),
+            summary_of(thought.push("generic clutter.")),
             Some(Some("Initial layout reveals generic clutter.".into()))
         );
-        assert_eq!(summary_of(thought.push(" More details follow.")), None);
+        assert_eq!(
+            summary_of(thought.push(" Rebuilding from real span aggregates.")),
+            Some(Some(
+                "Initial layout reveals generic clutter. Rebuilding from real span aggregates."
+                    .into()
+            ))
+        );
+        assert_eq!(summary_of(thought.push("\n\nNext ")), None);
+        assert_eq!(
+            summary_of(thought.push("paragraph finishes here.")),
+            Some(Some("Next paragraph finishes here.".into()))
+        );
+    }
+
+    #[test]
+    fn long_unpunctuated_thought_emits_stable_fallback_once() {
+        let mut thought = ThoughtLine::default();
+        let first = "inspecting the live status replay path across the worker and gateway without any sentence punctuation yet";
+        let emitted = summary_of(thought.push(first)).flatten().unwrap();
+        assert!(emitted.ends_with('…'), "{emitted}");
+        assert_eq!(
+            summary_of(thought.push(" and more words keep coming")),
+            None
+        );
+        assert!(
+            summary_of(thought.push(" until it ends."))
+                .flatten()
+                .is_some_and(|s| s.ends_with("until it ends."))
+        );
     }
 
     #[test]
@@ -366,6 +474,25 @@ mod tests {
         assert_eq!(
             summary_of(thought.push("\n**Updating [the tests](file:///a.rs) in `session.rs`**\n")),
             Some(Some("Updating the tests in session.rs".into()))
+        );
+    }
+
+    #[test]
+    fn sentences_ending_in_digits_emit_while_leading_list_numbers_do_not() {
+        let mut thought = ThoughtLine::default();
+        assert_eq!(
+            summary_of(thought.push("Checked issue 123.")),
+            Some(Some("Checked issue 123.".into()))
+        );
+        assert_eq!(
+            summary_of(thought.push(" Returns 404.")),
+            Some(Some("Checked issue 123. Returns 404.".into()))
+        );
+        thought.clear();
+        assert_eq!(summary_of(thought.push("1. First")), Some(None));
+        assert_eq!(
+            summary_of(thought.push(" step.")),
+            Some(Some("1. First step.".into()))
         );
     }
 

@@ -401,17 +401,17 @@ class Fold {
 class NowLine {
   readonly el: HTMLElement;
   #context: ViewContext;
+  #thought = el("div", { class: "now-thought" });
   #mark = el("span", { class: "mark" });
-  #thought = el("span", { class: "now-thought", hidden: true });
   #said = el("span", { class: "says" });
-  #body = el("span", { class: "now-body" }, this.#thought, this.#said);
+  #status = el("div", { class: "now-status" }, this.#mark, this.#said);
   #turn: Turn | null = null;
   #isOpen = false;
   #shown = "";
 
   constructor(context: ViewContext) {
     this.#context = context;
-    this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#body);
+    this.el = el("div", { class: "entry line now-line" }, this.#status);
   }
 
   show(turn: Turn, isWorkOpen: boolean) {
@@ -426,21 +426,23 @@ class NowLine {
     if (!this.#turn) return;
     const now = runningNow(this.#turn);
     const step = now?.steps[0];
+    const thought = this.#isOpen ? "" : words.liveThought(this.#turn, this.#context.mood);
+    if (thought) {
+      if (this.#thought.textContent !== thought) {
+        this.#thought.textContent = thought;
+        this.#thought.title = thought;
+      }
+      if (this.#thought.parentElement !== this.el) this.el.prepend(this.#thought);
+    } else this.#thought.remove();
     const parts = words.statusParts(this.#turn, this.#context.mood, step, now?.isHelper, now?.steps.length ?? 0);
+    const hideStatus = !!thought && !step && parts.length === 1 && parts[0] === "Thinking.";
+    if (hideStatus) this.#status.remove();
+    else if (this.#status.parentElement !== this.el) this.el.append(this.#status);
     const key = JSON.stringify(parts);
     if (this.#shown !== key) {
       this.#shown = key;
       this.#said.replaceChildren(...drawParts(parts, this.#context.send));
     }
-    const thought = this.#isOpen ? "" : words.liveThought(this.#turn, this.#context.mood, !!step);
-    this.#thought.hidden = !thought;
-    if (this.#thought.textContent !== thought) {
-      this.#thought.textContent = thought;
-      this.#thought.title = thought;
-    }
-    const isThinking = !step && !this.#context.mood.trouble && !this.#context.mood.isAway && !this.#context.mood.cutOff && !!this.#context.mood.thought?.trim();
-    this.#said.classList.toggle("now-thought-inline", isThinking);
-    this.#said.title = isThinking ? this.#said.textContent ?? "" : "";
   }
 }
 

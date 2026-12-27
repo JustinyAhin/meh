@@ -627,10 +627,15 @@ mod tests {
         assert_eq!(
             agent.update(&thought("the layout. Next step."), NOW),
             [Output::Live(Live::Thinking {
-                summary: Some("Checking the layout.".into()),
+                summary: Some("Checking the layout. Next step.".into()),
             })]
         );
-        assert_eq!(agent.update(&thought(" Still going."), NOW), []);
+        assert_eq!(
+            agent.update(&thought(" Still going."), NOW),
+            [Output::Live(Live::Thinking {
+                summary: Some("Checking the layout. Next step. Still going.".into()),
+            })]
+        );
     }
 
     #[test]

@@ -64,7 +64,7 @@ const isSentThere = oneSent({ busy: true, waits_for: null, handed_to: "atlas" })
 const OPEN_QUEUE = `document.querySelector(".tray-line").click();`;
 
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean; platform?: "mobile" }[] = [
-  { name: "running", scene: "running", height: 760, do: `meh.hear({ tell: "live", live: { live: "thinking" } })` },
+  { name: "running", scene: "running", height: 760, do: `meh.hear({ tell: "live", live: { live: "thinking", summary: "Checking the existing rate-limit middleware so /login follows the same IP extraction behind the proxy. Running the login tests now to verify the 429 response and Retry-After header." } })` },
   { name: "watching", scene: "running", height: 860, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ live: "text", message: "live1", append: half })} })` },
   { name: "delegated", scene: "delegated", height: 760 },
   { name: "handed-out", scene: "handedOut", height: 560 },

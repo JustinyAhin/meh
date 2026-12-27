@@ -1105,30 +1105,53 @@ pub enum Live {
 }
 
 impl Live {
-    pub fn apply_status(&self, current: &mut Option<Live>) {
+    fn has_summary(&self) -> bool {
+        matches!(self, Self::Thinking { summary: Some(text) } if !text.trim().is_empty())
+    }
+
+    pub fn apply_status(&self, current: &mut Option<Live>) -> bool {
         match self {
-            Self::Thinking { .. } | Self::Trouble { .. } => *current = Some(self.clone()),
-            Self::Text { .. } => *current = None,
-            Self::Background { .. } | Self::Workflow { .. } | Self::Unknown => {}
+            Self::Thinking { .. }
+                if !self.has_summary() && current.as_ref().is_some_and(Self::has_summary) =>
+            {
+                false
+            }
+            Self::Thinking { .. } | Self::Trouble { .. } => {
+                *current = Some(self.clone());
+                true
+            }
+            Self::Text { .. } => {
+                *current = None;
+                true
+            }
+            Self::Background { .. } | Self::Workflow { .. } | Self::Unknown => true,
         }
     }
 }
 
 impl EventKind {
     pub fn clears_live_status(&self) -> bool {
-        match self {
+        matches!(
+            self,
             Self::AgentMessage { .. }
-            | Self::Replied { .. }
-            | Self::Delivered { .. }
-            | Self::TurnStarted
-            | Self::TurnFinished { .. }
-            | Self::Asked { .. }
-            | Self::SecretAsked(_)
-            | Self::Paused { .. }
-            | Self::SignInNeeded { .. } => true,
-            Self::Step(step) => step.status != StepStatus::Running,
-            _ => false,
+                | Self::Replied { .. }
+                | Self::Delivered { .. }
+                | Self::TurnStarted
+                | Self::TurnFinished { .. }
+                | Self::Asked { .. }
+                | Self::SecretAsked(_)
+                | Self::Paused { .. }
+                | Self::SignInNeeded { .. }
+        )
+    }
+
+    pub fn apply_to_live_status(&self, current: &mut Option<Live>) -> bool {
+        let clears = self.clears_live_status()
+            || (matches!(self, Self::Step(_)) && matches!(current, Some(Live::Trouble { .. })));
+        if clears {
+            return current.take().is_some();
         }
+        false
     }
 }
 
@@ -1204,7 +1227,16 @@ mod tests {
         let thinking = Live::Thinking {
             summary: Some("Checking tests".into()),
         };
-        thinking.apply_status(&mut status);
+        assert!(thinking.apply_status(&mut status));
+        assert_eq!(status, Some(thinking.clone()));
+        assert!(!Live::Thinking { summary: None }.apply_status(&mut status));
+        assert_eq!(status, Some(thinking.clone()));
+        assert!(
+            !Live::Thinking {
+                summary: Some("   ".into()),
+            }
+            .apply_status(&mut status)
+        );
         assert_eq!(status, Some(thinking.clone()));
         let background = Live::Background {
             task: "b1".into(),
@@ -1213,19 +1245,7 @@ mod tests {
             last_output_ms: None,
         };
         background.apply_status(&mut status);
-        assert_eq!(status, Some(thinking));
-        let trouble = Live::Trouble {
-            text: "Retrying".into(),
-        };
-        trouble.apply_status(&mut status);
-        assert_eq!(status, Some(trouble));
-        Live::Text {
-            message: MessageId::made_at(1),
-            append: "Done.".into(),
-        }
-        .apply_status(&mut status);
-        assert_eq!(status, None);
-
+        assert_eq!(status, Some(thinking.clone()));
         let running_step = EventKind::Step(Step {
             id: "s1".into(),
             kind: StepKind::Edit,
@@ -1241,12 +1261,30 @@ mod tests {
         assert!(!running_step.clears_live_status());
         let done_step = EventKind::Step(Step {
             status: StepStatus::Done,
-            ..match running_step {
+            ..match running_step.clone() {
                 EventKind::Step(step) => step,
                 _ => unreachable!(),
             }
         });
-        assert!(done_step.clears_live_status());
+        assert!(!done_step.clears_live_status());
+        assert!(!done_step.apply_to_live_status(&mut status));
+        assert_eq!(status, Some(thinking));
+        let trouble = Live::Trouble {
+            text: "Retrying".into(),
+        };
+        trouble.apply_status(&mut status);
+        assert_eq!(status, Some(trouble.clone()));
+        assert!(done_step.apply_to_live_status(&mut status));
+        assert_eq!(status, None);
+        trouble.apply_status(&mut status);
+        Live::Thinking { summary: None }.apply_status(&mut status);
+        assert_eq!(status, Some(Live::Thinking { summary: None }));
+        Live::Text {
+            message: MessageId::made_at(1),
+            append: "Done.".into(),
+        }
+        .apply_status(&mut status);
+        assert_eq!(status, None);
         assert!(EventKind::TurnStarted.clears_live_status());
         assert!(
             EventKind::AgentMessage {

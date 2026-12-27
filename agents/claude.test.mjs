@@ -75,7 +75,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.resume === 'dies') {
         throw await new Promise((resolve) => (options.dies = () => (resolve(new Error('killed')), new Error('killed'))));
       }
-      if (options.resume === 'streams') yield* JSON.parse(process.env.STREAMS).map((event) => (event.isReplay ? event : { type: 'stream_event', event }));
+      if (options.resume === 'streams') yield* JSON.parse(process.env.STREAMS).map((event) => (event.isReplay || event.type === 'stream_event' ? event : { type: 'stream_event', event }));
       if (options.resume === 'strays') void Promise.reject(new Error('nobody looked at this'));
       if (options.resume === 'plans') {
         for (const input of JSON.parse(process.env.PLANS)) await options.hooks.Stop[0].hooks[0](input);
@@ -441,24 +441,40 @@ test('a plan token on the device keeps paying, whatever else is set up', async (
 });
 
 test('a response is heard when it begins, first says something and ends, and of what it read only the name', async () => {
-  const delta = (delta) => ({ type: 'content_block_delta', delta });
-  const block = (content_block) => ({ type: 'content_block_start', content_block });
+  const delta = (delta, index = 0) => ({ type: 'content_block_delta', index, delta });
+  const block = (content_block, index = 0) => ({ type: 'content_block_start', index, content_block });
   const heard = [
     { type: 'message_start', message: {} },
-    block({ type: 'thinking' }),
-    delta({ type: 'thinking_delta', thinking: 'Hm' }),
-    delta({ type: 'text_delta', text: 'Hi' }),
+    block({ type: 'thinking' }, 0),
+    delta({ type: 'thinking_delta', thinking: 'Hm' }, 0),
+    delta({ type: 'thinking_delta', thinking: 'mm' }, 0),
+    { type: 'content_block_stop', index: 0 },
+    delta({ type: 'text_delta', text: 'Hi' }, 1),
     { type: 'message_delta', usage: { output_tokens: 5 } },
     { type: 'message_start', message: {} },
-    block({ type: 'tool_use', name: 'Bash' }),
+    block({ type: 'tool_use', name: 'Bash' }, 0),
     { type: 'message_delta', usage: { output_tokens: 7 } },
   ];
-  const all = heard.toSpliced(7, 0, delta({ type: 'input_json_delta', partial_json: '{}' }), { type: 'content_block_stop' })
-    .toSpliced(3, 0, delta({ type: 'thinking_delta', thinking: 'mm' }), delta({ type: 'signature_delta', signature: 'x' }))
-    .toSpliced(2, 0, delta({ type: 'thinking_delta', thinking: '' }));
+  const helperStream = [
+    { type: 'stream_event', parent_tool_use_id: 'tool-1', event: { type: 'message_start', message: {} } },
+    { type: 'stream_event', parent_tool_use_id: 'tool-1', event: block({ type: 'thinking' }, 0) },
+    { type: 'stream_event', parent_tool_use_id: 'tool-1', event: delta({ type: 'thinking_delta', thinking: 'Subagent' }, 0) },
+  ];
+  const all = heard.toSpliced(9, 0, delta({ type: 'input_json_delta', partial_json: '{}' }, 0), { type: 'content_block_stop', index: 0 })
+    .toSpliced(4, 0, delta({ type: 'signature_delta', signature: 'x' }, 0))
+    .toSpliced(2, 0, delta({ type: 'thinking_delta', thinking: '' }, 0));
   const read = { type: 'user', uuid: 'h-1', isReplay: true };
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
-    stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, STREAMS: JSON.stringify([{ ...read, message: { content: 'a big picture' } }, ...all]) },
+    stdio: ['pipe', 'pipe', 'inherit'],
+    env: {
+      ...process.env,
+      STREAMS: JSON.stringify([
+        { ...read, message: { content: 'a big picture' } },
+        ...all.slice(0, 4),
+        ...helperStream,
+        ...all.slice(4),
+      ]),
+    },
   });
   const params = { claude_code, folder: '/repo', run: 1, thread: 'one', resume: 'streams', as_it_is: true };
   sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params }) + '\n');

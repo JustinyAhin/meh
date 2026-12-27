@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, whyNotGoing, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, whyNotGoing, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -119,7 +119,9 @@ test("on a device that's offline, a turn says only that", () => {
 test("what it does between steps is thinking, writing, or trying again", () => {
   const turns = turnsOf(...work);
   assert.equal(status(turns.last!, calm), "Thinking.");
-  assert.equal(status(turns.last!, { ...calm, thought: "Checking the detail view" }), "Checking the detail view");
+  assert.equal(status(turns.last!, { ...calm, thought: "Checking the detail view" }), "Thinking.");
+  assert.equal(liveThought(turns.last!, { ...calm, thought: "Checking the detail view" }), "Checking the detail view");
+  assert.equal(liveThought(turns.last!, { ...calm, thought: "Checking", trouble: "Claude is overloaded. Trying again." }), "");
   assert.equal(status(turns.last!, { ...calm, thought: "Checking", trouble: "Claude is overloaded. Trying again." }), "Claude is overloaded. Trying again.");
   const reading = { id: "r1", action: "read" as const, subject: "src/session.rs", status: "running" as const };
   const editing = { id: "e1", action: "edit" as const, subject: "src/detail-v4.html", status: "running" as const };
@@ -129,6 +131,7 @@ test("what it does between steps is thinking, writing, or trying again", () => {
   assert.equal(status(turns.last!, calm, reading, true, 1), "A helper is reading a file.");
   turns.hear({ live: "text", message: "m", append: "It" }, MINUTE);
   assert.equal(status(turns.last!, { ...calm, thought: "Checking" }), "Writing.");
+  assert.equal(liveThought(turns.last!, { ...calm, thought: "Checking" }), "");
   const withHelper = turnsOf(
     you("a"),
     started,

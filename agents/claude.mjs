@@ -459,15 +459,29 @@ const hasSomething = ({ content_block: block, delta }) =>
 
 function choosy() {
   let hasBegun = false;
+  let thinking = null;
   return (message) => {
     if (message.type !== 'stream_event') return true;
+    if (message.parent_tool_use_id) return false;
     const { event } = message;
-    const { type, delta, content_block: block } = event;
-    if (type === 'message_start') hasBegun = false;
+    const { type, delta, content_block: block, index } = event;
+    if (type === 'message_start') {
+      hasBegun = false;
+      thinking = null;
+    }
+    if (type === 'content_block_start' && block?.type.endsWith('thinking')) {
+      thinking = index ?? null;
+    }
+    const isThinkingStop = type === 'content_block_stop' && thinking !== null && index === thinking;
+    if (isThinkingStop) thinking = null;
     const isFirst = !hasBegun && hasSomething(event);
     hasBegun ||= isFirst;
-    if (isFirst || type === 'message_start' || type === 'message_delta') return true;
-    return block?.type.endsWith('thinking') || delta?.type === 'text_delta';
+    if (isFirst || type === 'message_start' || type === 'message_delta' || isThinkingStop) return true;
+    return (
+      block?.type.endsWith('thinking') ||
+      delta?.type === 'text_delta' ||
+      (delta?.type === 'thinking_delta' && Boolean(delta.thinking))
+    );
   };
 }
 

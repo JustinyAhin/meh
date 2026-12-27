@@ -453,7 +453,7 @@ function add(events: Event[], next: Summary, news: boolean) {
   let clearsThought = false;
   for (const event of log.add(events, next)) {
     apply(event);
-    if (CLEARS_THOUGHT.has(event.kind) || (event.kind === "step" && event.status !== "running")) clearsThought = true;
+    if (CLEARS_THOUGHT.has(event.kind)) clearsThought = true;
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
   }
   setAway();
@@ -729,7 +729,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     }
     if (next.live === "thinking") {
       setTrouble();
-      return setThought(next.summary ?? "");
+      if (next.summary?.trim()) setThought(next.summary);
+      return;
     }
     if (next.live !== "text") return;
     setTrouble();

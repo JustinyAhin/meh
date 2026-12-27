@@ -740,6 +740,33 @@ async fn a_second_follower_hears_the_cached_live_status_until_an_event_clears_it
 
     home.near.reports(
         &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking { summary: None },
+        },
+    );
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: Live::Thinking {
+                summary: Some("Next layout".into()),
+            },
+        },
+    );
+    while !seen.contains("Next layout") {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    assert!(!seen.contains(r#"{"live":"thinking"}"#), "{seen}");
+
+    home.near.reports(
+        &home.gateway,
         Report::Event {
             thread,
             event: Event {

@@ -457,13 +457,14 @@ impl Shared {
         self.agents_off.lock().unwrap().contains(&profile)
     }
 
-    pub(super) fn record_live(&self, thread: ThreadId, live: &Live) {
+    pub(super) fn record_live(&self, thread: ThreadId, live: &Live) -> bool {
         let mut statuses = self.live_status.lock().unwrap();
         let mut current = statuses.remove(&thread);
-        live.apply_status(&mut current);
+        let applied = live.apply_status(&mut current);
         if let Some(live) = current {
             statuses.insert(thread, live);
         }
+        applied
     }
 
     pub(super) fn clear_live(&self, thread: ThreadId) {
@@ -471,8 +472,11 @@ impl Shared {
     }
 
     pub(super) fn clear_live_on_event(&self, thread: ThreadId, kind: &EventKind) {
-        if kind.clears_live_status() {
-            self.clear_live(thread);
+        let mut statuses = self.live_status.lock().unwrap();
+        let mut current = statuses.remove(&thread);
+        kind.apply_to_live_status(&mut current);
+        if let Some(kept) = current {
+            statuses.insert(thread, kept);
         }
     }
 

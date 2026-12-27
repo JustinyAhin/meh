@@ -325,7 +325,7 @@ function singleFile(step: Step): Part | null {
   return file(trimmed);
 }
 
-export function statusParts({ state, workingSince, items }: Turn, { trouble, thought, isAway, cutOff }: Mood, running?: Step, isHelper = false, count = 1): Part[] {
+export function statusParts({ state, workingSince, items }: Turn, { trouble, isAway, cutOff }: Mood, running?: Step, isHelper = false, count = 1): Part[] {
   if (state === "paused") return ["Starting again."];
   if (workingSince === null) return ["Waiting for your answer."];
   if (cutOff) return [`${cutOff}.`];
@@ -338,16 +338,15 @@ export function statusParts({ state, workingSince, items }: Turn, { trouble, tho
   }
   const last = items.at(-1);
   if (last?.is === "said" && last.live) return ["Writing."];
-  const summary = thought?.trim();
-  return [summary || "Thinking."];
+  return ["Thinking."];
 }
 
 export function status(turn: Turn, mood: Mood, running?: Step, isHelper = false, count = 1): string {
   return statusParts(turn, mood, running, isHelper, count).map((part) => (typeof part === "string" ? part : "code" in part ? `${part.code}${part.end ?? ""}` : "said" in part ? part.said : "")).join("");
 }
 
-export function liveThought({ state, workingSince, items }: Turn, { trouble, thought, isAway, cutOff }: Mood, hasRunning: boolean): string {
-  if (!hasRunning || state === "paused" || workingSince === null || cutOff || isAway || trouble) return "";
+export function liveThought({ state, workingSince, items }: Turn, { trouble, thought, isAway, cutOff }: Mood): string {
+  if (state === "paused" || workingSince === null || cutOff || isAway || trouble) return "";
   const last = items.at(-1);
   if (last?.is === "said" && last.live) return "";
   return thought?.trim() ?? "";

@@ -1719,9 +1719,7 @@ impl<V: View> Conversation<V> {
     }
 
     fn event(&mut self, event: Event) {
-        if event.kind.clears_live_status() {
-            self.live_status = None;
-        }
+        event.kind.apply_to_live_status(&mut self.live_status);
         if let EventKind::Background { tasks } = &event.kind {
             let runs = |id: &String| tasks.iter().any(|task| task.id == *id);
             self.printed.retain(|id, _| runs(id));

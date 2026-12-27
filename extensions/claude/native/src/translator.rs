@@ -948,6 +948,8 @@ impl Translator {
         self.in_turn = false;
         self.has_asked = false;
         self.writing = None;
+        self.thinking_block = None;
+        self.thought.clear();
         self.steps.retain(|_, step| step.helper.is_some());
         self.commands_started_ms
             .retain(|id, _| self.steps.contains_key(id));
