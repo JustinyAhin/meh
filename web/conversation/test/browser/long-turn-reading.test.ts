@@ -40,13 +40,20 @@ test("two hundred steps move nothing you're reading under a gallery that grows, 
         ring = now ?? ring;
       }
       if (one.event?.kind === "step") {
-        const isOpen = [...turn.querySelectorAll(".fold .act")].at(-1).getAttribute("aria-expanded") === "true";
-        const now = isOpen ? !line : !/^(Thinking|Writing)/.test(line.innerText);
-        if (one.event.status === "running") { steps++; if (!now) wrong.push(what + " isn't the line at the end"); }
-        else if (now) wrong.push(what + " is still at the end");
-        const last = isOpen && now ? turn.querySelector(".steps:last-child > li:last-child.now") : line;
-        const end = [...turn.children].filter((node) => !isOpen || !node.querySelector(".plan")).at(-1);
-        if (!last || !end.contains(last)) wrong.push(what + " has something under the line at the end");
+        const fold = [...turn.querySelectorAll(".fold")].at(-1);
+        const isOpen = fold.querySelector(".act").getAttribute("aria-expanded") === "true";
+        const inline = fold.querySelector(".fold-status");
+        const now = isOpen ? !line : !!(inline && !inline.hidden && !/^(Thinking|Writing)$/.test(inline.innerText.trim()));
+        if (one.event.status === "running") { steps++; if (!now) wrong.push(what + " isn't shown as running"); }
+        else if (now) wrong.push(what + " is still shown as running");
+        if (isOpen) {
+          const last = now ? turn.querySelector(".steps:last-child > li:last-child.now") : line;
+          const end = [...turn.children].at(-1);
+          if (!last || !end.contains(last)) wrong.push(what + " has something under the line at the end");
+        } else if (line) {
+          const end = [...turn.children].at(-1);
+          if (end !== line) wrong.push(what + " has something under the live thought");
+        }
       }
 
       if (reading) {

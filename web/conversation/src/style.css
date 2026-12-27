@@ -98,6 +98,10 @@ main:has(> .sending[hidden]) > .log:not(:has(~ :not([hidden]))) > .turn:last-chi
 .entry:is(.begins, .you, .theirs) { margin-top: 18px; }
 .theirs:not(.task) .what { color: var(--yours); }
 .fold { display: flex; gap: 10px; }
+.fold > .act { flex: 0 1 auto; min-width: 0; }
+.fold-status { margin-left: auto; flex: 0 1000 auto; min-width: 0; font-size: 12px; line-height: 20px; color: color-mix(in srgb, var(--quiet) 54%, var(--ink)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.fold-status code { font-size: 11.5px; color: inherit; }
+.fold:has(> .mark):has(> .glimpses:not([hidden])):has(> .fold-status:not([hidden])) { grid-template-columns: var(--mark) auto minmax(0, 1fr) auto; }
 .stamped { height: 0; padding: 0; }
 .stamped > .stamp { position: absolute; right: 0; bottom: 2px; }
 .fold + .stamped > .stamp { bottom: 6px; }
@@ -238,11 +242,9 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .in-columns .now { color: var(--text); }
 .rest { grid-template-columns: var(--mark) minmax(0, 1fr); }
 .now-line { display: flex; flex-direction: column; gap: 6px; font-variant-numeric: tabular-nums; }
-.now-thought { flex: none; height: 63px; overflow: hidden; color: var(--faint); }
+.now-thought { flex: none; max-height: 63px; overflow: hidden; color: var(--faint); }
 .now-thought-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 21px; text-wrap: wrap; }
 .now-status { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto; gap: calc(var(--indent) - var(--mark)); }
-.now-status.is-blank { visibility: hidden; }
-.now-status.is-blank .icon { animation: none; }
 .now-status .mark { display: flex; padding-top: 3px; }
 .now-line.inside .now-status { display: flex; gap: 8px; }
 .now-line.inside .now-status > .mark { display: flex; order: 1; }

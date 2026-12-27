@@ -353,6 +353,17 @@ export function status(turn: Turn, mood: Mood, running?: Step, isHelper = false,
   return statusParts(turn, mood, running, isHelper, count).map((part) => (typeof part === "string" ? part : "code" in part ? `${part.code}${part.end ?? ""}` : "said" in part ? part.said : "")).join("");
 }
 
+export function inlineStatusParts(turn: Turn, mood: Mood, running?: Step, isHelper = false, count = 1): Part[] {
+  if (running) {
+    const target = !isHelper && count === 1 ? singleFile(running) : null;
+    if (target) return [`${initial(VERBS[running.action][0])} `, target];
+    return [initial(`${isHelper ? "a helper is " : ""}${DOING[running.action]}`)];
+  }
+  const last = turn.items.at(-1);
+  if (last?.is === "said" && last.live) return ["Writing"];
+  return liveThought(turn, mood) ? [] : ["Thinking"];
+}
+
 export function liveThought({ state, workingSince, items }: Turn, { trouble, thought, isAway, cutOff }: Mood): string {
   if (state === "paused" || workingSince === null || cutOff || isAway || trouble) return "";
   const last = items.at(-1);

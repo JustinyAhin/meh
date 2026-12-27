@@ -275,7 +275,7 @@ test("cards, the queue and a question end where the composer does, beside a scro
 });
 
 test("every mark is on the edge everything starts on or inside its card, and its words are as far in", async () => {
-  const marks = { queue: [".plan", ".now-line", ".tray"], handedOut: [".going"], needsYou: [".going"], heard: [".from"], waiting: [".waits"], background: [".going"], paused: [".log > .turn > .line"] };
+  const marks = { queue: [".plan", ".tray"], handedOut: [".going"], needsYou: [".going"], heard: [".from"], waiting: [".waits"], background: [".going"], paused: [".log > .turn > .line"] };
   for (const [scene, places] of Object.entries(marks)) {
     for (const width of [1000, 360]) {
       const { tab } = await host.open(scene, { width, height: 900 });
@@ -775,6 +775,7 @@ test("it says why the agent is waiting, until something arrives", async () => {
 
 test("a turn on a device that went offline stands still until it's back", async () => {
   const { tab, scene } = await host.open("running");
+  await tab.run(`document.querySelector(".fold .act").click(); ${frame}`);
   const looks = () => tab.run<{ said: string; moves: number }>(`return {
     said: document.querySelector(".log").innerText,
     moves: document.getAnimations().filter((one) => one.animationName === "flash" && !one.effect.target.closest(".subthread")).length,
@@ -1027,6 +1028,7 @@ test("only a new turn, a question, its answer, a reply and what a turn made move
 
 test("asking for less motion turns all of it off", async () => {
   const mine = await host.open("running");
+  await mine.tab.run(`document.querySelector(".fold .act").click(); ${frame}`);
   assert.ok((await mine.tab.run<string[]>(`return ${MOVING}`)).includes("flash"));
 
   const asks = () => mine.tab.run<boolean[]>("return posted.filter((m) => m.call === 'system').map((m) => m.lessMotion)");

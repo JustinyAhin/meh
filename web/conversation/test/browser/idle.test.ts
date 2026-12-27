@@ -11,5 +11,5 @@ test("nothing ticks when nothing runs", async () => {
   assert.deepEqual(await tab.run("return waitingFor()"), []);
   assert.deepEqual(await tab.run("return document.getAnimations().map((a) => a.animationName)"), []);
   await teller(tab, scene)({ kind: "turn_started" });
-  await tab.until("return /^Working for [1-9]\\d*s$/.test(document.querySelector('.turn:last-child .fold').innerText)");
+  await tab.until("return /^Working for [1-9]\\d*s$/.test(document.querySelector('.turn:last-child .fold .act').innerText.trim())");
 });

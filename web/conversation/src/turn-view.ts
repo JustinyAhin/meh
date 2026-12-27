@@ -43,6 +43,7 @@ export class TurnView {
   #made: HTMLElement | null = null;
   #rev = -1;
   #knowsIsCalm = true;
+  #knowsHasThought = false;
   #fresh: ItemView[] = [];
 
   constructor(turn: Turn, context: ViewContext) {
@@ -89,7 +90,7 @@ export class TurnView {
   }
 
   tick(now: number) {
-    if (this.#isCalm !== this.#knowsIsCalm) this.#draw(false);
+    if (this.#isCalm !== this.#knowsIsCalm || this.#hasThought !== this.#knowsHasThought) this.#draw(false);
     this.#now.tick();
     for (const fold of this.#folds.values()) fold.tick(now);
     for (const { view } of this.#items.values()) view.tick?.(now);
@@ -111,8 +112,12 @@ export class TurnView {
   }
 
   get #isCalm(): boolean {
-    const { trouble, isAway } = this.#context.mood;
-    return !trouble && !isAway;
+    const { trouble, isAway, cutOff } = this.#context.mood;
+    return !trouble && !isAway && !cutOff;
+  }
+
+  get #hasThought(): boolean {
+    return !!words.liveThought(this.turn, this.#context.mood);
   }
 
   #toggle(fold: Fold, key: string) {
@@ -148,6 +153,10 @@ export class TurnView {
     };
     let isAway = false;
     let asks: HTMLElement | null = null;
+    const last = all.at(-1);
+    const plan = last?.plan;
+    const planNode = plan && this.#item(plan, news);
+    let hasLastFold = false;
     for (const [i, stretch] of all.entries()) {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
@@ -158,10 +167,15 @@ export class TurnView {
         begun = true;
         nodes.push(node);
       };
+      if (stretch === last && planNode) {
+        planNode.classList.remove("past", "inside");
+        trail(planNode);
+      }
       if (saysItWorked(turn, stretch)) {
         const fold = this.#fold(key, stretch, open, i === 0 ? woken : null);
         trail(fold);
         folds.add(key);
+        if (stretch === last) hasLastFold = true;
       }
       for (const item of stretch.items) {
         if (isAnswered(item)) continue;
@@ -187,20 +201,16 @@ export class TurnView {
     }
     if (isOver && !lastWord(turn, all)) nodes.push(...this.#drawMade(news));
     const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
-    const isOpen = !!all.length && opened.has(`work ${all.at(-1)!.key}`);
+    const isOpen = !!last && opened.has(`work ${last.key}`);
     this.#knowsIsCalm = this.#isCalm;
-    const isInTheList = isOpen && this.#isCalm && isDoingSomething(all.at(-1)!);
-    const now = turn.begun && !isOver && !isHeld && !isInTheList ? this.#now.el : null;
-    if (now) this.#now.show(turn, isOpen);
-    else this.#now.el.remove();
-    const plan = all.at(-1)?.plan;
-    const planNode = plan && this.#item(plan, news);
-    if (now && isOpen) nodes.push(now);
-    if (planNode) {
-      planNode.classList.remove("past", "inside");
-      nodes.push(planNode);
-    }
-    if (now && !isOpen) nodes.push(now);
+    this.#knowsHasThought = this.#hasThought;
+    const isInTheList = isOpen && this.#isCalm && isDoingSomething(last!);
+    const isInlineStatus = hasLastFold && !isOpen && this.#isCalm && turn.state === "running" && turn.workingSince !== null;
+    const now = turn.begun && !isOver && !isHeld && !isInTheList && (!isInlineStatus || this.#knowsHasThought) ? this.#now.el : null;
+    if (now) {
+      this.#now.show(turn, isOpen, isInlineStatus);
+      nodes.push(now);
+    } else this.#now.el.remove();
     if (asks) {
       begins.add(asks);
       nodes.push(asks);
@@ -366,8 +376,10 @@ class Fold {
   #mark = el("span", { class: "mark" });
   #said = el("span");
   #glimpses: Glimpses;
+  #status = el("span", { class: "fold-status", hidden: true });
   #shown = "";
-  #of: { turn: Turn; stretch: Stretch; woken: ItemOf<"waited"> | null } | null = null;
+  #shownStatus = "";
+  #of: { turn: Turn; stretch: Stretch; open: boolean; woken: ItemOf<"waited"> | null } | null = null;
   #button: HTMLButtonElement;
 
   constructor(context: ViewContext, toggle: () => void, near: () => void) {
@@ -375,11 +387,11 @@ class Fold {
     this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
     this.#button.addEventListener("pointerenter", near);
     this.#glimpses = new Glimpses(context);
-    this.el = el("div", { class: "entry fold" }, this.#button, this.#glimpses.el);
+    this.el = el("div", { class: "entry fold" }, this.#button, this.#glimpses.el, this.#status);
   }
 
   show(turn: Turn, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null) {
-    this.#of = { turn, stretch, woken };
+    this.#of = { turn, stretch, open, woken };
     const canOpen = stretch.work.size > 0;
     this.#button.disabled = !canOpen;
     if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
@@ -399,11 +411,23 @@ class Fold {
 
   tick(now: number) {
     if (!this.#of) return;
-    const { turn, stretch, woken } = this.#of;
+    const { turn, stretch, open, woken } = this.#of;
     const said = turn.quiet ? words.nothingForYou(turn) : [woken?.text, words.worked(stretch, turn, now)].filter(Boolean).join(" ");
-    if (this.#shown === said) return;
-    this.#shown = said;
-    patch(this.#said, drawSaid(said, this.#context.send));
+    if (this.#shown !== said) {
+      this.#shown = said;
+      patch(this.#said, drawSaid(said, this.#context.send));
+    }
+    const { trouble, isAway, cutOff } = this.#context.mood;
+    const showStatus = !stretch.settled && !open && !trouble && !isAway && !cutOff && turn.state === "running" && turn.workingSince !== null;
+    const running = showStatus ? runningNow(turn) : null;
+    const parts = showStatus ? words.inlineStatusParts(turn, this.#context.mood, running?.steps[0], running?.isHelper, running?.steps.length ?? 0) : [];
+    const key = JSON.stringify(parts);
+    if (this.#shownStatus !== key) {
+      this.#shownStatus = key;
+      this.#status.hidden = !parts.length;
+      if (parts.length) this.#status.replaceChildren(...drawParts(parts, this.#context.send));
+      else this.#status.replaceChildren();
+    }
   }
 }
 
@@ -417,16 +441,18 @@ class NowLine {
   #status = el("div", { class: "now-status" }, this.#mark, this.#said);
   #turn: Turn | null = null;
   #isOpen = false;
+  #isInlineStatus = false;
   #shown = "";
 
   constructor(context: ViewContext) {
     this.#context = context;
-    this.el = el("div", { class: "entry line now-line" }, this.#status);
+    this.el = el("div", { class: "entry line now-line" });
   }
 
-  show(turn: Turn, isWorkOpen: boolean) {
+  show(turn: Turn, isWorkOpen: boolean, isInlineStatus: boolean) {
     this.#turn = turn;
     this.#isOpen = isWorkOpen;
+    this.#isInlineStatus = isInlineStatus;
     this.el.classList.toggle("inside", isWorkOpen);
     setIcon(this.#mark, turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
     this.tick();
@@ -434,8 +460,6 @@ class NowLine {
 
   tick() {
     if (!this.#turn) return;
-    const now = runningNow(this.#turn);
-    const step = now?.steps[0];
     const thought = this.#isOpen ? "" : words.liveThought(this.#turn, this.#context.mood);
     if (thought) {
       if (this.#thoughtText.textContent !== thought) {
@@ -444,10 +468,14 @@ class NowLine {
       }
       if (this.#thought.parentElement !== this.el) this.el.prepend(this.#thought);
     } else this.#thought.remove();
+    if (this.#isInlineStatus) {
+      this.#status.remove();
+      return;
+    }
+    if (this.#status.parentElement !== this.el) this.el.append(this.#status);
+    const now = runningNow(this.#turn);
+    const step = now?.steps[0];
     const parts = words.statusParts(this.#turn, this.#context.mood, step, now?.isHelper, now?.steps.length ?? 0);
-    const hideStatus = !!thought && !step && parts.length === 1 && parts[0] === "Thinking.";
-    this.#status.classList.toggle("is-blank", hideStatus);
-    this.#status.setAttribute("aria-hidden", String(hideStatus));
     const key = JSON.stringify(parts);
     if (this.#shown !== key) {
       this.#shown = key;

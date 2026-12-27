@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, headline, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
+import { asks, gallery, headline, inlineStatusParts, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -141,6 +141,20 @@ test("what it does between steps is thinking, writing, or trying again", () => {
   ).last!;
   const active = runningNow(withHelper);
   assert.equal(status(withHelper, calm, active?.steps[0], active?.isHelper, active?.steps.length ?? 0), "A helper is reading a file.");
+});
+
+test("inline status stays quiet without trailing periods and clears while thinking with a live thought", () => {
+  const turns = turnsOf(...work);
+  assert.equal(words(inlineStatusParts(turns.last!, calm)), "Thinking");
+  assert.equal(words(inlineStatusParts(turns.last!, { ...calm, thought: "Checking the detail view" })), "");
+  const runningCmd = { id: "c1", action: "run" as const, subject: "npm test", status: "running" as const };
+  const editing = { id: "e1", action: "edit" as const, subject: "src/turn-view.ts", status: "running" as const };
+  assert.equal(words(inlineStatusParts(turns.last!, { ...calm, thought: "Checking" }, runningCmd)), "Running a command");
+  assert.equal(words(inlineStatusParts(turns.last!, calm, editing)), "Editing `turn-view.ts`");
+  assert.equal(words(inlineStatusParts(turns.last!, calm, editing, false, 2)), "Editing a file");
+  assert.equal(words(inlineStatusParts(turns.last!, calm, editing, true, 1)), "A helper is editing a file");
+  turns.hear({ live: "text", message: "m", append: "It" }, MINUTE);
+  assert.equal(words(inlineStatusParts(turns.last!, calm)), "Writing");
 });
 
 test("a turn that waits for you says that instead", () => {
