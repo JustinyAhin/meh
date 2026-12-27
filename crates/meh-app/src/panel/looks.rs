@@ -60,7 +60,16 @@ impl Side {
     }
 
     pub(super) fn show(&mut self, looked: Arc<Looked>) {
-        if self.shown_at != self.looking {
+        if self.view.is_none() {
+            self.shown_at = self.looking.clone();
+            self.scroll = ScrollHandle::new();
+            let before = self.places.of(&self.shown_at);
+            if let Some(before) = before.filter(|_| !self.is_typing()) {
+                self.scroll.set_offset(before);
+            }
+            self.line = super::Line::default();
+            self.reset_unfolded();
+        } else if self.shown_at != self.looking {
             let left = std::mem::replace(&mut self.shown_at, self.looking.clone());
             self.places.keep(left, self.scroll.offset());
             self.scroll = ScrollHandle::new();
@@ -261,12 +270,10 @@ impl Shell {
             }
         }
         cx.notify();
-        if let Some(View::Page { url: Some(url) }) = self.side.view()
-            && let Some(at) = self.side.tabs.at.clone()
-        {
+        if let Some(View::Page { url: Some(url) }) = self.side.view() {
             let url = url.clone();
             self.open_page(&url, window, cx);
-            return self.shut_tab(&at, window, cx);
+            return;
         }
         self.search_came(window, cx);
         self.follow_files(window, cx);

@@ -8,7 +8,7 @@ use gpui_kit::*;
 use meh_client::{
     overview::{ASKS_BEFORE_THE_END, Row, SEARCH, searches},
     query::{Fresh, LiveQuery, Shows},
-    tabs::{Key, Tab},
+    tabs::{Key, Tab, is_same_key},
     things::ThingsIn,
 };
 use meh_link::api::threads::ThingPage;
@@ -38,9 +38,14 @@ impl Shell {
         };
         self.side.things = things;
         for shown_again in self.side.tabs.arrive(&self.side.things.items) {
-            self.side.larges.remove(&shown_again);
-            if let Some(page) = self.side.pages.get(&shown_again) {
-                page.web().reload();
+            if matches!(shown_again, Key::Page(_)) {
+                for (key, page) in &self.side.pages {
+                    if is_same_key(key, &shown_again) {
+                        page.web().reload();
+                    }
+                }
+            } else {
+                self.side.drop_loaded(&shown_again);
             }
         }
         self.newest_things_changed(window, cx);
@@ -149,11 +154,13 @@ impl Shell {
             if range.end + ASKS_BEFORE_THE_END >= page.items.len() {
                 shell.reaches_older_things();
             }
+            let new_items = shell.side_news(cx);
             let shown = page.items.get(range.clone()).unwrap_or_default();
             let rows = range.zip(shown);
             rows.map(|(at, thing)| {
                 let row = Row::thing(thing, |by| shell.icon_of_screens(by, cx));
-                let row = shell.render_shown(("any-thing", at), row, cx);
+                let is_new = overview::has_new_key(&new_items, &row.tab.key);
+                let row = shell.render_shown(("any-thing", at), row, is_new, cx);
                 div().w_full().child(row)
             })
             .collect()

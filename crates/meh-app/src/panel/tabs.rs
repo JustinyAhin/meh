@@ -16,7 +16,7 @@ use meh_client::{
     overview::icon_or_puzzle,
     query::Fresh,
     said::BlockRef,
-    tabs::{Key, Tab, Tabs, local_port, read_url},
+    tabs::{Key, Tab, Tabs, is_same_key, local_port, news, read_url},
     views::{needs_a_newer_gateway, place},
 };
 use meh_link::{
@@ -29,7 +29,7 @@ use meh_link::{
 use meh_proto::{
     extension::is_own,
     id::ThreadId,
-    pr::{PULL_REQUEST_PANEL, PrId, drawn::Drawn},
+    pr::{PULL_REQUEST_PANEL, PrId},
     ui::Tab as Plugin,
 };
 use serde_json::{Value, json};
@@ -93,11 +93,15 @@ impl Shell {
         if let Some(url) = &plugin.url {
             return self.open_page(url, window, cx);
         }
+        if self.is_side_open() && self.side.tool().as_deref() == Some(&plugin.id) {
+            self.side.is_brief = false;
+            return self.show_tool(action, window, cx);
+        }
         let key = Key::Tool(plugin.id.clone());
         let tab = Tab::new(key, &plugin.name, icon_or_puzzle(&plugin.icon));
         self.side.leave();
+        self.side.is_brief = !self.kept.panel_open;
         self.side.tabs.open(tab);
-        self.side.left.remove(&plugin.id);
         self.side.looking = action;
         self.show_side(window, cx);
     }
@@ -108,7 +112,10 @@ impl Shell {
         let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
         match pr.filter(|_| index.state.github_is_off()) {
             Some(pr) => self.open_link(&pr.url.clone(), window, cx),
-            None => self.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx),
+            None => {
+                self.side.left.remove(PULL_REQUEST_PANEL);
+                self.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx);
+            }
         }
     }
 
@@ -125,19 +132,6 @@ impl Shell {
             }
             _ if is_leading => self.open_pull_requests(window, cx),
             _ => self.open_link(url, window, cx),
-        }
-    }
-
-    pub(super) fn open_pull_request_apart(
-        &mut self,
-        pr: &Drawn,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = PrId::of_url(&pr.url).filter(|_| self.has_each_pull_request(cx));
-        match id {
-            Some(id) => self.open_tab(Tab::pull_request(id, &pr.title), window, cx),
-            None => self.open_link(&pr.url, window, cx),
         }
     }
 
@@ -205,12 +199,15 @@ impl Shell {
         if to.key != from
             && let Some(page) = self.side.pages.remove(&from)
         {
+            self.side.loaded_order.retain(|had| had != &from);
             let port = |key: &Key| match key {
                 Key::Page(url) => local_port(url),
                 _ => None,
             };
             if port(&from) == port(&to.key) {
-                self.side.pages.entry(to.key.clone()).or_insert(page);
+                let to_key = to.key.clone();
+                self.side.pages.entry(to_key.clone()).or_insert(page);
+                self.side.touch_loaded(&to_key);
             }
             self.side.tabs.went(&from, to);
         }
@@ -239,36 +236,8 @@ impl Shell {
         }
     }
 
-    pub(super) fn pick_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = self.is_side_open() && self.side.tabs.at.as_ref() == Some(key);
-        let is_at_its_start = self.side.looking.is_null() || self.side.own_pull_request().is_some();
-        if is_here && is_at_its_start {
-            return;
-        }
-        if is_here {
-            self.side.is_brief = false;
-            return self.show_tool(Value::Null, window, cx);
-        }
-        let tab = self.side.tabs.open.iter().find(|tab| tab.key == *key);
-        if let Some(tab) = tab.cloned() {
-            if let Key::Tool(id) = key {
-                self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
-            }
-            self.open_tab(tab, window, cx);
-        }
-    }
-
-    pub(super) fn shut_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = self.side.tabs.at.as_ref() == Some(key);
-        if is_here {
-            self.side.leave();
-        }
-        if !self.side.tabs.shut(key) {
-            return;
-        }
-        self.side.pages.remove(key);
-        self.side.larges.remove(key);
-        self.side.gallery_at.remove(key);
+    pub(super) fn leave_closed(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.drop_loaded(key);
         if let Key::File(path) | Key::Picture(path) = key {
             self.side.file_meta.remove(path);
         }
@@ -278,18 +247,21 @@ impl Shell {
         if let Key::Tool(id) = key {
             self.side.left.remove(id);
         }
-        self.keep_tabs(cx);
-        if is_here {
-            self.show_tab(window, cx);
-            self.focus_main(window, cx);
+        if self.side.tabs.at.as_ref() != Some(key) {
+            return;
         }
+        self.side.leave();
+        self.side.tabs.go_home();
+        self.keep_tabs(cx);
+        self.show_tab(window, cx);
+        self.focus_main(window, cx);
         cx.notify();
     }
 
     pub(super) fn open_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.tabs.at.is_some() || self.side.subthreads.open {
             self.side.leave();
-            self.side.tabs.at = None;
+            self.side.tabs.go_home();
         }
         self.show_side(window, cx);
     }
@@ -303,12 +275,13 @@ impl Shell {
     }
 
     pub(super) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(own) = self.side.own_pull_request() {
-            self.side.looking = own;
-        } else if let Some(tool) = self.side.tool().filter(|_| self.side.view.is_none())
-            && let Some(looking) = self.side.left.remove(&tool)
+        if let Some(tool) = self.side.tool().filter(|_| self.side.view.is_none())
+            && let Some(saved) = self.side.left.remove(&tool)
         {
-            self.side.looking = looking;
+            self.side.places = saved.places;
+            if self.side.looking.is_null() {
+                self.side.looking = saved.looking;
+            }
         }
         self.fill_tab(window, cx);
         if self.is_terminal_shown() && self.side.view.is_none() {
@@ -319,10 +292,14 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn has_news(&self, key: &Key, cx: &App) -> bool {
+    pub(super) fn side_news(&self, cx: &App) -> Vec<Tab> {
         let threads = &self.hub.read(cx).index.threads;
-        let listed = self.side.thread.and_then(|thread| threads.get(&thread));
-        listed.is_some_and(|listed| key.new_in(listed, self.tried(cx)).is_some())
+        let Some(listed) = self.side.thread.and_then(|thread| threads.get(&thread)) else {
+            return vec![];
+        };
+        news(listed, &self.side.on_screen, self.tried(cx), |by| {
+            self.icon_of_screens(by, cx)
+        })
     }
 
     fn see_tab(&self, key: &Key, cx: &mut Context<Self>) {
@@ -341,11 +318,6 @@ impl Shell {
         {
             self.see_tab(at, cx);
         }
-    }
-
-    pub(super) fn close_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        self.see_tab(key, cx);
-        self.shut_tab(key, window, cx);
     }
 
     pub(super) fn fill_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -400,10 +372,36 @@ impl Shell {
                 self.side.screen = Some(screen);
                 self.sync_screen(window, cx);
             }
-            Key::Page(_) if self.side.pages.contains_key(&at) => return,
+            Key::Page(_) if self.side.pages.contains_key(&at) => {
+                self.side.touch_loaded(&at);
+                return;
+            }
+            Key::Page(_) => {
+                if let Some(existing) = self
+                    .side
+                    .pages
+                    .keys()
+                    .find(|key| is_same_key(key, &at))
+                    .cloned()
+                {
+                    if let Some(page) = self.side.pages.remove(&existing) {
+                        self.side.loaded_order.retain(|had| had != &existing);
+                        self.side.pages.insert(at.clone(), page);
+                        self.side.touch_loaded(&at);
+                    }
+                    return;
+                }
+                let Key::Page(url) = &at else { return };
+                let lives_in = self.hub.read(cx).index.lives_in(thread);
+                let only_leads_out = lives_in != Some(HabitatKind::Worktree);
+                let page = Preview::new(live, thread, url, only_leads_out, window, cx);
+                self.side.pages.insert(at.clone(), page);
+                self.side.touch_loaded(&at);
+            }
             Key::Block { .. } | Key::File(_) | Key::Picture(_) | Key::Gallery(_)
                 if self.is_shown_large(&at, cx) =>
             {
+                self.side.touch_loaded(&at);
                 return;
             }
             Key::File(path) | Key::Picture(path) => {
@@ -419,19 +417,15 @@ impl Shell {
                 });
                 let large =
                     Large::new_file(path.clone(), mime, size, (&link, thread), self, window, cx);
-                self.side.larges.insert(at, large);
+                self.side.larges.insert(at.clone(), large);
+                self.side.touch_loaded(&at);
             }
             Key::Gallery(items) => {
                 let index = self.side.gallery_at.remove(&at).unwrap_or(0);
                 let large =
                     Large::new_gallery(items.clone(), index, (&link, thread), self, window, cx);
-                self.side.larges.insert(at, large);
-            }
-            Key::Page(url) => {
-                let lives_in = self.hub.read(cx).index.lives_in(thread);
-                let only_leads_out = lives_in != Some(HabitatKind::Worktree);
-                let page = Preview::new(live, thread, url, only_leads_out, window, cx);
-                self.side.pages.insert(at, page);
+                self.side.larges.insert(at.clone(), large);
+                self.side.touch_loaded(&at);
             }
             Key::Block { seq, index } => {
                 let block = BlockRef {
@@ -439,7 +433,8 @@ impl Shell {
                     index: *index,
                 };
                 let large = Large::new(block, (&link, thread), self, window, cx);
-                self.side.larges.insert(at, large);
+                self.side.larges.insert(at.clone(), large);
+                self.side.touch_loaded(&at);
             }
         }
         self.tell_pages_whats_around(cx);
@@ -480,8 +475,7 @@ impl Shell {
             .find_map(|(key, page)| is_it(page.web()).then(|| key.clone()))
             .or_else(|| larges.find_map(|(key, large)| is_it(&large.web(cx)).then(|| key.clone())));
         let Some(key) = key else { return };
-        self.side.pages.remove(&key);
-        self.side.larges.remove(&key);
+        self.side.drop_loaded(&key);
         if self.side.tabs.at == Some(key) {
             self.side.trouble = Some(sentence(why));
         }
@@ -502,14 +496,14 @@ impl Shell {
             let is_all = self.side.panels.all().all(|its| its.of().only.is_none());
             is_all && now.is() == Fresh::Now && !there.is_away
         });
-        let open = self.side.tabs.open.iter().map(|tab| &tab.key);
-        let gone = open.filter(|key| {
-            let tool = key.tool();
-            tool.is_some_and(|id| is_gone(&hub.index, &tried, tabs.map(|it| &**it), id))
-        });
-        let gone: Vec<_> = gone.cloned().collect();
-        for key in gone {
-            self.shut_tab(&key, window, cx);
+        let Some(key) = self.side.tabs.at.clone() else {
+            return;
+        };
+        if key
+            .tool()
+            .is_some_and(|id| is_gone(&hub.index, &tried, tabs.map(|it| &**it), id))
+        {
+            self.leave_closed(&key, window, cx);
         }
     }
 

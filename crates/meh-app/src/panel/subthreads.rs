@@ -6,7 +6,7 @@ use crate::{
     look::look,
     names,
     shell::{At, Shell},
-    ui::{self, Hangs as _, RingGroup},
+    ui::{self, RingGroup},
 };
 use gpui_kit::{
     component::{
@@ -82,11 +82,6 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn close_all_subthreads(&mut self, cx: &mut Context<Self>) {
-        self.side.subthreads = AllSubthreads::default();
-        cx.notify();
-    }
-
     pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.side.thread?;
         let hub = self.hub.read(cx);
@@ -152,7 +147,6 @@ impl Shell {
         let Some(thread) = self.side.thread else {
             return div().into_any_element();
         };
-        let look = look(cx);
         let connected = !self.is_disconnected(cx);
         let all = {
             let hub = self.hub.read(cx);
@@ -216,29 +210,6 @@ impl Shell {
             spots: self.spots.clone(),
             container: ALL_SUBTHREADS_LIST,
         };
-        let head = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .h(px(28.))
-            .px(px(AROUND))
-            .mb(px(6.))
-            .child(
-                ui::icon_button("subthreads-back", "chevron-left", "Back", &self.holes, cx)
-                    .hangs_left()
-                    .on_click(cx.listener(|shell, _, _, cx| shell.close_all_subthreads(cx))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(ui::CONTROL)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(look.text)
-                    .child("Subthreads"),
-            );
         let field = self.side.subthreads.field.as_ref().map(|field| {
             let input = ui::input(field).cleanable().aria_label(all.search.clone());
             div()
@@ -303,7 +274,6 @@ impl Shell {
             .size_full()
             .flex()
             .flex_col()
-            .child(head)
             .children(field)
             .children((count > 0).then(|| {
                 div()

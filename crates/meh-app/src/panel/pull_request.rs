@@ -208,17 +208,6 @@ impl Shell {
         .mt(px(-3.))
         .mr(px(-6.))
         .on_click(cx.listener(move |shell, _, window, cx| shell.open_link(&url, window, cx)));
-        let can_go_apart = self.side.own_pull_request().is_none()
-            && self.has_each_pull_request(cx)
-            && self.how_many_pull_requests(cx).is_some_and(|all| all > 1);
-        let apart = drawn.clone();
-        let apart = can_go_apart.then(|| {
-            ui::icon_button("apart", "panel-top", "Open in its own tab", &self.holes, cx)
-                .mt(px(-3.))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_pull_request_apart(&apart, window, cx);
-                }))
-        });
         let about = div()
             .flex()
             .items_center()
@@ -248,7 +237,7 @@ impl Shell {
                     .child(ui::pr(drawn.icon, drawn.tone, &look)),
             )
             .child(div().flex_1().min_w_0().child(title).child(about))
-            .child(div().flex().flex_none().children(apart).child(on_github))
+            .child(div().flex().flex_none().child(on_github))
     }
 
     fn render_size(&self, size: PrSize, cx: &mut Context<Self>) -> Stateful<Div> {

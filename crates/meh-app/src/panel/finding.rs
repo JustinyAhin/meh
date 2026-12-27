@@ -4,14 +4,14 @@ use crate::{
     look::look,
     names::{self, Named as _},
     shell::Shell,
-    ui::{self, Hangs as _, Ring as _, mono},
+    ui::{self, Ring as _, mono},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{tabs::Key, views::FILE};
+use meh_client::views::FILE;
 use meh_proto::ui::{Search, Step, View};
 use serde_json::Value;
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
@@ -45,6 +45,12 @@ impl Places {
     pub(super) fn of(&self, at: &Value) -> Option<Point<Pixels>> {
         let mut all = self.0.iter();
         all.find(|(of, _)| of == at).map(|(_, scrolled)| *scrolled)
+    }
+
+    pub(super) fn has_scroll(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(_, scrolled)| scrolled.x != px(0.) || scrolled.y != px(0.))
     }
 }
 
@@ -94,7 +100,7 @@ impl Side {
         self.finding.has_moved.set(true);
     }
 
-    fn types(&mut self, search: &Search, typed: &str) -> bool {
+    pub(super) fn types(&mut self, search: &Search, typed: &str) -> bool {
         self.finding.chosen = 0;
         let at = search.at(typed);
         let is_new = at != self.looking;
@@ -162,15 +168,14 @@ impl Shell {
         let Some(id) = thread.and_then(|_| self.that_opens(FILE, cx)) else {
             return;
         };
-        let key = Key::Tool(id.clone());
-        let is_open = self.side.tabs.open.iter().any(|tab| tab.key == key);
-        let is_picked = self.side.tabs.at.as_ref() == Some(&key);
+        let is_here = self.side.tool().as_deref() == Some(id.as_str());
         self.hub.update(cx, |hub, cx| hub.note_opened(&id, cx));
-        match (is_open, is_picked) {
-            (true, true) if self.is_side_open() => {}
-            (true, true) => self.show_side(window, cx),
-            (true, false) => self.pick_tab(&key, window, cx),
-            (false, _) => self.open_tool(&id, Value::Null, window, cx),
+        if is_here {
+            if !self.is_side_open() {
+                self.show_side(window, cx);
+            }
+        } else {
+            self.open_tool(&id, Value::Null, window, cx);
         }
         if !self.side.may_have_a_search() {
             return;
@@ -288,20 +293,14 @@ impl Shell {
 
     pub(super) fn render_way(
         &self,
+        trail: &[Step],
         save: Option<AnyElement>,
         width: f32,
         cx: &mut Context<Self>,
     ) -> Div {
-        let trail = &self.side.around.trail;
-        let back = ui::icon_button("tool-back", "arrow-left", "Back", &self.holes, cx)
-            .hangs_left()
-            .on_click(cx.listener(|shell, _, window, cx| {
-                let up = shell.side.up();
-                shell.show_tool(up, window, cx);
-            }));
         let letters = trail.iter().map(|step| step.label.chars().count());
         let letters: Vec<_> = letters.collect();
-        let around = if save.is_some() { 96. } else { 64. };
+        let around = if save.is_some() { 64. } else { 32. };
         let first = first_that_fits(&letters, width - around);
         let more = first.checked_sub(1).and_then(|at| trail.get(at));
         let more = more.map(|step| (MORE.to_owned(), step));
@@ -326,7 +325,6 @@ impl Shell {
             .h(px(28.))
             .mx(px(16.))
             .mb(px(6.))
-            .child(back)
             .child(steps)
             .children(save)
     }

@@ -1,4 +1,4 @@
-use super::{added_and_removed, line, name, note, quietly, row, section};
+use super::{added_and_removed, has_new_key, line, name, note, quietly, row, section};
 use crate::{
     look::{MONO, look},
     over::then,
@@ -127,7 +127,12 @@ impl Shell {
             }))
     }
 
-    pub(super) fn render_running(&self, up: &[Up], cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_running(
+        &self,
+        up: &[Up],
+        new_items: &[Tab],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if up.is_empty() {
             return None;
         }
@@ -146,8 +151,9 @@ impl Shell {
             if let Some(tab) = &up.opens {
                 let mut tab = tab.clone();
                 tab.name.clone_from(&up.name);
+                let is_new = has_new_key(new_items, &tab.key);
                 let stop = self.render_stop_running(at, up, cx);
-                let row = self.render_opens(("up", at), tab, up.about.clone(), since, cx);
+                let row = self.render_opens(("up", at), tab, up.about.clone(), since, is_new, cx);
                 return row.child(stop).into_any_element();
             }
             self.render_task(at, up, since, cx)
@@ -382,7 +388,7 @@ impl Shell {
             shell.open_link(&url, window, cx);
         }));
         let next = next.map(|next| div().flex().pt(px(8.)).child(self.render_next(next, cx)));
-        let (url, apart) = (pr.url.clone(), pr.clone());
+        let url = pr.url.clone();
         line("pull-request", format!("{}, {}", pr.title, pr.says), cx)
             .items_start()
             .py(px(7.))
@@ -411,12 +417,6 @@ impl Shell {
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.open_pull_request(&url, window, cx);
             }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |shell, _, window, cx| {
-                    shell.open_pull_request_apart(&apart, window, cx);
-                }),
-            )
             .into_any_element()
     }
 
@@ -427,7 +427,6 @@ impl Shell {
     ) -> Stateful<Div> {
         let look = look(cx);
         let id = |of: &str| SharedString::from(format!("{of}-{}", pr.url));
-        let apart = pr.clone();
         line(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)
             .items_center()
             .h(px(32.))
@@ -450,12 +449,6 @@ impl Shell {
                 note(format!("#{}", pr.number), &look)
                     .text_color(look.quiet)
                     .font_features(ui::even_digits()),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |shell, _, window, cx| {
-                    shell.open_pull_request_apart(&apart, window, cx);
-                }),
             )
     }
 

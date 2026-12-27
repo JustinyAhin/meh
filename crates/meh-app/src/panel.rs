@@ -2,6 +2,7 @@ mod clicks;
 mod code;
 mod files;
 mod finding;
+mod header;
 mod html_page;
 mod in_project;
 mod its_view;
@@ -16,7 +17,6 @@ mod parts;
 mod pick;
 mod pull_request;
 mod remembered;
-mod strip;
 mod subthreads;
 mod surface;
 mod tabs;
@@ -31,7 +31,7 @@ pub(crate) use self::{files::image_format, numbers::meter};
 use self::{
     finding::{Finding, Places},
     line::Line,
-    remembered::{Left, Remembered},
+    remembered::{Left, Remembered, ToolLeft},
     subthreads::AllSubthreads,
     surface::Seen,
     things::AllThings,
@@ -77,8 +77,10 @@ use meh_link::api::{
 };
 use meh_proto::{
     id::ThreadId,
-    ui::{Around, TERMINAL_PANEL as TERMINAL, View},
+    pr::{PULL_REQUEST_PANEL, PrId},
+    ui::{Around, Step, TERMINAL_PANEL as TERMINAL, View},
 };
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -88,6 +90,7 @@ use std::{
 };
 
 const AROUND: f32 = 16.;
+pub(super) const MOST_LOADED: usize = 4;
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -130,6 +133,7 @@ pub struct Side {
     following: Option<Task<()>>,
     pub pages: BTreeMap<Key, Preview>,
     larges: BTreeMap<Key, Large>,
+    loaded_order: VecDeque<Key>,
     file_view: Option<(String, Large)>,
     file_meta: BTreeMap<String, (String, u64)>,
     gallery_at: BTreeMap<Key, usize>,
@@ -138,8 +142,8 @@ pub struct Side {
     tries: Option<u64>,
     pub wide: bool,
     is_brief: bool,
+    overview_scroll: ScrollHandle,
     scroll: ScrollHandle,
-    strip: strip::Strip,
     unfolded: Vec<Value>,
     unfolded_initialized: bool,
     unfolded_views: LiveQueries<LookAtPanel>,
@@ -213,32 +217,56 @@ impl Side {
         matches!(now, Some(Shows::Before { .. }))
     }
 
-    fn own_pull_request(&self) -> Option<Value> {
-        match &self.tabs.at {
-            Some(Key::PullRequest(id)) => Some(json!({ "pr": id })),
-            _ => None,
-        }
-    }
-
     fn leads_back(&self) -> bool {
         let search = self.around.search.as_ref();
         let is_found = search.is_some_and(|its| !its.typed.is_empty()) && self.around.up.is_none();
         let is_lost = self.trouble.is_some() || !is_found;
-        let has_a_start = self.own_pull_request().is_none();
-        has_a_start && !self.looking.is_null() && self.around.trail.is_empty() && is_lost
+        !self.looking.is_null() && self.around.trail.is_empty() && is_lost
+    }
+
+    pub(super) fn touch_loaded(&mut self, key: &Key) {
+        touch_order(&mut self.loaded_order, key);
+        self.trim_loaded();
+    }
+
+    pub(super) fn drop_loaded(&mut self, key: &Key) {
+        self.loaded_order.retain(|had| had != key);
+        self.pages.remove(key);
+        self.larges.remove(key);
+        self.gallery_at.remove(key);
+    }
+
+    fn trim_loaded(&mut self) {
+        while self.pages.len() + self.larges.len() > MOST_LOADED {
+            let Some(evict) = next_eviction(&mut self.loaded_order, self.tabs.at.as_ref()) else {
+                break;
+            };
+            self.pages.remove(&evict);
+            self.larges.remove(&evict);
+            self.gallery_at.remove(&evict);
+        }
     }
 
     fn leave(&mut self) {
         let looking = std::mem::take(&mut self.looking);
-        let is_kept = !looking.is_null() && self.own_pull_request().is_none();
-        if let Some(tool) = self.tool().filter(|_| is_kept) {
-            self.left.insert(tool, looking);
+        let mut places = std::mem::take(&mut self.places);
+        if self.tabs.at.is_some()
+            && let Some(tool) = self.tool()
+            && (self.view.is_some() || !looking.is_null() || places.has_scroll())
+        {
+            if self.view.is_some() && self.shown_at == looking {
+                places.keep(self.shown_at.clone(), self.scroll.offset());
+            }
+            if !looking.is_null() || places.has_scroll() {
+                self.left.insert(tool, ToolLeft { looking, places });
+            } else {
+                self.left.remove(&tool);
+            }
         }
         self.look = None;
         self.view = None;
         self.around = Around::default();
         self.finding = Finding::default();
-        self.places = Places::default();
         self.opening = None;
         self.starting = None;
         self.shown_at = Value::Null;
@@ -267,8 +295,27 @@ impl Shell {
             return;
         }
         let kept = |thread| self.hub.read(cx).prefs.tabs.get(&thread).cloned();
-        let tabs = thread.and_then(kept).unwrap_or_default().restored();
+        let mut tabs = thread.and_then(kept).unwrap_or_default().restored();
+        let restored_pr = thread.and_then(|thread| {
+            let hub = self.hub.read(cx);
+            let listed = hub.index.threads.get(&thread);
+            let name = match listed.map(|it| it.summary.pull_requests().count()) {
+                Some(n) if n > 1 => "Pull requests",
+                _ => "Pull request",
+            };
+            tabs.restore_pull_request(name, |id| {
+                listed.is_some_and(|listed| {
+                    listed
+                        .summary
+                        .pull_requests()
+                        .any(|pr| PrId::of_url(&pr.url).as_ref() == Some(id))
+                })
+            })
+        });
         self.side.go_to(thread, tabs);
+        if let Some(id) = restored_pr {
+            self.side.looking = json!({ "pr": id });
+        }
         if thread.is_some() {
             self.follow_screens(window, cx);
             self.follow_panels(window, cx);
@@ -373,9 +420,7 @@ impl Shell {
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
         let look = look(cx);
-        let mut newest = self.side.tabs.open.iter().rev();
-        let news = newest.find(|tab| self.has_news(&tab.key, cx)).map(|tab| {
-            let key = tab.key.clone();
+        let news = self.side_news(cx).pop().map(|tab| {
             ui::button("shown", tab.name.clone(), Weight::Quiet, cx)
                 .occlude()
                 .flex_row_reverse()
@@ -383,7 +428,10 @@ impl Shell {
                 .text_color(look.quiet)
                 .child(ui::dot(look.news).flex_none())
                 .tooltip(ui::tip(tab.name.clone(), &self.holes))
-                .on_click(cx.listener(move |shell, _, window, cx| shell.pick_tab(&key, window, cx)))
+                .on_click(cx.listener(move |shell, _, window, cx| match &tab.key {
+                    Key::Tool(id) => shell.open_tool(id, Value::Null, window, cx),
+                    _ => shell.open_tab(tab.clone(), window, cx),
+                }))
                 .into_any_element()
         });
         let changed = self.that_opens(CHANGE, cx);
@@ -444,10 +492,13 @@ impl Shell {
         };
         self.marks_whats_chosen(window, cx);
         let lone = wide && self.is_sidebar_hidden(window);
+        let at_home = self.side.tabs.at.is_none() && !self.side.subthreads.open;
         let start = if lone {
             zoom::room_for_lights(window, px(10.), cx)
+        } else if at_home {
+            px(16.)
         } else {
-            px(10.)
+            px(8.)
         };
         let end = titlebar::room_for_buttons(window, px(10.));
         let head = div()
@@ -459,17 +510,32 @@ impl Shell {
             .pl(start)
             .pr(end)
             .children(lone.then(|| self.render_sidebar_toggle(window, cx)))
-            .child(self.render_strip(across - f32::from(end - px(10.)), cx));
+            .child(self.render_panel_header(cx));
         let up = self.side.around.up.clone();
         let in_html = self.html_back(up.as_ref(), cx);
+        let pr_trail = (self.side.around.trail.is_empty() && in_html.is_none())
+            .then(|| self.pull_request_trail(cx))
+            .flatten();
+        let save = self.save_on_screen(cx);
+        let mut save = save.map(|action| self.render_save_action(action, cx));
+        let find = self.render_find(cx);
+        let way = if !self.side.around.trail.is_empty() {
+            Some(self.render_way(&self.side.around.trail, save.take(), across, cx))
+        } else {
+            pr_trail
+                .as_deref()
+                .map(|trail| self.render_way(trail, save.take(), across, cx))
+        };
         let leads_back = match &in_html {
             Some(to) => to.is_some(),
-            None => self.side.leads_back(),
+            None => {
+                way.is_none()
+                    && self.side.leads_back()
+                    && self.side.tool().as_deref() != Some(PULL_REQUEST_PANEL)
+            }
         };
         let back = leads_back.then(|| {
-            let all = self.how_many_pull_requests(cx);
-            let back = all.map_or_else(|| "Back".to_owned(), |all| format!("All {all}"));
-            ui::button("tool-back", back, Weight::Quiet, cx)
+            ui::button("tool-back", "Back", Weight::Quiet, cx)
                 .flex_row_reverse()
                 .justify_end()
                 .hangs_left()
@@ -483,11 +549,6 @@ impl Shell {
                     shell.show_tool(up, window, cx);
                 }))
         });
-        let save = self.save_on_screen(cx);
-        let mut save = save.map(|action| self.render_save_action(action, cx));
-        let find = self.render_find(cx);
-        let has_a_way = !self.side.around.trail.is_empty();
-        let way = has_a_way.then(|| self.render_way(save.take(), across, cx));
         let up = (back.is_some() || save.is_some()).then(|| {
             div()
                 .flex()
@@ -573,5 +634,62 @@ impl Shell {
                 panel.child(self.render_edge(Edge::Panel, cx))
             })
             .into_any_element()
+    }
+
+    fn pull_request_trail(&self, cx: &App) -> Option<Vec<Step>> {
+        if !self.side.leads_back() || self.side.tool().as_deref() != Some(PULL_REQUEST_PANEL) {
+            return None;
+        }
+        let all = self.how_many_pull_requests(cx).filter(|all| *all > 1)?;
+        let number = match self.side.view() {
+            Some(View::PullRequest(its)) => its.is.number,
+            _ => PrId::deserialize(self.side.looking.get("pr")?)
+                .ok()?
+                .number(),
+        };
+        Some(vec![
+            Step {
+                label: format!("All {all}"),
+                open: Some(self.side.up()),
+            },
+            Step {
+                label: format!("#{number}"),
+                open: None,
+            },
+        ])
+    }
+}
+
+fn touch_order(order: &mut VecDeque<Key>, key: &Key) {
+    order.retain(|had| had != key);
+    order.push_front(key.clone());
+}
+
+fn next_eviction(order: &mut VecDeque<Key>, open: Option<&Key>) -> Option<Key> {
+    let pos = order.iter().rposition(|key| open != Some(key))?;
+    order.remove(pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn only_the_last_few_loaded_views_stay_and_the_open_one_is_never_dropped() {
+        let mut order = VecDeque::new();
+        let key = |seq| Key::Block { seq, index: 0 };
+        for seq in 1..=(MOST_LOADED as u64 + 2) {
+            touch_order(&mut order, &key(seq));
+        }
+        touch_order(&mut order, &key(1));
+        let mut evicted = vec![];
+        while order.len() > MOST_LOADED {
+            evicted.push(next_eviction(&mut order, Some(&key(2))).unwrap());
+        }
+        assert_eq!(evicted, [key(3), key(4)]);
+        assert!(order.contains(&key(1)), "reopened one stayed");
+        assert!(order.contains(&key(2)), "open one was never dropped");
+        assert_eq!(order.len(), MOST_LOADED);
     }
 }

@@ -57,8 +57,8 @@ impl Shell {
             let open = self.side.on_screen.iter().map(OnScreen::which).collect();
             self.page.update(cx, |page, _| page.has_open(thread, open));
         }
-        for closed in self.side.tabs.shows(&self.side.on_screen) {
-            self.shut_tab(&closed, window, cx);
+        if let Some(closed) = self.side.tabs.shows(&self.side.on_screen) {
+            self.leave_closed(&closed, window, cx);
         }
         self.sync_screen(window, cx);
         self.keep_tabs(cx);

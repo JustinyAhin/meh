@@ -91,7 +91,7 @@ once. An agent gets new tools only when it starts again, which [costs its cache]
 Something that sends pictures and takes clicks and keys, on the thread's device. meh knows nothing of browsers or phones:
 a new kind must not need a change to it.
 
-- **It never comes to the front by itself.** Closing its tab doesn't close it, since an agent may be using it.
+- **It never comes to the front by itself.** Leaving it or hiding the side panel doesn't close it, since an agent may be using it.
 - **The size stays the agent's.** Looking must not change the page under it.
 - **Frames are sent only while somebody looks.** Still pictures wait for the last one to arrive; H.264 video streams continuously.
 - **A phone or browser is the thread's own,** never yours, and goes with it. Memory is what runs out, so none starts until an

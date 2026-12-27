@@ -1,7 +1,5 @@
-use crate::{files::name_of, said::GalleryItem};
-use meh_link::api::{
-    InPanel, Listed, OnScreen, threads::NEWEST, views::BeingTried, whats_new::is_the_same_page,
-};
+use crate::{files::name_of, overview::Row, said::GalleryItem};
+use meh_link::api::{InPanel, Listed, OnScreen, views::BeingTried, whats_new::is_the_same_page};
 use meh_proto::{
     cards::Kind as CardKind,
     content::Block,
@@ -68,6 +66,48 @@ impl Key {
             | Self::PullRequest(_) => None,
         }
     }
+}
+
+pub fn is_same_key(one: &Key, other: &Key) -> bool {
+    match (one, other) {
+        (Key::Page(a), Key::Page(b)) => is_the_same_page(a, b),
+        _ => one == other,
+    }
+}
+
+pub fn news(
+    listed: &Listed,
+    screens: &[OnScreen],
+    tried: Option<&BeingTried>,
+    icon_of: impl Fn(&str) -> String,
+) -> Vec<Tab> {
+    let Some(new) = listed.whats_new.as_ref() else {
+        return vec![];
+    };
+    let mut tabs: Vec<Tab> = vec![];
+    let mut push = |tab: Tab| {
+        tabs.retain(|had| !is_same_key(&had.key, &tab.key));
+        tabs.push(tab);
+    };
+    for thing in not_on(new.things(), screens) {
+        push(Row::thing(thing, &icon_of).tab);
+    }
+    for its in new.screens() {
+        let on = screens
+            .iter()
+            .find(|screen| (&screen.by, &screen.id) == (&its.by, &its.id));
+        if let Some(on) = on {
+            push(Row::live(on, &icon_of).tab);
+        }
+    }
+    if let Some(InPanel::Trial { since }) = listed.new_trial()
+        && let Some(tried) = tried.filter(|tried| tried.since == since)
+        && let Some(its) = &tried.tab
+    {
+        let key = Key::Tool(tried.extension.clone());
+        push(Tab::new(key, &its.name, &its.icon));
+    }
+    tabs
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -147,7 +187,7 @@ impl Tab {
 
     fn is_an_earlier(&self, tab: &Self) -> bool {
         let is_block = matches!(self.key, Key::Block { .. });
-        self.key == tab.key
+        is_same_key(&self.key, &tab.key)
             || is_block
                 && self.shows.is_some()
                 && (self.shows, &self.name) == (tab.shows, &tab.name)
@@ -212,31 +252,35 @@ impl Tabs {
 
     pub fn open(&mut self, tab: Tab) {
         self.at = Some(tab.key.clone());
-        if !self.open.iter().any(|open| open.key == tab.key) {
-            self.open.push(tab);
-        }
+        self.open = vec![tab];
     }
 
-    pub fn shut(&mut self, key: &Key) -> bool {
-        let Some(at) = self.open.iter().position(|tab| tab.key == *key) else {
-            return false;
-        };
-        self.open.remove(at);
-        if self.at.as_ref() == Some(key) {
-            let beside = self.open.get(at.saturating_sub(1));
-            self.at = beside.map(|tab| tab.key.clone());
-        }
-        true
+    pub fn go_home(&mut self) {
+        self.at = None;
+        self.open.clear();
     }
 
     pub fn went(&mut self, from: &Key, to: Tab) {
-        if self.open.iter().any(|tab| tab.key == to.key) {
-            self.shut(from);
-            return self.open(to);
+        if self.at.as_ref() == Some(from) {
+            self.open(to);
         }
-        if let Some(tab) = self.open.iter_mut().find(|tab| tab.key == *from) {
-            self.at = Some(to.key.clone());
-            *tab = to;
+    }
+
+    pub fn restore_pull_request(
+        &mut self,
+        name: &str,
+        has_pr: impl Fn(&PrId) -> bool,
+    ) -> Option<PrId> {
+        let Some(Key::PullRequest(id)) = self.at.clone() else {
+            return None;
+        };
+        if has_pr(&id) {
+            let key = Key::Tool(PULL_REQUEST_PANEL.to_owned());
+            self.open(Tab::new(key, name, "git-pull-request"));
+            Some(id)
+        } else {
+            self.go_home();
+            None
         }
     }
 
@@ -245,8 +289,6 @@ impl Tabs {
         let mut new: Vec<_> = newest_first
             .iter()
             .take_while(|thing| thing.at.seq > looked)
-            .filter(|thing| thing.is_opened_for_you())
-            .take(NEWEST)
             .map(Tab::thing)
             .collect();
         new.reverse();
@@ -255,52 +297,56 @@ impl Tabs {
             .map_or(looked, |it| it.at.seq.max(looked));
         let mut again = vec![];
         for tab in new {
-            let is_here = self.current().is_some_and(|at| at.is_an_earlier(&tab));
-            if is_here {
-                self.at = Some(tab.key.clone());
-            }
-            match self.open.iter_mut().find(|open| open.is_an_earlier(&tab)) {
-                Some(open) => {
-                    again.push(open.key.clone());
-                    *open = tab;
+            if let Some(current) = self.open.first_mut()
+                && self.at.as_ref() == Some(&current.key)
+                && current.is_an_earlier(&tab)
+            {
+                let old = current.key.clone();
+                if matches!(current.key, Key::Page(_)) {
+                    (current.name, current.icon) = (tab.name, tab.icon);
+                } else {
+                    self.at = Some(tab.key.clone());
+                    *current = tab;
                 }
-                None => self.open.push(tab),
+                again.push(old);
+            } else if matches!(tab.key, Key::Page(_)) {
+                again.push(tab.key);
             }
         }
         again
     }
 
     pub fn kept(&self) -> Self {
-        let mut kept = self.clone();
-        kept.open.retain(|tab| tab.key != Key::Things);
-        kept.at.take_if(|at| *at == Key::Things);
-        let own = kept.open.iter().enumerate().filter_map(|(place, tab)| {
-            let Key::PullRequest(id) = &tab.key else {
-                return None;
-            };
-            Some(KeptPullRequest {
-                id: id.clone(),
-                name: tab.name.clone(),
-                place,
-                is_here: kept.at.as_ref() == Some(&tab.key),
-            })
-        });
-        kept.pull_requests = own.collect();
-        let extra = kept
-            .open
-            .iter()
-            .enumerate()
-            .filter(|(_, tab)| matches!(tab.key, Key::File(_) | Key::Gallery(_)))
-            .map(|(place, tab)| KeptTab {
-                tab: tab.clone(),
-                place,
-                is_here: kept.at.as_ref() == Some(&tab.key),
-            });
-        kept.kept_tabs = extra.collect();
-        let is_own =
-            |key: &Key| matches!(key, Key::PullRequest(_) | Key::File(_) | Key::Gallery(_));
-        kept.open.retain(|tab| !is_own(&tab.key));
-        kept.at.take_if(|at| is_own(at));
+        let mut kept = Self {
+            looked: self.looked,
+            tried: self.tried,
+            met: self.met.clone(),
+            ..Self::default()
+        };
+        let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
+            return kept;
+        };
+        match &current.key {
+            Key::PullRequest(id) => {
+                kept.pull_requests.push(KeptPullRequest {
+                    id: id.clone(),
+                    name: current.name.clone(),
+                    place: 0,
+                    is_here: true,
+                });
+            }
+            Key::File(_) | Key::Gallery(_) => {
+                kept.kept_tabs.push(KeptTab {
+                    tab: current.clone(),
+                    place: 0,
+                    is_here: true,
+                });
+            }
+            _ => {
+                kept.at = Some(current.key.clone());
+                kept.open.push(current.clone());
+            }
+        }
         kept
     }
 
@@ -333,32 +379,42 @@ impl Tabs {
             }
             self.open.insert(place.min(self.open.len()), tab);
         }
+        if let Some(at) = self.at.clone()
+            && let Some(tab) = self.open.into_iter().find(|tab| tab.key == at)
+        {
+            self.open = vec![tab];
+        } else {
+            self.open = vec![];
+            self.at = None;
+        }
         self
     }
 
     pub fn tries(&mut self, tab: Tab, since: u64) {
-        if let Some(open) = self.open.iter_mut().find(|open| open.key == tab.key) {
+        if let Some(open) = self.open.first_mut()
+            && open.key == tab.key
+        {
             (open.name, open.icon) = (tab.name, tab.icon);
-        } else if since > self.tried {
-            self.open.push(tab);
         }
         self.tried = self.tried.max(since);
     }
 
-    pub fn shows(&mut self, screens: &[OnScreen]) -> Vec<Key> {
+    pub fn shows(&mut self, screens: &[OnScreen]) -> Option<Key> {
         let screens: Vec<_> = screens.iter().map(Tab::screen).collect();
-        for tab in &screens {
-            if let Some(open) = self.open.iter_mut().find(|open| open.key == tab.key) {
-                (open.name, open.icon) = (tab.name.clone(), tab.icon.clone());
-            } else if !self.met.contains(&tab.key) {
-                self.open.push(tab.clone());
-            }
+        self.met = screens.iter().map(|tab| tab.key.clone()).collect();
+        let at = self.at.clone()?;
+        if !matches!(at, Key::Screen { .. }) {
+            return None;
         }
-        self.met = screens.into_iter().map(|tab| tab.key).collect();
-        let keys = self.open.iter().map(|tab| &tab.key);
-        let closed =
-            keys.filter(|key| matches!(key, Key::Screen { .. }) && !self.met.contains(key));
-        closed.cloned().collect()
+        match screens.into_iter().find(|tab| tab.key == at) {
+            Some(tab) => {
+                if let Some(open) = self.open.first_mut() {
+                    (open.name, open.icon) = (tab.name, tab.icon);
+                }
+                None
+            }
+            None => Some(at),
+        }
     }
 }
 
@@ -437,20 +493,53 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_request_in_its_own_tab_is_kept_where_an_older_app_can_read_the_rest() {
-        let pr = |number| Tab::pull_request(PrId::new("acme/api", number).unwrap(), "Retry");
-        let mut tabs = Tabs::default();
-        for tab in [pr(482), Tab::page("http://localhost/"), pr(480)] {
-            tabs.open(tab);
-        }
-        tabs.at = Some(pr(482).key);
-        let kept = tabs.kept();
-        assert_eq!(kept.open, [Tab::page("http://localhost/")]);
-        assert_eq!(kept.at, None);
-        let json = serde_json::to_string(&kept).unwrap();
-        let again: Tabs = serde_json::from_str(&json).unwrap();
-        assert_eq!(again, kept);
-        assert_eq!(again.restored(), tabs);
+    fn old_saved_multi_tab_and_pull_request_prefs_restore_cleanly() {
+        let old = serde_json::json!({
+            "open": [
+                {"key": {"tool": "changes"}, "name": "Changes", "icon": "file-diff"},
+                {"key": {"page": "http://localhost:5173/"}, "name": "localhost:5173", "icon": "globe"}
+            ],
+            "at": {"page": "http://localhost:5173/"},
+            "pull_requests": [
+                {"id": "acme/api#482", "name": "#482 Retry", "place": 0, "is_here": false}
+            ],
+            "kept_tabs": [
+                {"tab": {"key": {"file": "/tmp/a.pdf"}, "name": "a.pdf", "icon": "file"}, "place": 1, "is_here": false}
+            ]
+        });
+        let loaded: Tabs = serde_json::from_value(old).unwrap();
+        let restored = loaded.restored();
+        assert_eq!(restored.open.len(), 1);
+        assert_eq!(
+            restored.at,
+            Some(Key::Page("http://localhost:5173/".into()))
+        );
+
+        let old_pr = serde_json::json!({
+            "open": [{"key": {"tool": "changes"}, "name": "Changes", "icon": "file-diff"}],
+            "at": null,
+            "pull_requests": [
+                {"id": "acme/api#482", "name": "#482 Retry", "place": 0, "is_here": true}
+            ]
+        });
+        let mut with_pr = serde_json::from_value::<Tabs>(old_pr.clone())
+            .unwrap()
+            .restored();
+        let id = PrId::new("acme/api", 482).unwrap();
+        assert_eq!(
+            with_pr.restore_pull_request("Pull requests", |pr| *pr == id),
+            Some(id.clone())
+        );
+        assert_eq!(with_pr.at, Some(Key::Tool(PULL_REQUEST_PANEL.to_owned())));
+        assert_eq!(with_pr.current().unwrap().name, "Pull requests");
+
+        let mut gone_pr = serde_json::from_value::<Tabs>(old_pr).unwrap().restored();
+        assert_eq!(
+            gone_pr.restore_pull_request("Pull requests", |_| false),
+            None
+        );
+        assert_eq!(gone_pr.at, None);
+        assert!(gone_pr.open.is_empty());
     }
 
     fn event(seq: u64, block: Block) -> Event {
@@ -534,25 +623,71 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_that_is_tried_gets_a_tab_once_and_keeps_its_name_up_to_date() {
+    fn news_lists_unseen_things_screens_and_trial_in_one_place() {
+        let on = OnScreen {
+            by: "browser".into(),
+            id: "a".into(),
+            title: "Docs preview".into(),
+            icon: String::new(),
+            ..OnScreen::default()
+        };
+        let all = things(&[
+            page(2, DOCS, "Docs"),
+            drawing(3, "Chart"),
+            page(4, DOCS, "Docs v2"),
+        ]);
+        let mut listed = Bench::new().listed(&all, &[on.which()]);
+        let kind = EventKind::Trying {
+            folder: Some("coverage".into()),
+            agreed: None,
+        };
+        listed.happens(vec![kind], 1);
+        let since = listed.summary.trying.as_ref().unwrap().since;
+        let tried: BeingTried = serde_json::from_value(serde_json::json!({
+            "extension": "own:coverage",
+            "since": since,
+            "tab": {"name": "Coverage", "icon": "percent"}
+        }))
+        .unwrap();
+
+        let items = news(&listed, std::slice::from_ref(&on), Some(&tried), |_| {
+            "globe".into()
+        });
+        assert_eq!(
+            items.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["Chart", "Docs v2", "Docs preview", "Coverage"]
+        );
+        assert_eq!(items[2].icon, "globe");
+
+        listed.sees(&items[1].key.new_in(&listed, Some(&tried)).unwrap());
+        let after = news(&listed, std::slice::from_ref(&on), Some(&tried), |_| {
+            "globe".into()
+        });
+        assert_eq!(
+            after.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["Chart", "Docs preview", "Coverage"]
+        );
+
+        listed.whats_new = None;
+        assert!(news(&listed, &[on], Some(&tried), |_| "globe".into()).is_empty());
+    }
+
+    #[test]
+    fn an_extension_that_is_tried_updates_only_if_currently_open() {
         let mut tabs = Tabs::default();
         let called = |name: &str| Tab {
             name: name.into(),
             ..tool("own:coverage")
         };
         tabs.tries(called("Coverage"), 7);
-        assert_eq!((tabs.at.as_ref(), names(&tabs)), (None, vec!["Coverage"]));
+        assert!(tabs.open.is_empty());
+        tabs.open(called("Coverage"));
         tabs.tries(called("Test coverage"), 7);
         assert_eq!(names(&tabs), ["Test coverage"]);
-        tabs.shut(&Key::Tool("own:coverage".into()));
-        tabs.tries(called("Coverage"), 7);
-        assert!(tabs.open.is_empty());
-        tabs.tries(called("Coverage"), 9);
-        assert_eq!(names(&tabs), ["Coverage"]);
     }
 
     #[test]
-    fn each_thing_on_screen_has_a_tab_until_it_closes_and_one_you_shut_stays_shut() {
+    fn live_screen_updates_while_open_and_reports_closing() {
         let on = |id: &str, title: &str| OnScreen {
             by: "own:browser".into(),
             id: id.into(),
@@ -563,20 +698,13 @@ mod tests {
         let key = |id: &str| Tab::screen(&on(id, "")).key;
         let mut tabs = Tabs::default();
         tabs.open(tool("changes"));
-        assert!(tabs.shows(&[on("a", "To-dos"), on("b", "Docs")]).is_empty());
-        assert_eq!(names(&tabs), ["changes", "To-dos", "Docs"]);
-        assert_eq!(tabs.at, Some(Key::Tool("changes".into())));
-        tabs.shut(&key("b"));
-        assert!(
-            tabs.shows(&[on("a", "2 to-dos"), on("b", "Docs")])
-                .is_empty()
-        );
-        assert_eq!(names(&tabs), ["changes", "2 to-dos"]);
-        assert_eq!(tabs.shows(&[on("b", "Docs")]), [key("a")]);
-        assert!(tabs.shut(&key("a")));
-        tabs.shows(&[]);
-        tabs.shows(&[on("b", "Docs")]);
-        assert_eq!(names(&tabs), ["changes", "Docs"]);
+        assert_eq!(tabs.shows(&[on("a", "To-dos")]), None);
+        assert_eq!(names(&tabs), ["changes"]);
+
+        tabs.open(Tab::screen(&on("a", "To-dos")));
+        assert_eq!(tabs.shows(&[on("a", "2 to-dos")]), None);
+        assert_eq!(names(&tabs), ["2 to-dos"]);
+        assert_eq!(tabs.shows(&[]), Some(key("a")));
     }
 
     #[test]
@@ -622,23 +750,24 @@ mod tests {
     }
 
     #[test]
-    fn what_the_agent_shows_gets_a_tab_and_you_stay_where_you_are() {
+    fn what_the_agent_shows_does_not_switch_whats_open_but_replaces_an_open_version() {
         let mut tabs = Tabs::default();
         tabs.open(tool("changes"));
         let all = things(&[page(3, DOCS, "Docs"), drawing(5, "Tray icon")]);
         let again = tabs.arrive(&all);
-        assert_eq!(names(&tabs), ["changes", "Docs", "Tray icon"]);
+        assert_eq!(names(&tabs), ["changes"]);
         assert_eq!(tabs.at, Some(Key::Tool("changes".into())));
-        assert!(again.is_empty());
-        let mut listed = Bench::new().listed(&all, &[]);
-        let is_new = |tabs: &Tabs, listed: &Listed| -> Vec<bool> {
-            let all = tabs.open.iter();
-            all.map(|tab| tab.key.new_in(listed, None).is_some())
-                .collect()
-        };
-        assert_eq!(is_new(&tabs, &listed), [false, true, true]);
-        listed.sees(&tabs.open[2].key.new_in(&listed, None).unwrap());
-        assert_eq!(is_new(&tabs, &listed), [false, true, false]);
+        assert_eq!(again, [Key::Page(DOCS.into())]);
+
+        let mut events = vec![drawing(2, "Tray icon"), drawing(3, "Logo")];
+        let mut tabs = Tabs::default();
+        tabs.open(Tab::thing(&things(&events)[1]));
+        tabs.arrive(&things(&events));
+        events.push(drawing(7, "Tray icon"));
+        let again = tabs.arrive(&things(&events));
+        assert_eq!(names(&tabs), ["Tray icon"]);
+        assert_eq!(tabs.at, Some(Key::Block { seq: 7, index: 0 }));
+        assert_eq!(again, [Key::Block { seq: 2, index: 0 }]);
     }
 
     fn used(seq: u64, id: &str, title: &str) -> Event {
@@ -687,41 +816,35 @@ mod tests {
     }
 
     #[test]
-    fn a_page_an_agent_opens_over_and_over_is_listed_once() {
-        let mut events = vec![used(1, "a", "To-dos"), used(2, "b", "To-dos")];
-        events.push(shown(3, "To-dos", "image/png"));
-        let all = things(&events);
-        assert_eq!(all.len(), 2);
-        assert!(all[0].used.is_none() && all[1].at.seq == 2);
-        let mut tabs = Tabs::default();
-        tabs.arrive(&all);
-        assert!(tabs.open.is_empty(), "its card says so");
-    }
-
-    #[test]
-    fn an_answer_from_before_opens_nothing_again() {
-        let mut tabs = Tabs::default();
-        let events = [page(3, DOCS, "Docs"), drawing(5, "Logo")];
-        tabs.arrive(&things(&events));
-        tabs.shut(&Key::Block { seq: 5, index: 0 });
-        tabs.arrive(&things(&events[..1]));
-        tabs.arrive(&things(&events));
-        assert_eq!(names(&tabs), ["Docs"]);
-    }
-
-    #[test]
-    fn a_picture_with_a_drawings_name_keeps_its_tab() {
+    fn a_picture_with_a_drawings_name_keeps_its_view_while_same_kind_replaces_it() {
         let mut tabs = Tabs::default();
         let mut events = vec![shown(2, "Logo", "image/png")];
         tabs.open(Tab::thing(&things(&events)[0]));
+        tabs.arrive(&things(&events));
         events.push(drawing(4, "Logo"));
         tabs.arrive(&things(&events));
-        assert_eq!(names(&tabs), ["Logo", "Logo"]);
+        assert_eq!(names(&tabs), ["Logo"]);
         assert_eq!(tabs.at, Some(Key::Block { seq: 2, index: 0 }));
+
+        events.push(shown(6, "Logo", "image/png"));
+        let again = tabs.arrive(&things(&events));
+        assert_eq!(tabs.at, Some(Key::Block { seq: 6, index: 0 }));
+        assert_eq!(again, [Key::Block { seq: 2, index: 0 }]);
+
+        let mut page_tabs = Tabs::default();
+        page_tabs.open(Tab::page("http://localhost:5173"));
+        let again = page_tabs.arrive(&things(&[page(3, "http://localhost:5173/", "Docs")]));
+        assert_eq!(
+            page_tabs.at,
+            Some(Key::Page("http://localhost:5173".into())),
+            "equivalent URL keeps its cached preview key"
+        );
+        assert_eq!(page_tabs.current().unwrap().name, "Docs");
+        assert_eq!(again, [Key::Page("http://localhost:5173".into())]);
     }
 
     #[test]
-    fn a_drawing_opened_from_its_card_is_redrawn_in_its_tab() {
+    fn a_drawing_opened_from_its_card_is_redrawn_in_place() {
         let mut tabs = Tabs::default();
         let mut events = vec![drawing(2, "Logo")];
         let EventKind::Shown { content, .. } = &events[0].kind else {
@@ -737,10 +860,10 @@ mod tests {
     #[test]
     fn the_whole_list_isnt_open_after_a_restart() {
         let mut tabs = Tabs::default();
-        tabs.open(tool("changes"));
         tabs.open(Tab::new(Key::Things, "From Claude", "list"));
         let kept = tabs.kept();
-        assert_eq!((names(&kept), &kept.at), (vec!["changes"], &None));
+        assert!(kept.open.is_empty());
+        assert_eq!(kept.at, None);
     }
 
     #[test]
@@ -756,85 +879,20 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_you_shut_stays_shut_until_its_shown_again() {
-        let mut tabs = Tabs::default();
-        let mut events = vec![page(3, DOCS, "Docs")];
-        tabs.arrive(&things(&events));
-        tabs.shut(&Key::Page(DOCS.into()));
-        tabs.arrive(&things(&events));
-        assert!(tabs.open.is_empty());
-        events.push(page(9, DOCS, "Docs"));
-        tabs.arrive(&things(&events));
-        assert_eq!(names(&tabs), ["Docs"]);
-    }
-
-    #[test]
-    fn a_newer_drawing_takes_the_place_of_the_one_before() {
-        let mut tabs = Tabs::default();
-        let mut events = vec![drawing(2, "Tray icon"), drawing(3, "Logo")];
-        tabs.arrive(&things(&events));
-        tabs.open(tabs.open[0].clone());
-        events.push(drawing(7, "Tray icon"));
-        let again = tabs.arrive(&things(&events));
-        assert_eq!(names(&tabs), ["Tray icon", "Logo"]);
-        assert_eq!(tabs.at, Some(Key::Block { seq: 7, index: 0 }));
-        assert_eq!(again, [Key::Block { seq: 2, index: 0 }]);
-        events.push(drawing(9, "Tray icon"));
-        tabs.arrive(&things(&events));
-        assert_eq!(tabs.open[0].key, Key::Block { seq: 9, index: 0 });
-    }
-
-    #[test]
     fn drawings_without_a_title_are_not_the_same_one() {
         let all = things(&[drawing(1, "untitled"), drawing(2, "untitled")]);
         assert_eq!(listed(&all), ["Drawing", "Drawing"]);
     }
 
     #[test]
-    fn a_thread_with_a_lot_to_show_opens_only_the_latest() {
-        let events: Vec<_> = (1..=30)
-            .map(|seq| drawing(seq, &format!("Drawing {seq}")))
-            .collect();
+    fn a_page_that_goes_somewhere_else_updates_the_open_view() {
         let mut tabs = Tabs::default();
-        tabs.arrive(&things(&events));
-        assert_eq!(names(&tabs).len(), NEWEST);
-        assert_eq!(names(&tabs)[NEWEST - 1], "Drawing 30");
-    }
-
-    #[test]
-    fn shutting_a_tab_goes_to_the_one_beside_it() {
-        let mut tabs = Tabs::default();
-        for id in ["changes", "files", "usage"] {
-            tabs.open(tool(id));
-        }
-        tabs.shut(&Key::Tool("usage".into()));
-        assert_eq!(tabs.current().unwrap().name, "files");
-        tabs.shut(&Key::Tool("changes".into()));
-        assert_eq!(tabs.current().unwrap().name, "files");
-        tabs.shut(&Key::Tool("files".into()));
-        assert_eq!((&tabs.at, tabs.open.len()), (&None, 0));
-        tabs.arrive(&things(&[page(3, DOCS, "Docs")]));
-        tabs.open(tool("files"));
-        tabs.shut(&Key::Tool("files".into()));
-        assert_eq!(tabs.current().unwrap().name, "Docs");
-    }
-
-    #[test]
-    fn a_page_that_goes_somewhere_else_keeps_its_tab() {
-        let mut tabs = Tabs::default();
-        tabs.open(Tab::page(DOCS));
-        tabs.open(tool("changes"));
-        tabs.went(
-            &Key::Page(DOCS.into()),
-            Tab::page("http://localhost:5173/a/"),
-        );
-        assert_eq!(names(&tabs), ["localhost:5173/a", "changes"]);
         tabs.open(Tab::page(DOCS));
         tabs.went(
             &Key::Page(DOCS.into()),
             Tab::page("http://localhost:5173/a/"),
         );
-        assert_eq!(names(&tabs), ["localhost:5173/a", "changes"]);
+        assert_eq!(names(&tabs), ["localhost:5173/a"]);
         assert_eq!(tabs.current().unwrap().name, "localhost:5173/a");
     }
 
@@ -845,15 +903,6 @@ mod tests {
         assert_eq!(local_port("http://127.0.0.1"), Some(80));
         assert_eq!(local_port("http://localhost.evil.dev/"), None);
         assert_eq!(local_port("https://example.com:443/"), None);
-    }
-
-    #[test]
-    fn tabs_are_the_same_after_a_restart() {
-        let mut tabs = Tabs::default();
-        tabs.arrive(&things(&[page(3, DOCS, "Docs"), drawing(5, "Logo")]));
-        tabs.open(tool("changes"));
-        let json = serde_json::to_string(&tabs).unwrap();
-        assert_eq!(serde_json::from_str::<Tabs>(&json).unwrap(), tabs);
     }
 
     #[test]
@@ -871,21 +920,30 @@ mod tests {
             },
         ];
         let mut tabs = Tabs::default();
-        tabs.open(Tab::file(
-            "/tmp/model.bin",
-            CardKind::Model,
-            Some("model/gltf-binary".into()),
-        ));
-        tabs.open(Tab::page(DOCS));
         tabs.open(Tab::gallery(items.clone()));
         let kept = tabs.kept();
-        assert_eq!(kept.open, [Tab::page(DOCS)]);
+        assert!(kept.open.is_empty());
         assert_eq!(kept.at, None);
         let json = serde_json::to_string(&kept).unwrap();
         let again: Tabs = serde_json::from_str(&json).unwrap();
         let restored = again.restored();
         assert_eq!(restored, tabs);
-        assert_eq!(restored.open[0].mime.as_deref(), Some("model/gltf-binary"));
+
+        let mut file_tabs = Tabs::default();
+        file_tabs.open(Tab::file(
+            "/tmp/model.bin",
+            CardKind::Model,
+            Some("model/gltf-binary".into()),
+        ));
+        let restored_file =
+            serde_json::from_str::<Tabs>(&serde_json::to_string(&file_tabs.kept()).unwrap())
+                .unwrap()
+                .restored();
+        assert_eq!(restored_file, file_tabs);
+        assert_eq!(
+            restored_file.open[0].mime.as_deref(),
+            Some("model/gltf-binary")
+        );
 
         let legacy = serde_json::json!({
             "open": [{"key": {"picture": "/tmp/shot.png"}, "name": "shot.png", "icon": "image"}],

@@ -15,7 +15,7 @@ use gpui_kit::*;
 use meh_client::{
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
     subthreads,
-    tabs::Tab,
+    tabs::{Key, Tab, is_same_key},
     views::CHANGE,
     words,
 };
@@ -32,15 +32,22 @@ const ALL_PANELS: &str = "all-panels";
 
 impl Shell {
     pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let new_items = self.side_news(cx);
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
         let (say, tools) = self.without_a_place(changes.as_ref());
-        let tools = self.render_buttons(&tools, cx);
-        let say: Vec<_> = say.into_iter().map(|it| render_glance(it, cx)).collect();
+        let tools = self.render_buttons(&tools, &new_items, cx);
+        let say: Vec<_> = say
+            .into_iter()
+            .map(|it| {
+                let is_new = has_new_key(&new_items, &Key::Tool(it.id.clone()));
+                render_glance(it, is_new, cx)
+            })
+            .collect();
         let work = self.render_work(changes.as_deref(), cx);
-        let running = self.render_running(&up, cx);
+        let running = self.render_running(&up, &new_items, cx);
         let subthreads = self.render_subthreads(cx);
-        let made = self.render_made(&up, cx);
+        let made = self.render_made(&up, &new_items, cx);
         let transcript = self.render_transcript(cx);
         let is_empty = transcript.is_none()
             && work.is_none()
@@ -81,8 +88,8 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.side.scroll)
-                    .vertical_scrollbar(&self.side.scroll)
+                    .track_scroll(&self.side.overview_scroll)
+                    .vertical_scrollbar(&self.side.overview_scroll)
                     .child(body),
             )
             .children(self.render_details(&up, window, cx))
@@ -117,12 +124,27 @@ impl Shell {
         others.partition(|it| it.glance.is_some())
     }
 
-    fn render_buttons(&self, tools: &[&Plugin], cx: &mut Context<Self>) -> Option<Div> {
+    fn render_buttons(
+        &self,
+        tools: &[&Plugin],
+        new_items: &[Tab],
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let opened = self.hub.read(cx).index.panels_opened.clone();
         let Buttons { panels, all } = overview::buttons(tools, &opened.unwrap_or_default());
-        let mut its: Vec<_> = panels.into_iter().map(|it| render_tool(it, cx)).collect();
+        let hidden_has_new = tools.iter().any(|tool| {
+            !panels.iter().any(|shown| shown.id == tool.id)
+                && has_new_key(new_items, &Key::Tool(tool.id.clone()))
+        });
+        let mut its: Vec<_> = panels
+            .into_iter()
+            .map(|it| {
+                let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
+                render_tool(it, is_new, cx)
+            })
+            .collect();
         its.extend(all.map(|says| {
-            button(ALL_PANELS, "layout-grid", says, cx)
+            button(ALL_PANELS, "layout-grid", says, hidden_has_new, cx)
                 .relative()
                 .child(self.spots.record(ALL_PANELS.into()))
                 .on_click(cx.listener(|shell, _, window, cx| {
@@ -150,24 +172,48 @@ impl Shell {
         lines.collect()
     }
 
-    fn render_made(&self, up: &[Up], cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_made(
+        &self,
+        up: &[Up],
+        new_items: &[Tab],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let is_up = |thing: &Thing| {
             up.iter().any(|up| {
                 up.opens
                     .as_ref()
-                    .is_some_and(|tab| tab.key == Tab::thing(thing).key)
+                    .is_some_and(|tab| is_same_key(&tab.key, &Tab::thing(thing).key))
             })
         };
         let all = &self.side.things;
         let icon_of = |by: &str| self.icon_of_screens(by, cx);
         let made = overview::made(all, &self.side.on_screen, is_up, icon_of);
+        let shown_keys: Vec<_> = made
+            .things
+            .iter()
+            .map(|row| row.tab.key.clone())
+            .chain(
+                up.iter()
+                    .filter_map(|up| up.opens.as_ref().map(|t| t.key.clone())),
+            )
+            .collect();
+        let all_has_news = new_items.iter().any(|item| {
+            matches!(item.key, Key::Block { .. } | Key::Page(_))
+                && !shown_keys.iter().any(|shown| is_same_key(shown, &item.key))
+        });
         let live = made.live.into_iter().enumerate();
-        let live = live.map(|(at, row)| self.render_shown(("on-screen", at), row, cx));
+        let live = live.map(|(at, row)| {
+            let is_new = has_new_key(new_items, &row.tab.key);
+            self.render_shown(("on-screen", at), row, is_new, cx)
+        });
         let mut rows: Vec<_> = live.collect();
         let things = made.things.into_iter().enumerate();
-        rows.extend(things.map(|(at, row)| self.render_shown(("thing", at), row, cx)));
+        rows.extend(things.map(|(at, row)| {
+            let is_new = has_new_key(new_items, &row.tab.key);
+            self.render_shown(("thing", at), row, is_new, cx)
+        }));
         if let Some(says) = made.all {
-            rows.push(self.render_all(says, cx));
+            rows.push(self.render_all(says, all_has_news, cx));
         }
         if all.items.is_empty() && self.side_trouble(cx).is_none() {
             let why = self.newest_things().why_not();
@@ -181,21 +227,23 @@ impl Shell {
         &self,
         id: impl Into<ElementId>,
         row: Row,
+        is_new: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let when = row.when(words::ago);
         let Row { tab, about, .. } = row;
-        self.render_opens(id, tab, about, when, cx)
+        self.render_opens(id, tab, about, when, is_new, cx)
             .into_any_element()
     }
 
-    fn render_all(&self, says: String, cx: &mut Context<Self>) -> AnyElement {
+    fn render_all(&self, says: String, is_new: bool, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         line("all-of-them", says.clone(), cx)
             .items_center()
             .h(px(32.))
             .child(ui::icon("list").text_color(look.quiet))
             .child(quietly(says, &look))
+            .when(is_new, |row| row.child(ui::dot(look.news).size(px(7.))))
             .child(ui::icon("chevron-right").text_color(look.faint))
             .on_click(cx.listener(|shell, _, window, cx| shell.open_all_things(window, cx)))
             .into_any_element()
@@ -213,6 +261,7 @@ impl Shell {
         tab: Tab,
         more: String,
         when: String,
+        is_new: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
@@ -222,6 +271,7 @@ impl Shell {
             .child(ui::icon(&tab.icon).text_color(look.quiet))
             .child(name(tab.name.clone()))
             .child(quietly(more, &look))
+            .when(is_new, |row| row.child(ui::dot(look.news).size(px(7.))))
             .child(note(when, &look))
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.open_tab(tab.clone(), window, cx)),
@@ -229,17 +279,33 @@ impl Shell {
     }
 }
 
-fn render_tool(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
-    let id = plugin.id.clone();
-    let key = SharedString::from(format!("tool-{id}"));
-    button(key, icon_or_puzzle(&plugin.icon), plugin.name.clone(), cx)
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.open_tool(&id, Value::Null, window, cx);
-        }))
-        .into_any_element()
+pub(super) fn has_new_key(new_items: &[Tab], key: &Key) -> bool {
+    new_items.iter().any(|item| is_same_key(&item.key, key))
 }
 
-fn button(id: impl Into<ElementId>, icon: &str, name: String, cx: &App) -> Stateful<Div> {
+fn render_tool(plugin: &Plugin, is_new: bool, cx: &mut Context<Shell>) -> AnyElement {
+    let id = plugin.id.clone();
+    let key = SharedString::from(format!("tool-{id}"));
+    button(
+        key,
+        icon_or_puzzle(&plugin.icon),
+        plugin.name.clone(),
+        is_new,
+        cx,
+    )
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.open_tool(&id, Value::Null, window, cx);
+    }))
+    .into_any_element()
+}
+
+fn button(
+    id: impl Into<ElementId>,
+    icon: &str,
+    name: String,
+    is_new: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let look = look(cx);
     div()
         .id(id.into())
@@ -262,9 +328,12 @@ fn button(id: impl Into<ElementId>, icon: &str, name: String, cx: &App) -> State
         .ring(look.focus)
         .child(ui::icon(icon).size(px(14.)).text_color(look.quiet))
         .child(div().min_w_0().truncate().child(name))
+        .when(is_new, |button| {
+            button.child(ui::dot(look.news).size(px(7.)))
+        })
 }
 
-fn render_glance(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
+fn render_glance(plugin: &Plugin, is_new: bool, cx: &mut Context<Shell>) -> AnyElement {
     let look = look(cx);
     let Glance {
         says,
@@ -284,6 +353,9 @@ fn render_glance(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
     .child(name(plugin.name.clone()))
     .child(quietly(more, &look))
     .when(failed, |row| row.child(ui::dot(look.failed)))
+    .when(!failed && is_new, |row| {
+        row.child(ui::dot(look.news).size(px(7.)))
+    })
     .child(note(says, &look))
     .children(counts.map(|counts| added_and_removed(counts, &look)))
     .on_click(cx.listener(move |shell, _, window, cx| {
