@@ -25,7 +25,7 @@
 .md li.task > .mark { position: absolute; inset-inline-start: 0; top: 5px; display: flex; }
 
 .md blockquote > :is(h5, h6) { margin-bottom: -4px; }
-.md blockquote { padding: 2px 0 2px 14px; border-inline-start: 2px solid var(--line); color: var(--quiet); display: flex; flex-direction: column; gap: 8px; }
+.md blockquote { padding-block: 2px; padding-inline: 14px 0; border-inline-start: 2px solid var(--line); color: var(--quiet); display: flex; flex-direction: column; gap: 8px; }
 .md hr { width: 100%; border: 0; height: 1px; background: var(--line); margin: 10px 0; }
 .md :is(sub, sup) { font-size: 0.75em; line-height: 0; }
 .md > [dir="rtl"] { width: 100%; margin-left: auto; }

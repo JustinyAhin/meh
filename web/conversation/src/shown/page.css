@@ -19,7 +19,7 @@
 :where(strong) { font-weight: 600; }
 :where(a) { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
 :where(a:hover) { text-decoration-color: currentColor; }
-:where(ul, ol) { padding-inline-start: 22px; }
+:where(ul) { padding-inline-start: 22px; }
 :where(li + li) { margin-top: var(--prose-list-gap); }
 :where(li :is(ul, ol)) { margin: 6px 0 0; }
 :where(li :is(ul, ol) li + li) { margin-top: var(--prose-list-nested-gap); }
@@ -28,13 +28,13 @@
 :where(:not(pre) > code) { font-size: var(--prose-code-size); padding: 0.1em 0.36em; border-radius: 4px; background: color-mix(in srgb, currentColor 8.5%, transparent); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 :where(:is(strong, h1, h2, h3, h4, h5, h6) > code) { font-weight: 500; }
 :where(a > code) { padding: 0; background: none; font-size: 0.88em; }
-:where(pre) { padding: 10px 12px; border-radius: var(--corner-card); background: var(--deep); color: var(--code); font: var(--prose-code-block-size)/var(--prose-code-block-line) var(--mono); overflow: auto; tab-size: 4; }
-:where(pre > code) { font-size: inherit; line-height: inherit; padding: 0; background: none; color: inherit; }
-:where(blockquote) { padding: 2px 0 2px 14px; border-inline-start: 2px solid color-mix(in srgb, currentColor 24%, transparent); color: color-mix(in srgb, currentColor 74%, transparent); }
+:where(pre) { padding: 10px 12px; border-radius: var(--corner-card); background: color-mix(in srgb, currentColor 6%, transparent); font: var(--prose-code-block-size)/var(--prose-code-block-line) var(--mono); overflow: auto; tab-size: 4; }
+:where(pre > code) { font-size: inherit; line-height: inherit; padding: 0; background: none; }
+:where(blockquote) { padding-block: 2px; padding-inline: 14px 0; border-inline-start: 2px solid color-mix(in srgb, currentColor 24%, transparent); color: color-mix(in srgb, currentColor 74%, transparent); }
 :where(blockquote > :last-child) { margin-bottom: 0; }
 :where(hr) { border: 0; height: 1px; background: color-mix(in srgb, currentColor 20%, transparent); margin: 14px 0; }
 :where(table) { border-collapse: collapse; font-size: 13.5px; line-height: 20px; font-variant-numeric: tabular-nums; }
-:where(th, td) { padding: 8px 20px 8px 0; text-align: left; vertical-align: top; }
+:where(th, td) { padding-block: 8px; padding-inline: 0 20px; text-align: start; vertical-align: top; }
 :where(thead th) { padding-top: 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-size: 13px; font-weight: 600; color: color-mix(in srgb, currentColor 74%, transparent); }
 :where(tbody td) { border-bottom: 1px solid color-mix(in srgb, currentColor 11%, transparent); }
 :where(tbody tr:last-child td) { border-bottom: 0; }

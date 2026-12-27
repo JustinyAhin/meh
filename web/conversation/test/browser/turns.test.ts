@@ -2038,6 +2038,8 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     "Body with `#[serde(default)]` and `#[serde(default, skip_serializing_if = \"Option::is_none\")]`.",
     "```sh\nmise test\n```",
     "```rust\nlet a = 1;\nlet very_long_line_that_overflows_the_reading_column = \"01234567890123456789012345678901234567890123456789\";\n```",
+    "```diff\n-old\n+new\n```",
+    "> مرحبا بالعالم",
   ].join("\n\n");
   const { tab } = await host.open("finished", { width: 1000, edit: says(md) });
   await tab.run(atRest);
@@ -2048,9 +2050,12 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     shortNowrap: boolean;
     longNowrap: boolean;
     heads: number;
+    headUserSelect: string;
     hasOverflowBefore: boolean;
     hasOverflowAfter: boolean;
     isWrappedAfter: boolean;
+    rtlQuoteRightPad: number;
+    rtlQuoteLeftPad: number;
   }>(`
     const last = [...document.querySelectorAll('.agent .md')].at(-1);
     const sizes = ['h2', 'h3', 'h4', 'h5', 'p'].map((tag) => parseFloat(getComputedStyle(last.querySelector(tag)).fontSize));
@@ -2061,7 +2066,9 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     const scroll = boxes[1].querySelector('.code-scroll');
     const pre = boxes[1].querySelector('pre');
     const hasOverflowBefore = scroll.classList.contains('has-overflow');
+    const headUserSelect = getComputedStyle(boxes[1].querySelector('.code-head')).userSelect;
     boxes[1].querySelector('.code-wrap').click();
+    const q = getComputedStyle(last.querySelector('blockquote'));
     return {
       sizes,
       h5Color,
@@ -2069,9 +2076,12 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
       shortNowrap: shortCode.classList.contains('nowrap'),
       longNowrap: longCode.classList.contains('nowrap'),
       heads: boxes.filter((b) => b.classList.contains('has-head')).length,
+      headUserSelect,
       hasOverflowBefore,
       hasOverflowAfter: scroll.classList.contains('has-overflow'),
       isWrappedAfter: pre.classList.contains('is-wrapped'),
+      rtlQuoteRightPad: parseFloat(q.paddingRight),
+      rtlQuoteLeftPad: parseFloat(q.paddingLeft),
     };
   `);
   const [h2, h3, h4, h5, p] = info.sizes;
@@ -2079,10 +2089,44 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
   assert.equal(info.h5Color, info.textColor);
   assert.equal(info.shortNowrap, true);
   assert.equal(info.longNowrap, false);
-  assert.equal(info.heads, 1);
+  assert.equal(info.heads, 2);
+  assert.equal(info.headUserSelect, "none");
   assert.equal(info.hasOverflowBefore, true);
   assert.equal(info.hasOverflowAfter, false);
   assert.equal(info.isWrappedAfter, true);
+  assert.equal(info.rtlQuoteRightPad, 14);
+  assert.equal(info.rtlQuoteLeftPad, 0);
+});
+
+test("expanding long command output keeps the last line in view and focuses the pre", async () => {
+  const { tab } = await host.open("finished", {
+    edit: (scene) => {
+      const step = scene.events.find((e) => e.kind === "step" && e.action === "run") as Extract<import("../../src/proto.ts").Event, { kind: "step" }>;
+      step.result = [{ type: "text", text: Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n") }];
+    },
+  });
+  await tab.run(`document.querySelector('.fold > button').click(); ${atRest}`);
+  await tab.run(`[...document.querySelectorAll('.step-line')].find((b) => b.textContent.includes('cargo test')).click(); ${atRest}`);
+  await tab.run(`document.querySelector('.output .link').click(); ${atRest}`);
+  const expanded = await tab.run<{ focusedPre: boolean; atBottom: boolean }>(`
+    const pre = document.querySelector('.output .codebox pre');
+    return {
+      focusedPre: document.activeElement === pre,
+      atBottom: pre.scrollTop > 0 && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 2,
+    };
+  `);
+  assert.equal(expanded.focusedPre, true);
+  assert.equal(expanded.atBottom, true);
+});
+
+test("a streamed code block updates its language label when corrected", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tab.run("document.querySelector('.turn:last-child .fold .act').click()");
+  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m9", append: "\`\`\`js\\nconst a = 1;\\nconst b = 2;\\n\`\`\`\\n\\nAfter." } }); ${atRest}`);
+  assert.equal(await tab.run("return [...document.querySelectorAll('.agent .code-lang')].at(-1)?.textContent"), "js");
+  await tell(said("m9", "```py\na = 1\nb = 2\n```\n\nAfter."));
+  assert.equal(await tab.run("return [...document.querySelectorAll('.agent .code-lang')].at(-1)?.textContent"), "py");
 });
 
 test("Arabic goes from right to left around code, and beside English that doesn't", async () => {

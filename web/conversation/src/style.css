@@ -327,7 +327,7 @@ tbody tr:last-child td { border-bottom: 0; }
 
 .codebox { position: relative; min-width: 0; }
 .codebox.has-head { border-radius: var(--corner-card); background: var(--ground); overflow: hidden; }
-.code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px var(--bleed); border-bottom: 1px solid var(--prose-row-line); font: 500 12px/20px var(--mono); color: var(--faint); }
+.code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px var(--bleed); border-bottom: 1px solid var(--prose-row-line); font: 500 12px/20px var(--mono); color: var(--faint); user-select: none; -webkit-user-select: none; }
 .code-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-acts { flex: none; display: flex; align-items: center; gap: 4px; font-family: var(--sans); }
 .code-wrap { height: 24px; padding: 0 7px; border-radius: 4px; font-size: 12px; line-height: 20px; color: var(--quiet); }
@@ -341,6 +341,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .code.is-wrapped { white-space: pre-wrap; overflow-wrap: anywhere; }
 .code code { font-size: inherit; line-height: inherit; color: inherit; }
 .diff { padding: 8px 0; font-size: 12px; line-height: 21px; display: grid; grid-template-columns: minmax(min-content, 1fr); }
+.diff.is-wrapped { grid-template-columns: minmax(0, 1fr); }
 .diff span { padding: 0 var(--bleed); }
 .diff .at { color: var(--faint); background: var(--raise); }
 .diff .add { background: var(--added-row); color: var(--text); box-shadow: inset 3px 0 0 var(--added); }
@@ -756,9 +757,9 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .secret .main { min-width: 82px; }
   .kept .codebox > .copy { top: 0; right: 0; width: 44px; height: 44px; }
   .kept .code { padding-right: 44px; }
-  .code-head { padding-block: 2px; }
-  .code-wrap { min-height: 36px; padding: 0 10px; }
-  .code-head .copy { width: 36px; height: 36px; }
+  .code-head { padding: 0 2px 0 var(--bleed); min-height: 44px; }
+  .code-wrap { min-width: 44px; height: 44px; padding: 0 10px; text-align: center; }
+  .code-head .copy { width: 44px; height: 44px; }
   .asking-line { padding-block: 11px; }
   :is(.going, .subthreads) > li { padding-block: 7px; }
   .subthread-file { height: 34px; padding: 0 11px 0 9px; }

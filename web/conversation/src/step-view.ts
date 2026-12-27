@@ -251,12 +251,12 @@ function drawOutput(command: string, text: string, id: string, { send, opened }:
   const more = el("button", { class: "link", onclick: () => {
     opened.add(key);
     const all = codeBlock(say(text), "", send);
-    const pre = all.firstElementChild!;
-    (pre as HTMLElement).style.maxHeight = `${box.firstElementChild!.clientHeight}px`;
+    const pre = all.querySelector("pre")!;
+    pre.style.maxHeight = `${box.querySelector("pre")!.clientHeight}px`;
     box.replaceWith(all);
     if (end) pre.scrollTop = pre.scrollHeight;
     more.replaceWith();
-    (pre as HTMLElement).focus({ preventScroll: true });
+    pre.focus({ preventScroll: true });
   } }, `Show all ${lines.length} lines`);
   return el("div", {}, box, more);
 }

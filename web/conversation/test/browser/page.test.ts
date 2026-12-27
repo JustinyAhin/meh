@@ -531,8 +531,36 @@ test("a page an agent made wears the app's theme, and changes with it", async ()
 test("a heading in a page an agent made has the page's own colour", async () => {
   const { tab } = await host.open("shownPages", { theme: "meh_dark" });
   await tab.until(`return ${stageHeight} !== 240`);
-  const heading = "document.body.style.color = 'rgb(1, 2, 3)'; const heading = document.body.appendChild(document.createElement('h3')); return getComputedStyle(heading).color";
-  assert.equal(await tab.inFrame(heading), "rgb(1, 2, 3)");
+  const checked = `
+    document.body.style.color = 'rgb(1, 2, 3)';
+    const heading = document.body.appendChild(document.createElement('h3'));
+    const pre = document.body.appendChild(document.createElement('pre'));
+    pre.style.background = '#fff';
+    pre.textContent = 'code';
+    const ol = document.body.appendChild(document.createElement('ol'));
+    ol.start = 1998;
+    ol.innerHTML = '<li>Label</li>';
+    const rtl = document.body.appendChild(document.createElement('div'));
+    rtl.dir = 'rtl';
+    rtl.innerHTML = '<blockquote><p>مرحبا</p></blockquote><table><thead><tr><th>عمود</th></tr></thead><tbody><tr><td>قيمة</td></tr></tbody></table>';
+    const q = getComputedStyle(rtl.querySelector('blockquote'));
+    const th = getComputedStyle(rtl.querySelector('th'));
+    return {
+      heading: getComputedStyle(heading).color,
+      pre: getComputedStyle(pre).color,
+      olIndent: parseFloat(getComputedStyle(ol).paddingInlineStart),
+      rtlQuoteRightPad: parseFloat(q.paddingRight),
+      rtlQuoteLeftPad: parseFloat(q.paddingLeft),
+      rtlThAlign: th.textAlign,
+    };
+  `;
+  const result = await tab.inFrame<{ heading: string; pre: string; olIndent: number; rtlQuoteRightPad: number; rtlQuoteLeftPad: number; rtlThAlign: string }>(checked);
+  assert.equal(result.heading, "rgb(1, 2, 3)");
+  assert.equal(result.pre, "rgb(1, 2, 3)");
+  assert.ok(result.olIndent >= 36, `expected ol indent >= 36, got ${result.olIndent}`);
+  assert.equal(result.rtlQuoteRightPad, 14);
+  assert.equal(result.rtlQuoteLeftPad, 0);
+  assert.equal(result.rtlThAlign, "start");
 });
 
 const lays = `const card = [...document.querySelectorAll(".card")].at(-1), stage = card.querySelector(".stage"), frame = card.querySelector("iframe"), more = card.querySelector(".link");

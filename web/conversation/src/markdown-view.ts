@@ -239,7 +239,7 @@ function syncOverflow(pre: HTMLElement) {
 
 export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
   const isDiff = /^(?:diff|patch|udiff)$/.test(lang);
-  const hasHead = !!lang && !isDiff && text.includes("\n");
+  const hasHead = !!lang && text.includes("\n");
   const pre = isDiff ? diff(text) : el("pre", { class: "code" }, el("code", {}, text));
   pre.tabIndex = 0;
   pre.addEventListener("scroll", () => syncOverflow(pre), { passive: true });
@@ -263,6 +263,9 @@ export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
   codes.set(box, text);
   return grows(box, (next) => {
     codes.set(box, codes.get(next)!);
+    const label = box.querySelector(".code-lang");
+    const nextLabel = next.querySelector(".code-lang");
+    if (label && nextLabel && label.textContent !== nextLabel.textContent) label.textContent = nextLabel.textContent;
     const from = next.querySelector("pre")!;
     const wrapped = pre.classList.contains("is-wrapped");
     if (from.className === pre.className.replace(" is-wrapped", "")) patch(pre, [...from.childNodes]);
