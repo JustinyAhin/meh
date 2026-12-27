@@ -185,7 +185,7 @@ const rows = (spans: Span[], params: Params, exactUnique = false) => {
 const lines = (spans: Span[], params: Params, from: number, to: number, dataScanned: string, exactUnique = false) => {
   const [axes, names, sort, top] = [params.getAll("yAxis"), params.getAll("groupBy"), params.get("sort") ?? "", Number(params.get("topEvents"))];
   const iv = params.get("interval") ?? "1d";
-  const step = iv === "1d" ? DAY : iv === "1h" ? HOUR : refuse("This only knows 1d or 1h");
+  const step = iv === "1d" ? DAY : iv === "1h" ? HOUR : iv === "4h" ? 4 * HOUR : iv === "6h" ? 6 * HOUR : iv === "12h" ? 12 * HOUR : refuse(`Unknown interval ${iv}`);
   const buckets: number[] = [];
   for (let ts = Math.floor(from / step) * step; ts < to; ts += step) buckets.push(ts);
   const byBucket = (list: Span[]) => {

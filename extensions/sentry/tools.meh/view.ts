@@ -168,7 +168,9 @@ const formatShortDuration = (ms: number) => {
   if (ms <= 0) return "0";
   if (ms < SECOND) return `${Math.round(ms)}ms`;
   if (ms < 10 * SECOND) return `${(ms / SECOND).toFixed(1)}s`;
-  return `${Math.round(ms / SECOND)}s`;
+  if (ms < 2 * MINUTE) return `${Math.round(ms / SECOND)}s`;
+  if (ms < 2 * HOUR) return `${Math.round(ms / MINUTE)}m`;
+  return `${(ms / HOUR).toFixed(1)}h`;
 };
 
 const formatPct = (ratio: number | null) => {
@@ -192,6 +194,22 @@ const formatDateShort = (ms: number, isHourly: boolean) => {
   const d = new Date(ms);
   if (isHourly) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
+};
+
+const formatBucketTime = (ms: number, range: TraceRange) => {
+  const d = new Date(ms);
+  if (range === "24h") return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (range === "30d") return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+};
+
+const niceCeil = (v: number) => {
+  if (!(v > 0)) return 10;
+  const scale = v >= 2 * MINUTE ? MINUTE : v >= SECOND ? SECOND : 1;
+  const n = v / scale;
+  const mag = 10 ** Math.floor(Math.log10(n));
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * mag >= n) ?? 10;
+  return step * mag * scale;
 };
 
 const HILL_CLIMB =
@@ -470,7 +488,7 @@ export const detectOpportunities = (data: DetailData, shaped = shapeDetail(data)
       "agent_cost_speed",
       "bad",
       `High agent overhead — ${why}`,
-      top ? `Top: ${top.description} (${top.sharePct}%)` : "Reduce tool loops",
+      top && top.sharePct >= 5 ? `Top: ${top.description} (${top.sharePct}%)` : "Reduce tool loops",
       "Hill-climb cost & speed",
       "Reduce cost, tokens, and redundant tool calls while preserving accuracy.",
       true,
@@ -489,7 +507,7 @@ export const detectOpportunities = (data: DetailData, shaped = shapeDetail(data)
       "slow_latency",
       s.p95 >= 1500 || (kind === "web" && s.p75 >= 2500) ? "bad" : "warn",
       title,
-      top ? `Top: ${top.op} · ${top.description} (${top.sharePct}%)` : "Profile critical path",
+      top && top.sharePct >= 5 ? `Top: ${top.op} · ${top.description} (${top.sharePct}%)` : "Profile critical path",
       "Hill-climb speed",
       "Optimize latency on the critical path.",
       true,
@@ -569,7 +587,7 @@ const detailFigures = (kind: TraceKind, s: DetailStats, d: SeriesDeltas, range: 
   return [
     { label: "p50", value: formatDuration(s.p50), delta: d.p50?.text, tone: deltaTone(d.p50) },
     { label: "p75", value: formatDuration(s.p75), tone: kind === "web" && s.p75 >= 1500 ? "warn" : "" },
-    { label: "p95", value: formatDuration(s.p95), delta: d.p95?.text, tone: s.p95 >= 1500 ? "bad" : deltaTone(d.p95) },
+    { label: "p95", value: formatDuration(s.p95), delta: d.p95?.text, tone: deltaTone(d.p95) },
     { label: "p99", value: formatDuration(s.p99) },
     { label: "Error rate", value: formatPct(s.errorRate), delta: `${grouped(s.errorCount)} errs`, tone: s.errorRate >= 0.02 ? "bad" : "" },
     { label: "Throughput", value: formatThroughput(s.count, RANGE_MS[range]), delta: d.count?.text },
@@ -594,8 +612,9 @@ const computeOps = (kind: TraceKind, totalTime: number, spans: SpanRow[], status
   const top = entries.slice(0, 4);
   const rest = Math.max(0, denom - sum(top.map(([, ms]) => ms)));
   const segments: OpSegment[] = top.map(([label, ms]) => ({ label, pct: Math.max(1, Math.round((ms / denom) * 100)) }));
-  if (rest > denom * 0.02) {
-    segments.push({ label: kind === "agents" ? "Overhead" : "other / self", pct: Math.max(1, Math.round((rest / denom) * 100)) });
+  const used = sum(segments.map((s) => s.pct));
+  if (rest > denom * 0.02 && used < 100) {
+    segments.push({ label: kind === "agents" ? "Overhead" : "other / self", pct: Math.max(1, 100 - used) });
   }
   return { title: kind === "agents" ? "Time split across agent work" : "Span time by operation", segments };
 };
@@ -781,11 +800,41 @@ const buildFiguresStrip = (figures: Figure[], cols: 5 | 6) => {
   return strip;
 };
 
+let chartSeq = 0;
+const chartObservers: ResizeObserver[] = [];
+
+const clearChartObservers = () => {
+  while (chartObservers.length) chartObservers.pop()!.disconnect();
+};
+
+const mountResponsiveSvg = (wrap: HTMLElement, fallbackW: number, height: number, draw: (w: number, h: number) => SVGElement) => {
+  let renderedW = 0;
+  let svgNode: SVGElement | null = null;
+  const paint = (w: number) => {
+    const cleanW = Math.max(220, Math.round(w));
+    if (cleanW === renderedW && svgNode) return;
+    renderedW = cleanW;
+    const next = draw(cleanW, height);
+    if (svgNode) svgNode.replaceWith(next);
+    else wrap.append(next);
+    svgNode = next;
+  };
+  paint(wrap.clientWidth > 120 ? wrap.clientWidth : fallbackW);
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver((entries) => {
+      const cw = entries[0]?.contentRect.width ?? wrap.clientWidth;
+      if (cw > 120) paint(cw);
+    });
+    ro.observe(wrap);
+    chartObservers.push(ro);
+  }
+};
+
 const buildSeriesChart = (
   series: SeriesPoint[],
   releases: ReleaseMarker[],
   range: TraceRange,
-  width: number,
+  fallbackWidth: number,
   height: number,
 ) => {
   const wrap = el("div", "chart-wrap");
@@ -798,84 +847,164 @@ const buildSeriesChart = (
     return wrap;
   }
 
-  const [padL, padR, padT, padB] = [40, 8, 14, 18];
-  const [plotW, plotH] = [width - padL - padR, height - padT - padB];
-  const maxDur = Math.max(...series.map((p) => Math.max(p.p95, p.p50)), 10);
+  const rawMax = Math.max(...series.map((p) => Math.max(p.p95, p.p50)), 10);
+  const maxDur = niceCeil(rawMax);
   const maxCount = Math.max(...series.map((p) => p.count), 1);
   const minTs = series[0]!.ts;
   const maxTs = Math.max(series.at(-1)!.ts, minTs + 1);
-  const xAt = (idx: number) => (series.length === 1 ? padL + plotW / 2 : padL + (idx / (series.length - 1)) * plotW);
-  const xForTs = (ts: number) => padL + ((ts - minTs) / (maxTs - minTs)) * plotW;
-  const yForDur = (ms: number) => padT + plotH - (ms / maxDur) * plotH;
-
-  const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart-svg", role: "img", "aria-label": "Duration over time chart" });
-
-  for (const frac of [0, 0.5, 1]) {
-    const y = padT + plotH * (1 - frac);
-    svg.append(
-      svgEl("line", { x1: padL, y1: y, x2: width - padR, y2: y, stroke: "var(--meh-line)", "stroke-width": 1, ...(frac > 0 ? { "stroke-dasharray": "2 3" } : {}) }),
-      svgEl("text", { x: 0, y: y + 3, fill: "var(--meh-quiet)", "font-size": 10, "font-family": "var(--meh-mono)" }, formatShortDuration(maxDur * frac)),
-    );
-  }
-
-  const barW = Math.max(4, Math.min(18, (plotW / Math.max(series.length, 1)) * 0.55));
-  for (let i = 0; i < series.length; i += 1) {
-    const pt = series[i]!;
-    const h = Math.max(1, (pt.count / maxCount) * (plotH * 0.42));
-    svg.append(svgEl("rect", { x: xAt(i) - barW / 2, y: padT + plotH - h, width: barW, height: h, rx: 1.5, fill: "var(--meh-raised-more)", "fill-opacity": 0.75 }));
-  }
-
-  const labelXs: number[] = [];
-  for (let i = releases.length - 1; i >= 0; i -= 1) {
-    const rel = releases[i]!;
-    const rx = xForTs(rel.ts);
-    if (rx < padL || rx > width - padR) continue;
-    svg.append(svgEl("line", { x1: rx, y1: 4, x2: rx, y2: padT + plotH, stroke: "var(--meh-quiet)", "stroke-dasharray": "3 3", "stroke-width": 1 }));
-    const label = rel.release.length > 14 ? `${rel.release.slice(0, 13)}…` : rel.release;
-    const lx = Math.max(padL, Math.min(rx + 4, width - padR - label.length * 6.2));
-    if (labelXs.every((x) => Math.abs(x - lx) >= 92)) {
-      labelXs.push(lx);
-      svg.append(svgEl("text", { x: lx, y: 11, fill: "var(--meh-quiet)", "font-size": 10, "font-family": "var(--meh-mono)" }, label));
-    }
-  }
-
-  svg.append(
-    svgEl("polyline", { fill: "none", stroke: "var(--meh-yellow)", "stroke-width": 2, points: series.map((pt, i) => `${xAt(i).toFixed(1)},${yForDur(pt.p95).toFixed(1)}`).join(" ") }),
-    svgEl("polyline", { fill: "none", stroke: "var(--meh-cyan)", "stroke-width": 1.6, points: series.map((pt, i) => `${xAt(i).toFixed(1)},${yForDur(pt.p50).toFixed(1)}`).join(" ") }),
-  );
-
   const isHourly = range === "24h";
-  for (const idx of [...new Set([0, Math.floor((series.length - 1) / 2), series.length - 1])]) {
-    const pt = series[idx];
-    if (!pt) continue;
+  const gradId = `sg-${++chartSeq}`;
+
+  mountResponsiveSvg(wrap, fallbackWidth, height, (width, h) => {
+    const [padL, padR, padT, padB] = [44, 10, 14, 22];
+    const [plotW, plotH] = [Math.max(80, width - padL - padR), h - padT - padB];
+    const barW = Math.max(3, Math.min(16, (plotW / Math.max(series.length, 1)) * 0.58));
+    const usableW = Math.max(1, plotW - barW);
+    const xAt = (idx: number) => (series.length === 1 ? padL + plotW / 2 : padL + barW / 2 + (idx / (series.length - 1)) * usableW);
+    const xForTs = (ts: number) => padL + barW / 2 + ((ts - minTs) / (maxTs - minTs)) * usableW;
+    const yForDur = (ms: number) => padT + plotH - (Math.min(ms, maxDur) / maxDur) * plotH;
+
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${h}`, height: h, class: "chart-svg", role: "img", "aria-label": "Duration over time chart" });
+
+    const defs = svgEl("defs", {});
+    const mkGrad = (id: string, color: string, topOpacity: number) => {
+      const lg = svgEl("linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+      lg.append(
+        svgEl("stop", { offset: "0%", "stop-color": color, "stop-opacity": topOpacity }),
+        svgEl("stop", { offset: "100%", "stop-color": color, "stop-opacity": 0 }),
+      );
+      return lg;
+    };
+    defs.append(mkGrad(`${gradId}-p95`, "var(--meh-yellow)", 0.14), mkGrad(`${gradId}-p50`, "var(--meh-cyan)", 0.1));
+    svg.append(defs);
+
+    for (const frac of [0, 0.5, 1]) {
+      const y = padT + plotH * (1 - frac);
+      svg.append(
+        svgEl("line", { x1: padL, y1: y, x2: width - padR, y2: y, stroke: "var(--meh-line)", "stroke-width": 1, ...(frac > 0 ? { "stroke-dasharray": "2 3", "stroke-opacity": 0.7 } : {}) }),
+        svgEl("text", { x: padL - 7, y: y + 3.5, fill: "var(--meh-quiet)", "font-size": 10.5, "font-family": "var(--meh-mono)", "text-anchor": "end" }, formatShortDuration(maxDur * frac)),
+      );
+    }
+
+    const barRects: SVGElement[] = [];
+    for (let i = 0; i < series.length; i += 1) {
+      const pt = series[i]!;
+      const bh = pt.count > 0 ? Math.max(2, (pt.count / maxCount) * (plotH * 0.36)) : 0;
+      const baseOp = pt.incomplete ? 0.05 : 0.1;
+      const rect = svgEl("rect", {
+        x: xAt(i) - barW / 2,
+        y: padT + plotH - bh,
+        width: barW,
+        height: bh,
+        rx: 1.5,
+        fill: "var(--meh-text)",
+        "fill-opacity": baseOp,
+      });
+      barRects.push(rect);
+      svg.append(rect);
+    }
+
+    const p95Pts = series.map((pt, i) => `${xAt(i).toFixed(1)},${yForDur(pt.p95).toFixed(1)}`);
+    const p50Pts = series.map((pt, i) => `${xAt(i).toFixed(1)},${yForDur(pt.p50).toFixed(1)}`);
+    const baseY = (padT + plotH).toFixed(1);
+    if (series.length >= 2) {
+      svg.append(
+        svgEl("polygon", { fill: `url(#${gradId}-p95)`, points: `${xAt(0).toFixed(1)},${baseY} ${p95Pts.join(" ")} ${xAt(series.length - 1).toFixed(1)},${baseY}` }),
+        svgEl("polygon", { fill: `url(#${gradId}-p50)`, points: `${xAt(0).toFixed(1)},${baseY} ${p50Pts.join(" ")} ${xAt(series.length - 1).toFixed(1)},${baseY}` }),
+      );
+    }
     svg.append(
-      svgEl("text", { x: xAt(idx), y: height - 3, fill: "var(--meh-quiet)", "font-size": 10, "text-anchor": idx === 0 ? "start" : idx === series.length - 1 ? "end" : "middle" }, formatDateShort(pt.ts, isHourly)),
+      svgEl("polyline", { fill: "none", stroke: "var(--meh-yellow)", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", points: p95Pts.join(" ") }),
+      svgEl("polyline", { fill: "none", stroke: "var(--meh-cyan)", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round", points: p50Pts.join(" ") }),
     );
-  }
 
-  const guide = svgEl("line", { x1: padL, y1: padT, x2: padL, y2: padT + plotH, stroke: "var(--meh-text)", "stroke-opacity": 0.35, "stroke-width": 1, visibility: "hidden" });
-  svg.append(guide);
+    const tickCount = Math.min(series.length, width >= 540 ? 5 : 3);
+    const tickIdxs = [...new Set(Array.from({ length: tickCount }, (_, t) => (tickCount === 1 ? 0 : Math.round((t / (tickCount - 1)) * (series.length - 1)))))];
+    for (const idx of tickIdxs) {
+      const pt = series[idx];
+      if (!pt) continue;
+      svg.append(
+        svgEl(
+          "text",
+          {
+            x: xAt(idx),
+            y: h - 5,
+            fill: "var(--meh-quiet)",
+            "font-size": 10.5,
+            "font-family": "var(--meh-mono)",
+            "text-anchor": idx === 0 ? "start" : idx === series.length - 1 ? "end" : "middle",
+          },
+          formatDateShort(pt.ts, isHourly),
+        ),
+      );
+    }
 
-  const slotW = plotW / Math.max(series.length, 1);
-  for (let i = 0; i < series.length; i += 1) {
-    const pt = series[i]!;
-    const cx = xAt(i);
-    const hit = svgEl("rect", { x: cx - slotW / 2, y: padT, width: Math.max(8, slotW), height: plotH, fill: "transparent" });
-    hit.addEventListener("pointerenter", () => {
-      guide.setAttribute("x1", String(cx));
-      guide.setAttribute("x2", String(cx));
-      guide.setAttribute("visibility", "visible");
-      tooltip.textContent = `${formatDateShort(pt.ts, isHourly)} · p95 ${formatDuration(pt.p95)} · p50 ${formatDuration(pt.p50)} · ${formatCompact(pt.count)}`;
-      tooltip.hidden = false;
-    });
-    svg.append(hit);
-  }
-  svg.addEventListener("pointerleave", () => {
-    guide.setAttribute("visibility", "hidden");
-    tooltip.hidden = true;
+    const guide = svgEl("line", { x1: padL, y1: padT, x2: padL, y2: padT + plotH, stroke: "var(--meh-text)", "stroke-opacity": 0.35, "stroke-width": 1, visibility: "hidden" });
+    const dot95 = svgEl("circle", { cx: padL, cy: padT, r: 3.2, fill: "var(--meh-yellow)", stroke: "var(--meh-raised)", "stroke-width": 1.5, visibility: "hidden" });
+    const dot50 = svgEl("circle", { cx: padL, cy: padT, r: 2.8, fill: "var(--meh-cyan)", stroke: "var(--meh-raised)", "stroke-width": 1.5, visibility: "hidden" });
+    svg.append(guide, dot95, dot50);
+
+    let activeBar = -1;
+    const clearHover = () => {
+      if (activeBar >= 0 && barRects[activeBar]) {
+        barRects[activeBar]!.setAttribute("fill-opacity", series[activeBar]?.incomplete ? "0.05" : "0.1");
+        activeBar = -1;
+      }
+      guide.setAttribute("visibility", "hidden");
+      dot95.setAttribute("visibility", "hidden");
+      dot50.setAttribute("visibility", "hidden");
+      tooltip.hidden = true;
+    };
+
+    const slotW = usableW / Math.max(series.length - 1, 1);
+    for (let i = 0; i < series.length; i += 1) {
+      const pt = series[i]!;
+      const cx = xAt(i);
+      const hit = svgEl("rect", { x: cx - slotW / 2, y: padT, width: Math.max(6, slotW), height: plotH, fill: "transparent" });
+      hit.addEventListener("pointerenter", () => {
+        if (activeBar >= 0 && barRects[activeBar]) barRects[activeBar]!.setAttribute("fill-opacity", series[activeBar]?.incomplete ? "0.05" : "0.1");
+        activeBar = i;
+        barRects[i]?.setAttribute("fill-opacity", "0.22");
+        guide.setAttribute("x1", String(cx));
+        guide.setAttribute("x2", String(cx));
+        guide.setAttribute("visibility", "visible");
+        dot95.setAttribute("cx", String(cx));
+        dot95.setAttribute("cy", String(yForDur(pt.p95)));
+        dot95.setAttribute("visibility", "visible");
+        dot50.setAttribute("cx", String(cx));
+        dot50.setAttribute("cy", String(yForDur(pt.p50)));
+        dot50.setAttribute("visibility", "visible");
+        tooltip.textContent = `${formatBucketTime(pt.ts, range)}${pt.incomplete ? " (partial)" : ""} · p95 ${formatDuration(pt.p95)} · p50 ${formatDuration(pt.p50)} · ${formatCompact(pt.count)}`;
+        tooltip.hidden = false;
+      });
+      svg.append(hit);
+    }
+
+    for (const rel of releases) {
+      const rx = xForTs(rel.ts);
+      if (rx < padL || rx > width - padR) continue;
+      const line = svgEl("line", { x1: rx, y1: padT, x2: rx, y2: padT + plotH, stroke: "var(--meh-quiet)", "stroke-opacity": 0.45, "stroke-dasharray": "2 3", "stroke-width": 1 });
+      const gem = svgEl("polygon", { points: `${rx},${padT - 5} ${rx + 3.5},${padT - 1.5} ${rx},${padT + 2} ${rx - 3.5},${padT - 1.5}`, fill: "var(--meh-quiet)" });
+      svg.append(line, gem);
+      const hit = svgEl("rect", { x: rx - 6, y: 0, width: 12, height: padT + 6, fill: "transparent" });
+      hit.addEventListener("pointerenter", () => {
+        clearHover();
+        gem.setAttribute("fill", "var(--meh-text)");
+        line.setAttribute("stroke-opacity", "0.85");
+        tooltip.textContent = `Release ${rel.release} · ${formatBucketTime(rel.ts, range)}`;
+        tooltip.hidden = false;
+      });
+      hit.addEventListener("pointerleave", () => {
+        gem.setAttribute("fill", "var(--meh-quiet)");
+        line.setAttribute("stroke-opacity", "0.45");
+      });
+      svg.append(hit);
+    }
+
+    svg.addEventListener("pointerleave", clearHover);
+    return svg;
   });
 
-  wrap.append(svg);
   return wrap;
 };
 
@@ -890,60 +1019,90 @@ const buildHistogramChart = (bins: HistogramBin[], p50Ms: number, p95Ms: number,
     return wrap;
   }
 
-  const [width, height, plotH, padT] = [260, 104, 66, 10];
   const maxC = Math.max(...bins.map((b) => b.count), 1);
-  const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart-svg", role: "img", "aria-label": "Duration distribution histogram" });
 
-  svg.append(svgEl("line", { x1: 0, y1: padT + plotH, x2: width, y2: padT + plotH, stroke: "var(--meh-line)", "stroke-width": 1 }));
+  mountResponsiveSvg(wrap, 360, 128, (width, h) => {
+    const [padL, padR, padT, padB] = [6, 6, 18, 22];
+    const [plotW, plotH] = [Math.max(80, width - padL - padR), h - padT - padB];
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${h}`, height: h, class: "chart-svg", role: "img", "aria-label": "Duration distribution histogram" });
 
-  const slot = width / bins.length;
-  const barW = Math.max(6, slot - 4);
-  for (let i = 0; i < bins.length; i += 1) {
-    const b = bins[i]!;
-    const h = b.count > 0 ? Math.max(4, Math.round((b.count / maxC) * (plotH - 4))) : 0;
-    const rect = svgEl("rect", { x: i * slot + 2, y: padT + plotH - h, width: barW, height: h, rx: 2, fill: b.isTail ? "var(--meh-yellow)" : "var(--meh-cyan)", "fill-opacity": b.isTail ? 0.85 : 0.65 });
-    const hit = svgEl("rect", { x: i * slot, y: padT, width: slot, height: plotH, fill: "transparent" });
-    hit.addEventListener("pointerenter", () => {
-      tooltip.textContent = `${formatShortDuration(b.fromMs)}–${formatShortDuration(b.toMs)}: ${b.count} span${b.count === 1 ? "" : "s"}`;
-      tooltip.hidden = false;
+    for (const frac of [0, 0.5, 1]) {
+      const y = padT + plotH * (1 - frac);
+      svg.append(svgEl("line", { x1: padL, y1: y, x2: width - padR, y2: y, stroke: "var(--meh-line)", "stroke-width": 1, ...(frac > 0 ? { "stroke-dasharray": "2 3", "stroke-opacity": 0.65 } : {}) }));
+    }
+
+    const slot = plotW / bins.length;
+    const barW = Math.max(4, slot - 4);
+    for (let i = 0; i < bins.length; i += 1) {
+      const b = bins[i]!;
+      const bh = b.count > 0 ? Math.max(3, Math.round((b.count / maxC) * (plotH - 4))) : 0;
+      const baseOp = b.isTail ? 0.85 : 0.65;
+      const rect = svgEl("rect", {
+        x: padL + i * slot + (slot - barW) / 2,
+        y: padT + plotH - bh,
+        width: barW,
+        height: bh,
+        rx: 2,
+        fill: b.isTail ? "var(--meh-yellow)" : "var(--meh-cyan)",
+        "fill-opacity": baseOp,
+      });
+      const hit = svgEl("rect", { x: padL + i * slot, y: padT, width: slot, height: plotH, fill: "transparent" });
+      hit.addEventListener("pointerenter", () => {
+        rect.setAttribute("fill-opacity", "1");
+        tooltip.textContent = `${formatShortDuration(b.fromMs)}–${formatShortDuration(b.toMs)}: ${b.count} span${b.count === 1 ? "" : "s"}`;
+        tooltip.hidden = false;
+      });
+      hit.addEventListener("pointerleave", () => {
+        rect.setAttribute("fill-opacity", String(baseOp));
+      });
+      svg.append(rect, hit);
+    }
+
+    const markerX = (targetMs: number) => {
+      const idx = bins.findIndex((b) => targetMs >= b.fromMs && targetMs <= b.toMs);
+      if (idx < 0) return targetMs <= bins[0]!.fromMs ? padL + 2 : width - padR - 2;
+      const b = bins[idx]!;
+      return padL + (idx + Math.min(1, Math.max(0, (targetMs - b.fromMs) / Math.max(1, b.toMs - b.fromMs)))) * slot;
+    };
+
+    const markers = ([["p50", p50Ms, "var(--meh-cyan)"], ["p95", p95Ms, "var(--meh-yellow)"]] as const)
+      .filter(([, ms]) => ms > 0)
+      .map(([label, ms, color]) => ({ label, x: markerX(ms), color }));
+
+    let prevLx = -Infinity;
+    for (const m of markers) {
+      svg.append(svgEl("line", { x1: m.x, y1: padT, x2: m.x, y2: padT + plotH, stroke: m.color, "stroke-dasharray": "2 2", "stroke-width": 1.25 }));
+      const lx = Math.max(prevLx + 32, Math.min(Math.max(m.x + 3, padL + 2), width - padR - 24));
+      prevLx = lx;
+      svg.append(svgEl("text", { x: lx, y: 12, fill: m.color, "font-size": 10.5, "font-family": "var(--meh-mono)" }, m.label));
+    }
+
+    for (const idx of [0, 4, 8, bins.length - 1]) {
+      const b = bins[idx];
+      if (!b) continue;
+      svg.append(
+        svgEl(
+          "text",
+          {
+            x: idx === bins.length - 1 ? width - padR : padL + idx * slot + 2,
+            y: h - 5,
+            fill: "var(--meh-quiet)",
+            "font-size": 10.5,
+            "font-family": "var(--meh-mono)",
+            "text-anchor": idx === bins.length - 1 ? "end" : "start",
+          },
+          idx === bins.length - 1 ? `${formatShortDuration(b.toMs)}+` : formatShortDuration(b.fromMs),
+        ),
+      );
+    }
+
+    svg.addEventListener("pointerleave", () => {
+      tooltip.hidden = true;
     });
-    svg.append(rect, hit);
-  }
-
-  const markerX = (targetMs: number) => {
-    const idx = bins.findIndex((b) => targetMs >= b.fromMs && targetMs <= b.toMs);
-    if (idx < 0) return targetMs <= bins[0]!.fromMs ? 2 : width - 2;
-    const b = bins[idx]!;
-    return idx * slot + Math.min(1, Math.max(0, (targetMs - b.fromMs) / Math.max(1, b.toMs - b.fromMs))) * slot;
-  };
-
-  for (const [label, ms, color] of [["p50", p50Ms, "var(--meh-cyan)"], ["p95", p95Ms, "var(--meh-yellow)"]] as const) {
-    if (ms <= 0) continue;
-    const x = markerX(ms);
-    svg.append(
-      svgEl("line", { x1: x, y1: padT, x2: x, y2: padT + plotH, stroke: color, "stroke-dasharray": "2 2", "stroke-width": 1.2 }),
-      svgEl("text", { x: Math.min(Math.max(x + 2, 2), width - 22), y: 8, fill: color, "font-size": 9.5, "font-family": "var(--meh-mono)" }, label),
-    );
-  }
-
-  for (const idx of [0, 4, 8, bins.length - 1]) {
-    const b = bins[idx];
-    if (!b) continue;
-    svg.append(
-      svgEl(
-        "text",
-        { x: idx === bins.length - 1 ? width : idx * slot + 2, y: padT + plotH + 13, fill: "var(--meh-quiet)", "font-size": 9.5, "font-family": "var(--meh-mono)", "text-anchor": idx === bins.length - 1 ? "end" : "start" },
-        idx === bins.length - 1 ? `${formatShortDuration(b.toMs)}+` : formatShortDuration(b.fromMs),
-      ),
-    );
-  }
-
-  svg.append(svgEl("text", { x: 0, y: height - 2, fill: "var(--meh-quiet)", "font-size": 10 }, note));
-  svg.addEventListener("pointerleave", () => {
-    tooltip.hidden = true;
+    return svg;
   });
 
-  wrap.append(svg);
+  if (note) wrap.append(el("div", "chart-foot", note));
   return wrap;
 };
 
@@ -1075,13 +1234,15 @@ const renderOverview = (data: Extract<TracesData, { mode: "overview" }>) => {
     "legend",
     el("span", undefined, swatch("var(--meh-yellow)"), "p95"),
     el("span", undefined, swatch("var(--meh-cyan)"), "p50"),
+    el("span", undefined, (() => { const s = el("i", "swatch box"); s.style.background = "color-mix(in srgb, var(--meh-text) 24%, transparent)"; return s; })(), "Volume"),
+    data.releases.length > 0 && el("span", undefined, (() => { const s = el("i", "swatch rel"); s.style.background = "var(--meh-quiet)"; return s; })(), "Releases"),
   );
   nodes.push(
     el(
       "div",
-      "sec",
+      "chart-card",
       el("div", "sec-head", el("span", "sec-title", `${KIND_LABELS[data.activeKind]} · p95 & p50 (${data.header.range})`), legend),
-      buildSeriesChart(data.series, data.releases, data.header.range, 680, 104),
+      buildSeriesChart(data.series, data.releases, data.header.range, 880, 152),
     ),
   );
 
@@ -1268,14 +1429,16 @@ const renderDetail = (data: DetailData) => {
     "legend",
     el("span", undefined, swatch("var(--meh-yellow)"), "p95"),
     el("span", undefined, swatch("var(--meh-cyan)"), "p50"),
+    el("span", undefined, (() => { const s = el("i", "swatch box"); s.style.background = "color-mix(in srgb, var(--meh-text) 24%, transparent)"; return s; })(), "Volume"),
+    shaped.releases.length > 0 && el("span", undefined, (() => { const s = el("i", "swatch rel"); s.style.background = "var(--meh-quiet)"; return s; })(), "Releases"),
   );
   const hist = computeHistogram(shaped.durations, data.stats.p50, data.stats.p95, data.stats.p99);
   nodes.push(
     el(
       "div",
       "charts-grid",
-      el("div", "sec", el("div", "sec-head", el("span", "sec-title", data.kind === "agents" ? "Run duration over time" : "Duration over time"), legend), buildSeriesChart(data.series, shaped.releases, data.header.range, 412, 104)),
-      el("div", "sec", el("div", "sec-head", el("span", "sec-title", "Recent durations (last 100)")), buildHistogramChart(hist.bins, data.stats.p50, data.stats.p95, hist.note)),
+      el("div", "chart-card", el("div", "sec-head", el("span", "sec-title", data.kind === "agents" ? "Run duration over time" : "Duration over time"), legend), buildSeriesChart(data.series, shaped.releases, data.header.range, 540, 144)),
+      el("div", "chart-card", el("div", "sec-head", el("span", "sec-title", "Recent durations (last 100)")), buildHistogramChart(hist.bins, data.stats.p50, data.stats.p95, hist.note)),
     ),
   );
 
@@ -1486,6 +1649,7 @@ const buildSimpleTable = (headers: string[], rows: HTMLElement[], emptyText: str
 };
 
 const render = (data: TracesData) => {
+  clearChartObservers();
   currentData = data;
   if (data.mode === "empty") renderEmpty(data);
   else if (data.mode === "overview") renderOverview(data);

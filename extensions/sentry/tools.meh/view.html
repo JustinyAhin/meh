@@ -249,16 +249,16 @@
 
   .figures {
     display: grid;
-    gap: 10px;
-    padding: 11px 0;
-    border-top: 1px solid var(--meh-line);
-    border-bottom: 1px solid var(--meh-line);
+    gap: 12px;
+    padding: 11px 14px;
+    background: var(--meh-raised);
+    border-radius: var(--meh-radius-card);
   }
   .figures.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .figures.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .fig { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .fig { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .fig-k { font-size: 11px; color: var(--meh-quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fig-v { font-size: var(--meh-size-body); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .fig-v { font-size: var(--meh-size-body); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.25; }
   .fig-d { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--meh-quiet); white-space: nowrap; }
   .bad { color: var(--meh-failed); }
   .warn { color: var(--meh-yellow); }
@@ -318,40 +318,64 @@
 
   .charts-grid {
     display: grid;
-    grid-template-columns: 1.55fr 1fr;
-    gap: 18px;
-    align-items: start;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 12px;
+    align-items: stretch;
+  }
+  .chart-card {
+    background: var(--meh-raised);
+    border-radius: var(--meh-radius-card);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
   }
   .chart-wrap {
     position: relative;
     width: 100%;
+    min-width: 0;
   }
   .chart-svg {
     display: block;
     width: 100%;
-    height: auto;
-    overflow: visible;
+    overflow: hidden;
+  }
+  .chart-foot {
+    font-size: 11px;
+    color: var(--meh-quiet);
+    line-height: 1.35;
+    margin-top: 2px;
   }
   .legend {
     display: inline-flex;
+    align-items: center;
     gap: 10px;
     font-size: 11px;
     color: var(--meh-quiet);
+    flex-wrap: wrap;
   }
   .legend span { display: inline-flex; align-items: center; gap: 4px; }
   .swatch { width: 8px; height: 2px; border-radius: 1px; display: inline-block; }
+  .swatch.box { width: 7px; height: 7px; border-radius: 2px; }
+  .swatch.rel { width: 6px; height: 6px; border-radius: 1px; transform: rotate(45deg); }
   .tooltip {
     position: absolute;
-    top: 4px;
-    right: 4px;
+    top: 2px;
+    right: 2px;
     pointer-events: none;
     background: var(--meh-raised-more);
     color: var(--meh-text);
+    border: 1px solid var(--meh-line);
     border-radius: var(--meh-radius-control);
-    padding: 4px 8px;
+    padding: 3px 8px;
     font-size: 11px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     z-index: 2;
   }
   .tooltip[hidden] { display: none; }
@@ -405,13 +429,23 @@
     gap: 8px;
     flex-wrap: wrap;
   }
-  .subtabs-left { display: flex; gap: 2px; overflow-x: auto; }
+  .subtabs-left {
+    display: flex;
+    gap: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .subtabs-left::-webkit-scrollbar { display: none; }
   .subtab {
     color: var(--meh-quiet);
     font-size: var(--meh-size-note);
     font-weight: 500;
     padding: 6px 9px 8px;
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     white-space: nowrap;
   }
   .subtab:hover { color: var(--meh-text); }
@@ -421,7 +455,7 @@
     position: absolute;
     left: 7px;
     right: 7px;
-    bottom: -1px;
+    bottom: 0;
     height: 2px;
     background: var(--meh-text);
     border-radius: 2px;
@@ -534,9 +568,11 @@
     max-width: 460px;
   }
 
+  @media (max-width: 820px) {
+    .charts-grid { grid-template-columns: 1fr; gap: 12px; }
+  }
   @media (max-width: 720px) {
     #app { padding: 12px 12px 22px; gap: 14px; }
-    .charts-grid { grid-template-columns: 1fr; gap: 14px; }
     .figures.cols-5, .figures.cols-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .item-title, .sub, td.span-cell { max-width: 220px; }
   }

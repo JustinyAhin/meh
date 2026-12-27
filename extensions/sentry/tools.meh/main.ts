@@ -642,6 +642,7 @@ const OK_STATUS = new Set(["", "ok", "unknown", "unset", "undefined"]);
 const TIME_COLS = [COUNT, TIME, P95, TOTAL_TIME];
 const TRACE_KINDS: TraceKind[] = ["routes", "mcp", "agents", "web"];
 const RANGE_DAYS: Record<TraceRange, number> = { "24h": 1, "7d": 7, "14d": 14, "30d": 30 };
+const SERIES_IV: Record<TraceRange, [string, number]> = { "24h": ["1h", 36e5], "7d": ["4h", 144e5], "14d": ["6h", 216e5], "30d": ["1d", DAY] };
 const CLIENT_ERRS = new Set("invalid_argument,permission_denied,unauthenticated,not_found,failed_precondition,already_exists,out_of_range,cancelled,canceled".split(","));
 
 const str = (v: unknown, fb = "") => String(v ?? fb);
@@ -711,8 +712,8 @@ const discover = <T>(s: Scope, path: "events" | "events-timeseries", q: string, 
 const spanTable = async (s: Scope, q: string, fields: string[], sort = `-${COUNT}`, per = 100) =>
   (await asked(discover<Table>(s, "events", q, [...fields.map((f): Param => ["field", f]), ["sort", sort], ["per_page", String(per)]]), (b) => Array.isArray(b?.data))).data;
 
-const spanSeries = async (s: Scope, q: string, interval: string) => {
-  const step = interval === "1h" ? 3_600_000 : DAY;
+const spanSeries = async (s: Scope, q: string, range: TraceRange) => {
+  const [interval, step] = SERIES_IV[range];
   const { timeSeries } = await asked(discover<Answered>(s, "events-timeseries", q, [["yAxis", COUNT], ["yAxis", TIME], ["yAxis", P95], ["interval", interval]]), (b) => Array.isArray(b?.timeSeries));
   const byTs = new Map<number, SeriesPoint>();
   for (const sr of timeSeries) {
@@ -776,7 +777,7 @@ const loadOverview = async (
   const ttl = (range === "24h" ? 5 : 15) * MINUTE;
   const ask = (q: string, f: string[], sort = `-${TOTAL_TIME}`, per = 100) => spanTable(s, q, f, sort, per);
   const validRows = (k: TraceKind, raw: Row[]) => raw.filter((r) => Boolean(itemKeyOf(k, r)?.[0]) && num(r, COUNT) > 0);
-  const keyPrefix = `ov2|${org}|${project}|${env}|${range}|`;
+  const keyPrefix = `ov3|${org}|${project}|${env}|${range}|`;
 
   const cached = await cachedQuery(db, `${keyPrefix}${prefKind ?? ""}`, ttl, now, force, async () => {
     const [rt, wb, mcp, ag] = await Promise.all([
@@ -796,7 +797,7 @@ const loadOverview = async (
       ask(q, [...TIME_COLS, P75, ...(isAg ? [COST_SUM] : [])], `-${COUNT}`, 1),
       ask(`${q} ${ERR_PRED}`, [COUNT], `-${COUNT}`, 1),
       ask(`${q} ${ERR_PRED}`, errCols, `-${COUNT}`),
-      spanSeries(s, q, range === "24h" ? "1h" : "1d"),
+      spanSeries(s, q, range),
       ask(`${q} has:release`, ["release", "min(timestamp)", COUNT], `-${COUNT}`, 10),
       isAg ? ask(`${OPERATION}:chat has:${AGENT}`, [AGENT, COUNT, IN_TOK, OUT_TOK, COST_SUM], `-${COUNT}`, 100) : NONE,
       isAg ? ask(`${OPERATION}:chat has:${AGENT}`, [COUNT, IN_TOK, OUT_TOK, COST_SUM], `-${COUNT}`, 1) : NONE,
@@ -855,7 +856,7 @@ const loadDetail = async (
   const { kind, item, op } = detail;
   const detailAt: TracesAt = { view: "detail", org, project, env, range, kind, item, op };
   const ask = (q: string, f: string[], sort = `-${COUNT}`, per = 50) => spanTable(s, q, f, sort, per);
-  const cached = await cachedQuery(db, `dt2|${org}|${project}|${env}|${range}|${kind}|${item}|${op}`, (range === "24h" ? 5 : 15) * MINUTE, now, force, async () => {
+  const cached = await cachedQuery(db, `dt3|${org}|${project}|${env}|${range}|${kind}|${item}|${op}`, (range === "24h" ? 5 : 15) * MINUTE, now, force, async () => {
     const [iq, isMcp, isAg] = [itemQuery(kind, item, op), kind === "mcp", kind === "agents"];
     const agScope = `(${AGENT}:${quoted(item)} OR transaction:${quoted(item)})`;
     const childSpec: [string, string[], string] = isMcp ? [iq, ["mcp.client.name", ...TIME_COLS], `-${COUNT}`]
@@ -864,7 +865,7 @@ const loadDetail = async (
     const exCols = ["trace", "span.duration", STATUS, "release", "timestamp", "span.description", ...(isMcp ? ["mcp.client.name"] : []), ...(isAg ? ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.cost.total_tokens"] : [])];
     const [sumRows, series, statusRows, childRows, relRows, recentRows, slowRows, chatSum] = await Promise.all([
       ask(iq, [...TIME_COLS, P75, "p99(span.duration)", TURNS, ...(isAg ? [IN_TOK, OUT_TOK, COST_SUM] : [])], `-${COUNT}`, 1),
-      spanSeries(s, iq, range === "24h" ? "1h" : "1d"),
+      spanSeries(s, iq, range),
       ask(iq, [STATUS, COUNT, TIME, P95], `-${COUNT}`, 20),
       ask(...childSpec),
       ask(`${iq} has:release`, ["release", COUNT, TIME, P95, "min(timestamp)", "max(timestamp)"]),
