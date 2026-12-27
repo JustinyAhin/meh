@@ -82,6 +82,10 @@ fn messages_of_a_page_and_its_host_fit_the_schema() {
             json!({"type": "thread_details", "id": 3, "thread": "a"}),
             true,
         ),
+        (json!({"type": "copy", "id": 4, "text": "hello"}), true),
+        (json!({"type": "copy", "id": 4}), false),
+        (json!({"type": "refresh", "id": 5}), true),
+        (json!({"type": "refresh"}), false),
         (json!({"type": "set_state"}), true),
         (json!({"type": "set_state", "value": [1]}), true),
         (

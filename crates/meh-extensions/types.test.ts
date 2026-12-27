@@ -1,4 +1,4 @@
-import { extension, ui, type Account, type Asks, type Box, type Button, type ClickedThread, type Extension, type Meh, type Page, type Project, type Row } from "meh";
+import { extension, ui, type Account, type Asks, type Box, type Button, type ClickedThread, type Extension, type Meh, type OpenTarget, type Page, type Platform, type Project, type Row, type Theme } from "meh";
 
 const asks = ui.button("Rename", "renames", { ask: { label: "Name" } });
 const plain: Button = ui.button("Send", "sends", { about: 1 });
@@ -6,6 +6,8 @@ const [head, rows]: [string[], string[][]] = [["Page"], []];
 const start = ui.text("Start");
 
 ui.buttons(asks, plain, ui.link("More", "https://acme.dev"), false);
+ui.buttons([plain, false], ui.link("More", "https://acme.dev"));
+ui.column([start, false], undefined, ui.quiet("more"));
 ui.rows([{ title: "cart.ts", buttons: [plain, ui.button("Send", "sends"), ui.link("More", "https://acme.dev")] }]);
 // @ts-expect-error
 ui.rows([{ title: "cart.ts", buttons: [asks] }]);
@@ -73,10 +75,19 @@ extension<Account>({ page: { render: async () => ui.under(null, page) } });
 extension({ settings: { render: () => withoutThreads } });
 
 export async function inThePage(meh: Meh<Data>) {
-  meh.on_render(({ data, threads, theme }) => meh.set_state(theme === "dark" && data.only === "all" ? { at: threads?.items[0]?.thread } : undefined));
+  meh.on_render(({ data, threads, theme, platform, at }) => {
+    const _theme: Theme = theme;
+    const _platform: Platform = platform;
+    const _at: import("meh").Json | undefined = at;
+    void [_theme, _platform, _at];
+    meh.set_state(theme === "dark" && data.only === "all" ? { at: threads?.items[0]?.thread } : undefined);
+    meh.set_state(["a", "b"] as const);
+  });
   await meh.open({ at: { only: "running" }, replace: true });
   await meh.open({ thread: "a" });
   await meh.open({ link: "https://acme.dev" });
+  await meh.copy("hello");
+  await meh.refresh();
   // @ts-expect-error
   await meh.open({ thread: "a", link: "https://acme.dev" });
   // @ts-expect-error
@@ -85,6 +96,22 @@ export async function inThePage(meh: Meh<Data>) {
   if (result.status === "refused" || result.status === "unknown") return result.reason;
   const { groups } = await meh.thread_details("a");
   return groups.map(({ title, steps }) => `${title}: ${steps.length}`);
+}
+
+interface SavedPageState { at?: string }
+export async function inTypedPage(meh: Meh<Data, SavedPageState, { only: "running" } | null>) {
+  meh.on_render(({ at }) => {
+    const _only: "running" | undefined = at?.only;
+    void _only;
+  });
+  const _saved: string | undefined = meh.state?.at;
+  void _saved;
+  const target: OpenTarget<{ only: "running" } | null> = { at: { only: "running" }, replace: true };
+  await meh.open(target);
+  await meh.open({ at: null });
+  meh.set_state({ at: "a" });
+  // @ts-expect-error
+  meh.set_state({ wrong: 1 });
 }
 
 interface At { file?: string }

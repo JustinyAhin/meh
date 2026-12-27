@@ -40,22 +40,25 @@ test("a page can't lead anywhere by itself", async () => {
   assert.equal(count(now), count(before));
 });
 
-test("another thread, a link and a question need a click or a key, the rest doesn't", async () => {
+test("another thread, a link, copy and a question need a click or a key, the rest doesn't", async () => {
   const page = await pages.open({ code: controls, data: "by itself" });
-  for (const name of ["thread", "link", "question"]) await page.untilNoted(`${name}: It needs a click or a key`);
+  for (const name of ["thread", "link", "copy", "question"]) await page.untilNoted(`${name}: It needs a click or a key`);
   assert.deepEqual(await page.pageRequests(), [
     { type: "open", id: 1, target: { kind: "at", at: 1, replace: false } },
     { type: "thread_details", id: 2, thread: "a thread" },
     { type: "run_action", id: 3, name: "save", user_activation: false },
+    { type: "refresh", id: 4 },
   ]);
   await page.tab.clickInFrame("#thread");
   await page.tab.clickInFrame("#link");
+  await page.tab.clickInFrame("#copy");
   await page.tab.clickInFrame("#action");
   await untilRequested(page, "Ask it?");
-  assert.deepEqual((await page.pageRequests()).slice(3), [
-    { type: "open", id: 4, target: { kind: "thread", thread: "a thread" } },
-    { type: "open", id: 5, target: { kind: "link", link: "https://example.com" } },
-    { type: "run_action", id: 6, name: "ask", about: { a: 1 }, confirm: "Ask it?", user_activation: true },
+  assert.deepEqual((await page.pageRequests()).slice(4), [
+    { type: "open", id: 5, target: { kind: "thread", thread: "a thread" } },
+    { type: "open", id: 6, target: { kind: "link", link: "https://example.com" } },
+    { type: "copy", id: 7, text: "copied text" },
+    { type: "run_action", id: 8, name: "ask", about: { a: 1 }, confirm: "Ask it?", user_activation: true },
   ]);
 });
 
@@ -78,16 +81,18 @@ test("new data and colors come without a reload, and its state is there", async 
   const state = { x: '"><script>' };
   const page = await pages.open({ code: controls, at: { box: 1 }, data: [1], state });
   const rendered = (context: object) => `rendered ${JSON.stringify(context)}`;
-  await page.untilNoted(rendered({ at: { box: 1 }, data: [1], theme: "dark", state }));
+  await page.untilNoted(rendered({ at: { box: 1 }, data: [1], theme: "dark", platform: "desktop", state }));
   await page.send({ type: "render", data: [2] });
-  await page.untilNoted(rendered({ data: [2], theme: "dark", state }));
+  await page.untilNoted(rendered({ data: [2], theme: "dark", platform: "desktop", state }));
   await page.send({ type: "theme_changed", theme: "light", style: { "--meh-text": "#123456" } });
-  await page.untilNoted(rendered({ data: [2], theme: "light", state }));
+  await page.untilNoted(rendered({ data: [2], theme: "light", platform: "desktop", state }));
   assert.equal(await page.tab.untilInFrame("return getComputedStyle(document.body).color"), "rgb(18, 52, 86)");
-  await page.tab.inFrame("meh.set_state(1); meh.set_state(2); meh.set_state({ three: 3 }); try { meh.set_state('a'.repeat(5000)) } catch (error) { meh.set_state(error.message) }");
+  await page.tab.inFrame("meh.set_state(1); meh.set_state(2); meh.set_state({ three: 3 }); try { meh.set_state('€'.repeat(1500)) } catch (error) { meh.set_state(error.message) }");
   await untilRequested(page, "4 KB");
   const states = (await page.requests()).filter(({ type }) => type === "set_state");
   assert.deepEqual(states, [{ type: "set_state", value: 1 }, { type: "set_state", value: "meh.set_state: It can have 4 KB at most" }]);
+  await page.tab.inFrame("meh.set_state('flushed-on-hide'); dispatchEvent(new Event('pagehide'))");
+  await untilRequested(page, "flushed-on-hide");
 });
 
 test("the app's shortcuts work from a page, and its own keys stay with it", async () => {

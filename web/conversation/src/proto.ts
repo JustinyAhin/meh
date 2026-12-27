@@ -287,6 +287,8 @@ export type PageRequest =
   | { "type": "open", id: number, target: OpenTarget }
   | { "type": "run_action", id: number, name: string, about?: unknown, confirm?: string, user_activation?: boolean }
   | { "type": "thread_details", id: number, thread: string }
+  | { "type": "copy", id: number, text: string }
+  | { "type": "refresh", id: number }
   | { "type": "set_state", value?: unknown }
   | { "type": "key_down", key: string, ctrl: boolean, meta: boolean, alt: boolean, shift: boolean }
   | { "type": "key_up", key: string }

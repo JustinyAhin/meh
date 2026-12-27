@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"]
+  },
+  "exclude": ["**/view.ts", "../../extensions/**/view.ts"]
+}

@@ -205,6 +205,10 @@ impl ItsView {
         Some((good.its.clone(), good.at.clone().unwrap_or_default()))
     }
 
+    pub fn is_awaiting(&self) -> bool {
+        self.is_awaited
+    }
+
     pub fn is_slow_to_open(&self) -> bool {
         self.is_slow && self.picked.is_none()
     }
@@ -499,7 +503,7 @@ impl Shell {
         self.follows_its_view(of, cx);
     }
 
-    fn draw_its_view(&mut self, asks_again: bool, cx: &mut Context<Self>) {
+    pub(super) fn draw_its_view(&mut self, asks_again: bool, cx: &mut Context<Self>) {
         let Some(of) = self.what_is_here_of_an_account(cx) else {
             return;
         };
@@ -527,8 +531,12 @@ impl Shell {
             return;
         }
         let is_at = its.good.as_ref().map(|good| good.at.clone());
+        let trouble = its.trouble.as_ref().map(|its| sentence(&its.why));
         let failed = its.trouble.as_ref().filter(|_| its.failed_elsewhere());
         let failed = failed.map(|its| (its.at.clone().unwrap_or_default(), sentence(&its.why)));
+        if let Some(why) = trouble {
+            self.html_refresh_failed(&why, cx);
+        }
         if failed.is_some_and(|(at, why)| self.html_step_failed(&at, &why, cx)) {
             self.fields.its_view.trouble = None;
         }
@@ -555,12 +563,15 @@ impl Shell {
         clicked: Option<&Seen>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if self.is_still_in(clicked, cx) {
-            self.fields.its_view.opens(at.as_ref());
-            self.waits_for_its_view(None, cx);
-            self.look_in_its_view(at, window, cx);
+    ) -> bool {
+        if !self.is_still_in(clicked, cx) {
+            return false;
         }
+        let at = at.filter(|at| !at.is_null());
+        self.fields.its_view.opens(at.as_ref());
+        self.waits_for_its_view(None, cx);
+        self.look_in_its_view(at, window, cx);
+        true
     }
 
     pub(super) fn replaces_in_its_view(
@@ -569,11 +580,14 @@ impl Shell {
         clicked: Option<&Seen>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if self.is_still_in(clicked, cx) {
-            self.waits_for_its_view(None, cx);
-            self.look_in_its_view(Some(at), window, cx);
+    ) -> bool {
+        if !self.is_still_in(clicked, cx) {
+            return false;
         }
+        let at = (!at.is_null()).then_some(at);
+        self.waits_for_its_view(None, cx);
+        self.look_in_its_view(at, window, cx);
+        true
     }
 
     fn look_in_its_view(&mut self, at: Option<Value>, window: &mut Window, cx: &mut Context<Self>) {

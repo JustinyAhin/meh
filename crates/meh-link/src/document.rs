@@ -1,6 +1,6 @@
 use crate::api::views::PageFiles;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use meh_proto::ui::html_page::Theme;
+use meh_proto::ui::html_page::{Platform, Theme};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -16,6 +16,7 @@ pub struct Document {
 pub struct DocumentOptions<'a> {
     pub head: &'a str,
     pub theme: Theme,
+    pub platform: Platform,
     pub style: &'a Style,
     pub state: Option<&'a Value>,
 }
@@ -77,6 +78,7 @@ impl PageFiles {
         let DocumentOptions {
             head,
             theme,
+            platform,
             style,
             state,
         } = options;
@@ -87,12 +89,16 @@ impl PageFiles {
             Theme::Dark => "dark",
             Theme::Light => "light",
         };
+        let platform = match platform {
+            Platform::Desktop => "desktop",
+            Platform::Mobile => "mobile",
+        };
         let state = state.map(|its| {
             let its = escaped(&its.to_string());
             format!("<meta name=\"meh-state\" content=\"{its}\">")
         });
         let html = format!(
-            "<!doctype html><html data-theme=\"{scheme}\" style=\"color-scheme:{scheme};{}\">\
+            "<!doctype html><html data-theme=\"{scheme}\" data-platform=\"{platform}\" style=\"color-scheme:{scheme};{}\">\
              <meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
              {}{head}<script type=\"module\">{code}</script>{}",
             escaped(&style),
@@ -120,6 +126,7 @@ mod tests {
         files.document(&DocumentOptions {
             head: "<style></style><script>guards()</script>",
             theme: Theme::Dark,
+            platform: Platform::Desktop,
             style: &style,
             state,
         })

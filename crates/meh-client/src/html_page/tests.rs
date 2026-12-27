@@ -58,7 +58,12 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        let mut host = PageHost::new(Recorded::default(), "meh-app://frame/".into(), HEAD);
+        let mut host = PageHost::new(
+            Recorded::default(),
+            "meh-app://frame/".into(),
+            HEAD,
+            Platform::Desktop,
+        );
         host.set_look(&Look::of(Choice::System, true));
         host.handle_message(&json!({"type": "ready"}));
         Self { host, ids: 0 }
@@ -447,4 +452,57 @@ fn another_look_doesnt_load_it_again() {
     let commands = harness.commands();
     assert_eq!(commands[0]["type"], "set_theme");
     assert_eq!(commands.len(), 2, "the host and the page: {commands:?}");
+}
+
+#[test]
+fn copy_resolves_and_forwards_text_and_refresh_settles_on_show_or_failure() {
+    let mut harness = Harness::with(in_a_panel("tools"));
+    assert_eq!(
+        harness.request(json!({"type": "copy", "id": 1, "text": "hello"})),
+        Some(PageAction::Copy("hello".to_owned()))
+    );
+    assert_eq!(harness.events(), [json!({"type": "resolved", "id": 1})]);
+
+    assert_eq!(
+        harness.request(json!({"type": "refresh", "id": 2})),
+        Some(PageAction::Refresh)
+    );
+    assert_eq!(harness.events(), Vec::<Value>::new());
+    harness.host.show_fresh(in_a_panel("tools"), false);
+    assert_eq!(harness.events(), Vec::<Value>::new());
+    harness.host.show_fresh(in_a_panel("tools"), true);
+    assert_eq!(harness.events(), [json!({"type": "resolved", "id": 2})]);
+
+    assert_eq!(
+        harness.request(json!({"type": "refresh", "id": 3})),
+        Some(PageAction::Refresh)
+    );
+    assert!(harness.host.refresh_failed("Gateway is away"));
+    assert_eq!(
+        harness.events(),
+        [json!({"type": "rejected", "id": 3, "reason": "Gateway is away"})]
+    );
+    assert!(!harness.host.refresh_failed("again"));
+}
+
+#[test]
+fn document_marks_its_platform() {
+    let mut host = PageHost::new(
+        Recorded::default(),
+        "meh-app://frame/".into(),
+        HEAD,
+        Platform::Mobile,
+    );
+    host.set_look(&Look::of(Choice::System, true));
+    host.handle_message(&json!({"type": "ready"}));
+    host.show(in_a_panel("mobile"));
+    let commands = host.view().0.take();
+    let url = commands
+        .iter()
+        .find(|its| its["type"] == "load")
+        .and_then(|its| its["url"].as_str())
+        .unwrap();
+    let path = url.strip_prefix("meh-app://frame").unwrap();
+    let html = String::from_utf8(host.server().frame(path).html).unwrap();
+    assert!(html.contains("data-platform=\"mobile\""), "{html}");
 }

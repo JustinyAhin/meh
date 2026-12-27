@@ -68,7 +68,7 @@ impl Shell {
         }
         match then {
             Then::Does(action) => self.acts(action, None, clicked, window, cx),
-            Then::Opens(at) => self.look_at(at, clicked, window, cx),
+            Then::Opens(at) => drop(self.look_at(at, clicked, window, cx)),
         }
     }
 }

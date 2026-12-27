@@ -49,6 +49,14 @@ impl InProjects {
     pub(super) fn asked(&self) -> Option<&LookAtPage> {
         self.look.as_ref().map(LiveQuery::of)
     }
+
+    pub(super) fn asks_again(&self) -> bool {
+        let Some(look) = &self.look else {
+            return false;
+        };
+        look.asks_again();
+        true
+    }
 }
 
 impl Shell {
@@ -114,13 +122,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let why = why_not(&self.in_projects.shown());
+        let why = why_not(&self.in_projects.shown()).or_else(|| self.why_in_project_is_old());
         let left = self.in_projects.left.get(&page);
         let left = left.map(|its| its.looking.clone());
         let Some((why, at)) = why.zip(left) else {
             return;
         };
-        if self.html_step_failed(&at, &sentence(&why), cx) {
+        let why = sentence(&why);
+        self.html_refresh_failed(&why, cx);
+        if self.html_step_failed(&at, &why, cx) {
             let before = self.html.at().cloned().unwrap_or_default();
             let history = self.html.history.take();
             self.look_in_page(before, window, cx);
@@ -269,13 +279,19 @@ impl Shell {
         else {
             return div().into_any_element();
         };
-        let back = up.map(|up| self.back_to(up, cx));
         let shown = self.fields.its_view.shown().map(|(looked, _)| looked);
         if Self::is_html_page(shown.as_ref()) {
+            let page_up = shown.as_ref().and_then(|its| its.around.up.clone());
+            let back = match self.html_back(page_up.as_ref(), cx) {
+                Some(to) => to.map(|_| self.back_in_html(page_up, cx)),
+                None => up.map(|up| self.back_to(up, cx)),
+            };
             let row = row.map(|row| div().px(px(AROUND)).pb(px(AROUND)).child(group([row])));
-            let above = div().flex().flex_col().children(back).children(row);
-            return fills_a_page(Some(above), self.render_html_page(cx));
+            let above = (back.is_some() || row.is_some())
+                .then(|| div().flex().flex_col().children(back).children(row));
+            return fills_a_page(above, self.render_html_page(cx));
         }
+        let back = up.map(|up| self.back_to(up, cx));
         let view = view.map(|view| view.below_the_top());
         let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));
         let waits = self.fields.its_view.is_slow_to_open().then(|| {

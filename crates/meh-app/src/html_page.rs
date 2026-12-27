@@ -66,7 +66,12 @@ fn serve_pages(server: PageServer) -> Serve {
 impl Frame {
     fn new(window: &Window, cx: &mut App) -> Entity<Self> {
         let frames = format!("{}/", origin("meh-app", "frame"));
-        let host = PageHost::new(InWindow::default(), frames, meh_pages::VIEW_HEAD);
+        let host = PageHost::new(
+            InWindow::default(),
+            frames,
+            meh_pages::VIEW_HEAD,
+            meh_proto::ui::html_page::Platform::Desktop,
+        );
         let web = Rc::downgrade(&host.view().web);
         let names = InPage::default();
         let (post, mut posts) = unbounded_channel();
@@ -272,6 +277,7 @@ impl HtmlView {
         &mut self,
         page: Page,
         source: Source,
+        is_fresh: bool,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) {
@@ -302,7 +308,7 @@ impl HtmlView {
         let look = crate::look::look(cx).its;
         there.frame.update(cx, |frame, _| {
             frame.set_look(&look);
-            frame.show(page);
+            frame.show_fresh(page, is_fresh);
         });
     }
 

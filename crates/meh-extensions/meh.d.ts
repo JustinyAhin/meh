@@ -123,6 +123,7 @@ declare module "meh" {
   export type Search = { label: string; typed?: string; open?: { readonly [key: string]: Plain | undefined } };
 
   type Some<T> = T | false | "" | null | undefined;
+  type Many<T> = Some<T> | readonly Some<T>[];
   type Inside = View & { readonly up?: undefined; readonly search?: undefined; readonly data?: undefined };
   type HtmlView = View & { readonly data: Plain };
   type HtmlViewWithText = HtmlView & { readonly text: string };
@@ -135,7 +136,7 @@ declare module "meh" {
   export const ui: {
     under<Of extends View>(up: Plain, view: Of, more?: { trail?: Step[] }): Around & Of;
     search(it: Search, view: View & { readonly data?: undefined }): Around;
-    column(...children: Some<Inside>[]): View;
+    column(...children: Many<Inside>[]): View;
     heading(text: string): View;
     text(text: string): View;
     quiet(text: string): View;
@@ -154,24 +155,29 @@ declare module "meh" {
     table<const Head extends readonly string[]>(head: Columns<Head>, rows: string[][]): View;
     nothing(title: string, text?: string): View;
     pick(label: string, choices: Choice<Plain>[], more?: { chosen?: Plain; does?: string; none?: string; create?: Choice<Plain>; detail?: string }): View;
-    buttons(...buttons: Some<Button>[]): View;
+    buttons(...buttons: Many<Button>[]): View;
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: undefined }): Button;
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: Asks }): AskingButton;
     link(label: string, url: string): Button;
   };
 
-  export type RenderContext<Data = Json> = { readonly at?: Json; readonly data: Data; readonly theme: "dark" | "light"; readonly threads?: ThreadActivities };
-  type OpenTarget =
-    | { at: Plain; replace?: boolean; thread?: undefined; link?: undefined }
+  export type Theme = "dark" | "light";
+  export type Platform = "desktop" | "mobile";
+  type DefaultPlain<T> = [T] extends [Json] ? ([Json] extends [T] ? Plain : T) : T;
+  export type RenderContext<Data = Json, At = Json> = { readonly at?: At; readonly data: Data; readonly theme: Theme; readonly platform: Platform; readonly threads?: ThreadActivities };
+  export type OpenTarget<At = Plain> =
+    | { at: At; replace?: boolean; thread?: undefined; link?: undefined }
     | { thread: string; at?: undefined; replace?: undefined; link?: undefined }
     | { link: string; at?: undefined; replace?: undefined; thread?: undefined };
-  export interface Meh<Data = Json> {
-    on_render(fn: (context: RenderContext<Data>) => void): void;
-    open(target: OpenTarget): Promise<void>;
+  export interface Meh<Data = Json, State = Json, At = Json> {
+    on_render(fn: (context: RenderContext<Data, At>) => void): void;
+    open(target: OpenTarget<DefaultPlain<At>>): Promise<void>;
     run_action(name: string, options?: { about?: Plain; confirm?: string }): Promise<ActionResult>;
     thread_details(thread: string): Promise<ThreadDetails>;
-    set_state(value: Plain | undefined): void;
-    readonly state: Json | undefined;
+    copy(text: string): Promise<void>;
+    refresh(): Promise<void>;
+    set_state(value: DefaultPlain<State> | undefined): void;
+    readonly state: State | undefined;
   }
   export type Color = "--meh-background" | "--meh-raised" | "--meh-raised-more" | "--meh-line" | "--meh-text" | "--meh-quiet" | "--meh-focus" | "--meh-needs-you" | "--meh-failed" | "--meh-news" | "--meh-added" | "--meh-removed" | "--meh-red" | "--meh-green" | "--meh-yellow" | "--meh-blue" | "--meh-magenta" | "--meh-cyan";
   export type Font = "--meh-font" | "--meh-mono";

@@ -781,6 +781,7 @@ fn views() -> String {
         let document = files.document(&DocumentOptions {
             head: "%HEAD%<script>%BRIDGE%</script>",
             theme: *theme,
+            platform: meh_proto::ui::html_page::Platform::Desktop,
             style,
             state: Some(&json!("%STATE%")),
         });

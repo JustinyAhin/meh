@@ -1,9 +1,9 @@
-import type { PageEvent, PageRequest, Theme } from "../proto.ts";
+import type { PageEvent, PageRequest, Platform, Theme } from "../proto.ts";
 import { MAX_MESSAGE_BYTES, MAX_STATE_BYTES } from "./limits.ts";
 
 type Json = unknown;
 type Target = { at?: Json; replace?: boolean; thread?: string; link?: string };
-type RenderContext = { at?: Json; data: Json; threads?: Json; theme: Theme };
+type RenderContext = { at?: Json; data: Json; threads?: Json; theme: Theme; platform: Platform };
 type Pending = { resolve(result: Json): void; reject(error: Error): void };
 
 const STATE_INTERVAL_MS = 100;
@@ -11,6 +11,9 @@ const NEEDS_ACTIVATION = "It needs a click or a key";
 const MODIFIER_KEY = /^(?:Shift|Control|Alt|Meta|CapsLock)$/;
 const EDITING_KEY = /^(?:[acvxyz]|Insert|Delete|Backspace|Home|End|Arrow.+)$/i;
 const REPORTED_KEY_UP = /^(?:Escape|i|Control|Meta)$/i;
+
+const encoder = new TextEncoder();
+const byteLength = (text: string) => encoder.encode(text).length;
 
 const root = document.documentElement;
 const { port1: port, port2: remotePort } = new MessageChannel();
@@ -30,7 +33,7 @@ const request = (method: string, create: (id: number) => PageRequest, needsActiv
     if (needsActivation && !hasActivation()) return fail(new Error(NEEDS_ACTIVATION));
     const id = ++lastId;
     const message = create(id);
-    if (JSON.stringify(message).length > MAX_MESSAGE_BYTES) return fail(new Error("That's too big"));
+    if (byteLength(JSON.stringify(message)) > MAX_MESSAGE_BYTES) return fail(new Error("That's too big"));
     flushState();
     pending.set(id, { resolve, reject: fail });
     post(message);
@@ -55,12 +58,15 @@ const scheduleState = () => {
     if (!isStateSent) scheduleState();
   }, STATE_INTERVAL_MS);
 };
+addEventListener("pagehide", flushState);
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flushState());
 
 let theme = (root.dataset["theme"] ?? "dark") as Theme;
+const platform = (root.dataset["platform"] ?? "desktop") as Platform;
 let onRender: ((context: RenderContext) => void) | undefined;
-let context: Omit<RenderContext, "theme"> | undefined;
+let context: Omit<RenderContext, "theme" | "platform"> | undefined;
 const render = () => {
-  if (onRender && context) onRender({ ...context, theme });
+  if (onRender && context) onRender({ ...context, theme, platform });
 };
 
 const settle = (id: number, finish: (call: Pending) => void) => {
@@ -121,9 +127,11 @@ const meh = {
   run_action: (name: string, { about, confirm }: { about?: Json; confirm?: string } = {}) =>
     request("run_action", (id) => ({ type: "run_action", id, name, about, ...(confirm && { confirm }), user_activation: hasActivation() }), !!confirm),
   thread_details: (thread: string) => request("thread_details", (id) => ({ type: "thread_details", id, thread })),
+  copy: (text: string) => request("copy", (id) => ({ type: "copy", id, text: String(text) }), true),
+  refresh: () => request("refresh", (id) => ({ type: "refresh", id })),
   set_state(value: Json) {
     const text = JSON.stringify(value) as string | undefined;
-    if (text !== undefined && text.length > MAX_STATE_BYTES) throw new Error("meh.set_state: It can have 4 KB at most");
+    if (text !== undefined && byteLength(text) > MAX_STATE_BYTES) throw new Error("meh.set_state: It can have 4 KB at most");
     if (text === state) return;
     state = text;
     isStateSent = false;

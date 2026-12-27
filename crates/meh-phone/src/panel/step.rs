@@ -187,6 +187,27 @@ impl Step {
         self.look.as_ref()?.without_drawing().here().cloned()
     }
 
+    pub fn is_fresh(&self) -> bool {
+        self.look
+            .as_ref()
+            .is_some_and(|look| matches!(look.without_drawing().is(), Fresh::Now))
+    }
+
+    pub fn why_failed(&self) -> Option<String> {
+        let now = self.look.as_ref()?.without_drawing();
+        match now {
+            Shows::Not { why } => Some(why),
+            Shows::Here { answer, is } => match &answer.is {
+                Saw::Failed(why) if is != Fresh::Coming => Some(why.clone()),
+                _ => match is {
+                    Fresh::Failed(why) => Some(why),
+                    _ => None,
+                },
+            },
+            Shows::Before { .. } | Shows::NotYet { .. } => None,
+        }
+    }
+
     pub fn now(&mut self) -> Now {
         let Some(look) = &self.look else {
             return Now::NotYet { is_slow: false };

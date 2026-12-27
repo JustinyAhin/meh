@@ -206,6 +206,7 @@ const quickChecks = () => [
   run('rules for code', ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden']),
   run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
+  run('extension sandbox types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions/tsconfig.main.json']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
   run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),

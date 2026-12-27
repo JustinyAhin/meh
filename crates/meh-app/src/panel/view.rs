@@ -391,7 +391,7 @@ impl Shell {
         let clicked = self.view_now();
         let follow = cx.listener(move |shell, _, window, cx| match &to {
             To::Thread(thread) => shell.go(At::Thread(*thread), window, cx),
-            To::View(open) => shell.look_at(open.clone(), &clicked, window, cx),
+            To::View(open) => drop(shell.look_at(open.clone(), &clicked, window, cx)),
         });
         Box::new(follow)
     }

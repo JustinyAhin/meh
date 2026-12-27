@@ -290,3 +290,24 @@ fn a_page_that_keeps_leaving_is_closed_and_says_why() {
     page.its.looks(json!({"step": 1, "again": true}));
     page.its.receives("load");
 }
+
+#[test]
+fn a_page_copies_text_and_refreshes_in_place() {
+    let mut page = TestPage::open(&rendered("all"));
+    assert_eq!(page.event("render")["data"], json!({"only": "all"}));
+
+    page.request(&json!({"type": "copy", "id": 1, "text": "copied"}));
+    assert_eq!(page.event("resolved")["id"], 1);
+    assert_eq!(page.its.hears("copy")["text"], "copied");
+
+    page.request(&json!({"type": "refresh", "id": 2}));
+    page.its.answers(&rendered("fresh"));
+    assert_eq!(page.event("render")["data"], json!({"only": "fresh"}));
+    assert_eq!(page.event("resolved")["id"], 2);
+
+    page.its.bench.actor.board.is_cut_off();
+    page.request(&json!({"type": "refresh", "id": 3}));
+    let rejected = page.event("rejected");
+    assert_eq!(rejected["id"], 3);
+    assert_eq!(rejected["reason"], meh_client::html_page::GATEWAY_IS_AWAY);
+}

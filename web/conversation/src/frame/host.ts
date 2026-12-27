@@ -3,6 +3,7 @@ import { MAX_MESSAGE_BYTES } from "./limits.ts";
 
 type LoadedPage = { document: number; frame: HTMLIFrameElement; port: MessagePort | null };
 
+const encoder = new TextEncoder();
 const ipc = (window as unknown as { ipc: { postMessage(message: string): void } }).ipc;
 let token = "";
 let loaded: LoadedPage | null = null;
@@ -57,7 +58,7 @@ addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => 
   if (!("view" in data) || !port || loaded.port) return;
   loaded.port = port;
   port.onmessage = ({ data }) => {
-    if (typeof data === "string" && data.length <= MAX_MESSAGE_BYTES) send({ type: "message", document: from, message: data });
+    if (typeof data === "string" && encoder.encode(data).length <= MAX_MESSAGE_BYTES) send({ type: "message", document: from, message: data });
   };
   send({ type: "loaded", document: from });
 });

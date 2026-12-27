@@ -1,6 +1,7 @@
 package tools.meh.phone
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -102,6 +104,24 @@ fun HtmlPage(gateway: Gateway, isSeen: Boolean) {
 @Composable
 fun ConfirmsHtmlAction(gateway: Gateway) {
     val asked = gateway.html.confirmation ?: return
+    val number = asked.getLong("number")
+    val covered = LocalCovered.current
+    val context = LocalContext.current
+    LaunchedEffect(covered, number) {
+        if (covered && gateway.html.confirmation?.optLong("number") == number) {
+            gateway.html.answer(asked, false)
+        }
+    }
+    DisposableEffect(number) {
+        onDispose {
+            if ((context as? Activity)?.isChangingConfigurations != true &&
+                gateway.html.confirmation?.optLong("number") == number
+            ) {
+                gateway.html.answer(asked, false)
+            }
+        }
+    }
+    if (covered) return
     val answer = { yes: Boolean -> gateway.html.answer(asked, yes) }
     ConfirmAction(asked.str("question"), asked.str("button"), { answer(false) }, { answer(true) }) {}
 }

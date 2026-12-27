@@ -514,14 +514,16 @@ It can import only types, and `meh` is there already. Put what comes from a thre
 
 | | |
 | --- | --- |
-| `meh.on_render(fn)` | Calls `fn` when the page is ready, and again whenever something is different, with `at`, `data`, `theme` and `threads` |
+| `meh.on_render(fn)` | Calls `fn` when the page is ready, and again whenever something is different, with `at`, `data`, `theme`, `platform` (`"desktop"` or `"mobile"`) and `threads` |
 | `meh.open({ at })` | Draws `main.ts` again with this `at`, and `null` goes back to the start. **Back** leads here again, unless `replace` is `true`: use that for a filter or while someone types |
 | `meh.open({ thread })`, `meh.open({ link })` | Opens a thread, or a web page in the browser |
 | `meh.run_action(name, { about, confirm })` | Runs one of the `actions` of the panel. With `confirm`, meh asks that question first. The `status` of what it gives back is `done`, `changed`, `refused` or `unknown`. A page has no actions |
 | `meh.thread_details(thread)` | The plan, steps, files and answer of one of its `threads` |
+| `meh.copy(text)` | Copies `text` to the clipboard. Needs a click or a key first |
+| `meh.refresh()` | Asks meh to run `main.ts` again and update the page |
 | `meh.set_state(value)`, `meh.state` | JSON that's there again when the page is shown again, until the app is closed |
 
-Opening another thread, opening a link, or running an action that sends or starts something only works right after a click or key
+Opening another thread, opening a link, copying text, or running an action that sends or starts something only works right after a click or key
 press, so call those from a `click` handler. Other actions can run without user input; every open app runs them, so make sure they
 can save the same thing twice without harm.
 

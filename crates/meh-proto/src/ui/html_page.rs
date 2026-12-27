@@ -23,6 +23,15 @@ pub enum Theme {
     Light,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Platform {
+    Desktop,
+    Mobile,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -72,6 +81,13 @@ pub enum PageRequest {
     ThreadDetails {
         id: u64,
         thread: String,
+    },
+    Copy {
+        id: u64,
+        text: String,
+    },
+    Refresh {
+        id: u64,
     },
     SetState {
         #[serde(
@@ -186,6 +202,8 @@ mod tests {
             json!({"type": "open", "id": 1, "target": {"kind": "link", "link": "https://a.dev"}}),
             json!({"type": "run_action", "id": 2, "name": "asks", "about": null, "confirm": "Ask?", "user_activation": true}),
             json!({"type": "thread_details", "id": 3, "thread": "a"}),
+            json!({"type": "copy", "id": 4, "text": "hello"}),
+            json!({"type": "refresh", "id": 5}),
             json!({"type": "set_state"}),
             json!({"type": "set_state", "value": {"x": 1}}),
             json!({"type": "pointer_down"}),
@@ -208,6 +226,11 @@ mod tests {
             json!({"type": "run_action", "id": 1, "name": {"name": "asks"}}),
             json!({"type": "run_action", "id": 1, "name": "asks", "from": "another"}),
             json!({"type": "run_action", "id": 1, "name": "asks", "confirm": true}),
+            json!({"type": "copy", "id": 1}),
+            json!({"type": "copy", "id": 1, "text": 123}),
+            json!({"type": "copy", "text": "a"}),
+            json!({"type": "refresh"}),
+            json!({"type": "refresh", "id": 1, "extra": true}),
             json!({"type": "set_state", "value": "a".repeat(MAX_STATE_BYTES)}),
             json!({"type": "run_action", "id": 1, "name": "asks", "about": "a".repeat(MAX_MESSAGE_BYTES)}),
         ] {

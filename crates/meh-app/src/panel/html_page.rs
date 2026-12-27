@@ -11,7 +11,7 @@ use meh_client::{
         CONTINUE, GATEWAY_IS_AWAY, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey, PageLocation,
         RequestRef,
     },
-    query::Shows,
+    query::{Fresh, Shows},
     views::Clicks,
 };
 use meh_link::api::views::{ClickInPanel, LookAtPanel, Looked, ReadThreadDetails, Saw};
@@ -31,6 +31,7 @@ struct Source {
     title: String,
     at: Value,
     looked: Arc<Looked>,
+    is_fresh: bool,
 }
 
 fn is_gone(key: Option<&PageKey>, board: &Board) -> bool {
@@ -40,11 +41,11 @@ fn is_gone(key: Option<&PageKey>, board: &Board) -> bool {
 pub(super) fn why_not(now: &Shows<Looked>) -> Option<String> {
     match now {
         Shows::Not { why } => Some(why.clone()),
-        Shows::Here { answer, .. } => match &answer.is {
+        Shows::Here { answer, is } if *is != Fresh::Coming => match &answer.is {
             Saw::Failed(why) => Some(why.clone()),
             Saw::View(_) => None,
         },
-        Shows::Before { .. } | Shows::NotYet { .. } => None,
+        Shows::Here { .. } | Shows::Before { .. } | Shows::NotYet { .. } => None,
     }
 }
 
@@ -56,6 +57,11 @@ impl Shell {
             At::Thread(thread) if self.is_side_open() => {
                 let looked = self.side.view.clone();
                 let looked = looked.filter(|_| self.side_trouble(cx).is_none());
+                let is_fresh = self
+                    .side
+                    .look
+                    .as_ref()
+                    .is_some_and(|look| matches!(look.without_drawing().is(), Fresh::Now));
                 let tab = self.side.tabs.current().map(|tab| tab.name.clone());
                 looked
                     .zip(self.side.tool())
@@ -65,28 +71,37 @@ impl Shell {
                         title: tab.unwrap_or_default(),
                         at: self.side.shown_at.clone(),
                         looked,
+                        is_fresh,
                     })
             }
             At::Extension(project, _) => match self.in_projects.shown() {
                 Shows::Before { .. } => return Visible::Loading,
-                now => now.here().cloned().and_then(|looked| {
-                    let of = self.in_projects.asked()?;
-                    Some(Source {
-                        extension: of.extension.clone(),
-                        location: PageLocation::Project(project),
-                        title: title(),
-                        at: of.at.clone().unwrap_or_default(),
-                        looked,
+                now => {
+                    let is_fresh = matches!(now.is(), Fresh::Now);
+                    now.here().cloned().and_then(|looked| {
+                        let of = self.in_projects.asked()?;
+                        Some(Source {
+                            extension: of.extension.clone(),
+                            location: PageLocation::Project(project),
+                            title: title(),
+                            at: of.at.clone().unwrap_or_default(),
+                            looked,
+                            is_fresh,
+                        })
                     })
-                }),
+                }
             },
-            At::PageOfAccount(id) => self.fields.its_view.shown().map(|(looked, at)| Source {
-                extension: id.to_string(),
-                location: PageLocation::Account,
-                title: title(),
-                at,
-                looked,
-            }),
+            At::PageOfAccount(id) => {
+                let is_fresh = !self.fields.its_view.is_awaiting();
+                self.fields.its_view.shown().map(|(looked, at)| Source {
+                    extension: id.to_string(),
+                    location: PageLocation::Account,
+                    title: title(),
+                    at,
+                    looked,
+                    is_fresh,
+                })
+            }
             _ => None,
         };
         its.map_or(Visible::Nothing, Visible::Page)
@@ -104,7 +119,11 @@ impl Shell {
             title,
             at,
             looked,
+            is_fresh,
         } = its;
+        if self.link(cx).is_none() || self.hub.read(cx).board.has_lost_its_gateway() {
+            self.html_refresh_failed(GATEWAY_IS_AWAY, cx);
+        }
         if self.html.is_the_same(&looked, location, &at) {
             let key = self.html.key(cx);
             if is_gone(key.as_ref(), &self.hub.read(cx).board) {
@@ -125,7 +144,9 @@ impl Shell {
                 )
             });
         match page.filter(|page| page.key.is_available(board)) {
-            Some(page) => self.html.show(page, (looked, location, at), window, cx),
+            Some(page) => self
+                .html
+                .show(page, (looked, location, at), is_fresh, window, cx),
             None => self.html.unload(cx),
         }
     }
@@ -154,6 +175,11 @@ impl Shell {
             self.html.history = self.html.previous.take();
         }
         has_failed
+    }
+
+    pub(super) fn html_refresh_failed(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
+        let fail = |host: &mut PageHost<InWindow>| host.refresh_failed(why);
+        self.html.with_host(cx, fail).unwrap_or_default()
     }
 
     pub(super) fn html_back(&self, up: Option<&Value>, cx: &App) -> Option<Option<Value>> {
@@ -185,15 +211,25 @@ impl Shell {
                 let from = self.html.at().cloned().unwrap_or_default();
                 let history = self.html.history_after((&from, at), *replace, cx);
                 let previous = self.html.history.take();
-                if *replace && let At::PageOfAccount(_) = self.at {
-                    return self.replaces_in_its_view(at.clone(), clicked.as_ref(), window, cx);
+                let moved = if *replace && let At::PageOfAccount(_) = self.at {
+                    self.replaces_in_its_view(at.clone(), clicked.as_ref(), window, cx)
+                } else {
+                    self.look_at(at.clone(), &clicked, window, cx)
+                };
+                if moved {
+                    (self.html.history, self.html.previous) = (history, previous);
+                } else {
+                    self.html.history = previous;
                 }
-                self.look_at(at.clone(), &clicked, window, cx);
-                (self.html.history, self.html.previous) = (history, previous);
             }
             PageAction::Loaded => self.html.focus_once_loaded(cx),
             PageAction::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
             PageAction::OpenLink(url) => self.open_link(url, window, cx),
+            PageAction::Copy(text) => {
+                #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            }
+            PageAction::Refresh => self.refresh_html_page(cx),
             PageAction::RunAction {
                 request,
                 action,
@@ -227,6 +263,31 @@ impl Shell {
             PageAction::PointerDown => {
                 self.is_used_in_a_page(cx);
                 self.a_page_was_pressed(window, cx);
+            }
+        }
+    }
+
+    fn refresh_html_page(&mut self, cx: &mut Context<Self>) {
+        if self.link(cx).is_none() || self.hub.read(cx).board.has_lost_its_gateway() {
+            self.html_refresh_failed(GATEWAY_IS_AWAY, cx);
+            return;
+        }
+        match self.at {
+            At::Thread(_) if self.is_side_open() => {
+                if let Some(look) = &self.side.look {
+                    look.asks_again();
+                } else {
+                    self.html_refresh_failed(PAGE_IS_GONE, cx);
+                }
+            }
+            At::Extension(..) => {
+                if !self.in_projects.asks_again() {
+                    self.html_refresh_failed(PAGE_IS_GONE, cx);
+                }
+            }
+            At::PageOfAccount(_) => self.draw_its_view(true, cx),
+            _ => {
+                self.html_refresh_failed(PAGE_IS_GONE, cx);
             }
         }
     }

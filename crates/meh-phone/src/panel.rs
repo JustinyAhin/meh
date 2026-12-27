@@ -375,12 +375,27 @@ impl Panel {
             return Visible::Loading(place);
         }
         match self.step.now() {
-            Now::Here(looked) if looked.page.is_some() => {
-                Visible::Page(Source { place, at, looked })
-            }
+            Now::Here(looked) if looked.page.is_some() => Visible::Page(Source {
+                place,
+                at,
+                looked,
+                is_fresh: self.step.is_fresh(),
+            }),
             Now::Picked { .. } | Now::NotYet { .. } => Visible::Loading(place),
             Now::Here(_) | Now::Failed { .. } => Visible::Nothing,
         }
+    }
+
+    pub fn refresh_html(&mut self) -> bool {
+        if !self.is_held || self.on.is_none() {
+            return false;
+        }
+        self.step.asks_again();
+        true
+    }
+
+    pub fn failed_html_refresh(&self) -> Option<String> {
+        self.step.why_failed()
     }
 
     pub fn failed_html_step(&mut self) -> Option<(Option<Value>, String)> {

@@ -8,7 +8,7 @@ use meh_link::{
 use meh_proto::{
     extension::{Package, Reported, SampledPage, shortened},
     ui::html_page::{
-        NO_ACTIONS, NO_THREADS, OpenTarget, PageEvent, PageRequest, Theme, UNKNOWN_THREAD,
+        NO_ACTIONS, NO_THREADS, OpenTarget, PageEvent, PageRequest, Platform, Theme, UNKNOWN_THREAD,
     },
 };
 use serde::Deserialize as _;
@@ -67,6 +67,13 @@ impl Viewport {
 
     fn style(&self) -> Style {
         Style::deserialize(&LOOK["styles"][self.name()]).unwrap_or_default()
+    }
+
+    fn platform(&self) -> Platform {
+        match self.size.0 < 600 {
+            true => Platform::Mobile,
+            false => Platform::Desktop,
+        }
     }
 }
 
@@ -179,6 +186,7 @@ impl Session<'_> {
         let document = files.document(&DocumentOptions {
             head: HEAD,
             theme: viewport.theme,
+            platform: viewport.platform(),
             style: &viewport.style(),
             state: None,
         });
@@ -305,6 +313,16 @@ impl Session<'_> {
                 (id, Ok(Some(json!(result))))
             }
             Ok(PageRequest::ThreadDetails { id, thread }) => (id, self.details(&thread).map(Some)),
+            Ok(PageRequest::Copy { id, text }) => {
+                self.actions
+                    .push(format!("It copied {}.", abbreviated(&json!(text))));
+                (id, Ok(None))
+            }
+            Ok(PageRequest::Refresh { id }) => {
+                self.actions.push("It refreshed.".to_owned());
+                renders = true;
+                (id, self.update(self.state.clone()).await.map(|()| None))
+            }
             Ok(_) => return Ok(false),
         };
         renders &= answer.is_ok();

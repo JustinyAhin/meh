@@ -23,8 +23,8 @@ use meh_link::{
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     ui::html_page::{
-        MAX_PENDING_REQUESTS, NO_ACTIONS, NO_THREADS, OpenTarget, PageEvent, PageRequest, Theme,
-        UNKNOWN_THREAD,
+        MAX_PENDING_REQUESTS, NO_ACTIONS, NO_THREADS, OpenTarget, PageEvent, PageRequest, Platform,
+        Theme, UNKNOWN_THREAD,
     },
 };
 use rand::RngExt as _;
@@ -115,6 +115,8 @@ pub enum PageAction {
         request: RequestRef,
         read: ReadThreadDetails,
     },
+    Copy(String),
+    Refresh,
     KeyDown {
         key: String,
         ctrl: bool,
@@ -268,6 +270,7 @@ struct LoadedPage {
     has_loaded: bool,
     loads: u8,
     opening: Option<(u64, Option<Value>)>,
+    refreshing: Option<u64>,
     pending: BTreeSet<u64>,
 }
 
@@ -275,6 +278,7 @@ pub struct PageHost<V> {
     view: V,
     head: &'static str,
     origin: String,
+    platform: Platform,
     server: PageServer,
     token: String,
     is_ready: bool,
@@ -286,11 +290,12 @@ pub struct PageHost<V> {
 }
 
 impl<V: View> PageHost<V> {
-    pub fn new(view: V, origin: String, head: &'static str) -> Self {
+    pub fn new(view: V, origin: String, head: &'static str, platform: Platform) -> Self {
         Self {
             view,
             head,
             origin,
+            platform,
             server: PageServer(Arc::new(Mutex::new(Addresses::new(Gates::default())))),
             token: format!("{:032x}", rand::rng().random::<u128>()),
             is_ready: false,
@@ -364,6 +369,10 @@ impl<V: View> PageHost<V> {
     }
 
     pub fn show(&mut self, page: Page) {
+        self.show_fresh(page, true);
+    }
+
+    pub fn show_fresh(&mut self, page: Page, is_fresh: bool) {
         if self
             .closed
             .as_ref()
@@ -374,13 +383,14 @@ impl<V: View> PageHost<V> {
         match &mut self.loaded {
             Some(loaded) if loaded.page.key == page.key => {
                 let opened = loaded.opening.take_if(|(_, at)| *at == page.at);
+                let refreshed = is_fresh.then(|| loaded.refreshing.take()).flatten();
                 let is_new = loaded.page != page;
                 loaded.page = page;
                 if is_new {
                     let render = loaded.page.render_event();
                     self.post(&render);
                 }
-                if let Some((id, _)) = opened {
+                for id in opened.map(|(id, _)| id).into_iter().chain(refreshed) {
                     self.post(&PageEvent::Resolved { id, result: None });
                 }
             }
@@ -392,6 +402,7 @@ impl<V: View> PageHost<V> {
                     has_loaded: false,
                     loads: 0,
                     opening: None,
+                    refreshing: None,
                     pending: BTreeSet::new(),
                 });
                 self.load();
@@ -408,10 +419,12 @@ impl<V: View> PageHost<V> {
         loaded.loads += 1;
         loaded.has_loaded = false;
         loaded.opening = None;
+        loaded.refreshing = None;
         loaded.pending.clear();
         let document = loaded.page.files.document(&DocumentOptions {
             head: self.head,
             theme: look.page_theme(),
+            platform: self.platform,
             style: &look.page_style(),
             state: saved_state(&loaded.page.key).as_ref(),
         });
@@ -468,6 +481,15 @@ impl<V: View> PageHost<V> {
             self.post(&PageEvent::Rejected { id, reason });
         }
         opening.is_some()
+    }
+
+    pub fn refresh_failed(&mut self, reason: &str) -> bool {
+        let refreshing = self.loaded.as_mut().and_then(|its| its.refreshing.take());
+        if let Some(id) = refreshing {
+            let reason = reason.to_owned();
+            self.post(&PageEvent::Rejected { id, reason });
+        }
+        refreshing.is_some()
     }
 
     pub fn handle_message(&mut self, message: &Value) -> Option<PageAction> {
@@ -592,6 +614,19 @@ impl<V: View> PageHost<V> {
                         from: key.from.clone(),
                     },
                 }
+            }
+            PageRequest::Copy { id, text } => {
+                self.post(&PageEvent::Resolved { id, result: None });
+                PageAction::Copy(text)
+            }
+            PageRequest::Refresh { id } => {
+                if let Some(before) = loaded.refreshing.replace(id) {
+                    self.post(&PageEvent::Resolved {
+                        id: before,
+                        result: None,
+                    });
+                }
+                PageAction::Refresh
             }
             PageRequest::SetState { value } => {
                 save_state(&loaded.page.key, value);

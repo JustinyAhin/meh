@@ -23,6 +23,7 @@ pub struct Source {
     pub place: Where,
     pub at: Option<Value>,
     pub looked: Arc<Looked>,
+    pub is_fresh: bool,
 }
 
 struct Confirmation {
@@ -74,7 +75,12 @@ fn page(board: &Board, source: &Source) -> Option<Page> {
 impl HtmlView {
     pub fn new(to: ToApp) -> Self {
         Self {
-            host: PageHost::new(to, "meh-app://frame/".into(), meh_pages::VIEW_HEAD),
+            host: PageHost::new(
+                to,
+                "meh-app://frame/".into(),
+                meh_pages::VIEW_HEAD,
+                meh_proto::ui::html_page::Platform::Mobile,
+            ),
             source: None,
             confirmation: None,
             last_number: 0,
@@ -103,8 +109,9 @@ impl HtmlView {
         };
         let is_another = self.host.key() != Some(&page.key);
         let closed = if is_another { self.close() } else { None };
+        let is_fresh = source.is_fresh;
         self.host.set_look(look);
-        self.host.show(page);
+        self.host.show_fresh(page, is_fresh);
         self.source = Some(source);
         closed
     }

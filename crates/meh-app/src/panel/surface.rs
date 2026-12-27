@@ -20,14 +20,20 @@ impl Shell {
         clicked: &Clicked,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let open = open.into();
         match self.at {
-            At::Extension(..) => self.look_in_page(open.unwrap_or_default(), window, cx),
+            At::Extension(..) => {
+                self.look_in_page(open.unwrap_or_default(), window, cx);
+                true
+            }
             at if at.draws_in_an_account() => {
                 self.looks_in_its_view(open, clicked.as_ref(), window, cx)
             }
-            _ => self.show_tool(open.unwrap_or_default(), window, cx),
+            _ => {
+                self.show_tool(open.unwrap_or_default(), window, cx);
+                true
+            }
         }
     }
 

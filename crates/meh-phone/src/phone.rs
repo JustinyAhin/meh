@@ -2187,6 +2187,11 @@ impl Actor {
         if let Some((at, why)) = self.panel.failed_html_step() {
             self.html.open_failed(at.as_ref(), &sentence(&why));
         }
+        if self.board.link.is_none() || self.board.has_lost_its_gateway() {
+            self.html.refresh_failed(GATEWAY_IS_AWAY);
+        } else if let Some(why) = self.panel.failed_html_refresh() {
+            self.html.refresh_failed(&sentence(&why));
+        }
         let visible = self.panel.visible_page();
         let closed = self.html.sync(visible, &self.board, &self.look);
         self.panel.html_problem = self.html.problem();
@@ -2207,6 +2212,18 @@ impl Actor {
                 Some(thread) => self.open_thread_from_html(thread),
                 None => self.open_link(&url),
             },
+            Some(PageAction::Copy(text)) => {
+                self.tell(json!({"heard": "copy", "text": text}));
+            }
+            Some(PageAction::Refresh) => {
+                if self.board.link.is_none() || self.board.has_lost_its_gateway() {
+                    self.html.refresh_failed(GATEWAY_IS_AWAY);
+                } else if self.panel.refresh_html() {
+                    self.dirty = true;
+                } else {
+                    self.html.refresh_failed(PAGE_IS_GONE);
+                }
+            }
             Some(PageAction::RunAction {
                 request,
                 action,

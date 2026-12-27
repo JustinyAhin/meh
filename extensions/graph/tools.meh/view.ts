@@ -1,7 +1,7 @@
 import type { ActivityGroup, ActivityGroupDetails, ActivityStep, Change, Meh, Subagent, SubagentDetails, ThreadActivity, ThreadDetails } from "meh";
 import type { Data } from "./main";
 
-declare const meh: Meh<Data>;
+declare const meh: Meh<Data, SavedState>;
 
 type Kind = "thread" | "edits" | "runs" | "reads" | "uses" | "subagent";
 type BoxState = "running" | "needs-you" | "failed" | "waiting" | "unread" | "done" | "stopped";
@@ -176,7 +176,7 @@ let edges: Edge[] = [];
 let cards = new Map<string, Card>();
 let canvasSize = { width: 0, height: 0 };
 const INITIAL_VIEW: View = { x: MARGIN, y: MARGIN_TOP, zoom: 1 };
-const savedState = meh.state as SavedState | undefined;
+const savedState = meh.state;
 let view = savedState?.view ?? INITIAL_VIEW;
 let follow = savedState?.follow ?? "running";
 let selected = savedState?.selected;

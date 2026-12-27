@@ -249,12 +249,15 @@ impl Shell {
         let Some(now) = self.side.look.as_ref().map(|look| look.without_drawing()) else {
             return;
         };
-        if let Some(why) = why_not(&now)
-            && self.side.looking != self.side.shown_at
-            && self.html_step_failed(&self.side.looking.clone(), &sentence(&why), cx)
-        {
-            self.side.looking = self.side.shown_at.clone();
-            return self.follow_look(window, cx);
+        if let Some(why) = why_not(&now).or_else(|| now.why_not()) {
+            let why = sentence(&why);
+            self.html_refresh_failed(&why, cx);
+            if self.side.looking != self.side.shown_at
+                && self.html_step_failed(&self.side.looking.clone(), &why, cx)
+            {
+                self.side.looking = self.side.shown_at.clone();
+                return self.follow_look(window, cx);
+            }
         }
         match self.side.takes(now) {
             Came::Nothing => return,
