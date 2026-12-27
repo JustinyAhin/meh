@@ -167,7 +167,7 @@ const context: ViewContext = {
   jumpToMessage(seq) {
     returning = null;
     wanted = { seq, words: [], smooth: true };
-    goToWanted();
+    goToWanted(true);
   },
   asking,
   opened,
@@ -627,17 +627,20 @@ function pointAgain(): HTMLElement | null {
   return line;
 }
 
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+
 function pointAtNothing() {
+  clearTimeout(highlightTimer);
   conversation.el.querySelector(".jump-target")?.classList.remove("jump-target");
   pointedOut = null;
   pointOut(null);
 }
 
-function goToWanted() {
+function goToWanted(explicit = false) {
   const event = wanted && log.at(wanted.seq);
   if (!wanted) return;
   if (!event) {
-    if (wanted.seq < log.first && stoppedBefore !== log.first) requestOlder(false);
+    if (wanted.seq < log.first && (explicit || stoppedBefore !== log.first)) requestOlder(false);
     return;
   }
   const { words, smooth, seq } = wanted;
@@ -652,6 +655,7 @@ function goToWanted() {
   wanted = null;
   const spot = turns.spot(event);
   if (!spot) return;
+  pointAtNothing();
   pointedOut = { spot, words };
   const target = pointAgain();
   if (!target) {
@@ -660,9 +664,13 @@ function goToWanted() {
     return;
   }
   if (!words.length) {
-    conversation.el.querySelector(".jump-target")?.classList.remove("jump-target");
     void target.offsetWidth;
     target.classList.add("jump-target");
+    const pace = Number(getComputedStyle(target).getPropertyValue("--pace"));
+    highlightTimer = setTimeout(() => {
+      pointAtNothing();
+      fill();
+    }, 480 * Math.max(1, pace));
   }
   scroll.goTo(target, box.clientHeight / 4, smooth);
   fill();

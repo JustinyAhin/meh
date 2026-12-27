@@ -11,12 +11,21 @@ export function quotes(targets: ReplyTarget[], previous: Item | undefined, looku
   });
 }
 
+function showsResults(turn: Turn): boolean {
+  return turn.state === "done" && !turn.answerPending && !turn.quiet;
+}
+
 function visible(item: Item, turn: Turn): boolean {
   switch (item.is) {
     case "message":
       return item.from === "you";
     case "said":
-      return turn.state === "done" && item === turn.answer && !turn.failureNote && !turn.answerPending && !turn.quiet && item === lastWords(turn.items);
+      return showsResults(turn) && item === turn.answer && !turn.failureNote && item === lastWords(turn.items);
+    case "card":
+    case "gallery":
+    case "screen":
+    case "pr":
+      return showsResults(turn);
     case "reply":
       return !turn.answerPending && !turn.quiet;
     case "question":
@@ -52,7 +61,8 @@ export function projectAnswers(all: Turn[], lookup: (id: string) => string | nul
       previous = item;
     }
     news += items.length;
-    turns.push({ ...turn, items, answerQuotes, begun: false, leadCount: items.length, plan: null, card: null, pr: null });
+    const pr = showsResults(turn) ? turn.pr : null;
+    turns.push({ ...turn, items, answerQuotes, begun: false, leadCount: items.length, plan: null, card: pr && turn.card, pr });
   }
   return { turns, news };
 }

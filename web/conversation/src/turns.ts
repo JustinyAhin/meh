@@ -87,6 +87,7 @@ export class Turns {
   #subjects = new Map<string, string>();
   #lastOf = new Map<string, Begun[]>();
   #behind = new Set<string>();
+  #knownRequests = new Set<Id>();
   #questions = new Map<Id, Of<"question">>();
   #secrets = new Map<Id, Of<"secret">>();
   #given: Of<"secret">[] = [];
@@ -343,7 +344,10 @@ export class Turns {
       }
       case "note":
         if (event.waits_for_you) this.#handToYou({ key, is: "yourTurn", text: event.text }, at, seq);
-        else this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
+        else {
+          const { turn, item } = this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
+          if (Boolean(event.is_failure)) turn.failureNote = item;
+        }
         break;
       case "goal_edited":
         this.#say({ key, is: "note", text: "You changed the goal.", mark: "goal" }, at, this.#between(seq));
@@ -352,6 +356,7 @@ export class Turns {
         this.#say({ key, is: "note", text: [GOAL_OVER[event.end], event.note].filter(Boolean).join(" "), mark: event.end === "met" ? "done" : "goal" }, at, this.#between(seq));
         break;
       case "asked": {
+        this.#knownRequests.add(event.id);
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
         const asked = this.#say({ key: id, is: "question", id, question, choices, pick, page: null, state: "open" }, at);
@@ -363,7 +368,7 @@ export class Turns {
       }
       case "answered": {
         const asked = this.#questions.get(event.id);
-        this.needsHistory ||= !asked;
+        this.needsHistory ||= !this.#knownRequests.has(event.id);
         if (!asked) break;
         this.#questions.delete(event.id);
         asked.item.state = "answered";
@@ -381,6 +386,7 @@ export class Turns {
         break;
       }
       case "question_withdrawn": {
+        this.#knownRequests.add(event.id);
         const { id, question } = event;
         const state = event.dismissed ? "dismissed" : "withdrawn";
         const asked = this.#questions.get(id);
@@ -395,6 +401,7 @@ export class Turns {
         break;
       }
       case "secret_asked": {
+        this.#knownRequests.add(event.id);
         const { id, name, why, minutes } = event;
         this.#dropQuestions();
         const asked = this.#say({ key: id, is: "secret", id, name, why, minutes, state: "open", device: null, toldAt: at, path: null, until: null, gone: null }, at);
@@ -414,6 +421,7 @@ export class Turns {
         this.#toldOf(event, at, "declined");
         break;
       case "secret_withdrawn": {
+        this.#knownRequests.add(event.id);
         const asked = this.#secrets.get(event.id);
         if (!asked) {
           this.#say({ key: event.id, is: "secret", id: event.id, name: event.name, why: "", minutes: 0, state: "withdrawn", device: null, toldAt: at, path: null, until: null, gone: null }, at, this.#askedIn());
@@ -737,11 +745,6 @@ export class Turns {
       turn.end = this.#stopped.item;
     }
     turn.answerPending = !!event.answer_pending;
-    const last = turn.items.at(-1);
-    if (outcome === "finished" && last?.is === "note" && last.key === String(event.seq - 1)
-      && last.text === "The coordinator ended without answering.") {
-      turn.failureNote = last;
-    }
     this.#close(turn, event.nothing_for_you);
     if (!isUnseen(turn)) this.#finishedAt = at;
   }
@@ -1055,7 +1058,7 @@ export class Turns {
 
   #toldOf({ id, device }: { id: Id; device: Id }, at: number, state: "given" | "declined"): Of<"secret"> | null {
     const asked = this.#secrets.get(id);
-    this.needsHistory ||= !asked;
+    this.needsHistory ||= !this.#knownRequests.has(id);
     if (!asked) return null;
     this.#secrets.delete(id);
     Object.assign(asked.item, { state, device, toldAt: at });

@@ -63,6 +63,45 @@ test("a quote requests contiguous history and updates its excerpt on arrival", a
   assert.deepEqual(tab.errors, []);
 });
 
+test("a quote explicitly loads older history after automatic loading stopped", async () => {
+  const events = log(queued("first"), started, delivered("first"), you("next"), started,
+    { kind: "answering", messages: [{ message_id: "first", message_seq: 1, excerpt: "Original" }] }, said("a"), finished);
+  const { tab } = await host.open("coordinator", { edit(scene) {
+    scene.events = events.slice(1);
+    scene.summary.seq = events.length;
+  } });
+  await tab.run(`meh.hear({ tell: "older", events: [] }); ${frame}
+    document.querySelector(".reply-quote").click();`);
+  assert.deepEqual((await calls(tab)).flatMap((call) => call.call === "needOlder" ? [[call.before, call.automatic]] : []), [[2, true], [2, false]]);
+  assert.equal(await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(events.slice(0, 1))} }); ${frame}
+    return document.querySelector(".jump-target").dataset.key`), "first");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a jump without search words releases the highlight even with reduced motion", async () => {
+  const { tab } = await host.open("running", { edit(scene) {
+    scene.events = log(you("first"), started, said("answer"), finished);
+    scene.summary.seq = scene.events.length;
+  } });
+  await tab.wantsLessMotion();
+  await tab.until("return matchMedia('(prefers-reduced-motion: reduce)').matches");
+  assert.equal(await tab.run(`meh.hear({ tell: "find", seq: 1, words: [] });
+    return document.querySelector(".jump-target").dataset.key`), "first");
+  assert.equal(await tab.run(`${atRest} return document.querySelector(".jump-target") === null`), true);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a pull request card is drawn with the answer", async () => {
+  const { tab } = await host.open("coordinator", { edit(scene) {
+    const url = "https://x.test/1";
+    scene.events = log(started, { kind: "pr_changed", note: "", pr: { number: 1, url, state: "open", checks: "failing", changes_requested: false, status: "checks_fail" } }, said("answer"), finished);
+    scene.summary.seq = scene.events.length;
+    scene.made = [{ names: [url], title: "Report", icon: "git-merge", tone: "merged", says: "", more: null, facts: [], link: url }];
+  } });
+  assert.equal(await tab.run('return document.querySelector(".log .made .thing .title").innerText'), "Report");
+  assert.deepEqual(tab.errors, []);
+});
+
 test("a quote brings a distant message into view across virtualized turns", async () => {
   const { tab } = await host.open("coordinator", { width: 500, height: 400, edit(scene) {
     const history = Array.from({ length: 90 }, (_, i) => [you(`q${i}`), started, said(`a${i}`), finished]).flat();
@@ -72,8 +111,9 @@ test("a quote brings a distant message into view across virtualized turns", asyn
   const top = await tab.run<number>(`${atRest}
     document.querySelector(".reply-quote").click();
     ${atRest}
-    return document.querySelector('.jump-target[data-key="q10"]')?.getBoundingClientRect().top ?? -1`);
+    return document.querySelector('[data-key="q10"]')?.getBoundingClientRect().top ?? -1`);
   assert.ok(Math.abs(top - 100) < 2, String(top));
+  assert.equal(await tab.run('return document.querySelector(".jump-target")'), null);
   assert.deepEqual(tab.errors, []);
 });
 

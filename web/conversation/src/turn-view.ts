@@ -197,6 +197,7 @@ export class TurnView {
       }
     }
     if (isOver && !lastWord(turn, all)) nodes.push(...this.#drawMade(news));
+    if (turn.answerQuotes && turn.pr) nodes.push(...this.#drawMade(news));
     const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
     const isOpen = !!all.length && opened.has(`work ${all.at(-1)!.key}`);
     this.#knowsIsCalm = this.#isCalm;

@@ -51,9 +51,47 @@ test("questions, answers, secret requests and failures survive filtering", () =>
   assert.deepEqual(turns.visible.flatMap(({ items }) => items.map(({ is }) => is)), ["message", "secret", "failed", "pause"]);
   const question = answers(started, { kind: "asked", id: "q", question: "Which?", choices: [], pick: null }, pending);
   assert.deepEqual(keys(question), [["q"]]);
-  const fallback = answers(started, answering, silent, { kind: "note", text: "The coordinator ended without answering." }, finished);
+});
+
+test("only a structured failure note replaces the final text", () => {
+  const fallback = answers(started, answering, silent, { kind: "note", text: "No response", is_failure: true },
+    { kind: "note", text: "Another notice" }, finished);
   assert.deepEqual(keys(fallback), [["4"]]);
   assert.deepEqual(quotes(fallback), [{ seq: 1, text: target.excerpt }]);
+  const notice = { kind: "note", text: "The coordinator ended without answering." } as const;
+  assert.deepEqual(keys(answers(started, notice, finished)), []);
+  assert.deepEqual(keys(answers(started, said("a"), { ...notice, is_failure: false }, finished)), [["a"]]);
+});
+
+test("a finished answer keeps shown files, pictures, screens and pull requests without the work", () => {
+  const pr = { number: 1, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" } as const;
+  const events: EventKind[] = [started, work, { kind: "plan", items: [] },
+    { kind: "thread_told", thread: "test", title: "Tests", message: "Run" },
+    { kind: "thread_stopped", thread: "test", title: "Tests" },
+    { kind: "shown", by: "file_show", content: [
+      { type: "resource", uri: "file:///report.csv", mime: "text/csv", data: { base64: "" } },
+      { type: "image", mime: "image/png", data: { base64: "" } },
+    ] },
+    { kind: "screen_used", by: "browser", id: "one", title: "Report", content: [] },
+    { kind: "pr_changed", pr, note: "Opened #1" }, said("answer")];
+  const turns = answers(...events, finished);
+  turns.showMade([{ names: [pr.url], title: "Report", icon: "git-merge", tone: "merged", says: "", more: null, facts: [], link: pr.url }]);
+  assert.deepEqual(turns.visible[0]?.items.map(({ is }) => is), ["card", "gallery", "screen", "pr", "said"]);
+  assert.equal(turns.visible[0]?.card?.link, pr.url);
+  assert.deepEqual(answers(...events).visible, []);
+  assert.deepEqual(answers(...events, pending).visible, []);
+  assert.deepEqual(answers(...events, hadNothing).visible, []);
+});
+
+test("late responses to dropped and withdrawn requests need no additional history", () => {
+  const question: EventKind = { kind: "asked", id: "q", question: "Which?", choices: [], pick: null };
+  const secret: EventKind = { kind: "secret_asked", id: "s", name: "TOKEN", minutes: 5, why: "Deploy" };
+  const answer: EventKind = { kind: "answered", id: "q", answer: "Yes", device: "desktop" };
+  const decline: EventKind = { kind: "secret_declined", id: "s", name: "TOKEN", device: "phone" };
+  assert.equal(answers(started, question, secret, you("new"), answer, decline).needsHistory, false);
+  assert.equal(answers(started, { kind: "question_withdrawn", id: "q", question: "Which?" },
+    { kind: "secret_withdrawn", id: "s", name: "TOKEN" }, answer, decline).needsHistory, false);
+  assert.equal(answers(started, decline).needsHistory, true);
 });
 
 test("a notification cannot replace an answer and interrupted steps are not answers", () => {
