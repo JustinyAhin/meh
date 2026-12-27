@@ -6,8 +6,8 @@ mod page;
 mod permissions;
 mod repositories;
 
-pub(super) use asking::agreed_to;
 pub use asking::{Agreed, asks_of_a_trial};
+pub(super) use asking::{agreed_to, asks_to_install};
 pub(super) use permissions::Wants;
 
 use super::{
@@ -138,10 +138,7 @@ impl Listed {
         let ours = ours_in(&kept.manifest);
         Self {
             id: id.to_owned(),
-            name: in_one_line(
-                &kept.name().unwrap_or_else(|| name_of(id).to_owned()),
-                LONGEST_NAME,
-            ),
+            name: shown_name(id, kept),
             icon: kept.icon().unwrap_or_else(|| "puzzle".to_owned()),
             about: in_one_line(
                 manifest["description"].as_str().unwrap_or_default(),
@@ -169,6 +166,11 @@ impl Listed {
             ..Row::default()
         }
     }
+}
+
+pub(super) fn shown_name(id: &str, kept: &Kept) -> String {
+    let name = kept.name().unwrap_or_else(|| name_of(id).to_owned());
+    in_one_line(&name, LONGEST_NAME)
 }
 
 fn in_one_line(words: &str, longest: usize) -> String {
@@ -247,14 +249,16 @@ pub(super) struct Shown {
 
 impl Shown {
     pub(super) fn of_all(view: &View, caller: &Caller) -> Self {
-        Self::of(view, caller, view.index().all_shown_of_extensions())
+        let may_change = view.may(caller, Scope::Admin);
+        Self::of(view, may_change, view.index().all_shown_of_extensions())
     }
 
     pub(super) fn of_one(view: &View, caller: &Caller, id: &str) -> Self {
-        Self::of(view, caller, view.index().all_shown_of_extension(id))
+        let may_change = view.may(caller, Scope::Admin);
+        Self::of(view, may_change, view.index().all_shown_of_extension(id))
     }
 
-    fn of(view: &View, caller: &Caller, index: Index) -> Self {
+    fn of(view: &View, may_change: bool, index: Index) -> Self {
         let state = view.mine::<State>();
         let settings = &view.index().state;
         let mut offers = offers::now(state, &index.state, Version::own());
@@ -264,7 +268,6 @@ impl Shown {
             (offer, yours)
         }));
         let recommended = recommended(&state.offered);
-        let may_change = view.may(caller, Scope::Admin);
         let sources = view.index().skill_sources.iter();
         let skills = sources.filter_map(|its| match &its.from {
             SkillsFrom::Repository(repository) => Some((repository.clone(), its.skills.len())),

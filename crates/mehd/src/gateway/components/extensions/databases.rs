@@ -217,10 +217,14 @@ pub fn live_revisions_from_step(step: &mut Step) -> BTreeMap<DbKey, String> {
 }
 
 pub fn validate_package_migrations(package: &Package) -> std::result::Result<(), String> {
-    if package.migrations.is_empty() {
+    validate_migrations(&package.migrations)
+}
+
+pub fn validate_migrations(migrations: &[Migration]) -> std::result::Result<(), String> {
+    if migrations.is_empty() {
         return Ok(());
     }
-    let steps = migration_steps(&package.migrations);
+    let steps = migration_steps(migrations);
     ExtensionDb::validate_migrations(&steps).map_err(|err| err.to_string())
 }
 

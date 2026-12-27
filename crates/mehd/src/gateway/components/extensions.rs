@@ -1,5 +1,10 @@
 mod databases;
 mod drawings;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a request from an agent uses the rest")
+)]
+mod installing;
 mod keeping;
 mod offers;
 mod repositories;
@@ -32,6 +37,7 @@ pub use updating::{forget_what_acts_while_off, put_in};
 use crate::gateway::{
     Result, View,
     base::{Tx, work::Asking},
+    shared::permissions::Readable,
 };
 use meh_link::{
     api::{Index, News, devices::BEFORE_CLIENTS_SAID},
@@ -55,7 +61,7 @@ pub struct State {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Loaded {
+pub struct Loaded {
     package: Package,
     kept: Kept,
     migrations: Vec<Migration>,
@@ -78,6 +84,14 @@ impl Loaded {
             kept,
             migrations,
         }
+    }
+}
+
+impl Readable for State {
+    type Data = BTreeMap<String, Loaded>;
+
+    fn data(&self) -> &Self::Data {
+        &self.packages
     }
 }
 

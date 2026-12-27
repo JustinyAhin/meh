@@ -52,7 +52,7 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::id::DeviceId;
-use save::{Components, Step, View, While};
+use save::{Components, Part, Step, View, While};
 use shared::{
     access::{Access, Challenges, Identity, may_answer, not_suspended},
     devices::{self, Devices},

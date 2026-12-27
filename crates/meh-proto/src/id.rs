@@ -105,6 +105,7 @@ ids! {
     BlobId,
     ParcelId,
     ClickId,
+    PermissionId,
 }
 
 #[cfg(test)]

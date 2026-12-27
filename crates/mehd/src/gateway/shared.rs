@@ -8,6 +8,11 @@ pub mod finished;
 pub mod flags;
 pub mod github;
 pub mod partial_file;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a request from an agent uses the rest")
+)]
+pub mod permissions;
 pub mod repositories;
 pub mod servers;
 pub mod settings;

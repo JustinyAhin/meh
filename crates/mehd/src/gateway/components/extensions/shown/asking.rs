@@ -1,4 +1,8 @@
-use super::{super::keeping::CHANGED, Kind, Listed, Offered, Shown, button, permissions::Wants};
+use super::{
+    super::{installing::InstallExtension, keeping::CHANGED},
+    Kind, Listed, Offered, Shown, button,
+    permissions::Wants,
+};
 use crate::gateway::{View, shared::access::Asker};
 use meh_link::{
     api::{
@@ -161,29 +165,11 @@ impl Shown {
     }
 
     pub(super) fn update_to(&self, it: &Offered) -> Button {
-        let Some(source) = it.offer.source.as_ref() else {
+        if it.is_from_meh() {
             return self.updates_to(&[it]);
-        };
+        }
         let settings = &self.index.state;
-        let had = settings.extensions.get(&it.offer.id);
-        let text = if it.kept.runs_a_program() {
-            "It runs a program on your devices, so look at what changed first."
-        } else if ours_in(&it.kept.manifest).is_ok_and(|ours| ours.scopes.say) {
-            "It can send messages, so look at what changed first."
-        } else {
-            "What it asks for has changed."
-        };
-        let asks = it.wants_more().then(|| Question {
-            title: format!("Update {}?", it.listed.name),
-            text: text.to_owned(),
-            button: "Update".to_owned(),
-            extensions: it.asked(settings, true).into_iter().collect(),
-            source: Some(match had.and_then(|had| had.source.as_ref()) {
-                Some(had) => changes_between(had, source, it.files_changed),
-                None => source_of(source),
-            }),
-            ..Question::default()
-        });
+        let asks = it.wants_more().then(|| self.asks_to_update(it));
         let label = if asks.is_some() { "Review" } else { "Update" };
         Button {
             notice: asks.as_ref().map(|_| {
@@ -194,6 +180,33 @@ impl Shown {
             }),
             asks,
             ..button(label, label.to_owned(), it.adds_it(settings))
+        }
+    }
+
+    fn asks_to_update(&self, it: &Offered) -> Question {
+        let settings = &self.index.state;
+        let had = settings.extensions.get(&it.offer.id);
+        let text = if !it.wants_more() {
+            "There's a new version. It asks for nothing new."
+        } else if it.kept.runs_a_program() {
+            "It runs a program on your devices, so look at what changed first."
+        } else if ours_in(&it.kept.manifest).is_ok_and(|ours| ours.scopes.say) {
+            "It can send messages, so look at what changed first."
+        } else {
+            "What it asks for has changed."
+        };
+        Question {
+            title: format!("Update {}?", it.listed.name),
+            text: text.to_owned(),
+            button: "Update".to_owned(),
+            extensions: it.asked(settings, true).into_iter().collect(),
+            source: it.offer.source.as_ref().map(|source| {
+                match had.and_then(|had| had.source.as_ref()) {
+                    Some(had) => changes_between(had, source, it.files_changed),
+                    None => source_of(source),
+                }
+            }),
+            ..Question::default()
         }
     }
 
@@ -222,7 +235,14 @@ impl Shown {
     pub(in super::super) fn another(&self, id: &str, origin: Origin) -> Option<Another> {
         let is_it = |it: &&Offered| it.offer.id == id && it.offer.origin() == origin;
         let now = match self.updates().find(is_it) {
-            Some(update) => self.update_to(update),
+            Some(update) => {
+                let button = self.update_to(update);
+                let asks = button.asks.unwrap_or_else(|| self.asks_to_update(update));
+                Button {
+                    asks: Some(asks),
+                    ..button
+                }
+            }
             None => {
                 let mut offered = self.offered.iter();
                 let is_open = |yours| matches!(yours, Yours::Nothing | Yours::Own);
@@ -232,6 +252,34 @@ impl Shown {
         let why = CHANGED.to_owned();
         Some(Another { why, now })
     }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a request from an agent uses the rest")
+)]
+pub fn asks_to_install(view: &View, wanted: &InstallExtension) -> Option<(String, Question)> {
+    let InstallExtension {
+        extension,
+        package,
+        source,
+    } = wanted;
+    let index = view.index().all_shown_of_extension(extension);
+    let mut shown = Shown::of(view, false, index);
+    let is_it = |it: &Offered| {
+        let offer = &it.offer;
+        (&offer.id, &offer.mark, offer.repository()) == (extension, package, Some(source.id))
+    };
+    let at = shown.offered.iter().position(is_it)?;
+    let mut it = shown.offered.swap_remove(at);
+    it.offer.source = Some(source.clone());
+    it.wants()?;
+    let question = match it.yours {
+        Yours::Older { .. } => shown.asks_to_update(&it),
+        Yours::Nothing | Yours::Own => shown.adds(&it)?.asks?,
+        Yours::Current | Yours::Unknown => return None,
+    };
+    Some((it.listed.name, question))
 }
 
 const GITHUB: &str = "https://github.com";

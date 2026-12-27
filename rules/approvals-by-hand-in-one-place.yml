@@ -1,0 +1,15 @@
+id: approvals-by-hand-in-one-place
+language: rust
+severity: error
+message: >-
+  approve_by_hand is a yes without a question from the gateway, so only what answers a client's own request may name it:
+  a component's requests.rs. Anything else needs a yes to a request.
+files: ['crates/mehd/src/**']
+ignores:
+  - 'crates/mehd/src/gateway/shared/permissions.rs'
+  - 'crates/mehd/src/gateway/components/*/requests.rs'
+  - '**/tests.rs'
+  - '**/tests/**'
+rule:
+  any: [kind: identifier, kind: field_identifier, kind: shorthand_field_identifier]
+  regex: '^approve_by_hand$'

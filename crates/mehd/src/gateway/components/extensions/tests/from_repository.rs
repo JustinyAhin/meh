@@ -1,3 +1,5 @@
+mod installing;
+
 use super::{
     super::{
         repositories::{Catalog, look, reading::MOST_EXTENSIONS},

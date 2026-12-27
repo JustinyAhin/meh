@@ -2,9 +2,9 @@ pub(super) mod reading;
 
 use super::{
     State,
-    keeping::{CHANGED, keep, refused, remove_same_name_from_elsewhere, turn_on},
+    keeping::{CHANGED, keep, refused},
     offers::Offer,
-    shown::{Agreed, Wants, agreed_to},
+    shown::Wants,
     store,
 };
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
 use meh_link::{
     api::{
         News,
-        extensions::{AddFromRepository, AddRepository, RemoveRepository, Yours},
+        extensions::{AddRepository, RemoveRepository, Yours},
         settings::Change,
         work::{Key, Kind},
     },
@@ -27,7 +27,7 @@ use meh_link::{
     release::Version,
     shared::{self, setting::CantSet},
 };
-use meh_proto::extension::{GitSource, Kept, Origin, Package, ours_in, own_id};
+use meh_proto::extension::{GitSource, Kept, Package, ours_in, own_id};
 use reading::{Reading, Unreadable, read};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -39,7 +39,7 @@ use std::{
 const OPEN: Duration = Duration::from_secs(5 * 60);
 const CLOSED: Duration = Duration::from_secs(60 * 60);
 const LONGEST_LOOK: Duration = Duration::from_secs(15 * 60);
-const ISNT_THERE: &str = "that isn't in its repository any more. Look again";
+pub(super) const ISNT_THERE: &str = "that isn't in its repository any more. Look again";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -376,44 +376,6 @@ pub fn add_listed(step: &mut Step, asked: &AddRepository) -> Result<bool> {
 pub fn package(step: &Step, offer: &Offer) -> Result<Package> {
     let package = store::package(step.tx(), &offer.mark)?;
     package.ok_or_else(|| refused(ISNT_THERE))
-}
-
-pub fn add(step: &mut Step, asked: &AddFromRepository) -> Result<Agreed> {
-    let AddFromRepository {
-        repository,
-        extension,
-        mark,
-        agrees_to,
-    } = asked;
-    let origin = Origin::Repository(*repository);
-    let settings = step.settings();
-    let kept = settings.extensions.get(extension);
-    let is_done = |kept: &Kept| kept.mark == *mark && kept.origin() == origin;
-    if settings.has_on(extension) && kept.is_some_and(is_done) {
-        return Ok(Agreed::Yes);
-    }
-    let offers = offers(step.mine(), settings);
-    let offer = offers
-        .into_iter()
-        .find(|its| its.id == *extension && its.origin() == origin);
-    let offer = offer.ok_or_else(|| refused(ISNT_THERE))?;
-    if offer.mark != *mark || agreed_to(settings, extension, mark) != *agrees_to {
-        return Ok(Agreed::ToAnother);
-    }
-    remove_same_name_from_elsewhere(step, extension, origin)?;
-    keep_offer(step, &offer)?;
-    turn_on(step, extension)?;
-    let of = step.mine::<State>().catalogs.iter();
-    let of = of.filter(|(_, catalog)| catalog.id == *repository);
-    let of: Vec<_> = of.map(|(of, _)| of.clone()).collect();
-    step.edit(|state| {
-        for repository in of {
-            let all = &mut state.extension_repositories;
-            all.entry(repository).or_default();
-        }
-        Ok(())
-    })?;
-    Ok(Agreed::Yes)
 }
 
 pub fn keep_offer(step: &mut Step, offer: &Offer) -> Result<()> {

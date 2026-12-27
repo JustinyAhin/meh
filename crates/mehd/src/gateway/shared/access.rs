@@ -26,6 +26,7 @@ use tokio::sync::watch;
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const MOST_TOKENS: usize = 16;
 const TURNED_OFF: &str = "that's turned off for this device. Turn it on in the desktop app, under Settings, then Devices";
+const NAMES_NO_SCOPE: &str = "nobody may do that, since it doesn't say who may";
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -434,6 +435,20 @@ impl Access {
             return Err(GatewayError::Worker(TURNED_OFF.into()));
         }
         Ok(())
+    }
+
+    pub fn admits_all(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<()> {
+        if scopes.is_empty() {
+            return Err(GatewayError::Worker(NAMES_NO_SCOPE.into()));
+        }
+        self.is_the_gateway()?;
+        not_suspended(settings, device)?;
+        let role = self.role(settings, device)?;
+        if let Some(never) = scopes.iter().find(|its| !role.scopes().contains(its)) {
+            return Err(GatewayError::Worker(role.why_not(&[*never]).into()));
+        }
+        let mut each = scopes.chunks(1);
+        each.try_for_each(|scope| self.may(settings, device, scope))
     }
 
     fn role(&self, settings: &State, device: DeviceId) -> Result<Role> {

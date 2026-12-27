@@ -19,6 +19,7 @@ use super::{
         devices::Devices,
         flags,
         github::GitHub,
+        permissions::{self, Approval, GuardedAction, Outcome},
         settings::{self, Id, StagedSettings},
         sign_ins, streams,
     },
@@ -579,6 +580,11 @@ impl View<'_> {
         may.is_ok()
     }
 
+    pub fn admits_all(&self, caller: &Caller, scopes: &[Scope]) -> Result<()> {
+        let settings = &self.board.state;
+        self.access.admits_all(settings, caller.device(), scopes)
+    }
+
     pub fn follow(&mut self) -> (Index, Receiver<Heard>) {
         self.board.follow()
     }
@@ -707,6 +713,20 @@ impl Core {
             self.parts.notifications.is_used(device, now_ms());
         }
         Ok(answer)
+    }
+
+    pub fn apply_approved<A: GuardedAction>(
+        &mut self,
+        approval: Approval<A>,
+        prepared: A::Prepared,
+    ) -> Result<Outcome> {
+        let (by, is_by_hand) = (approval.by(), approval.request().is_none());
+        let applies = |step: &mut Step| permissions::apply(step, approval, prepared);
+        let outcome = self.save_by(Some(by), While::ItsTheGateway, Keep::ForSure, applies)?;
+        if is_by_hand && is_in(self.settings.state(), by) {
+            self.parts.notifications.is_used(by, now_ms());
+        }
+        Ok(outcome)
     }
 
     pub fn note(&mut self, by: DeviceId, did: &[String]) -> Result<()> {

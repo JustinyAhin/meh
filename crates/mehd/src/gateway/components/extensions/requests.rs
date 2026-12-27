@@ -1,5 +1,6 @@
 use super::{
     State, as_older_ones_know_it, drawings, full_package,
+    installing::{InstallExtension, ToInstall, to_install},
     keeping::{CHANGED, add, refused},
     mark_of_the_one_kept,
     offers::{self, recommended},
@@ -8,12 +9,13 @@ use super::{
     store, validate_package_migrations,
 };
 use crate::gateway::{
-    Gateway, Keep, Result,
+    Gateway, Keep, Result, View,
     base::db::json,
     shared::{
         access::{Caller, WorkerCaller},
         account,
         api::{DeviceRelay, Routes},
+        permissions::{self, Approval, GuardedAction as _, Look},
         repositories as shared_repositories,
         settings::set,
     },
@@ -36,6 +38,7 @@ use meh_link::{
     shared::setting::CantSet,
 };
 use meh_proto::{extension::Origin, id::DeviceId};
+use std::ops::ControlFlow::{self, Break, Continue};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -188,16 +191,53 @@ pub async fn add_from_repository(
     caller: Caller,
     asked: AddFromRepository,
 ) -> Result<Option<Another>> {
+    match approve_install(&gateway, &caller, &asked)? {
+        Continue(approval) => install_approved(&gateway, &caller, &asked, approval).await,
+        Break(answer) => Ok(answer),
+    }
+}
+
+fn another_from_repository(
+    view: &View,
+    caller: &Caller,
+    asked: &AddFromRepository,
+) -> Result<Option<Another>> {
+    let shown = Shown::of_one(view, caller, &asked.extension);
+    let another = shown.another(&asked.extension, Origin::Repository(asked.repository));
+    another.map(Some).ok_or_else(|| refused(CHANGED))
+}
+
+pub(super) fn approve_install(
+    gateway: &Gateway,
+    caller: &Caller,
+    asked: &AddFromRepository,
+) -> Result<ControlFlow<Option<Another>, Approval<InstallExtension>>> {
     gateway.with(|core| {
-        let agreed = core.act(&caller, Keep::ForSure, |step| {
-            repositories::add(step, &asked)
-        })?;
-        if agreed == Agreed::Yes {
-            return Ok(None);
+        let view = core.view();
+        Ok(match to_install(view.mine(), &view.index().state, asked)? {
+            ToInstall::Now(action) => {
+                Continue(permissions::approve_by_hand(&view, caller, action)?)
+            }
+            ToInstall::IsThere => Break(None),
+            ToInstall::Another => Break(another_from_repository(&view, caller, asked)?),
+        })
+    })
+}
+
+pub(super) async fn install_approved(
+    gateway: &Gateway,
+    caller: &Caller,
+    asked: &AddFromRepository,
+    approval: Approval<InstallExtension>,
+) -> Result<Option<Another>> {
+    let checked = InstallExtension::prepare(&Look::new(gateway.clone()), &approval).await;
+    gateway.with(|core| {
+        let view = core.view();
+        match to_install(view.mine(), &view.index().state, asked)? {
+            ToInstall::Now(_) => core.apply_approved(approval, checked?).map(|_| None),
+            ToInstall::IsThere => Ok(None),
+            ToInstall::Another => another_from_repository(&view, caller, asked),
         }
-        let shown = Shown::of_one(&core.view(), &caller, &asked.extension);
-        let another = shown.another(&asked.extension, Origin::Repository(asked.repository));
-        another.map(Some).ok_or_else(|| refused(CHANGED))
     })
 }
 
