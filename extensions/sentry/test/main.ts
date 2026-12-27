@@ -1393,24 +1393,38 @@ test("traces keeps payload under 307200 bytes for 1100 projects and 100 rows per
   assert.ok(bytes < 307_200, `payload ${bytes} bytes exceeded 307,200 limit`);
 });
 
-test("traces treats missing span.status consistently as non-error across overview and detail", async () => {
+test("traces treats missing, unknown, and unset span.status as non-error and excludes gen_ai spans from routes", async () => {
   const spans: Span[] = [
     { at: recentAt(4), n: 50, is_transaction: 1, transaction: "GET /no-status", "span.op": "http.server", "span.duration": 90, trace: "ns-1" },
+    { at: recentAt(4), n: 90, is_transaction: 1, transaction: "GET /otel-route", "span.op": "http.server", "span.status": "unknown", "span.duration": 80, trace: "ot-1" },
+    { at: recentAt(4), n: 5, is_transaction: 1, transaction: "GET /otel-route", "span.op": "http.server", "span.status": "unset", "span.duration": 85, trace: "ot-2" },
+    { at: recentAt(4), n: 5, is_transaction: 1, transaction: "GET /otel-route", "span.op": "http.server", "span.status": "internal_error", "span.duration": 500, trace: "ot-3" },
+    { at: recentAt(4), n: 20, is_transaction: 1, transaction: "invoke_agent Claude Code", "span.op": "gen_ai.invoke_agent", "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "Claude Code", "span.status": "unknown", "span.duration": 15_000, trace: "ai-1" },
+    { at: recentAt(4), n: 80, is_transaction: 1, transaction: "chat opus", "span.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.agent.name": "Claude Code", "span.status": "unknown", "span.duration": 4_000, trace: "ai-1" },
+    { at: recentAt(4), n: 100, is_transaction: 1, transaction: "execute_tool Bash", "span.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "span.status": "unknown", "span.duration": 500, trace: "ai-1" },
   ];
   const ov = tracesData(await render.page({ page: "traces", account: { responses: makeTracesResponder({ spans }) } }));
   assert.equal(ov.mode, "overview");
-  assert.equal(ov.summary.errorCount, 0);
-  assert.equal(ov.summary.errorRate, 0);
-  assert.equal(ov.rows[0]?.errorRate, 0);
+  assert.deepEqual(ov.kinds.map((k) => k.id), ["routes", "agents"]);
+  assert.deepEqual(ov.rows.map((r) => r.item).sort(), ["GET /no-status", "GET /otel-route"]);
+  assert.equal(ov.summary.count, 150);
+  assert.equal(ov.summary.errorCount, 5);
+  assert.ok(Math.abs(ov.summary.errorRate - 5 / 150) < 1e-9);
+  assert.equal(ov.rows.find((r) => r.item === "GET /no-status")?.errorRate, 0);
+  assert.equal(ov.rows.find((r) => r.item === "GET /otel-route")?.errorRate, 0.05);
 
   const dt = tracesData(await render.page({
     page: "traces",
     account: { responses: makeTracesResponder({ spans }) },
-    at: { view: "detail", org: "acme", project: "101", range: "7d", kind: "routes", item: "GET /no-status", op: "http.server" },
+    at: { view: "detail", org: "acme", project: "101", range: "7d", kind: "routes", item: "GET /otel-route", op: "http.server" },
   }));
   assert.equal(dt.mode, "detail");
-  assert.equal(dt.stats.errorCount, 0);
-  assert.equal(dt.stats.errorRate, 0);
+  assert.equal(dt.stats.count, 100);
+  assert.equal(dt.stats.errorCount, 5);
+  assert.equal(dt.stats.errorRate, 0.05);
+  assert.equal(dt.statuses.find((s) => s.status === "unknown")?.category, "ok");
+  assert.equal(dt.statuses.find((s) => s.status === "unset")?.category, "ok");
+  assert.equal(dt.statuses.find((s) => s.status === "internal_error")?.category, "server");
 });
 
 test("traces detail returns recent durations for histogram and fast failed exemplars alongside slow ones", async () => {

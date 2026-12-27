@@ -825,13 +825,18 @@ const buildSeriesChart = (
     svg.append(svgEl("rect", { x: xAt(i) - barW / 2, y: padT + plotH - h, width: barW, height: h, rx: 1.5, fill: "var(--meh-raised-more)", "fill-opacity": 0.75 }));
   }
 
-  for (const rel of releases) {
+  const labelXs: number[] = [];
+  for (let i = releases.length - 1; i >= 0; i -= 1) {
+    const rel = releases[i]!;
     const rx = xForTs(rel.ts);
     if (rx < padL || rx > width - padR) continue;
-    svg.append(
-      svgEl("line", { x1: rx, y1: 4, x2: rx, y2: padT + plotH, stroke: "var(--meh-quiet)", "stroke-dasharray": "3 3", "stroke-width": 1 }),
-      svgEl("text", { x: Math.min(rx + 4, width - 64), y: 11, fill: "var(--meh-quiet)", "font-size": 10, "font-family": "var(--meh-mono)" }, rel.release.slice(0, 14)),
-    );
+    svg.append(svgEl("line", { x1: rx, y1: 4, x2: rx, y2: padT + plotH, stroke: "var(--meh-quiet)", "stroke-dasharray": "3 3", "stroke-width": 1 }));
+    const label = rel.release.length > 14 ? `${rel.release.slice(0, 13)}…` : rel.release;
+    const lx = Math.max(padL, Math.min(rx + 4, width - padR - label.length * 6.2));
+    if (labelXs.every((x) => Math.abs(x - lx) >= 92)) {
+      labelXs.push(lx);
+      svg.append(svgEl("text", { x: lx, y: 11, fill: "var(--meh-quiet)", "font-size": 10, "font-family": "var(--meh-mono)" }, label));
+    }
   }
 
   svg.append(
@@ -1408,7 +1413,7 @@ const renderDetail = (data: DetailData) => {
         const traceUrl = `${orgBase}/explore/traces/trace/${part(ex.traceId)}/?project=${part(data.header.project)}${envParam}`;
         const linkBtn = el("button", "btn secondary xs", "Sentry ↗");
         linkBtn.addEventListener("click", () => void meh.open({ link: traceUrl }));
-        const isError = ex.status !== "" && ex.status.toLowerCase() !== "ok";
+        const isError = !["", "ok", "unknown", "unset", "undefined"].includes(ex.status.trim().toLowerCase());
         const meta = data.kind === "mcp" ? ex.client || ex.release || "–" : data.kind === "agents" && ex.tokens > 0 ? `${formatCompact(ex.tokens)} tok` : ex.release || "–";
         return el(
           "tr",

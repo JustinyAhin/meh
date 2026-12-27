@@ -637,7 +637,8 @@ type ErrCount = { total: number; server: number; client: number };
 
 const [P75, P95, STATUS, OP, MCP_TOOL, AGENT] = ["p75(span.duration)", "p95(span.duration)", "span.status", "span.op", "mcp.tool.name", "gen_ai.agent.name"];
 const [COST_SUM, IN_TOK, OUT_TOK] = ["sum(gen_ai.cost.total_tokens)", "sum(gen_ai.usage.input_tokens)", "sum(gen_ai.usage.output_tokens)"];
-const ERR_PRED = `has:${STATUS} !${STATUS}:ok`;
+const ERR_PRED = `has:${STATUS} !${STATUS}:[ok,unknown,unset,undefined]`;
+const OK_STATUS = new Set(["", "ok", "unknown", "unset", "undefined"]);
 const TIME_COLS = [COUNT, TIME, P95, TOTAL_TIME];
 const TRACE_KINDS: TraceKind[] = ["routes", "mcp", "agents", "web"];
 const RANGE_DAYS: Record<TraceRange, number> = { "24h": 1, "7d": 7, "14d": 14, "30d": 30 };
@@ -654,7 +655,7 @@ const exactPair = (inv: number, chat: number, chatMissing = false) => (chatMissi
 const toMs = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? (v < 1e12 ? v * 1e3 : v) : Date.parse(str(v)) || 0);
 const statusKind = (s: unknown): "ok" | "server" | "client" => {
   const c = str(s).trim().toLowerCase();
-  return !c || c === "ok" ? "ok" : CLIENT_ERRS.has(c) ? "client" : "server";
+  return OK_STATUS.has(c) ? "ok" : CLIENT_ERRS.has(c) ? "client" : "server";
 };
 const isBudgetErr = (e: unknown) => /more than meh reads|can ask \d+ times/i.test(e instanceof Error ? e.message : str(e));
 const isRetryable = (e: unknown) => isBudgetErr(e) || ((st) => st === 429 || st === undefined || st >= 500)((e as Refused | undefined)?.status);
@@ -731,7 +732,7 @@ const spanSeries = async (s: Scope, q: string, interval: string) => {
 };
 
 const kindQuery = (k: TraceKind) =>
-  k === "routes" ? "is_transaction:1 !span.op:[pageload,navigation,mcp.server]"
+  k === "routes" ? `is_transaction:1 !${OP}:[pageload,navigation,mcp.server,gen_ai.invoke_agent,gen_ai.chat,gen_ai.execute_tool] !has:${OPERATION}`
   : k === "web" ? "is_transaction:1 span.op:[pageload,navigation]"
   : k === "mcp" ? `span.op:mcp.server has:${MCP_TOOL}`
   : `${OPERATION}:invoke_agent has:${AGENT}`;
@@ -775,7 +776,7 @@ const loadOverview = async (
   const ttl = (range === "24h" ? 5 : 15) * MINUTE;
   const ask = (q: string, f: string[], sort = `-${TOTAL_TIME}`, per = 100) => spanTable(s, q, f, sort, per);
   const validRows = (k: TraceKind, raw: Row[]) => raw.filter((r) => Boolean(itemKeyOf(k, r)?.[0]) && num(r, COUNT) > 0);
-  const keyPrefix = `ov|${org}|${project}|${env}|${range}|`;
+  const keyPrefix = `ov2|${org}|${project}|${env}|${range}|`;
 
   const cached = await cachedQuery(db, `${keyPrefix}${prefKind ?? ""}`, ttl, now, force, async () => {
     const [rt, wb, mcp, ag] = await Promise.all([
@@ -854,7 +855,7 @@ const loadDetail = async (
   const { kind, item, op } = detail;
   const detailAt: TracesAt = { view: "detail", org, project, env, range, kind, item, op };
   const ask = (q: string, f: string[], sort = `-${COUNT}`, per = 50) => spanTable(s, q, f, sort, per);
-  const cached = await cachedQuery(db, `dt|${org}|${project}|${env}|${range}|${kind}|${item}|${op}`, (range === "24h" ? 5 : 15) * MINUTE, now, force, async () => {
+  const cached = await cachedQuery(db, `dt2|${org}|${project}|${env}|${range}|${kind}|${item}|${op}`, (range === "24h" ? 5 : 15) * MINUTE, now, force, async () => {
     const [iq, isMcp, isAg] = [itemQuery(kind, item, op), kind === "mcp", kind === "agents"];
     const agScope = `(${AGENT}:${quoted(item)} OR transaction:${quoted(item)})`;
     const childSpec: [string, string[], string] = isMcp ? [iq, ["mcp.client.name", ...TIME_COLS], `-${COUNT}`]
