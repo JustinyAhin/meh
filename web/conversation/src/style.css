@@ -72,6 +72,7 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 [data-platform="desktop"]:not([data-strip], [data-flat-bottom]) body::after { right: 0; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--rail) 10px); }
 :root[data-strip] body { overflow-y: auto; }
 :root[data-strip] :is(.scroll, .latest, .asking-line) { display: none !important; }
+:root[data-strip] .aloud { top: 0; }
 .strip { display: none; }
 :root[data-strip] .strip:not([hidden]) { display: block; padding: 8px calc(var(--margin) - var(--bleed)) 0; overflow: hidden; }
 .strip-inner { display: flex; flex-direction: column; gap: 8px; max-width: calc(var(--reading) + 2 * var(--bleed)); margin: 0 auto; }

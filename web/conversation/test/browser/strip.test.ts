@@ -224,3 +224,14 @@ test("phones do not get the strip container in their DOM", async () => {
   assert.equal(await tab.run("return document.querySelector('.strip')"), null);
   assert.deepEqual(tab.errors, []);
 });
+
+test("the strip has nothing to scroll at the height it asks for", async () => {
+  const { tab } = await host.open("question", { width: 900, height: 600 });
+  await tab.run(`meh.hear({ tell: "strip", on: true }); ${frame}`);
+  const height = await tab.run<number>("return posted.filter((m) => m.call === 'strip').at(-1).height");
+  await tab.size(900, height);
+  await tab.run(frame);
+  const over = await tab.run<number>("return document.documentElement.scrollHeight - innerHeight");
+  assert.equal(over, 0);
+  assert.deepEqual(tab.errors, []);
+});
