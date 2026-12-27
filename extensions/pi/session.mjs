@@ -4,7 +4,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refused, SESSION_GONE, later } from './asked.mjs';
 import { eachLine, writeLine } from './lines.mjs';
-import { environmentFor, fileOf, sessionsIn, settingsFor } from './settings.mjs';
+import { environmentFor, fileOf, providerIdOf, sessionsIn, settingsFor } from './settings.mjs';
 import { stepOf } from './steps.mjs';
 import { ThoughtLine } from './thought.mjs';
 
@@ -39,6 +39,7 @@ export class Session {
   #args = new Map();
   #replies = 0;
   #choice = {};
+  #provider = 'meh';
   #thought = new ThoughtLine();
 
   constructor(say, asks) {
@@ -50,15 +51,17 @@ export class Session {
     const { program, folder, keeps_in: keepsIn, session, choice, provider, skills } = asked;
     if (session && !fileOf(keepsIn, session)) throw new Refused(SESSION_GONE, 'Pi has no such session');
     const id = session ?? randomUUID();
-    this.#settings = settingsFor(id, asked);
+    this.#provider = providerIdOf(provider);
+    this.#settings = settingsFor(id, asked, { registerInExtension: true });
     const own = ['mcp', 'tool-search'].flatMap((name) => ['-e', `builtin:${name}`]);
     const its = join(folder, ITS_PROJECTS);
     const given = [...skills, ...(existsSync(its) ? [its] : [])].flatMap((path) => ['--skill', path]);
     const args = ['--mode', 'rpc', '--agent-dir', this.#settings, '--session-dir', sessionsIn(keepsIn), '--session-id', id];
     const only = ['-ne', ...own, '-e', join(import.meta.dirname, 'inside.mjs'), '-ns', '-np', ...given];
-    this.#pi = spawn(program, [...args, '--model', `meh/${choice.model}`, ...only], {
+    const providerFile = provider ? join(this.#settings, 'provider.json') : undefined;
+    this.#pi = spawn(program, [...args, '--model', `${this.#provider}/${choice.model}`, ...only], {
       cwd: folder,
-      env: environmentFor(provider),
+      env: environmentFor(provider, providerFile),
       stdio: ['pipe', 'pipe', 'inherit'],
     });
     eachLine(this.#pi.stdout, (line) => this.#hears(JSON.parse(line)));
@@ -127,7 +130,7 @@ export class Session {
   }
 
   async #choose({ model, effort }) {
-    if (model !== this.#choice.model) await this.#ask('set_model', { provider: 'meh', modelId: model });
+    if (model !== this.#choice.model) await this.#ask('set_model', { provider: this.#provider, modelId: model });
     const level = effort ?? ITS_OWN_EFFORT;
     if (level !== this.#choice.level || model !== this.#choice.model) await this.#ask('set_thinking_level', { level });
     this.#choice = { model, level };
@@ -288,9 +291,20 @@ export class Session {
     message.content.forEach((part, at) => {
       if (part.type === 'text' && part.text) this.#say('wrote', { reply: `${this.#replies}.${at}`, text: part.text });
     });
-    const { input, output, cacheRead, cacheWrite } = message.usage;
+    const { input, output, cacheRead, cacheWrite, cost } = message.usage;
     if (input + output + cacheRead + cacheWrite === 0) return;
-    const usage = { input, output, cache_read: cacheRead, cache_write: cacheWrite };
+    const billed = cost?.totalFromProvider === true || cost?.total > 0;
+    const cost_micros =
+      billed && Number.isFinite(cost.total) && cost.total >= 0 && cost.total < 1e9
+        ? Math.round(cost.total * 1e6)
+        : undefined;
+    const usage = {
+      input,
+      output,
+      cache_read: cacheRead,
+      cache_write: cacheWrite,
+      ...(cost_micros !== undefined ? { cost_micros } : {}),
+    };
     this.#say('used', { model: message.model, usage, began_ms: this.#began, ended_ms: Date.now() });
   }
 }

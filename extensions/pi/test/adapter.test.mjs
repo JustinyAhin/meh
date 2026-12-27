@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,15 +14,28 @@ let service;
 let address;
 let asked = [];
 let down = null;
+let billed = null;
 const open = new Set();
 
 const wordsOf = ({ content }) => (typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? `[${part.type}]`).join(''));
 
 const asPiSays = (response, text) => {
-  const usage = { input: 60, output: 10, cacheRead: 40, cacheWrite: 0, totalTokens: 110, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const total = billed?.piTotal ?? 0;
+  const usage = { input: 60, output: 10, cacheRead: 40, cacheWrite: 0, totalTokens: 110, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total } };
   const its = { contentIndex: 0 };
   const events = [{ type: 'start' }, { type: 'text_start', ...its }, { type: 'text_delta', ...its, delta: text }, { type: 'text_end', ...its, content: text }, { type: 'done', reason: 'stop', usage }];
   response.end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
+};
+
+const asMessagesSays = (response, model, text) => {
+  const send = (event, data) => response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  send('message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model, content: [], usage: { input_tokens: 60, output_tokens: 0, cache_read_input_tokens: 40, cache_creation_input_tokens: 5 } } });
+  send('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  send('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
+  send('content_block_stop', { type: 'content_block_stop', index: 0 });
+  send('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { input_tokens: 60, output_tokens: 10, cache_read_input_tokens: 40, cache_creation_input_tokens: 5, ...billed?.openrouter } });
+  send('message_stop', { type: 'message_stop' });
+  response.end();
 };
 
 const answers = async (request, response) => {
@@ -36,9 +49,10 @@ const answers = async (request, response) => {
   }
   response.setHeader('content-type', 'text/event-stream');
   if (said.context) return asPiSays(response, `heard ${said.context.messages.filter(({ role }) => role === 'user').length}`);
+  if (request.url.startsWith('/messages/')) return asMessagesSays(response, said.model, `heard ${said.messages.filter(({ role }) => role === 'user').length}`);
   const send = (delta, finish_reason = null, more = {}) =>
     response.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: said.model, choices: [{ index: 0, delta, finish_reason }], ...more })}\n\n`);
-  const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_tokens_details: { cached_tokens: 40 } };
+  const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_tokens_details: { cached_tokens: 40 }, ...billed?.openrouter };
   const people = said.messages.filter((message) => message.role === 'user');
   const command = /^run (.*)/.exec(wordsOf(people.at(-1)))?.[1];
   if (command && said.messages.at(-1).role !== 'tool') {
@@ -61,8 +75,8 @@ class Adapter {
   asked = [];
   goesOn = (go) => go();
 
-  constructor(what = 'session') {
-    this.#program = spawn(process.execPath, [join(import.meta.dirname, '../adapter.mjs')], { stdio: ['pipe', 'pipe', 'inherit'], env: { PATH: process.env.PATH, HOME: folder, MEH_FOR: what } });
+  constructor(what = 'session', env = {}) {
+    this.#program = spawn(process.execPath, [join(import.meta.dirname, '../adapter.mjs')], { stdio: ['pipe', 'pipe', 'inherit'], env: { PATH: process.env.PATH, HOME: folder, MEH_FOR: what, ...env } });
     open.add(this);
     this.gone = new Promise((done) => this.#program.on('exit', done)).then(() => open.delete(this));
     eachLine(this.#program.stdout, (line) => this.#hears(JSON.parse(line)));
@@ -127,8 +141,8 @@ const start = (more = {}) => ({
   ...more,
 });
 
-const begins = async (more) => {
-  const adapter = new Adapter();
+const begins = async (more, env) => {
+  const adapter = new Adapter('session', env);
   try {
     return { adapter, ...(await adapter.asks('start', start(more))) };
   } catch (error) {
@@ -417,4 +431,78 @@ test('it answers without a session, and knows what one has heard', { skip: !prog
   down = null;
   await probe.close();
   assert.deepEqual(readdirSync(join(keeps_in, 'running')), []);
+});
+
+test('OpenRouter reports exact billed cost on messages and chat completions without using host keys', { skip: !program }, async () => {
+  const messagesAddress = address.replace(/\/v1$/, '/messages');
+  const openrouter = (apis, modelApi) => ({
+    id: 'openrouter',
+    name: 'OpenRouter',
+    word: 'a-word',
+    apis,
+    models: [{ id: 'anthropic/claude-opus-4.6', name: 'Claude Opus 4.6', apis: [modelApi], efforts: [], context: 200_000, longest_answer: 64_000, sees_images: true }],
+  });
+  const modelChoice = { model: 'anthropic/claude-opus-4.6' };
+  const askWith = async (adapter, message) => {
+    const ended = adapter.says('turn_ended');
+    await adapter.asks('say', { message, content: [{ type: 'text', text: 'hello' }], choice: modelChoice });
+    assert.deepEqual(await ended, { how: 'finished' });
+    return adapter.said.findLast(({ method }) => method === 'used').params.usage;
+  };
+  try {
+    const { adapter: messages, session } = await begins(
+      { choice: modelChoice, provider: openrouter({ messages: messagesAddress }, 'messages') },
+      { OPENROUTER_API_KEY: 'sk-or-host-secret' },
+    );
+    billed = { openrouter: { cost: 0.0425, is_byok: false } };
+    assert.deepEqual(await askWith(messages, 'm1'), { input: 60, output: 10, cache_read: 40, cache_write: 5, cost_micros: 42_500 });
+    assert.equal(asked.at(-1).headers.authorization, 'Bearer a-word');
+
+    billed = { openrouter: { cost: 0.001, is_byok: true, cost_details: { upstream_inference_cost: 0.0115 } } };
+    assert.deepEqual(await askWith(messages, 'm2'), { input: 60, output: 10, cache_read: 40, cache_write: 5, cost_micros: 12_500 });
+
+    billed = { openrouter: { cost: 0, is_byok: false } };
+    assert.deepEqual(await askWith(messages, 'm3'), { input: 60, output: 10, cache_read: 40, cache_write: 5, cost_micros: 0 });
+    await messages.close();
+
+    const probe = new Adapter('probe');
+    await probe.asks('open', { protocol: 1, program, keeps_in: start().keeps_in, provider: null });
+    const { records } = await probe.asks('files', { session });
+    await probe.close();
+    writeFileSync(records[0], readFileSync(records[0], 'utf8').replaceAll('"provider":"openrouter"', '"provider":"meh"'));
+    const { adapter: resumed } = await begins({ session, choice: modelChoice, provider: openrouter({ messages: messagesAddress }, 'messages') });
+    billed = { openrouter: { cost: 0.02, is_byok: false } };
+    assert.deepEqual(await askWith(resumed, 'm4'), { input: 60, output: 10, cache_read: 40, cache_write: 5, cost_micros: 20_000 });
+    await resumed.close();
+
+    const { adapter: chat } = await begins({ choice: modelChoice, provider: openrouter({ chat_completions: address }, 'chat_completions') });
+    billed = { openrouter: { cost: 0.0125, is_byok: false } };
+    assert.deepEqual(await askWith(chat, 'm5'), { input: 60, output: 10, cache_read: 40, cache_write: 0, cost_micros: 12_500 });
+    await chat.close();
+  } finally {
+    billed = null;
+  }
+});
+
+test('Pi messages forwards provider-reported cost', { skip: !program }, async () => {
+  const model = { id: 'acme/one', name: 'One', apis: ['pi_messages'], efforts: [], context: 200_000, longest_answer: 64_000, sees_images: true };
+  try {
+    billed = { piTotal: 0.015 };
+    const { adapter } = await begins({ provider: { id: 'pi', name: 'Radius', word: 'a-word', apis: { pi_messages: address }, models: [model] } });
+    assert.deepEqual(await turn(adapter, 'm1', 'hello'), { how: 'finished' });
+    assert.deepEqual(adapter.said.findLast(({ method }) => method === 'used').params.usage, { input: 60, output: 10, cache_read: 40, cache_write: 0, cost_micros: 15_000 });
+    await adapter.close();
+  } finally {
+    billed = null;
+  }
+});
+
+test('non-positive limits fall back to defaults and MEH_PROVIDER is hidden from tools', { skip: !program }, async () => {
+  const model = { id: 'acme/one', name: 'One', apis: ['chat_completions'], efforts: [], context: 0, longest_answer: 0, sees_images: false };
+  const { adapter } = await begins({ provider: { id: 'acme', name: 'Acme', word: 'a-word', apis: { chat_completions: address }, models: [model] } });
+  assert.deepEqual(await turn(adapter, 'm1', 'run printf "%s" "${MEH_PROVIDER:-unset}"'), { how: 'finished' });
+  const step = adapter.said.findLast(({ method, params }) => method === 'step' && params.status === 'done').params;
+  assert.equal(step.result[0].text.trim(), 'unset');
+  assert.equal(asked.at(-1).said.max_tokens, 16_384);
+  await adapter.close();
 });

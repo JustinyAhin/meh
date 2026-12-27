@@ -2,8 +2,14 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 
 const WORD = 'MEH_WORD';
+const PROVIDER_FILE = 'MEH_PROVIDER';
+const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const DEFAULT_CONTEXT = 128_000;
+const DEFAULT_MAX_TOKENS = 16_384;
 const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', gemini: 'google-generative-ai', chat_completions: 'openai-completions', pi_messages: 'pi-messages' };
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+export const providerIdOf = (provider) => provider?.id || 'meh';
 
 export const apiOf = (model, provider) => Object.keys(APIS).find((api) => model.apis.includes(api) && provider.apis[api]);
 
@@ -27,19 +33,25 @@ const asPiWants = (model, api, address) => ({
     ...Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts.includes(effort) ? effort : null])),
   },
   input: model.sees_images ? ['text', 'image'] : ['text'],
-  ...(model.context ? { contextWindow: model.context } : {}),
-  ...(model.longest_answer ? { maxTokens: model.longest_answer } : {}),
+  cost: NO_COST,
+  contextWindow: model.context > 0 ? model.context : DEFAULT_CONTEXT,
+  maxTokens: model.longest_answer > 0 ? model.longest_answer : DEFAULT_MAX_TOKENS,
   ...whatPiWouldGuess(model, api),
 });
 
-export const environmentFor = (provider) => {
-  const { [WORD]: _, ...environment } = process.env;
-  return { ...environment, PI_OFFLINE: '1', ...(provider ? { [WORD]: provider.word } : {}) };
+export const environmentFor = (provider, providerFile) => {
+  const { [WORD]: _, [PROVIDER_FILE]: __, ...environment } = process.env;
+  return {
+    ...environment,
+    PI_OFFLINE: '1',
+    ...(provider ? { [WORD]: provider.word } : {}),
+    ...(providerFile ? { [PROVIDER_FILE]: providerFile } : {}),
+  };
 };
 
 const runningIn = (keepsIn, session) => join(keepsIn, 'running', session);
 
-export const settingsFor = (session, { keeps_in: keepsIn, provider, servers = [] }) => {
+export const settingsFor = (session, { keeps_in: keepsIn, provider, servers = [] }, { registerInExtension = false } = {}) => {
   const at = runningIn(keepsIn, session);
   rmSync(at, { recursive: true, force: true });
   mkdirSync(at, { recursive: true, mode: 0o700 });
@@ -48,9 +60,14 @@ export const settingsFor = (session, { keeps_in: keepsIn, provider, servers = []
     const api = apiOf(model, provider);
     return api ? [asPiWants(model, api, provider.apis[api])] : [];
   });
-  const providers = provider ? { meh: { name: provider.name, apiKey: `$${WORD}`, authHeader: true, models } } : {};
+  const config = provider ? { name: provider.name, apiKey: `$${WORD}`, authHeader: true, models } : null;
+  if (registerInExtension) {
+    if (config) write('provider.json', { id: providerIdOf(provider), config });
+    write('models.json', { providers: {} });
+  } else {
+    write('models.json', { providers: config ? { meh: config } : {} });
+  }
   const one = ({ name, command, args, environment }) => [name, { command, args, env: environment, exposure: name === 'meh' ? 'direct' : 'deferred' }];
-  write('models.json', { providers });
   write('mcp.json', { mcpServers: Object.fromEntries(servers.map(one)) });
   write('settings.json', { enableInstallTelemetry: false });
   return at;

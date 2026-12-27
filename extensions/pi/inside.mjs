@@ -1,4 +1,11 @@
+import { readFileSync } from 'node:fs';
+
 export default function (pi) {
+  if (process.env.MEH_PROVIDER) {
+    const { id, config } = JSON.parse(readFileSync(process.env.MEH_PROVIDER, 'utf8'));
+    delete process.env.MEH_PROVIDER;
+    pi.registerProvider(id, config);
+  }
   let waiting = null;
   let is_handed_on = false;
   let landed = null;
