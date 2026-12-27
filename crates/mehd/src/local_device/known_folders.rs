@@ -23,7 +23,7 @@ pub struct KnownFolders {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Known {
     pub repository: FoundRepository,
-    pub is_guarded: bool,
+    pub is_protected: bool,
 }
 
 impl KnownFolders {
@@ -31,7 +31,7 @@ impl KnownFolders {
         let guard = &self.guard;
         let allowed = guard.allow_folder(&self.clones);
         let mut open = BTreeMap::<PathBuf, PathBuf>::new();
-        let mut guarded = vec![];
+        let mut protected = vec![];
         for entry in std::fs::read_dir(&self.clones)
             .into_iter()
             .flatten()
@@ -54,22 +54,22 @@ impl KnownFolders {
                         open.entry(at).or_insert(config);
                     }
                 }
-                PathAccess::Protected if self.could_be_one(&folder) => guarded.push(folder),
+                PathAccess::Protected if self.could_be_one(&folder) => protected.push(folder),
                 PathAccess::Protected | PathAccess::Unresolved => {}
             }
         }
         let is_open = |folder: &PathBuf| folder.ancestors().any(|at| open.contains_key(at));
-        let guarded = guarded.into_iter().filter(|folder| !is_open(folder));
-        let guarded = guarded.map(|at| Known {
+        let protected = protected.into_iter().filter(|folder| !is_open(folder));
+        let protected = protected.map(|at| Known {
             repository: repository(&at, &self.user, None, 0),
-            is_guarded: true,
+            is_protected: true,
         });
-        let guarded: Vec<_> = guarded.collect();
+        let protected: Vec<_> = protected.collect();
         let open = open.iter().take(MOST).map(|(at, config)| Known {
             repository: repository(at, &self.user, repository::remote_in(config), touched(at)),
-            is_guarded: false,
+            is_protected: false,
         });
-        let mut all: Vec<_> = open.chain(guarded).collect();
+        let mut all: Vec<_> = open.chain(protected).collect();
         all.sort_by(|a, b| {
             let (a, b) = (&a.repository, &b.repository);
             let newest = b.touched_ms.cmp(&a.touched_ms);
@@ -80,20 +80,21 @@ impl KnownFolders {
 
     pub fn for_clones(&self) -> Vec<CloneFolder> {
         let its = self.look().into_iter();
-        let its = its
-            .filter(|it| !it.is_guarded && !Path::new(&it.repository.path).starts_with(&self.own));
+        let its = its.filter(|it| {
+            !it.is_protected && !Path::new(&it.repository.path).starts_with(&self.own)
+        });
         let its: Vec<_> = its.map(|it| it.repository).collect();
         clones::folders(&its, &self.user)
     }
 
-    fn could_be_one(&self, guarded: &Path) -> bool {
+    fn could_be_one(&self, protected: &Path) -> bool {
         let is_hidden = |part: std::path::Component| {
             let name = part.as_os_str().as_encoded_bytes();
             name.starts_with(b".")
         };
-        let above = guarded.parent();
+        let above = protected.parent();
         let above = above.map(|above| self.guard.resolve(above, &AllowedFolder::NONE));
-        above == Some(PathAccess::Protected) && !guarded.components().any(is_hidden)
+        above == Some(PathAccess::Protected) && !protected.components().any(is_hidden)
     }
 
     fn is_passing(&self, at: &Path) -> bool {
@@ -146,7 +147,7 @@ impl LocalDevice {
     pub(super) fn known_repositories(&self) -> Result<Vec<FoundRepository>, String> {
         let mut all = self.known_folders()?.look();
         let held = self.0.held.lock().unwrap();
-        for known in all.iter_mut().filter(|known| known.is_guarded) {
+        for known in all.iter_mut().filter(|known| known.is_protected) {
             let is_there = |path: &PathBuf| Path::new(&known.repository.path).starts_with(path);
             let mut its = held
                 .checkouts

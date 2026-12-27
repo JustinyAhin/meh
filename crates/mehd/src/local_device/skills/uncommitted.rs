@@ -45,7 +45,7 @@ impl LocalDevice {
         let sum = sum_of(&serde_json::to_vec(&skills).map_err(error_string)?);
         let name = format!("{UNCOMMITTED}-{}", &sum[..16]);
         let put = async |folder: &Path| link(&skills, &sum, folder).map_err(error_string);
-        self.0.skills.laid_out(&name, put).await.map(Some)
+        self.0.skills.materialized(&name, put).await.map(Some)
     }
 }
 

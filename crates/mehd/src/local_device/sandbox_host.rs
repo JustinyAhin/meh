@@ -61,10 +61,13 @@ impl LocalDevice {
             return Ok(());
         }
         let port = self.0.worker.local(thread).map_err(error_string)?.port;
-        let is_led_in = self.0.runtime.preview_host(thread).is_some();
+        let has_preview_host = self.0.runtime.preview_host(thread).is_some();
         let its_own = |its: &Url| {
             let here = matches!(its.host_str(), Some("localhost" | "127.0.0.1"));
-            is_led_in && its.scheme() == "http" && here && its.port_or_known_default() == port
+            has_preview_host
+                && its.scheme() == "http"
+                && here
+                && its.port_or_known_default() == port
         };
         let leads_out = async |its: &Url| match its.host() {
             Some(Host::Domain(name)) if its.scheme() == "https" => {

@@ -723,7 +723,7 @@ impl Runners {
         })
     }
 
-    pub async fn rests(&self) -> bool {
+    pub async fn close_if_idle(&self) -> bool {
         let _spawn_guard = self.spawn_lock.lock().await;
         let Some(runner) = self.sets_aside_what_nobody_uses() else {
             return false;
@@ -2761,7 +2761,7 @@ mod tests {
         assert_eq!(did, order);
     }
 
-    async fn rests_though_it_hangs_up(pid: u32) -> bool {
+    async fn closes_if_idle_despite_disconnect(pid: u32) -> bool {
         let (ours, its) = tokio::net::UnixStream::pair().unwrap();
         let _runner = Connection::spawn(
             its,
@@ -2788,18 +2788,18 @@ mod tests {
         });
         runners.register_connected(runner, vec![]);
         runners.state.lock().unwrap().own_runner = Some("one".to_owned());
-        meh_testing::soon(runners.rests()).await
+        meh_testing::soon(runners.close_if_idle()).await
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_runner_that_hangs_up_before_it_answers_rests_only_if_it_ended() {
+    async fn a_runner_that_hangs_up_before_it_answers_closes_only_if_it_ended() {
         let mut sleeps = std::process::Command::new("sleep");
         let mut runs = sleeps.arg("600").spawn().unwrap();
-        assert!(!rests_though_it_hangs_up(runs.id()).await);
+        assert!(!closes_if_idle_despite_disconnect(runs.id()).await);
         assert!(runs.try_wait().unwrap().is_none(), "it still runs");
         runs.kill().unwrap();
         runs.wait().unwrap();
-        assert!(rests_though_it_hangs_up(runs.id()).await);
+        assert!(closes_if_idle_despite_disconnect(runs.id()).await);
     }
 
     fn goes_before_its_answer_is_read(answer: RunnerReply) -> Arc<Runners> {

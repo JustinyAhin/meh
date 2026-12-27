@@ -16,14 +16,14 @@ pub(super) struct Measured {
     uses: Option<Uses>,
     folders: Option<Sizes>,
     own: Option<Own>,
-    cleaned: Option<Vec<CleanUp>>,
+    cleanup_log: Option<Vec<CleanUp>>,
 }
 
 #[derive(Default)]
 struct Had {
     folders: Option<Sizes>,
     own: Option<Own>,
-    cleaned: Option<Vec<CleanUp>>,
+    cleanup_log: Option<Vec<CleanUp>>,
 }
 
 impl LocalDevice {
@@ -116,10 +116,10 @@ impl LocalDevice {
         self.says_whats_taken();
     }
 
-    pub(super) fn has_cleaned(&self, cleaned: Vec<CleanUp>) {
+    pub(super) fn set_cleanup_log(&self, entries: Vec<CleanUp>) {
         self.0.measured.send_if_modified(|measured| {
-            let is_news = measured.cleaned.as_ref() != Some(&cleaned);
-            measured.cleaned = Some(cleaned);
+            let is_news = measured.cleanup_log.as_ref() != Some(&entries);
+            measured.cleanup_log = Some(entries);
             is_news
         });
     }
@@ -145,7 +145,7 @@ impl LocalDevice {
         };
         let measured = {
             let measured = self.0.measured.borrow();
-            let (folders, cleaned) = (measured.folders.as_ref(), measured.cleaned.as_ref());
+            let (folders, cleanup_log) = (measured.folders.as_ref(), measured.cleanup_log.as_ref());
             let uses = measured.uses.clone().unwrap_or_default();
             ask::Measured {
                 load,
@@ -156,20 +156,20 @@ impl LocalDevice {
                     .filter(|now| had.folders.as_ref() != Some(now))
                     .cloned(),
                 own: measured.own.filter(|now| had.own != Some(*now)),
-                cleaned: cleaned
-                    .filter(|now| had.cleaned.as_ref() != Some(now))
+                cleaned: cleanup_log
+                    .filter(|now| had.cleanup_log.as_ref() != Some(now))
                     .cloned(),
             }
         };
         let Some(last) = measured.moments.last().map(|it| it.at_ms) else {
             return Ok(());
         };
-        let (taken, cleaned) = (measured.taken.clone(), measured.cleaned.clone());
+        let (taken, cleanup_log) = (measured.taken.clone(), measured.cleaned.clone());
         let own = measured.own;
         self.ask(measured).await.map_err(error_string)?;
         had.folders = taken.or(had.folders.take());
         had.own = own.or(had.own);
-        had.cleaned = cleaned.or(had.cleaned.take());
+        had.cleanup_log = cleanup_log.or(had.cleanup_log.take());
         self.0.measured.send_if_modified(|measured| {
             measured.history.prune_before(last);
             false

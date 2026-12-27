@@ -33,7 +33,7 @@ enum Chore {
     ForgetSecrets,
     ArchiveFinished,
     KeepDiskSpare,
-    RestSandboxes,
+    CloseIdleSandboxes,
     FindStale,
     MeasureFolders,
     CleanWorktrees,
@@ -54,7 +54,7 @@ impl Chore {
         Self::ForgetSecrets,
         Self::ArchiveFinished,
         Self::KeepDiskSpare,
-        Self::RestSandboxes,
+        Self::CloseIdleSandboxes,
         Self::FindStale,
         Self::MeasureFolders,
     ];
@@ -90,7 +90,7 @@ impl Chore {
             Self::ForgetSecrets => "couldn't delete keys whose time is over",
             Self::ArchiveFinished => "couldn't archive finished threads",
             Self::KeepDiskSpare => "couldn't keep space for when the disk is full",
-            Self::RestSandboxes => "couldn't close idle sandboxes",
+            Self::CloseIdleSandboxes => "couldn't close idle sandboxes",
             Self::FindStale => "couldn't look for old threads",
             Self::MeasureFolders => "couldn't measure the folders",
             Self::CleanWorktrees => "couldn't clean up worktrees",
@@ -158,8 +158,8 @@ impl Janitor {
                 let spare = local_device.home().disk_reserve();
                 Ok(meh_telemetry::blocking(move || spare.keep()).await??)
             }
-            Chore::RestSandboxes => {
-                local_device.rest_sandboxes().await;
+            Chore::CloseIdleSandboxes => {
+                local_device.close_idle_sandboxes().await;
                 Ok(())
             }
             Chore::FindStale => local_device.find_stale().await,

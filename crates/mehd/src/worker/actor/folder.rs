@@ -299,14 +299,14 @@ impl Actor {
         on_unsaved: OnUnsaved,
         done: Option<oneshot::Sender<Result<Cleanup>>>,
     ) {
-        let mut put_away = self.habitat().prepare_removal(on_unsaved).await;
-        if let Err(error) = &put_away
+        let mut removal = self.habitat().prepare_removal(on_unsaved).await;
+        if let Err(error) = &removal
             && self.gives_up()
         {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "deletes a worktree that couldn't be saved");
-            put_away = self.habitat().prepare_removal(OnUnsaved::GoAnyway).await;
+            removal = self.habitat().prepare_removal(OnUnsaved::GoAnyway).await;
         }
-        if matches!(put_away, Ok(Some(_))) {
+        if matches!(removal, Ok(Some(_))) {
             let mut local = self.next_local();
             local.removed = true;
             local.cleaned_in_vain = None;
@@ -314,7 +314,7 @@ impl Actor {
             self.keep(local);
         }
         let deletes = async move {
-            let cleanup = match put_away {
+            let cleanup = match removal {
                 Ok(Some(staged)) => match meh_telemetry::blocking(move || staged.delete()).await {
                     Ok(Ok(())) => Ok(Cleanup::Removed),
                     Ok(Err(error)) => Ok(Cleanup::RemovedInPart(error.to_string())),

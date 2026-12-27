@@ -61,8 +61,8 @@ impl LocalDevice {
                         && let Ok(habitat) = self.worker().habitat(thread)
                     {
                         tokio::spawn(async move {
-                            let home = habitat.sync_to_repo().await;
-                            log_error("couldn't bring a sandbox's commits home", home);
+                            let sync_result = habitat.sync_to_repo().await;
+                            log_error("couldn't bring a sandbox's commits home", sync_result);
                         });
                     }
                 }

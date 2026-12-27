@@ -53,7 +53,9 @@ fn a_sandbox(project: &Project) -> Sandbox {
     }
 }
 
-async fn is_put_away_with_commits_that_cant_come_home(project: &Project) -> (Sandbox, String) {
+async fn removed_sandbox_with_commits_that_cant_sync_to_repo(
+    project: &Project,
+) -> (Sandbox, String) {
     let its = a_sandbox(project);
     commit(&its.tree.path, "only-there");
     let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
@@ -85,9 +87,9 @@ fn branches_with(project: &Project, commit: &str) -> String {
 }
 
 #[tokio::test]
-async fn commits_that_couldnt_come_home_do_before_a_sandbox_is_deleted() {
+async fn commits_that_couldnt_sync_to_repo_do_before_a_sandbox_is_deleted() {
     let project = Project::new();
-    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
     let remove = ["worktree", "remove", &elsewhere(&project)];
     git(&project.repo(), remove).unwrap();
     its.discard(false).await.unwrap();
@@ -96,9 +98,9 @@ async fn commits_that_couldnt_come_home_do_before_a_sandbox_is_deleted() {
 }
 
 #[tokio::test]
-async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_come_home() {
+async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_sync_to_repo() {
     let project = Project::new();
-    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
     let remove = ["worktree", "remove", &elsewhere(&project)];
     git(&project.repo(), remove).unwrap();
     let path = its.tree.path.to_str().unwrap();
@@ -114,9 +116,9 @@ async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_come_home() {
 }
 
 #[tokio::test]
-async fn commits_that_still_cant_come_home_get_a_branch_of_their_own() {
+async fn commits_that_still_cant_sync_to_repo_get_a_branch_of_their_own() {
     let project = Project::new();
-    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
     let taken = format!("{}-sandbox-1/topic", its.tree.branch);
     git(&project.repo(), ["branch", &taken]).unwrap();
     its.discard(false).await.unwrap();
@@ -167,7 +169,7 @@ async fn the_name_of_a_branch_means_its_new_end_once_a_sandbox_came_back() {
     }
 }
 
-async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, String) {
+async fn removed_sandbox_with(project: &Project, more: &[&[&str]]) -> (Sandbox, String) {
     let its = a_sandbox(project);
     commit(&its.tree.path, "made-there");
     let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
@@ -188,7 +190,7 @@ async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, Stri
 #[tokio::test]
 async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits() {
     let project = Project::new();
-    let (its, head) = is_put_away_with(&project, &[&["branch", "same-commits"]]).await;
+    let (its, head) = removed_sandbox_with(&project, &[&["branch", "same-commits"]]).await;
     for _ in 0..2 {
         its.expire().await.unwrap();
         assert!(!its.instance.room.exists());
@@ -198,9 +200,9 @@ async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits()
 }
 
 #[tokio::test]
-async fn an_expired_sandboxs_commits_that_cant_come_home_get_a_branch_of_their_own() {
+async fn an_expired_sandboxs_commits_that_cant_sync_to_repo_get_a_branch_of_their_own() {
     let project = Project::new();
-    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
     its.expire().await.unwrap();
     assert!(!its.instance.room.exists());
     let own = format!("{}-sandbox-1", its.tree.branch);
@@ -208,9 +210,9 @@ async fn an_expired_sandboxs_commits_that_cant_come_home_get_a_branch_of_their_o
 }
 
 #[tokio::test]
-async fn an_expired_sandbox_stays_until_its_branch_came_home_and_then_goes_at_once() {
+async fn an_expired_sandbox_stays_until_its_branch_synced_to_repo_and_then_goes_at_once() {
     let project = Project::new();
-    let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
+    let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
     let layout = &its.instance.room;
     let aside = project.repo().with_extension("aside");
     std::fs::rename(project.repo(), &aside).unwrap();
@@ -229,13 +231,13 @@ async fn an_expired_sandbox_keeps_no_other_branches_of_its_own() {
     let on_its_own = &["checkout", "--quiet", "--orphan", "topic"][..];
     let commits = &["commit", "--quiet", "--allow-empty", "--message", "More"][..];
     let project = Project::new();
-    let (its, _) = is_put_away_with(&project, &[on_its_own, commits]).await;
+    let (its, _) = removed_sandbox_with(&project, &[on_its_own, commits]).await;
     its.expire().await.unwrap();
     assert!(!its.instance.room.exists());
 }
 
 #[tokio::test]
-async fn off_its_own_branch_its_told_what_to_do_before_anything_comes_home() {
+async fn off_its_own_branch_its_told_what_to_do_before_anything_syncs_to_repo() {
     let project = Project::new();
     let its = a_sandbox(&project);
     commit(&its.tree.path, "only-there");

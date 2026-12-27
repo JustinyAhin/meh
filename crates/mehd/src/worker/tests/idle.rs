@@ -3,8 +3,8 @@ use std::{future::poll_fn, pin::pin, task::Poll};
 use tokio::sync::Notify;
 
 impl Bench {
-    fn rests_after(&self) -> Duration {
-        self.worker.shared.rests_after
+    fn idle_close_after(&self) -> Duration {
+        self.worker.shared.idle_close_after
     }
 
     fn closed(&self) -> usize {
@@ -15,13 +15,13 @@ impl Bench {
     async fn closes(&self, times: usize) {
         self.is_settled().await;
         assert_eq!(self.closed(), times - 1, "it stopped too soon");
-        passes(self.rests_after()).await;
+        passes(self.idle_close_after()).await;
         meh_testing::until(async || self.closed(), |closed| *closed == times).await;
     }
 
     async fn stays(&self, why: &str) {
         self.is_settled().await;
-        passes(self.rests_after() * 2).await;
+        passes(self.idle_close_after() * 2).await;
         self.is_settled().await;
         assert_eq!(self.closed(), 0, "{why}");
     }
@@ -138,7 +138,7 @@ async fn an_agent_stays_while_what_it_said_cant_be_saved() {
 }
 
 #[tokio::test]
-async fn an_agent_that_rested_goes_on_from_all_that_was_counted() {
+async fn an_idle_closed_agent_goes_on_from_all_that_was_counted() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -220,7 +220,7 @@ async fn whatever_an_agent_says_starts_its_time_again() {
     bench.started().await;
     bench.finish().await;
     for _ in 0..8 {
-        passes(bench.rests_after() / 2).await;
+        passes(bench.idle_close_after() / 2).await;
         let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
         say.send(SessionOutput::Ephemeral(EphemeralOutput::Quota(vec![])))
             .unwrap();

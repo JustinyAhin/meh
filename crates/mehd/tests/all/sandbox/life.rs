@@ -122,11 +122,11 @@ fn a_life() -> Life {
 
 impl Life {
     async fn lists_skills(&self) -> Vec<String> {
-        let laid_out = meh_testing::Folder::new();
+        let materialized = meh_testing::Folder::new();
         let habitat: &dyn Habitat = &self.sandbox;
         let its = habitat.for_agents().await.unwrap();
-        its.put_in(&laid_out.join("its")).unwrap();
-        let skills = skills_for(Harness::Codex, &laid_out.join("its"));
+        its.put_in(&materialized.join("its")).unwrap();
+        let skills = skills_for(Harness::Codex, &materialized.join("its"));
         skills.into_iter().map(|skill| skill.name).collect()
     }
 
@@ -134,14 +134,14 @@ impl Life {
         self.sandbox.runs_in()
     }
 
-    async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
+    async fn remove_worktree(&self, on_unsaved: OnUnsaved) -> bool {
         let staged = self.sandbox.prepare_removal(on_unsaved).await.unwrap();
         staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sandboxed_thread_works_rests_and_comes_back() {
+async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     needs_a_sandbox().await;
     let its = a_life();
     let habitat: &dyn Habitat = &its.sandbox;
@@ -163,8 +163,8 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     );
     fs::write(its.at().join("fix"), "fixed\n").unwrap();
     habitat.commit_all("Fix it").await.unwrap();
-    let home = habitat.thread_branch_tip_or_saved_head().await.unwrap();
-    assert_eq!(git(&its.repo, &["show", &format!("{home}:fix")]), "fixed");
+    let head = habitat.thread_branch_tip_or_saved_head().await.unwrap();
+    assert_eq!(git(&its.repo, &["show", &format!("{head}:fix")]), "fixed");
     assert_eq!(
         git(&its.repo, &["log", "-1", "--format=%s", &named]),
         "Fix it"
@@ -210,11 +210,11 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     symlink(&secret, ship.with_file_name("planted")).unwrap();
     habitat.commit_all("Ship").await.unwrap();
     assert_eq!(its.lists_skills().await, ["local", "ship"]);
-    let home = habitat.thread_branch_tip_or_saved_head().await.unwrap();
-    git(&its.repo, &["branch", "meh/other", &home]);
+    let head = habitat.thread_branch_tip_or_saved_head().await.unwrap();
+    git(&its.repo, &["branch", "meh/other", &head]);
     habitat.import_branch("meh/other".to_owned()).await.unwrap();
     assert_eq!(git(&its.at(), &["rev-parse", "meh/other"]), {
-        git(&its.repo, &["rev-parse", &home])
+        git(&its.repo, &["rev-parse", &head])
     });
 
     let runtime = its.multi_runtime.runtime();
@@ -255,7 +255,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     habitat.changes().await.unwrap();
     fs::write(its.at().join("half"), "done\n").unwrap();
     assert!(habitat.worktree_status().await.unwrap().unsaved.uncommitted);
-    assert!(its.is_put_away(OnUnsaved::Save).await);
+    assert!(its.remove_worktree(OnUnsaved::Save).await);
     assert!(!its.at().exists());
     assert!(!habitat.has_nothing_saved().await.unwrap());
     assert!(habitat.needs_sandbox_restore());

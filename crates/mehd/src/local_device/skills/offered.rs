@@ -231,7 +231,7 @@ impl LocalDevice {
             let put = async |folder: &Path| {
                 put_stand_ins(&all, &label, &sum, folder).map_err(error_string)
             };
-            ready.push(self.0.skills.laid_out(&name, put).await);
+            ready.push(self.0.skills.materialized(&name, put).await);
         }
         ready
     }

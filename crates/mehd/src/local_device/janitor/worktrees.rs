@@ -70,18 +70,18 @@ impl LocalDevice {
             let (thread, goes) = (folder.thread, folder.goes(stays_ms));
             let is_due = goes.is_due(now_ms);
             let is_archived = folder.is_archived();
-            let is_put_away = is_archived && is_due;
+            let is_archived_and_due = is_archived && is_due;
             let has_expired = folder.summary.has_expired();
             let attempt = Attempt {
                 thread,
                 is_archived,
                 has_expired,
             };
-            let is_used = !is_put_away && self.is_used(thread);
+            let is_used = !is_archived_and_due && self.is_used(thread);
             if is_used || backoff.is_backing_off(&attempt, Instant::now()) {
                 continue;
             }
-            let why = if is_put_away {
+            let why = if is_archived_and_due {
                 Why::Archived
             } else if is_due && self.is_still_due(&mut folder, stays_ms, now_ms).await? {
                 Why::Unused
@@ -116,13 +116,13 @@ impl LocalDevice {
         Ok(())
     }
 
-    pub(super) async fn rest_sandboxes(&self) {
+    pub(super) async fn close_idle_sandboxes(&self) {
         for thread in self.runtime().running_sandboxes() {
             if self.is_used(thread) {
                 continue;
             }
-            let rests = async { self.worker().habitat(thread)?.close_if_idle().await };
-            log_error("couldn't close an idle sandbox", rests.await);
+            let close = async { self.worker().habitat(thread)?.close_if_idle().await };
+            log_error("couldn't close an idle sandbox", close.await);
         }
     }
 

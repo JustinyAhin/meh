@@ -53,7 +53,7 @@ fn a_thread() -> Lives {
 }
 
 impl Lives {
-    async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
+    async fn remove_worktree(&self, on_unsaved: OnUnsaved) -> bool {
         let staged = self.habitat.prepare_removal(on_unsaved).await.unwrap();
         staged.map(|staged| staged.delete().unwrap()).is_some()
     }
@@ -72,7 +72,7 @@ async fn a_thread_comes_back_with_all_it_had() {
     assert!(!its.habitat.is_untouched().await.unwrap());
     assert_eq!(its.habitat.changes().await.unwrap().len(), 2);
 
-    assert!(its.is_put_away(OnUnsaved::Save).await);
+    assert!(its.remove_worktree(OnUnsaved::Save).await);
     assert!(!its.habitat.exists());
     assert!(!its.habitat.has_nothing_saved().await.unwrap());
 
@@ -85,7 +85,7 @@ async fn a_thread_comes_back_with_all_it_had() {
 async fn a_thread_goes_on_after_its_repository_moved() {
     let its = a_thread();
     commit(&its.habitat.runs_in(), "committed");
-    assert!(its.is_put_away(OnUnsaved::Save).await);
+    assert!(its.remove_worktree(OnUnsaved::Save).await);
     let to = its.fixture.dir.join("moved");
     fs::rename(its.fixture.repo(), &to).unwrap();
     assert!(its.habitat.restore().await.is_err());
@@ -159,7 +159,7 @@ async fn a_pull_request_is_opened_where_its_worktree_pushed() {
 async fn a_deleted_thread_leaves_nothing_saved() {
     let its = a_thread();
     fs::write(its.habitat.runs_in().join("untracked"), "u").unwrap();
-    assert!(its.is_put_away(OnUnsaved::Save).await);
+    assert!(its.remove_worktree(OnUnsaved::Save).await);
     its.habitat.discard(false).await.unwrap();
     let saved = ["for-each-ref", "refs/meh", "refs/meh-uncommitted"];
     assert_eq!(git(&its.fixture.repo(), saved).unwrap(), "");

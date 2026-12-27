@@ -2893,7 +2893,7 @@ async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_th
     inst1.detach().await;
 
     let sleeps_soon = Limits {
-        rests_after: std::time::Duration::from_millis(100),
+        idle_close_after: std::time::Duration::from_millis(100),
         ..Limits::default()
     };
     let newer = Version::new(99, 0, 0);

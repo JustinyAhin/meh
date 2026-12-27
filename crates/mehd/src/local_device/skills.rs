@@ -119,10 +119,10 @@ impl Skills {
         self.known.is_poisoned()
     }
 
-    async fn laid_out(
+    async fn materialized(
         &self,
         name: &str,
-        lay_out: impl AsyncFnOnce(&Path) -> Result<(), String>,
+        materialize: impl AsyncFnOnce(&Path) -> Result<(), String>,
     ) -> Result<PathBuf, String> {
         let ready = self.home.skills_laid_out();
         let folder = ready.join(name);
@@ -130,7 +130,7 @@ impl Skills {
         if !folder.exists() {
             let coming = format!("{name}.{:x}.coming", rand::random::<u64>());
             let coming = ready.join(coming);
-            lay_out(&coming).await?;
+            materialize(&coming).await?;
             std::fs::rename(&coming, &folder).map_err(error_string)?;
         }
         last_used::is_now(&folder).map_err(error_string)?;
@@ -279,12 +279,12 @@ impl LocalDevice {
         };
         let found = meh_telemetry::blocking(find).await.map_err(error_string)?;
         let (name, its) = found.map_err(error_string)?;
-        let lay_out = async |folder: &Path| {
+        let materialize = async |folder: &Path| {
             let folder = folder.to_owned();
             let put = meh_telemetry::blocking(move || its.put_in(&folder)).await;
             put.map_err(error_string)?.map_err(error_string)
         };
-        self.0.skills.laid_out(&name, lay_out).await
+        self.0.skills.materialized(&name, materialize).await
     }
 
     async fn its_folder(&self, of: &for_worker::Skills) -> Result<PathBuf, String> {
@@ -380,10 +380,10 @@ mod tests {
         let home = meh_testing::Folder::new().holds(Home);
         let skills = Skills::new(&home, Known::default());
         let lays = async |_: &Path| Err("nothing lays it out".to_owned());
-        assert!(skills.laid_out("its", lays).await.is_err());
+        assert!(skills.materialized("its", lays).await.is_err());
         let makes = async |folder: &Path| std::fs::create_dir_all(folder).map_err(error_string);
-        let folder = skills.laid_out("its", makes).await.unwrap();
-        assert_eq!(skills.laid_out("its", lays).await.unwrap(), folder);
+        let folder = skills.materialized("its", makes).await.unwrap();
+        assert_eq!(skills.materialized("its", lays).await.unwrap(), folder);
         skills.forget_unused().await.unwrap();
         assert!(folder.exists());
         last_used::was_long_ago(&folder);

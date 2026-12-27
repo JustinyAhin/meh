@@ -91,7 +91,7 @@ const SOON: Duration = Duration::from_secs(1);
 pub async fn keeps_what_was_said_since_it_was_cleared() {
     let bench = Bench::pretend(Harness::ClaudeCode, false).await;
     let limits = Limits {
-        rests_after: SOON,
+        idle_close_after: SOON,
         ..Limits::default()
     };
     let (_agents, worker) = bench.start_with(limits);

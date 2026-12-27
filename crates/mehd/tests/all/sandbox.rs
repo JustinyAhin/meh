@@ -552,16 +552,16 @@ async fn restarted_mehd_reattaches_to_running_sandbox() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sandbox_does_not_rest_with_background_process() {
+async fn sandbox_does_not_close_idle_with_background_process() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
-    assert!(!its.runners.rests().await);
+    assert!(!its.runners.close_if_idle().await);
     assert!(left.iter().all(|pid| runs(*pid)));
     let runtime = its.runners.runtime();
     runtime.stop_processes(&[its.thread], None).await.unwrap();
     all_end(&left).await;
-    assert!(its.runners.rests().await);
+    assert!(its.runners.close_if_idle().await);
     assert!(!its.runners.is_running());
     assert_eq!(its.runners_there(), Vec::<String>::new());
     assert_eq!(its.says("echo awake").await, "awake\n");
@@ -834,7 +834,7 @@ async fn skills_are_given_as_copies_and_a_link_in_one_leads_nowhere_new() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_you_gave_can_be_read_before_and_after_a_sandbox_rests() {
+async fn a_key_you_gave_can_be_read_before_and_after_idle_sandbox_close() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let files = Home(its.folder.join("meh")).files();
@@ -844,7 +844,7 @@ async fn a_key_you_gave_can_be_read_before_and_after_a_sandbox_rests() {
     let path = saved.unwrap();
     let read = format!("cat {}", path.display());
     assert_eq!(its.says(&read).await, value.0);
-    meh_testing::until(async || its.runners.rests().await, |rests| *rests).await;
+    meh_testing::until(async || its.runners.close_if_idle().await, |closed| *closed).await;
     its.layout.cleanup_ephemeral();
     assert_eq!(its.says(&read).await, value.0);
     let changes = format!("echo x > {}", path.display());

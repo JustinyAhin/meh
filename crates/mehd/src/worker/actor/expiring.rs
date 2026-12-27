@@ -42,6 +42,6 @@ impl Actor {
             && habitat
                 .checkout_matches_expectations()
                 .await
-                .is_ok_and(|is_back| is_back)
+                .is_ok_and(|matches| matches)
     }
 }

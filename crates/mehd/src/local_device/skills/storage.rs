@@ -126,17 +126,17 @@ pub fn materialize_skill_dir(
     }
     fs::create_dir_all(folder)?;
     let coming = folder.join(format!("{name}-{:x}.{TEMP_SUFFIX}", rand::random::<u64>()));
-    let laid_out = write_skill_tree(&coming, files).and_then(|()| {
+    let materialized = write_skill_tree(&coming, files).and_then(|()| {
         if place.symlink_metadata().is_ok() {
             remove_path(&place)?;
         }
         fs::rename(&coming, &place)?;
         fs::set_permissions(&place, fs::Permissions::from_mode(READ_EXEC_MODE))
     });
-    if laid_out.is_err() {
+    if materialized.is_err() {
         let _ = delete(&coming);
     }
-    laid_out.map(|()| place)
+    materialized.map(|()| place)
 }
 
 fn parent_dirs<'a>(files: &'a [SkillFile]) -> BTreeSet<&'a Path> {

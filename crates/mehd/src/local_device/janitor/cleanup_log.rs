@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 const CLEANUP_LOG_KEY: &str = "cleaned";
 const MAX_CLEANUP_ENTRIES: usize = 500;
 
-fn prune_old_entries(cleaned: &mut Vec<CleanUp>, now_ms: u64) {
-    cleaned.retain(|it| now_ms.saturating_sub(it.at_ms) < CLEAN_UPS_KEPT_MS);
-    let too_many = cleaned.len().saturating_sub(MAX_CLEANUP_ENTRIES);
-    cleaned.drain(..too_many);
+fn prune_old_entries(entries: &mut Vec<CleanUp>, now_ms: u64) {
+    entries.retain(|it| now_ms.saturating_sub(it.at_ms) < CLEAN_UPS_KEPT_MS);
+    let too_many = entries.len().saturating_sub(MAX_CLEANUP_ENTRIES);
+    entries.drain(..too_many);
 }
 
 impl LocalDevice {
@@ -23,10 +23,10 @@ impl LocalDevice {
         let taken = sizes.get(&thread).cloned().unwrap_or_default();
         let extensions = taken.extensions.iter();
         let extensions = extensions.filter(|(_, its)| its.goes_bytes > 0);
-        self.update_cleanup_log(at_ms, |cleaned| {
-            let before = cleaned.iter_mut().filter(|it| it.thread == thread);
+        self.update_cleanup_log(at_ms, |entries| {
+            let before = entries.iter_mut().filter(|it| it.thread == thread);
             before.for_each(|it| it.came_back = true);
-            cleaned.push(CleanUp {
+            entries.push(CleanUp {
                 thread,
                 at_ms,
                 why,
@@ -38,14 +38,14 @@ impl LocalDevice {
     }
 
     pub fn mark_restored_cleanups(&self) -> Result<(), WorkerError> {
-        let cleaned: Vec<CleanUp> = self.worker().setting(CLEANUP_LOG_KEY)?;
-        let gone = cleaned.iter().filter(|it| !it.came_back);
+        let entries: Vec<CleanUp> = self.worker().setting(CLEANUP_LOG_KEY)?;
+        let gone = entries.iter().filter(|it| !it.came_back);
         let gone = gone.map(|it| it.thread).collect();
         let there = self.worker().look_up(|reads| reads.these(&gone))?;
         let there = there.into_iter().filter(|(_, _, local)| !local.removed);
         let back: BTreeSet<_> = there.map(|(thread, ..)| thread).collect();
-        self.update_cleanup_log(now_ms(), |cleaned| {
-            let back = cleaned.iter_mut().filter(|it| back.contains(&it.thread));
+        self.update_cleanup_log(now_ms(), |entries| {
+            let back = entries.iter_mut().filter(|it| back.contains(&it.thread));
             back.for_each(|it| it.came_back = true);
         })
     }
@@ -56,13 +56,13 @@ impl LocalDevice {
         change: impl FnOnce(&mut Vec<CleanUp>),
     ) -> Result<(), WorkerError> {
         let had: Vec<CleanUp> = self.worker().setting(CLEANUP_LOG_KEY)?;
-        let mut cleaned = had.clone();
-        change(&mut cleaned);
-        prune_old_entries(&mut cleaned, now_ms);
-        if cleaned != had {
-            self.worker().set_setting(CLEANUP_LOG_KEY, &cleaned)?;
+        let mut entries = had.clone();
+        change(&mut entries);
+        prune_old_entries(&mut entries, now_ms);
+        if entries != had {
+            self.worker().set_setting(CLEANUP_LOG_KEY, &entries)?;
         }
-        self.has_cleaned(cleaned);
+        self.set_cleanup_log(entries);
         Ok(())
     }
 }

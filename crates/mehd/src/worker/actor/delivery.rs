@@ -630,9 +630,9 @@ fn remove_longest_text_block(content: &mut Vec<Block>) -> Option<Block> {
         } => *bytes,
         _ => 0,
     };
-    let said = content.iter().filter(|block| length(block) > 0).count();
+    let text_block_count = content.iter().filter(|block| length(block) > 0).count();
     let longest = (0..content.len()).max_by_key(|at| length(&content[*at]))?;
-    (said > 1).then(|| content.remove(longest))
+    (text_block_count > 1).then(|| content.remove(longest))
 }
 
 fn block_label(block: &Block) -> String {

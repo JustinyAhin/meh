@@ -33,8 +33,8 @@ impl LocalDevice {
         let there = meh_telemetry::blocking(move || there.threads()).await??;
         let (mut used, mut over) = (HashSet::new(), HashSet::new());
         for (thread, summary, local) in self.worker().look_up(|reads| reads.these(&there))? {
-            let is_put_away = summary.archived.is_some() && local.removed;
-            match is_put_away || summary.has_expired() {
+            let is_archived_and_removed = summary.archived.is_some() && local.removed;
+            match is_archived_and_removed || summary.has_expired() {
                 true => over.insert(files.of(thread)),
                 false => used.insert(files.of(thread)),
             };

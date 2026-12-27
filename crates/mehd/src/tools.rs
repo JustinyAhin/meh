@@ -353,7 +353,7 @@ impl Tools {
                     worker.hear(to, said).await.map_err(error_string)?;
                     sent(worker.summary(to).map_err(error_string)?.waits_for_you)
                 } else {
-                    let sending = offer(local_device, thread, project, files).await?;
+                    let transfer = offer(local_device, thread, project, files).await?;
                     let command = ThreadCommand::Send {
                         id,
                         content: vec![words],
@@ -364,7 +364,7 @@ impl Tools {
                     let asked = ask::Thread {
                         thread: to,
                         command,
-                        parcel: sending.as_ref().map(|its| its.parcel.clone()),
+                        parcel: transfer.as_ref().map(|its| its.parcel.clone()),
                     };
                     let left = match local_device
                         .known_to_deduplicate_delivery(to, listed.project)
@@ -1474,7 +1474,7 @@ async fn start(
         return Err(Problem::refused(why).hint("the same without on"));
     }
     let is_here = on == here;
-    let (shared, from, sending) = if is_in_another {
+    let (shared, from, transfer) = if is_in_another {
         (
             vec![],
             None,
@@ -1486,8 +1486,8 @@ async fn start(
         (shared, None, None)
     } else {
         let from = local_device.pack_thread_commits(parent).await?;
-        let sending = offer(local_device, parent, project, files).await?;
-        (vec![], Some(from), sending)
+        let transfer = offer(local_device, parent, project, files).await?;
+        (vec![], Some(from), transfer)
     };
     let prompt = Block::text(start.prompt);
     let new = StartThread {
@@ -1513,7 +1513,7 @@ async fn start(
     let ask = ask::Start {
         start: Box::new(new),
         from,
-        parcel: sending.as_ref().map(|its| its.parcel.clone()),
+        parcel: transfer.as_ref().map(|its| its.parcel.clone()),
     };
     let picked = match local_device.ask_with_retry(ask).await {
         Ok(picked) => picked,

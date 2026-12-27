@@ -314,11 +314,11 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     }
     let paid_last = &heard.last().unwrap().0;
     assert_eq!(paid_last.contains(RENEWED), on_a_plan, "{paid_last}");
-    let home = first.worker.habitat(thread).unwrap();
-    let home = home.thread_branch_tip_or_saved_head().await.unwrap();
+    let habitat = first.worker.habitat(thread).unwrap();
+    let head = habitat.thread_branch_tip_or_saved_head().await.unwrap();
     let fix = git(
         its.bench.site.path("repo"),
-        &["show", &format!("{home}:fix")],
+        &["show", &format!("{head}:fix")],
     );
     assert_eq!(fix, "fixed");
 

@@ -505,15 +505,15 @@ impl Habitat for Sandbox {
                     .write_cached_status(&status)
                     .map_err(agent_error)?;
             }
-            let rested = self.runtime.close_idle_sandbox(self.thread).await;
-            if !matches!(rested, Ok(true)) {
+            let closed = self.runtime.close_idle_sandbox(self.thread).await;
+            if !matches!(closed, Ok(true)) {
                 self.instance
                     .room
                     .clear_cached_status()
                     .map_err(agent_error)?;
             }
-            let rested = rested.map_err(WorkerError::Agent)?;
-            Ok(rested)
+            let closed = closed.map_err(WorkerError::Agent)?;
+            Ok(closed)
         })
     }
 

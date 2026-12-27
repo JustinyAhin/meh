@@ -189,8 +189,9 @@ impl FolderGuard {
     }
 
     pub fn resolve_nearest_ancestor(&self, path: &Path, allowed: &AllowedFolder) -> PathAccess {
-        let mut ways = path.ancestors().map(|at| self.resolve(at, allowed));
-        ways.find(|way| *way != PathAccess::Unresolved)
+        let mut ancestors = path.ancestors().map(|at| self.resolve(at, allowed));
+        ancestors
+            .find(|access| *access != PathAccess::Unresolved)
             .unwrap_or(PathAccess::Unresolved)
     }
 }

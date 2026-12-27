@@ -403,7 +403,7 @@ impl LocalDevice {
         };
         let trees = self.0.worker.worktrees_of(&gone).map_err(error_string)?;
         let found = self.known_folders()?.look().into_iter();
-        let found = found.filter(|found| !found.is_guarded);
+        let found = found.filter(|found| !found.is_protected);
         let found: Vec<_> = found
             .map(|found| {
                 (

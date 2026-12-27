@@ -531,7 +531,7 @@ impl Runtime for Arc<MultiRuntime> {
     fn close_idle_sandbox(&self, thread: ThreadId) -> Reply<'_, bool> {
         Box::pin(async move {
             match self.sandboxes.sandbox_for(thread)? {
-                Some(_) => Ok(self.runners_for_thread(thread)?.rests().await),
+                Some(_) => Ok(self.runners_for_thread(thread)?.close_if_idle().await),
                 None => Ok(false),
             }
         })

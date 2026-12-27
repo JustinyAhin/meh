@@ -11,7 +11,7 @@ use meh_link::api::{mismatches::Mismatch, order::GivenSkill};
 use meh_proto::id::ThreadId;
 use std::{io, path::PathBuf};
 
-const MOST_KEPT: u64 = 1024 * 1024 * 1024;
+const MAX_ARCHIVE_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
 const IN_ITS_FILES: &str = "skills";
 
 impl LocalDevice {
@@ -70,15 +70,15 @@ impl LocalDevice {
             Saved::Lacks => {}
         }
         let sent = self.sent_as(&sum).await?;
-        let keep = meh_telemetry::blocking(move || cache.store(&sum, &sent));
-        keep.await.map_err(error_string)?.map_err(error_string)
+        let store = meh_telemetry::blocking(move || cache.store(&sum, &sent));
+        store.await.map_err(error_string)?.map_err(error_string)
     }
 
     pub(super) async fn forget_served(&self) -> io::Result<()> {
         let cache = self.skill_archive_cache()?;
         let known = self.0.skills.known.lock().unwrap().clone();
         let given = known.given.into_iter().map(|its| its.sum).collect();
-        let forgets = meh_telemetry::blocking(move || cache.prune(&given, MOST_KEPT));
+        let forgets = meh_telemetry::blocking(move || cache.prune(&given, MAX_ARCHIVE_CACHE_BYTES));
         forgets.await.map_err(io::Error::other).flatten()
     }
 }

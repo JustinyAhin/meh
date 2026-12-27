@@ -15,7 +15,7 @@ async fn only_the_server_is_left(thread: ThreadId) {
 async fn stops_while_idle_and_comes_back(harness: Harness) {
     let bench = Bench::pretend(harness, false).await;
     let limits = Limits {
-        rests_after: SOON,
+        idle_close_after: SOON,
         ..Limits::default()
     };
     let (_agents, worker) = bench.start_with(limits);

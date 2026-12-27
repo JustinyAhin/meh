@@ -415,7 +415,7 @@ struct Shared {
     store: BlockingMutex<Store>,
     reader: Option<BlockingMutex<Reader>>,
     slots: Slots,
-    rests_after: Duration,
+    idle_close_after: Duration,
     advanced: Mutex<Advanced>,
     fixes_itself: AtomicBool,
     name: Mutex<String>,
@@ -620,14 +620,14 @@ fn turns_here(chosen: Option<u32>) -> u32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub turns: u32,
-    pub rests_after: Duration,
+    pub idle_close_after: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             turns: turns_here(None),
-            rests_after: Duration::from_secs(10 * 60),
+            idle_close_after: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -693,7 +693,7 @@ impl Worker {
             media: Media::new(store.previews()),
             store: BlockingMutex::new(store),
             slots: Slots::new(limits.turns),
-            rests_after: limits.rests_after,
+            idle_close_after: limits.idle_close_after,
             advanced: Mutex::new(advanced),
             fixes_itself: AtomicBool::new(fixes_itself),
             name: Mutex::new("this device".to_owned()),

@@ -48,7 +48,7 @@ impl Actor {
 
     pub(super) fn idle_close_deadline(&mut self) -> Option<Instant> {
         self.idle_close_at = if self.can_close_idle_agent() {
-            let from_now = || Instant::now() + self.shared.rests_after;
+            let from_now = || Instant::now() + self.shared.idle_close_after;
             Some(self.idle_close_at.unwrap_or_else(from_now))
         } else {
             None
