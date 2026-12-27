@@ -99,7 +99,7 @@ test('mehd is linked for a Mac again only when what it links differs, whichever 
 });
 
 test('the real agents run when what meh does with them changes, or nobody says what did', () => {
-  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/adapted.rs', 'crates/meh-harness/src/rpc.rs', 'extensions/codex/native/src/session.rs', 'crates/mehd/src/worker/actor/session_probe.rs', 'crates/mehd/src/worker/actor/idle.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
+  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/adapted.rs', 'crates/meh-harness/src/rpc.rs', 'extensions/codex/native/src/session.rs', 'crates/mehd/src/worker/actor/session_probe.rs', 'crates/mehd/src/worker/actor/idle.rs', 'crates/mehd/src/gateway/components/connectors/service_proxy.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
     assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
   }
   assert.ok(touchesAHarness(undefined));

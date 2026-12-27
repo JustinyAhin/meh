@@ -207,7 +207,7 @@ pub(crate) fn router(gateway: Gateway, routes: Routes) -> Router {
         .route(agents::PATH, get(agent))
         .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
-        .route(door::PATH, any(through_door))
+        .route(door::PATH, any(proxy_service_request))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
@@ -314,7 +314,7 @@ async fn carry(
     github::carry(gateway, device, Some(until_out), request).await
 }
 
-async fn through_door(
+async fn proxy_service_request(
     State(gateway): State<Gateway>,
     Caller(worker): Caller,
     UntilRemoved(until_out): UntilRemoved,
@@ -328,7 +328,7 @@ async fn through_door(
         headers: parts.headers,
         body,
     };
-    connectors::carry(gateway, worker, Some(until_out), request).await
+    connectors::proxy_request(gateway, worker, Some(until_out), request).await
 }
 
 async fn streamed(

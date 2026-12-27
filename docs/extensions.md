@@ -69,7 +69,7 @@ looking. It ends when `mcp.json` or a file the program brings changes.
 | **What's offered, kept and updated,** and what the apps say and ask about each | `gateway/components/extensions/`, its words in `shown/` |
 | **Reading from an account's hosts** | `gateway/shared/account.rs` |
 | **Its commands on a device,** and the door they go through | `mehd/src/local_device/commands.rs`, `mehd/src/commands.rs` and its folder |
-| **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/door.rs` |
+| **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/service_proxy.rs` |
 | **What a device lacks, and an agent that gets it** | `program_lookup.rs` in `mehd` finds the programs, `gateway/together/setting_up.rs` hands over what's missing |
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/local_device/extensions.rs`, `local_device/extension_trials.rs` |

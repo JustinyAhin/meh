@@ -72,7 +72,7 @@ const TOUCHES_A_HARNESS = [
   /^scripts\/(agents-for-tests\.sh|commands-for-tests\.mjs)$/,
   /^crates\/meh-harness\/src\//,
   /^crates\/mehd\/src\/(adapter|harness|install|mcp|worker\/actor\/(delivery|idle|recovery|session_probe|starting_over))(\.rs$|\/)/,
-  /^crates\/mehd\/src\/(commands|http_stream|cli\/commanded|local_device\/commands|gateway\/components\/connectors\/door)(\.rs$|\/)/,
+  /^crates\/mehd\/src\/(commands|http_stream|cli\/commanded|local_device\/commands|gateway\/components\/connectors\/service_proxy)(\.rs$|\/)/,
   /^crates\/mehd\/tests\/all\/(adapted|harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
   /^extensions\/((sentry|github|claude|codex|antigravity)\/plugin\.json$|pi\/|[^/]+\/native\/)/,
 ];

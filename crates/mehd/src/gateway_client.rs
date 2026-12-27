@@ -1,6 +1,6 @@
 use crate::{
     gateway::{
-        Gateway, agent_file, ask_connector, enclosed, github, go_through_door, hand_on_stream,
+        Gateway, agent_file, ask_connector, enclosed, github, hand_on_stream, proxy_service_request,
     },
     git_request::{GitRequest, forward_response, request_headers},
     http_response::text_response,
@@ -198,7 +198,7 @@ impl GatewayClient {
                     headers,
                     body,
                 };
-                return go_through_door(gateway.clone(), gateway.id(), None, request).await;
+                return proxy_service_request(gateway.clone(), gateway.id(), None, request).await;
             }
             Self::Remote(client) => client,
         };

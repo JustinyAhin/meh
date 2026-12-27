@@ -16,7 +16,7 @@ pub use components::extensions::{DbKey, DbPool};
 pub use components::notifications::whats_news;
 pub use components::programs::agent_file;
 pub use components::{
-    connectors::{ask as ask_connector, carry as go_through_door, icons},
+    connectors::{ask as ask_connector, icons, proxy_request as proxy_service_request},
     extensions::{App, Apps, delete_extension_databases},
     github, programs, updates,
 };

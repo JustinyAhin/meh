@@ -1,6 +1,5 @@
 mod adding;
 mod anonymous;
-mod door;
 pub mod icons;
 mod keys;
 mod known;
@@ -8,6 +7,7 @@ mod offers;
 mod older;
 mod requests;
 mod servers;
+mod service_proxy;
 mod serving;
 mod skills;
 mod state;
@@ -28,9 +28,9 @@ use meh_link::{
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use door::carry;
 pub use older::without_services;
 pub use requests::routes;
+pub use service_proxy::proxy_request;
 pub use serving::{ask, looks_up_a_skill, runs_there, serve, until_its_listed};
 pub use skills::{HasSkills, copy_of_a_skill, everyone, has_skills, without_secrets};
 pub use state::{cleaned, show_each};
