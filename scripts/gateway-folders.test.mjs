@@ -358,7 +358,7 @@ test('the store uses nothing of what is built on it', () => {
   each(
     [
       ['../store/inbox.rs', 'use super::news; use crate::now_ms; fn a(worker: &str) { news::of(worker) }'],
-      ['../worker/actor/words.rs', 'use crate::worker::offers;'],
+      ['../worker/actor/item_text.rs', 'use crate::worker::offers;'],
     ],
     [],
   );
