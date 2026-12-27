@@ -13,7 +13,8 @@ export type Send = (call: Call) => void;
 export type ResolveFile = (path: string) => (() => void) | null;
 
 const COPIED_MS = 1500;
-const DIGITS_IN_INDENT = 2;
+const DIGITS_IN_INDENT = 1;
+const SHORT_CODE_CHARS = 22;
 const AS_WIDE_AS_TWO = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
 export interface Folds {
@@ -101,7 +102,7 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
       if (list instanceof HTMLOListElement && block.start !== null) {
         list.start = block.start;
         const digits = String(block.start + block.items.length - 1).length;
-        if (digits > DIGITS_IN_INDENT) list.style.paddingInlineStart = `calc(var(--indent) + ${digits - DIGITS_IN_INDENT}ch)`;
+        if (digits > DIGITS_IN_INDENT) list.style.paddingInlineStart = `calc(var(--indent) + ${(digits - DIGITS_IN_INDENT) * 0.7}ch)`;
       }
       for (const [i, item] of block.items.entries()) {
         const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i), way, resolveFile));
@@ -171,8 +172,10 @@ export function drawInline(nodes: Inline[], send: Send, resolveFile?: ResolveFil
     switch (node.is) {
       case "text":
         return [document.createTextNode(node.text)];
-      case "code":
-        return [el("code", {}, node.text)];
+      case "code": {
+        const isShort = node.text.length <= SHORT_CODE_CHARS && !/\s/.test(node.text);
+        return [el("code", isShort ? { class: "nowrap" } : {}, node.text)];
+      }
       case "break":
         return [el("br")];
       case "link": {
@@ -221,20 +224,53 @@ function link(to: Target, label: Node[], send: Send): HTMLElement {
 
 const codes = new WeakMap<Element, string>();
 
+const codeOverflow = typeof ResizeObserver === "function"
+  ? new ResizeObserver((entries) => {
+      for (const { target } of entries) syncOverflow(target as HTMLElement);
+    })
+  : null;
+
+function syncOverflow(pre: HTMLElement) {
+  const scroll = pre.parentElement;
+  if (!scroll) return;
+  const hasMore = !pre.classList.contains("is-wrapped") && pre.scrollWidth - pre.clientWidth - pre.scrollLeft > 2;
+  scroll.classList.toggle("has-overflow", hasMore);
+}
+
 export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
   const isDiff = /^(?:diff|patch|udiff)$/.test(lang);
+  const hasHead = !!lang && !isDiff && text.includes("\n");
   const pre = isDiff ? diff(text) : el("pre", { class: "code" }, el("code", {}, text));
   pre.tabIndex = 0;
-  const box: HTMLElement = el("div", { class: "codebox" }, pre, copyButton(() => send({ call: "copy", text: codes.get(box)! })));
+  pre.addEventListener("scroll", () => syncOverflow(pre), { passive: true });
+  codeOverflow?.observe(pre);
+  const scroll = el("div", { class: "code-scroll" }, pre);
+  const copy = copyButton(() => send({ call: "copy", text: codes.get(box)! }));
+  let head: HTMLElement | null = null;
+  if (hasHead) {
+    const wrap = el("button", {
+      class: "code-wrap",
+      onclick: () => {
+        const wrapped = pre.classList.toggle("is-wrapped");
+        wrap.setAttribute("aria-pressed", String(wrapped));
+        syncOverflow(pre);
+      },
+    }, "Wrap");
+    wrap.setAttribute("aria-pressed", "false");
+    head = el("div", { class: "code-head" }, el("span", { class: "code-lang" }, lang), el("span", { class: "code-acts" }, wrap, copy));
+  }
+  const box: HTMLElement = el("div", { class: hasHead ? "codebox has-head" : "codebox" }, head, scroll, !hasHead && copy);
   codes.set(box, text);
   return grows(box, (next) => {
     codes.set(box, codes.get(next)!);
-    const [from] = next.children;
-    if (from!.className === pre.className) patch(pre, [...from!.childNodes]);
+    const from = next.querySelector("pre")!;
+    const wrapped = pre.classList.contains("is-wrapped");
+    if (from.className === pre.className.replace(" is-wrapped", "")) patch(pre, [...from.childNodes]);
     else {
-      pre.className = from!.className;
-      pre.replaceChildren(...from!.childNodes);
+      pre.className = wrapped ? `${from.className} is-wrapped` : from.className;
+      pre.replaceChildren(...from.childNodes);
     }
+    syncOverflow(pre);
   });
 }
 

@@ -10,5 +10,18 @@
   --series-8: light-dark(#ec4647, #eb6263);
   --sans: "Geist", system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
+  --prose-gap: 13px;
+  --prose-list-gap: 7px;
+  --prose-list-nested-gap: 4px;
+  --prose-h1: 1.35em;
+  --prose-h2: 1.2em;
+  --prose-h3: 1.08em;
+  --prose-h4: 1em;
+  --prose-h5: 0.93em;
+  --prose-code-size: 0.85em;
+  --prose-code-bg: color-mix(in srgb, var(--text) 8.5%, transparent);
+  --prose-code-block-size: 13px;
+  --prose-code-block-line: 20px;
+  --prose-row-line: color-mix(in srgb, var(--line) 50%, transparent);
 }
 :root[data-theme="light"] { color-scheme: light; }

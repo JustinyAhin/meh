@@ -2017,16 +2017,72 @@ const says = (text: string) => (scene: Scene) => {
 };
 
 test("a list's indent has room for its longest number", async () => {
-  const { tab } = await host.open("finished", { edit: says("98. a\n99. b\n\nThen\n\n99. a\n100. b\n\nThen\n\n1998. a\n      1. b") });
-  const [two, three, four, inside, digit] = await tab.run<number[]>(`
+  const { tab } = await host.open("finished", { edit: says("1. a\n2. b\n\nThen\n\n98. a\n99. b\n\nThen\n\n99. a\n100. b\n\nThen\n\n1998. a\n      1. b") });
+  const [one, two, three, four, inside, digit] = await tab.run<number[]>(`
     const lists = [...document.querySelectorAll('.agent .md ol')];
     const probe = lists[0].appendChild(document.createElement('li'));
     probe.style.width = '1ch';
     return [...lists.map((list) => parseFloat(getComputedStyle(list).paddingLeft)), probe.getBoundingClientRect().width];
   `);
-  assert.equal(two, 22);
-  assert.ok(Math.abs(three! - two! - digit!) < 0.5 && Math.abs(four! - two! - 2 * digit!) < 0.5, `${three}, ${four} with ${digit} for a digit`);
+  assert.equal(one, 22);
+  assert.ok(Math.abs(two! - one! - 0.7 * digit!) < 0.5 && Math.abs(three! - one! - 1.4 * digit!) < 0.5 && Math.abs(four! - one! - 2.1 * digit!) < 0.5, `${two}, ${three}, ${four} with ${digit} for a digit`);
   assert.equal(inside, 22);
+});
+
+test("headings step down cleanly, multi-line code has a wrap bar, and short inline code stays whole", async () => {
+  const md = [
+    "# One",
+    "## Two",
+    "### Three",
+    "#### Four",
+    "Body with `#[serde(default)]` and `#[serde(default, skip_serializing_if = \"Option::is_none\")]`.",
+    "```sh\nmise test\n```",
+    "```rust\nlet a = 1;\nlet very_long_line_that_overflows_the_reading_column = \"01234567890123456789012345678901234567890123456789\";\n```",
+  ].join("\n\n");
+  const { tab } = await host.open("finished", { width: 1000, edit: says(md) });
+  await tab.run(atRest);
+  const info = await tab.run<{
+    sizes: number[];
+    h5Color: string;
+    textColor: string;
+    shortNowrap: boolean;
+    longNowrap: boolean;
+    heads: number;
+    hasOverflowBefore: boolean;
+    hasOverflowAfter: boolean;
+    isWrappedAfter: boolean;
+  }>(`
+    const last = [...document.querySelectorAll('.agent .md')].at(-1);
+    const sizes = ['h2', 'h3', 'h4', 'h5', 'p'].map((tag) => parseFloat(getComputedStyle(last.querySelector(tag)).fontSize));
+    const h5Color = getComputedStyle(last.querySelector('h5')).color;
+    const textColor = getComputedStyle(last.querySelector('h2')).color;
+    const [shortCode, longCode] = [...last.querySelectorAll('p > code')];
+    const boxes = [...last.querySelectorAll('.codebox')];
+    const scroll = boxes[1].querySelector('.code-scroll');
+    const pre = boxes[1].querySelector('pre');
+    const hasOverflowBefore = scroll.classList.contains('has-overflow');
+    boxes[1].querySelector('.code-wrap').click();
+    return {
+      sizes,
+      h5Color,
+      textColor,
+      shortNowrap: shortCode.classList.contains('nowrap'),
+      longNowrap: longCode.classList.contains('nowrap'),
+      heads: boxes.filter((b) => b.classList.contains('has-head')).length,
+      hasOverflowBefore,
+      hasOverflowAfter: scroll.classList.contains('has-overflow'),
+      isWrappedAfter: pre.classList.contains('is-wrapped'),
+    };
+  `);
+  const [h2, h3, h4, h5, p] = info.sizes;
+  assert.ok(h2! > h3! && h3! > h4! && h4! > h5! && h5! >= p!, `expected h2 > h3 > h4 > h5 >= p, got ${info.sizes}`);
+  assert.equal(info.h5Color, info.textColor);
+  assert.equal(info.shortNowrap, true);
+  assert.equal(info.longNowrap, false);
+  assert.equal(info.heads, 1);
+  assert.equal(info.hasOverflowBefore, true);
+  assert.equal(info.hasOverflowAfter, false);
+  assert.equal(info.isWrappedAfter, true);
 });
 
 test("Arabic goes from right to left around code, and beside English that doesn't", async () => {
