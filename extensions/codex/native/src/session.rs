@@ -27,7 +27,7 @@ use meh_proto::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -98,12 +98,9 @@ pub struct Options {
     pub on_plan: bool,
 }
 
-struct Asking {
-    request: Value,
-    current: Option<(QuestionId, String)>,
-    rest: VecDeque<Value>,
-    answers: Map<String, Value>,
-}
+mod questions;
+
+use questions::{Fields, Questions};
 
 struct Unread {
     handover: String,
@@ -170,8 +167,8 @@ struct State {
     turn: Option<String>,
     last_finished: Option<String>,
     unread: Option<Unread>,
-    answered: Option<String>,
-    asking: VecDeque<Asking>,
+    questions: Questions,
+    interrupted: bool,
     commands: BTreeMap<String, Running>,
     left: BTreeMap<String, BackgroundTask>,
     helpers: BTreeMap<String, Option<String>>,
@@ -179,7 +176,7 @@ struct State {
 
 impl State {
     fn can_rest(&self) -> bool {
-        let is_at_work = self.turn.is_some() || !self.asking.is_empty();
+        let is_at_work = self.turn.is_some() || self.questions.is_asking();
         let has_left_something = !self.commands.is_empty() || !self.helpers.is_empty();
         self.last_finished.is_some() && !is_at_work && !has_left_something
     }
@@ -212,7 +209,7 @@ impl State {
             "turn/started" => self.turn = turn,
             "turn/completed" => {
                 (self.turn, self.last_finished) = (None, turn);
-                self.asking.clear();
+                self.interrupted = false;
             }
             _ => {}
         }
@@ -275,12 +272,6 @@ impl State {
             return vec![];
         }
         let mut said = vec![];
-        if method.starts_with("item/") || method == "turn/completed" {
-            said.extend(self.answered.take().map(|handover| Output::Heard {
-                handover,
-                is_saved: true,
-            }));
-        }
         let names = params["item"]["clientId"].as_str();
         let names = names.filter(|_| method == "item/started");
         let is_named = |unread: &mut Unread| names == Some(&unread.handover);
@@ -301,19 +292,6 @@ impl State {
         let is_over = |unread: &mut Unread| unread.turn.is_some() && unread.turn == *over;
         let unread = self.unread.take_if(is_over)?;
         Some(Output::Dropped(unread.handover))
-    }
-
-    fn asks_the_next(&mut self, peer: &Peer, outputs: &mpsc::UnboundedSender<Output>) {
-        while let Some(mut asking) = self.asking.pop_front() {
-            if asking.current.is_none() {
-                let next = asking.rest.pop_front();
-                asking.current = next.map(|question| ask(&question, outputs));
-            }
-            if asking.current.is_some() {
-                return self.asking.push_front(asking);
-            }
-            let _ = peer.respond(asking.request, json!({"answers": asking.answers}));
-        }
     }
 
     fn saw_helper(&mut self, helper: &str, method: &str, params: &Value) {
@@ -931,29 +909,34 @@ impl Session {
     }
 
     pub async fn interrupt(&self) -> Result<()> {
-        let turn = self.running()?;
-        let params = json!({"threadId": self.thread, "turnId": turn});
+        let params = {
+            let mut state = self.state.lock().unwrap();
+            let turn = state.turn.as_ref().ok_or(SessionError::NotRunning)?;
+            let params = json!({"threadId": self.thread, "turnId": turn});
+            state.interrupted = true;
+            if let Some(outputs) = self.outputs.upgrade() {
+                state.questions.finish(&self.peer, &outputs, false);
+            }
+            params
+        };
         self.peer.request("turn/interrupt", params).await?;
         Ok(())
     }
 
     pub fn answer(&self, question: QuestionId, answer: &str) -> Result<()> {
+        self.respond(question, answer, false)
+    }
+
+    fn dismiss(&self, question: QuestionId, note: &str) -> Result<()> {
+        self.respond(question, note, true)
+    }
+
+    fn respond(&self, question: QuestionId, text: &str, dismissed: bool) -> Result<()> {
         let outputs = self.outputs.upgrade().ok_or(SessionError::NotRunning)?;
         let mut state = self.state.lock().unwrap();
-        let asking = state.asking.front_mut().ok_or(SessionError::NoQuestion)?;
-        let is_it = |current: &mut (QuestionId, String)| current.0 == question;
-        let answered = asking.current.take_if(is_it);
-        let (_, name) = answered.ok_or(SessionError::NoQuestion)?;
-        if self.peer.is_closed() {
-            return Err(SessionError::NotRunning);
-        }
-        let answer = json!({"answers": [answer]});
-        asking.answers.insert(name, answer);
-        if asking.rest.is_empty() {
-            state.answered = Some(question.to_string());
-        }
-        state.asks_the_next(&self.peer, &outputs);
-        Ok(())
+        state
+            .questions
+            .respond(&self.peer, &outputs, question, text, dismissed)
     }
 
     async fn stop_task(&self, id: &str) -> Result<()> {
@@ -1039,6 +1022,10 @@ impl LiveAgent for Codex {
         Box::pin(async move { Ok(self.session.answer(question, answer)?) })
     }
 
+    fn dismiss<'a>(&'a self, question: QuestionId, note: &'a str) -> Reply<'a, (), NotSent> {
+        Box::pin(async move { Ok(self.session.dismiss(question, note)?) })
+    }
+
     fn move_to_background(&self) -> Reply<'_, bool> {
         meh_harness::moves_nothing_to_the_background()
     }
@@ -1076,29 +1063,6 @@ fn input(content: &[Block]) -> Vec<Value> {
             _ => None,
         })
         .collect()
-}
-
-fn ask(question: &Value, outputs: &mpsc::UnboundedSender<Output>) -> (QuestionId, String) {
-    let id = QuestionId::made_at(now_ms());
-    let choices: Vec<_> = question["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|option| option["label"].as_str().map(str::to_owned))
-        .collect();
-    let pick = choices
-        .iter()
-        .position(|label| label.ends_with("(Recommended)"));
-    let text = question["question"].as_str().unwrap_or_default().to_owned();
-    let _ = outputs.send(Output::Event(EventKind::Asked {
-        id,
-        question: text,
-        choices,
-        pick,
-        blocks: true,
-        offer: None,
-    }));
-    (id, question["id"].as_str().unwrap_or_default().to_owned())
 }
 
 struct Pump {
@@ -1143,7 +1107,7 @@ impl Pump {
             }
         }
         let mut state = self.state.lock().unwrap();
-        state.asking.clear();
+        state.questions.finish(&self.peer, &self.outputs, false);
         if state.turn.take().is_some() {
             let error = "Codex stopped unexpectedly".to_owned();
             let _ = self.outputs.send(Output::CutOff(error));
@@ -1178,6 +1142,21 @@ impl Pump {
     fn notification(&mut self, method: &str, params: &Value) {
         if let Some(thread) = params["threadId"].as_str() {
             let mut state = self.state.lock().unwrap();
+            if thread == self.thread {
+                match method {
+                    "turn/completed" => {
+                        let clean = params["turn"]["status"] == "completed" && !state.interrupted;
+                        state.questions.finish(&self.peer, &self.outputs, clean);
+                    }
+                    "serverRequest/resolved" => state
+                        .questions
+                        .resolved(&params["requestId"], &self.outputs),
+                    _ if method.starts_with("item/") => {
+                        state.questions.heard_user_input(&self.outputs)
+                    }
+                    _ => {}
+                }
+            }
             state.saw(&self.thread, thread, method, params);
             let mut all = state.heard_or_dropped(&self.thread, method, params);
             all.extend(state.update_background(|helper| self.translator.started(helper)));
@@ -1200,21 +1179,30 @@ impl Pump {
                 json!({"permissions": params["permissions"].take(), "scope": "session"})
             }
             "mcpServer/elicitation/request" => {
-                json!({"action": "decline", "content": null, "_meta": null})
+                let mut state = self.state.lock().unwrap();
+                let active = state.turn.is_some()
+                    && !state.interrupted
+                    && params["threadId"] == self.thread
+                    && (params["turnId"].is_null()
+                        || params["turnId"].as_str() == state.turn.as_deref());
+                match questions::form(&params, active) {
+                    Ok(fields) => return state.questions.enqueue(id, fields, &self.outputs),
+                    Err(reply) => reply,
+                }
             }
             "item/tool/requestUserInput" => {
-                let rest = match params["questions"].take() {
-                    Value::Array(questions) => questions.into(),
-                    _ => VecDeque::new(),
-                };
                 let mut state = self.state.lock().unwrap();
-                state.asking.push_back(Asking {
-                    request: id,
-                    current: None,
-                    rest,
-                    answers: Map::new(),
-                });
-                return state.asks_the_next(&self.peer, &self.outputs);
+                if let Value::Array(questions) = params["questions"].take()
+                    && !questions.is_empty()
+                    && !state.interrupted
+                {
+                    return state.questions.enqueue(
+                        id,
+                        Fields::UserInput(questions.into()),
+                        &self.outputs,
+                    );
+                }
+                json!({"answers": {}})
             }
             _ => {
                 let _ = self.peer.refuse(id, method);
@@ -1245,6 +1233,7 @@ mod tests {
         duplex, split,
     };
 
+    mod elicitation;
     mod stories;
 
     struct Fake {
