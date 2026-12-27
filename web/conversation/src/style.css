@@ -652,13 +652,21 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 .tray-line .is-failed { stroke: var(--failed); }
 .tray-summary { flex: none; margin-right: 8px; color: var(--text); font-weight: 500; }
 .tray-preview { flex: 1; min-width: 0; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); }
-.goal { --under: var(--raise); flex: none; display: flex; width: 100%; padding-left: calc(var(--bleed) - 6px); border-radius: var(--corner-control); background: var(--under); color: var(--text); text-align: left; }
+.goal { --under: var(--raise); position: relative; flex: none; display: flex; width: 100%; padding-left: calc(var(--bleed) - 6px); border-radius: var(--corner-control); background: var(--under); color: var(--text); text-align: left; }
 button.goal { align-items: center; min-height: 44px; padding: 0 var(--bleed); border-radius: var(--corner-card); background: none; }
 .goal > .mark { flex: none; display: grid; place-items: center; width: var(--mark); height: 30px; margin-right: calc(var(--indent) - var(--mark)); }
+.goal-line { width: 100%; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.goal-label { flex: none; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--faint); }
+.goal .tray-said { color: var(--quiet); }
+.goal:is(.can-resume, .open, :has(.needs-you)) .tray-said { color: var(--text); }
+.goal.open .goal-label { display: none; }
 .goal.has-note > .tray-words { flex-direction: column; align-items: stretch; gap: 0; }
 button.goal.has-note > .tray-words { padding-block: 8px; }
 .goal.has-note .tray-note { max-width: none; }
 .goal > .is-opens { flex: none; align-self: center; margin: 0; }
+.tray-card.has-both > ul { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.tray-card.has-both > button.goal { border-radius: var(--corner-card) var(--corner-card) 0 0; }
+.tray-card.has-both > .tray-line { border-radius: 0 0 var(--corner-card) var(--corner-card); border-top: 1px solid var(--line); }
 .goal-sheet { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 0 calc(var(--bleed) - 6px) calc(var(--bleed) - 6px); font-size: 15px; line-height: 22px; }
 .goal-words { min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
 .goal-words:has(textarea) { padding: 10px 14px; border-radius: var(--corner-control); background: var(--raise-2); }
@@ -719,10 +727,11 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
 }
 @media (hover: hover) {
   .movable > .grip { position: absolute; opacity: 0; }
-  .tray li:not(.open) > .tray-actions { position: absolute; top: 0; right: 0; padding-left: 24px; background: linear-gradient(to right, transparent, var(--under) 20px); opacity: 0; }
+  .tray li:not(.open) > .tray-actions, div.goal:not(.open, .can-resume) > .tray-actions { position: absolute; top: 0; right: 0; padding-left: 24px; background: linear-gradient(to right, transparent, var(--under) 20px); opacity: 0; }
   .tray li:is(.unsent, .held):not(.open) > .tray-actions { position: static; padding-left: 0; background: none; opacity: 1; }
-  .tray ul:not(.sorting) > li:not(.open):is(:hover, :has(:focus-visible)) { --under: var(--raise-2); }
-  .tray ul:not(.sorting) > li:not(.open):is(:hover, :has(:focus-visible)) > .tray-actions { opacity: 1; }
+  .tray ul:not(.sorting) > li:not(.open):is(:hover, :has(:focus-visible)), div.goal:not(.open):is(:hover, :has(:focus-visible)) { --under: var(--raise-2); }
+  div.goal:not(.open):is(:hover, :has(:focus-visible)) .tray-said { color: var(--text); }
+  .tray ul:not(.sorting) > li:not(.open):is(:hover, :has(:focus-visible)) > .tray-actions, div.goal:not(.open):is(:hover, :has(:focus-visible)) > .tray-actions { opacity: 1; }
   .movable:not(.open):is(.lifted, ul:not(.sorting) > :hover, ul:not(.sorting) > :has(:focus-visible)) > .mark { opacity: 0; }
   .movable:not(.open):is(.lifted, ul:not(.sorting) > :hover, ul:not(.sorting) > :has(:focus-visible)) > .grip { opacity: 1; }
 }

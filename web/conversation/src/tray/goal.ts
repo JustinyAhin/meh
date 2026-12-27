@@ -30,7 +30,10 @@ export class GoalRow {
     this.#send = send;
     this.#changed = changed;
     this.#resume = el("button", { class: "button", onclick: () => this.#ask("resumeGoal") }, "Resume");
-    const line = el("div", { class: "tray-words" }, this.#said, this.#note);
+    const label = el("span", { class: "goal-label" }, "Goal");
+    if (!isOneLine) label.setAttribute("aria-hidden", "true");
+    const head = el("div", { class: "goal-line" }, label, this.#said);
+    const line = el("div", { class: "tray-words" }, head, this.#note);
     if (!isOneLine) {
       this.#words = line;
       this.#edit = iconButton("edit", "Edit the goal", () => this.#open());
@@ -72,6 +75,7 @@ export class GoalRow {
     }
     const { text, note, needs_you, can_resume } = goal;
     this.el.classList.toggle("has-note", note !== null);
+    this.el.classList.toggle("can-resume", can_resume);
     this.#mark.replaceChildren(needs_you ? el("span", { class: "needs-you" }) : icon("goal"));
     this.#said.textContent = this.#whole.textContent = text;
     this.#note.textContent = note ?? "";

@@ -202,6 +202,7 @@ export class Tray {
       this.#card.append(...(this.#isOneLine ? [line, drawer.away, drawer.el] : [this.#list]));
       this.el.append(this.#reason.el, this.#card);
     }
+    this.#card.classList.toggle("has-both", visible.length > 0 && !!this.#goal?.isShown);
     this.#sheet.show(visible.length ? summaryOf(visible) : null);
     if (this.#isOneLine && visible.some((row) => row.isEditing)) this.#sheet.drawer.open();
     const goes = visible.length > 0 && this.#going.length > 0;

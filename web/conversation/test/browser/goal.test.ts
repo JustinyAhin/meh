@@ -164,6 +164,26 @@ test("the goal bar, sheet and edit field follow the design system tokens", async
   assert.equal(desktopField.bg, desktopField.raise2);
 });
 
+test("a goal and queued messages are separated by a hairline on desktop and mobile", async () => {
+  for (const platform of ["desktop", "mobile"] as const) {
+    const isPhone = platform === "mobile";
+    const { tab, scene } = await host.open("goalQueued", { platform, width: isPhone ? 360 : 1000, height: 700 });
+    const selector = isPhone ? ".tray-line" : ".tray-card > ul";
+    const separated = await tab.run<{ hasBoth: boolean; borderTopWidth: string }>(
+      `const card = document.querySelector(".tray-card");
+       const below = document.querySelector(${JSON.stringify(selector)});
+       return { hasBoth: card.classList.contains("has-both"), borderTopWidth: getComputedStyle(below).borderTopWidth };`,
+    );
+    assert.equal(separated.hasBoth, true);
+    assert.equal(separated.borderTopWidth, "1px");
+
+    await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, goal: null })} })`);
+    await tab.until(`return !document.querySelector(".tray-card").classList.contains("has-both")`);
+    const alone = await tab.run<string>(`return getComputedStyle(document.querySelector(${JSON.stringify(selector)})).borderTopWidth`);
+    assert.equal(alone, "0px");
+  }
+});
+
 test("opening the queue or goal sheet on mobile closes the other", async () => {
   const { tab } = await host.open("goalQueued", { platform: "mobile", width: 360, height: 700 });
   const openCount = () => tab.run<number>(`return [...document.querySelectorAll(".tray-sheet")].filter((sheet) => !sheet.hidden).length`);
