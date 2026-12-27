@@ -4,7 +4,6 @@ mod checkouts;
 mod clones;
 mod commands;
 mod device_info;
-mod elsewhere;
 pub mod extensions;
 mod folder;
 mod folders;
@@ -30,6 +29,7 @@ mod outgoing;
 pub mod parcels;
 mod prs;
 mod pushes;
+mod remote_lookup;
 mod reporting;
 mod repos;
 mod sandboxes;
@@ -66,7 +66,6 @@ use crate::{
 use accounts::Place;
 pub use commands::all_wanted as commands_wanted;
 use device_info::DeviceInfo;
-use elsewhere::Asked;
 use extensions::Here;
 use folders::Folders;
 use hardware::OwnHardware;
@@ -79,6 +78,7 @@ use meh_proto::{
     readable::WithLater,
 };
 pub use prs::Opened;
+use remote_lookup::PendingQueries;
 use reporting::Reporting;
 pub use reporting::{Refused, Session};
 use repos::{Checkouts, Repos};
@@ -118,7 +118,7 @@ struct Inner {
     fixes_itself: watch::Sender<Option<bool>>,
     others: watch::Sender<BTreeMap<ThreadId, order::Others>>,
     reporting: Reporting,
-    asked: Asked,
+    pending_queries: PendingQueries,
     heard_prs: tokio::sync::Mutex<prs::AllHeard>,
     agents: Notify,
     began_to_use_sandboxes: Notify,
@@ -235,7 +235,7 @@ impl Outpost {
             fixes_itself: watch::Sender::default(),
             others: watch::Sender::default(),
             reporting,
-            asked: Asked::default(),
+            pending_queries: PendingQueries::default(),
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             began_to_use_sandboxes: Notify::new(),
@@ -280,7 +280,7 @@ impl Outpost {
         own.worker.is_broken()
             || own.held.is_poisoned()
             || own.lending.is_broken()
-            || own.asked.is_broken()
+            || own.pending_queries.is_broken()
             || own.reporting.is_broken()
             || own.skills.is_broken()
     }

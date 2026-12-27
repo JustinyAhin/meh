@@ -358,13 +358,16 @@ impl Tools {
                         command,
                         parcel: sending.as_ref().map(|its| its.parcel.clone()),
                     };
-                    let left = match outpost.hears_once(to, listed.project).await {
-                        true => outpost.ask_until_answered(asked).await?,
+                    let left = match outpost
+                        .known_to_deduplicate_delivery(to, listed.project)
+                        .await
+                    {
+                        true => outpost.ask_with_retry(asked).await?,
                         false if replayed => return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED)),
                         false => outpost.ask(asked).await?,
                     };
                     match left.unwrap_or_default() {
-                        left if left.is_held => is_held(&outpost.computer(&listed)),
+                        left if left.is_held => is_held(&outpost.device_name(&listed)),
                         left => sent(left.waits_for_you),
                     }
                 };
@@ -1055,13 +1058,13 @@ async fn everyone(
 ) -> problem::Result<Everyone> {
     let is_own = outpost.worker().project(own).map_err(error_string)? == project;
     let known = match is_own {
-        true => outpost.with_families(project).await,
+        true => outpost.project_threads_with_families(project).await,
         false => outpost.project_threads(project).await,
     };
     let known = known.map_err(error_string)?;
-    let why_not_all = known.why_not_all().cloned();
+    let why_not_all = known.remote_error().cloned();
     let state = outpost.state();
-    let mut threads = known.those_known();
+    let mut threads = known.into_known();
     let mut family: BTreeSet<_> = family(&threads, own).into_iter().collect();
     let may_reach_others = !outpost.worker().is_sandboxed(own).map_err(error_string)?;
     threads.retain(|id, its| {
@@ -1079,7 +1082,7 @@ async fn everyone(
             id,
             branch: branch.map(|branch| names::without_prefix(branch).to_owned()),
             project: named(listed.project),
-            computer: outpost.computer(&listed),
+            computer: outpost.device_name(&listed),
             listed,
         }
     });
@@ -1156,7 +1159,7 @@ async fn tell_as_thread(
     command: ThreadCommand,
 ) -> problem::Result<PutAway> {
     let parcel = None;
-    let told = outpost.ask_until_answered(ask::Thread {
+    let told = outpost.ask_with_retry(ask::Thread {
         thread,
         command,
         parcel,
@@ -1229,13 +1232,13 @@ pub fn find_here(
         }
         let state = outpost
             .heard_state()
-            .ok_or_else(Outpost::has_heard_nothing)?;
+            .ok_or_else(Outpost::gateway_unreachable)?;
         if !place::shares_a_group(&state, project, its) {
             return Err(nothing());
         }
     }
     let summary = worker.summary(to).map_err(error_string)?;
-    Ok(Some(outpost.listed(to, its, summary)))
+    Ok(Some(outpost.list_thread(to, its, summary)))
 }
 
 pub async fn find(
@@ -1247,7 +1250,7 @@ pub async fn find(
     if let Some(here) = find_here(outpost, from, to)? {
         return Ok(here);
     }
-    if let Some(known) = outpost.known_in_its_group(project, to).await? {
+    if let Some(known) = outpost.lookup_thread_in_group(project, to).await? {
         return Ok(known.listed);
     }
     let is_there = order::Describe {
@@ -1262,16 +1265,16 @@ pub async fn find(
             _ => error,
         });
     }
-    let known = outpost.known_in_its_group(project, to).await?;
+    let known = outpost.lookup_thread_in_group(project, to).await?;
     known.map(|known| known.listed).ok_or_else(nothing)
 }
 
 pub async fn work(outpost: &Outpost, own: ThreadId, thread: ThreadId, listed: &Listed) -> String {
-    let computer = outpost.computer(listed);
+    let computer = outpost.device_name(listed);
     if outpost.worker().project(own).ok() != Some(listed.project) {
         return format!("It runs on {computer}. {}", in_another(outpost, listed));
     }
-    match outpost.bring(own, thread, listed).await {
+    match outpost.fetch_remote_commits(own, thread, listed).await {
         Ok(branch) => format!("It runs on {computer}. Its commits are here as {branch}."),
         Err(error) => format!("It runs on {computer}. Its commits couldn't be fetched: {error}"),
     }
@@ -1373,10 +1376,10 @@ async fn start(
         .and_then(|id| id.parse().ok())
         .unwrap_or_else(new_thread);
     let all = outpost
-        .with_families(its_own)
+        .project_threads_with_families(its_own)
         .await
         .map_err(error_string)?
-        .those_known();
+        .into_known();
     let most = worker.advanced().subthreads as usize;
     if !all.contains_key(&new_id) && going_below(&all, parent) >= most {
         let why = format!("you already have {most} threads running, the most there can be");
@@ -1430,7 +1433,7 @@ async fn start(
         let shared = outpost.share_files((new_id, can_see), &new_id.to_string(), &files)?;
         (shared, None, None)
     } else {
-        let from = outpost.commits(parent).await?;
+        let from = outpost.pack_thread_commits(parent).await?;
         let sending = offer(outpost, parent, project, files).await?;
         (vec![], Some(from), sending)
     };
@@ -1460,7 +1463,7 @@ async fn start(
         from,
         parcel: sending.as_ref().map(|its| its.parcel.clone()),
     };
-    let picked = match outpost.ask_until_answered(ask).await {
+    let picked = match outpost.ask_with_retry(ask).await {
         Ok(picked) => picked,
         Err(why) => {
             let wanted = start.on.as_deref().unwrap_or_default();
@@ -1529,7 +1532,7 @@ async fn adopt(
         command: ThreadCommand::SetParent { parent },
         parcel: None,
     };
-    let told = outpost.ask_until_answered(asked).await;
+    let told = outpost.ask_with_retry(asked).await;
     told.map_err(not_from_the_gateway)?;
     let reply = format!(
         "Adopted \"{title}\", {}. Its results and questions come to you from now on. Use wait to \
@@ -1579,7 +1582,7 @@ fn described(
     let worker = outpost.worker();
     let summary = worker.summary(thread).map_err(error_string)?;
     let project = worker.project(thread).map_err(error_string)?;
-    let listed = outpost.listed(thread, project, summary);
+    let listed = outpost.list_thread(thread, project, summary);
     let mut messages = vec![];
     let mut after = 0;
     loop {

@@ -196,7 +196,7 @@ impl Session {
             }),
             What::SendFile(send) => answer(send, |its| outpost.send_file(its)).await,
             What::Answered(answered) => answer_now(answered, |its| {
-                outpost.answered(its.ask, Some(its.result));
+                outpost.resolve_query(its.ask, Some(its.result));
                 fine(())
             }),
             What::Describe(describe) => {
@@ -206,7 +206,9 @@ impl Session {
                 .await
             }
             What::Search(search) => answer_now(search, |its| worker.search(&its.search)),
-            What::Commits(commits) => answer(commits, |its| outpost.commits(its.thread)).await,
+            What::Commits(commits) => {
+                answer(commits, |its| outpost.pack_thread_commits(its.thread)).await
+            }
             What::Finished(finished) => {
                 pin!(answer(finished, |its| {
                     outpost.receive_subthread_notification(its.finished)

@@ -24,24 +24,24 @@ use std::{
 };
 use tokio::{sync::oneshot, time::Instant};
 
-pub(super) const BACK_WITHIN: Duration = Duration::from_secs(2 * 60);
-pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(250);
+pub(super) const RETRY_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+pub(super) const RETRY_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-struct Questions {
+struct QueryState {
     last: u64,
     waiting: HashMap<u64, oneshot::Sender<Answer>>,
 }
 
 #[derive(Default)]
-pub(super) struct Asked(Mutex<Questions>);
+pub(super) struct PendingQueries(Mutex<QueryState>);
 
-impl Asked {
+impl PendingQueries {
     pub(super) fn is_broken(&self) -> bool {
         self.0.is_poisoned()
     }
 }
 
-impl Default for Questions {
+impl Default for QueryState {
     fn default() -> Self {
         Self {
             last: rand::random::<u64>() >> 12,
@@ -50,30 +50,30 @@ impl Default for Questions {
     }
 }
 
-enum Unanswered {
-    NotAsked,
-    MayHaveArrived,
+enum QueryError {
+    NotSent,
+    UncertainDelivery,
 }
 
-fn nobody() -> Failure {
+fn gateway_unreachable() -> Failure {
     let why = "meh can't reach its gateway right now";
     Failure::new(FailureKind::Unreachable, why)
 }
 
-fn may_have_arrived() -> Failure {
+fn uncertain_delivery_error() -> Failure {
     let why = "meh lost the other device before it answered. It may have done that, so look before \
                you try again";
     Failure::new(FailureKind::Unreachable, why)
 }
 
-fn but_may_have_arrived(why: &Failure) -> Failure {
+fn with_uncertain_delivery_note(why: &Failure) -> Failure {
     let text = format!("{why}. An earlier try may have arrived, so look before you try again");
     Failure::new(why.kind, text)
 }
 
 type KnownThreads = BTreeMap<ThreadId, KnownThread>;
 
-fn threads_of(project: ProjectId, with_families: bool) -> ask::Threads {
+fn threads_query(project: ProjectId, with_families: bool) -> ask::Threads {
     ask::Threads {
         project,
         only: None,
@@ -82,57 +82,61 @@ fn threads_of(project: ProjectId, with_families: bool) -> ask::Threads {
     }
 }
 
-pub struct InProject {
-    here: Threads,
-    elsewhere: Result<KnownThreads, Failure>,
+pub struct ProjectThreads {
+    local: Threads,
+    remote: Result<KnownThreads, Failure>,
 }
 
-impl InProject {
-    pub fn why_not_all(&self) -> Option<&Failure> {
-        self.elsewhere.as_ref().err()
+impl ProjectThreads {
+    pub fn remote_error(&self) -> Option<&Failure> {
+        self.remote.as_ref().err()
     }
 
-    pub fn those_known(self) -> Threads {
-        let elsewhere = self.elsewhere.unwrap_or_default().into_iter();
-        let elsewhere = elsewhere.map(|(id, known)| (id, known.listed));
-        self.here.into_iter().chain(elsewhere).collect()
+    pub fn into_known(self) -> Threads {
+        let remote = self.remote.unwrap_or_default().into_iter();
+        let remote = remote.map(|(id, known)| (id, known.listed));
+        self.local.into_iter().chain(remote).collect()
     }
 
-    pub fn all(self) -> Result<Threads, Failure> {
-        match self.why_not_all() {
+    pub fn into_all(self) -> Result<Threads, Failure> {
+        match self.remote_error() {
             Some(why) => Err(why.clone()),
-            None => Ok(self.those_known()),
+            None => Ok(self.into_known()),
         }
     }
 }
 
 impl Outpost {
-    pub fn has_heard_nothing() -> Failure {
-        nobody()
+    pub fn gateway_unreachable() -> Failure {
+        gateway_unreachable()
     }
 
-    pub async fn hears_once(&self, thread: ThreadId, project: ProjectId) -> bool {
-        let known = self.known_elsewhere(project, thread).await;
+    pub async fn known_to_deduplicate_delivery(
+        &self,
+        thread: ThreadId,
+        project: ProjectId,
+    ) -> bool {
+        let known = self.lookup_remote_thread(project, thread).await;
         known.is_ok_and(|its| its.is_some_and(|its| its.hears_once))
     }
 
-    pub async fn known_elsewhere(
+    pub async fn lookup_remote_thread(
         &self,
         project: ProjectId,
         thread: ThreadId,
     ) -> Result<Option<KnownThread>, Failure> {
-        self.known(project, thread, false).await
+        self.lookup_thread(project, thread, false).await
     }
 
-    pub async fn known_in_its_group(
+    pub async fn lookup_thread_in_group(
         &self,
         project: ProjectId,
         thread: ThreadId,
     ) -> Result<Option<KnownThread>, Failure> {
-        self.known(project, thread, true).await
+        self.lookup_thread(project, thread, true).await
     }
 
-    async fn known(
+    async fn lookup_thread(
         &self,
         project: ProjectId,
         thread: ThreadId,
@@ -148,87 +152,97 @@ impl Outpost {
     }
 
     pub async fn ask<R: Request + Into<Ask>>(&self, request: R) -> Result<R::Reply, Failure> {
-        let answer = self.try_to_ask(request.into()).await;
-        read::<R>(answer.map_err(|_| nobody())??)
+        let answer = self.send_query(request.into()).await;
+        read::<R>(answer.map_err(|_| gateway_unreachable())??)
     }
 
-    pub async fn ask_until_answered<R: Request + Into<Ask>>(
+    pub async fn ask_with_retry<R: Request + Into<Ask>>(
         &self,
         request: R,
     ) -> Result<R::Reply, Failure> {
         let what = request.into();
-        let mut gives_up = Instant::now() + BACK_WITHIN;
+        let mut gives_up = Instant::now() + RETRY_TIMEOUT;
         let mut may_have_it = false;
         loop {
             let asked = Instant::now();
-            match self.try_to_ask(what.clone()).await {
+            match self.send_query(what.clone()).await {
                 Ok(Err(slow)) if slow.kind == FailureKind::TimedOut => {
-                    return Err(may_have_arrived());
+                    return Err(uncertain_delivery_error());
                 }
                 Ok(Err(lost)) if may_have_it && lost.kind == FailureKind::Unreachable => {}
-                Ok(Err(why)) if may_have_it => return Err(but_may_have_arrived(&why)),
+                Ok(Err(why)) if may_have_it => return Err(with_uncertain_delivery_note(&why)),
                 Ok(answer) => return read::<R>(answer?),
-                Err(Unanswered::MayHaveArrived) => {
+                Err(QueryError::UncertainDelivery) => {
                     may_have_it = true;
                     gives_up += asked.elapsed();
                 }
-                Err(Unanswered::NotAsked) => {}
+                Err(QueryError::NotSent) => {}
             }
             if Instant::now() >= gives_up {
                 return Err(match may_have_it {
-                    true => may_have_arrived(),
-                    false => nobody(),
+                    true => uncertain_delivery_error(),
+                    false => gateway_unreachable(),
                 });
             }
-            tokio::time::sleep(LOOKS_EVERY).await;
+            tokio::time::sleep(RETRY_POLL_INTERVAL).await;
         }
     }
 
-    fn expect(&self, reply: oneshot::Sender<Answer>) -> u64 {
-        let mut asked = self.0.asked.0.lock().unwrap();
-        asked.last += 1;
-        let ask = asked.last;
-        asked.waiting.insert(ask, reply);
+    fn register_query(&self, reply: oneshot::Sender<Answer>) -> u64 {
+        let mut pending = self.0.pending_queries.0.lock().unwrap();
+        pending.last += 1;
+        let ask = pending.last;
+        pending.waiting.insert(ask, reply);
         ask
     }
 
-    pub fn answered(&self, ask: u64, result: Option<Answer>) {
-        let reply = self.0.asked.0.lock().unwrap().waiting.remove(&ask);
+    pub fn resolve_query(&self, ask: u64, result: Option<Answer>) {
+        let reply = self
+            .0
+            .pending_queries
+            .0
+            .lock()
+            .unwrap()
+            .waiting
+            .remove(&ask);
         if let (Some(reply), Some(result)) = (reply, result) {
             let _ = reply.send(result);
         }
     }
 
-    async fn try_to_ask(&self, what: Ask) -> Result<Answer, Unanswered> {
-        let line = self.line().ok_or(Unanswered::NotAsked)?;
+    async fn send_query(&self, what: Ask) -> Result<Answer, QueryError> {
+        let line = self.line().ok_or(QueryError::NotSent)?;
         let (reply, answer) = oneshot::channel();
-        let ask = self.expect(reply);
+        let ask = self.register_query(reply);
         let answer = match line.asks(ask, what).await {
-            false => Err(Unanswered::NotAsked),
+            false => Err(QueryError::NotSent),
             true => tokio::select! {
-                answer = answer => answer.map_err(|_| Unanswered::MayHaveArrived),
-                () = line.closed() => Err(Unanswered::MayHaveArrived),
+                answer = answer => answer.map_err(|_| QueryError::UncertainDelivery),
+                () = line.closed() => Err(QueryError::UncertainDelivery),
             },
         };
-        self.answered(ask, None);
+        self.resolve_query(ask, None);
         answer
     }
 
-    pub async fn project_threads(&self, project: ProjectId) -> Result<InProject, WorkerError> {
-        let known = self.ask(threads_of(project, false)).await;
-        let here = self.threads_here(project)?;
-        Ok(self.in_project(here, known))
+    pub async fn project_threads(&self, project: ProjectId) -> Result<ProjectThreads, WorkerError> {
+        let known = self.ask(threads_query(project, false)).await;
+        let local = self.local_project_threads(project)?;
+        Ok(self.merge_project_threads(local, known))
     }
 
-    pub async fn with_families(&self, project: ProjectId) -> Result<InProject, WorkerError> {
-        let known = self.ask(threads_of(project, true)).await;
-        let mut here = self.worker().all()?;
+    pub async fn project_threads_with_families(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectThreads, WorkerError> {
+        let known = self.ask(threads_query(project, true)).await;
+        let mut local = self.worker().all()?;
         for (id, its) in known.iter().flatten() {
-            if let Some((_, summary)) = here.get_mut(id) {
+            if let Some((_, summary)) = local.get_mut(id) {
                 summary.parent = its.listed.summary.parent;
             }
         }
-        let own = here.iter();
+        let own = local.iter();
         let own = own.map(|(id, (its, summary))| (*id, (*its, summary.parent)));
         let mut all: BTreeMap<_, _> = own.collect();
         for (id, its) in known.iter().flatten() {
@@ -236,31 +250,35 @@ impl Outpost {
             all.entry(*id).or_insert((its.project, its.summary.parent));
         }
         let related = with_families(&all, project);
-        here.retain(|id, _| related.contains(id));
-        Ok(self.in_project(self.all_listed(here), known))
+        local.retain(|id, _| related.contains(id));
+        Ok(self.merge_project_threads(self.list_threads(local), known))
     }
 
-    fn in_project(&self, here: Threads, known: Result<KnownThreads, Failure>) -> InProject {
-        let elsewhere = known.map(|mut known| {
-            known.retain(|id, its| its.listed.worker != self.own() && !here.contains_key(id));
+    fn merge_project_threads(
+        &self,
+        local: Threads,
+        known: Result<KnownThreads, Failure>,
+    ) -> ProjectThreads {
+        let remote = known.map(|mut known| {
+            known.retain(|id, its| its.listed.worker != self.own() && !local.contains_key(id));
             known
         });
-        InProject { here, elsewhere }
+        ProjectThreads { local, remote }
     }
 
-    pub fn threads_here(&self, project: ProjectId) -> Result<Threads, WorkerError> {
-        let mut here = self.worker().all()?;
-        here.retain(|_, (its, _)| *its == project);
-        Ok(self.all_listed(here))
+    pub fn local_project_threads(&self, project: ProjectId) -> Result<Threads, WorkerError> {
+        let mut local = self.worker().all()?;
+        local.retain(|_, (its, _)| *its == project);
+        Ok(self.list_threads(local))
     }
 
-    fn all_listed(&self, all: BTreeMap<ThreadId, (ProjectId, Summary)>) -> Threads {
+    fn list_threads(&self, all: BTreeMap<ThreadId, (ProjectId, Summary)>) -> Threads {
         let all = all.into_iter();
-        all.map(|(id, (project, summary))| (id, self.listed(id, project, summary)))
+        all.map(|(id, (project, summary))| (id, self.list_thread(id, project, summary)))
             .collect()
     }
 
-    pub fn listed(&self, thread: ThreadId, project: ProjectId, summary: Summary) -> Listed {
+    pub fn list_thread(&self, thread: ThreadId, project: ProjectId, summary: Summary) -> Listed {
         let line = self.worker().room().borrow().waits_for_room();
         let there = There {
             held: line.and_then(|line| line.holds(thread)),
@@ -269,7 +287,7 @@ impl Outpost {
         Listed::new(self.own(), project, summary).with(there, false)
     }
 
-    pub fn computer(&self, listed: &Listed) -> String {
+    pub fn device_name(&self, listed: &Listed) -> String {
         let state = self.state();
         state
             .devices
@@ -277,12 +295,12 @@ impl Outpost {
             .map_or_else(|| "another device".to_owned(), |d| d.name.clone())
     }
 
-    pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
+    pub async fn pack_thread_commits(&self, thread: ThreadId) -> Result<Commits, String> {
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
         habitat.pack().await.map_err(error_string)
     }
 
-    pub async fn bring(
+    pub async fn fetch_remote_commits(
         &self,
         here: ThreadId,
         thread: ThreadId,
@@ -290,7 +308,7 @@ impl Outpost {
     ) -> Result<String, Failure> {
         let commits = self.ask(order::Commits { thread }).await?;
         let repo = self.worker().local(here).map_err(error_string)?.repo;
-        let computer = habitat::slug(&self.computer(listed));
+        let computer = habitat::slug(&self.device_name(listed));
         let name = format!(
             "{}/{computer}/{}",
             repository::DEVICES,
@@ -314,19 +332,19 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn an_answer_to_a_question_from_before_a_restart_answers_no_other() {
+    fn stale_query_id_does_not_resolve_new_query() {
         let folder = meh_testing::Folder::new();
         let asks = || {
             let outpost = test_worker::outpost(&folder);
             let (reply, answer) = oneshot::channel();
-            (outpost.expect(reply), answer, outpost)
+            (outpost.register_query(reply), answer, outpost)
         };
         let (old, ..) = asks();
         let (new, mut answer, outpost) = asks();
         assert_ne!(old, new);
-        outpost.answered(old, Some(Ok(Value::from("for the old one"))));
+        outpost.resolve_query(old, Some(Ok(Value::from("for the old one"))));
         assert!(answer.try_recv().is_err());
-        outpost.answered(new, Some(Ok(Value::from("for the new one"))));
+        outpost.resolve_query(new, Some(Ok(Value::from("for the new one"))));
         assert_eq!(answer.try_recv().unwrap(), Ok("for the new one".into()));
     }
 }

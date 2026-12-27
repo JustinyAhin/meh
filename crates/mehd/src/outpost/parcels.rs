@@ -1,6 +1,6 @@
 use super::{
     NO_GATEWAY, Outpost,
-    elsewhere::{BACK_WITHIN, LOOKS_EVERY},
+    remote_lookup::{RETRY_POLL_INTERVAL, RETRY_TIMEOUT},
 };
 use crate::{
     disk_reserve::{check_room, describe_write_error},
@@ -308,7 +308,7 @@ impl Outpost {
         let incoming = IncomingFile::start(to, file.size, &file.sum);
         let mut incoming = incoming.map_err(|error| describe_write_error(&error))?;
         let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
-        let mut gives_up = Instant::now() + BACK_WITHIN;
+        let mut gives_up = Instant::now() + RETRY_TIMEOUT;
         while !incoming.is_complete() {
             let had = incoming.offset();
             let asked = GetEnclosed {
@@ -328,11 +328,11 @@ impl Outpost {
             };
             let Some(why) = broke_off else { continue };
             if incoming.offset() > had {
-                gives_up = Instant::now() + BACK_WITHIN;
+                gives_up = Instant::now() + RETRY_TIMEOUT;
             } else if Instant::now() >= gives_up {
                 return Err(why);
             }
-            tokio::time::sleep(LOOKS_EVERY).await;
+            tokio::time::sleep(RETRY_POLL_INTERVAL).await;
         }
         let finished = meh_telemetry::blocking(move || incoming.finish());
         finished.await.map_err(error_string)?

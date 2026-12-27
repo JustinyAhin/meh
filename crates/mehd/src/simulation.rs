@@ -395,7 +395,7 @@ async fn be_its_gateway(outpost: Outpost, github: FakeGitHub) {
             Ask::Pr(its) => written::<ask::Pr>(github.look_at(its.pr.number()).unwrap()),
             _ => Err(Failure::new(FailureKind::Unreachable, "not in this test")),
         };
-        outpost.answered(ask, Some(answer));
+        outpost.resolve_query(ask, Some(answer));
     }
 }
 

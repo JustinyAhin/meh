@@ -125,9 +125,9 @@ impl Outpost {
     ) -> Result<Option<Listed>, Failure> {
         if let Ok(summary) = self.worker().summary(thread) {
             let its = self.worker().project(thread)?;
-            return Ok(Some(self.listed(thread, its, summary)));
+            return Ok(Some(self.list_thread(thread, its, summary)));
         }
-        let known = self.known_in_its_group(project, thread).await?;
+        let known = self.lookup_thread_in_group(project, thread).await?;
         Ok(known.map(|known| known.listed))
     }
 
@@ -141,7 +141,10 @@ impl Outpost {
         let work = match &listed {
             Some(listed) if listed.project != project => Some(in_another(self, listed)),
             Some(listed) => Some(
-                match self.bring(finished.parent, finished.thread, listed).await {
+                match self
+                    .fetch_remote_commits(finished.parent, finished.thread, listed)
+                    .await
+                {
                     Ok(branch) => format!("Its commits are here as {branch}."),
                     Err(error) => format!("Its commits couldn't be fetched: {error}"),
                 },

@@ -98,7 +98,11 @@ impl Outpost {
             if leave.is_empty() {
                 continue;
             }
-            let Ok(all) = self.with_families(project).await?.all() else {
+            let Ok(all) = self
+                .project_threads_with_families(project)
+                .await?
+                .into_all()
+            else {
                 continue;
             };
             for (thread, kept_ms) in leave {
@@ -156,7 +160,10 @@ impl Outpost {
             return Ok(None);
         }
         let project = self.worker().project(thread)?;
-        let all = self.with_families(project).await?.all()?;
+        let all = self
+            .project_threads_with_families(project)
+            .await?
+            .into_all()?;
         let goes = goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread);
         Ok(after.filter(|_| goes))
     }
