@@ -1,4 +1,4 @@
-import type { Absent, AgentActivity, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { Absent, AgentActivity, Goal, Held, Id, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, withItsOwn, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -406,8 +406,22 @@ export function quoted(message: string): string {
   return `“${line.slice(0, MOST_QUOTED).replace(/\s+\S*$/, "")}…”`;
 }
 
-export function waiting(wait: Wait, now: number): string {
-  return `Waiting for ${wait.text}, until ${clockOn(wait.until_ms, now)}.`;
+function threadNames(text: string, threads: readonly Id[]): Sender[] {
+  const named = text.replace(/ and \d+ other threads$/, "");
+  if (!/^".*"$/.test(named)) return [];
+  const all = named.slice(1, -1);
+  const titles = threads.length === 2 ? all.split('" and "') : [all];
+  if (titles.length > 2) return [];
+  return titles.map((title, at) => ({ thread: threads[at]!, title }));
+}
+
+export function waiting(wait: Wait, now: number): (string | Sender)[] {
+  const until = `, until ${clockOn(wait.until_ms, now)}.`;
+  const [first, second] = wait.for.what === "threads" ? threadNames(wait.text, wait.for.threads) : [];
+  if (!first) return [`Waiting for ${wait.text}${until}`];
+  const rest = wait.text.slice(first.title.length + 1);
+  if (!second) return ['Waiting for "', first, rest + until];
+  return ['Waiting for "', first, '" and "', second, `"${until}`];
 }
 
 export function goesOn({ text, at_ms }: WakeUp, now: number): string {

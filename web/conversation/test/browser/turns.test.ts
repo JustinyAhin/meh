@@ -1825,6 +1825,15 @@ test("a step's time is right beside it", async () => {
   assert.ok(gap > 0 && gap < 12, `${gap}`);
 });
 
+test("the threads it waits for open from their names", async () => {
+  const { tab } = await host.open("waiting", {
+    edit: ({ summary }) => (summary.waits = [{ id: "w", for: { what: "threads", threads: ["a", "b"] }, text: '"Install on Linux" and "Install on Windows"', until_ms: NOW + 60_000 }]),
+  });
+  assert.match(await tab.run<string>("return document.querySelector('.waits').innerText"), /^Waiting for "Install on Linux" and "Install on Windows", until .+\. Cancel$/);
+  await tab.run("document.querySelectorAll('.waits .link:not(:last-child)').forEach((link) => link.click())");
+  assert.deepEqual((await calls(tab)).map((said) => said.call === "openPanel" && [said.name, said.detail]), [["thread", "a"], ["thread", "b"]]);
+});
+
 test("what a finished thread waits for keeps its distance from what came last", async () => {
   const table: EventKind = { kind: "shown", by: "show", content: [{ type: "resource", uri: "file:///bench.csv", mime: "text/csv", data: { text: "host,p50\natlas,1.02\n" } }] };
   const task: EventKind = { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] };

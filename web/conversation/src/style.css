@@ -709,7 +709,7 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
 .latest .icon { stroke: currentColor; }
 
 @media (pointer: coarse) {
-  :is(.act, .step-line, .details > button, .link:is(button)) { padding-block: 2px; margin-block: -2px; }
+  :is(.act, .step-line, .details > button, .link:is(button), .from .link) { padding-block: 2px; margin-block: -2px; }
   .under .link { padding-block: 3px; margin-block: -3px; }
   .glimpses { height: 30px; padding-block: 4px; margin-block: -5px; }
   .glimpses .tile { overflow: visible; }

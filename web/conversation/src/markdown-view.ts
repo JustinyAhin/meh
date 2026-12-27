@@ -178,7 +178,7 @@ export function drawInline(nodes: Inline[], send: Send, resolveFile?: ResolveFil
         const label = drawInline(node.of, send, resolveFile);
         if (!("url" in node.to) && resolveFile) {
           const open = resolveFile(node.to.path);
-          return open ? [linkNode(node.to.path, label, open)] : label;
+          return open ? [drawLink(node.to.path, label, open)] : label;
         }
         return [link(node.to, label, send)];
       }
@@ -192,8 +192,8 @@ export function drawSaid(text: string, send: Send, options: Options = {}): Node[
   return drawInline(inline(text, options), send);
 }
 
-function linkNode(address: string, label: Node[], open: () => void): HTMLElement {
-  const node = el("a", { class: "link", title: address, onclick: open }, ...label);
+export function drawLink(title: string, label: Node[], open: () => void): HTMLElement {
+  const node = el("a", { class: "link", title, onclick: open }, ...label);
   node.setAttribute("role", "link");
   node.tabIndex = 0;
   node.addEventListener("keydown", (event) => {
@@ -206,7 +206,7 @@ function link(to: Target, label: Node[], send: Send): HTMLElement {
   const open = () =>
     send("url" in to ? { call: "openLink", url: to.url } : { call: "openPanel", name: "file", detail: to.path });
   const address = "url" in to ? to.url : to.path;
-  const node = linkNode(address, label, open);
+  const node = drawLink(address, label, open);
   if (!("url" in to)) return node;
   const shown = node.textContent ?? "";
   const elsewhere = disguised(shown, to.url);

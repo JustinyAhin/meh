@@ -6,7 +6,7 @@ import { drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { type Item, type ItemOf, type Picture, type Turn, isTimer, needsFix } from "./items.ts";
-import { type Send, drawSaid } from "./markdown-view.ts";
+import { type Send, drawLink, drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
 import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
 import { clockOn } from "./time.ts";
@@ -58,7 +58,7 @@ export function drawParts(parts: words.Part[], send: Send): Node[] {
 }
 
 export function drawThread({ thread, title }: Sender, send: Send): HTMLElement {
-  return el("button", { class: "link", title: "Open this thread", onclick: () => send({ call: "openPanel", name: "thread", detail: thread }) }, title);
+  return drawLink("Open this thread", [document.createTextNode(title)], () => send({ call: "openPanel", name: "thread", detail: thread }));
 }
 
 export function drawSender(sender: Sender | undefined, send: Send): (Node | string)[] {

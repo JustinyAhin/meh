@@ -1,4 +1,5 @@
 import { el, icon } from "./dom.ts";
+import { drawThread } from "./item-view.ts";
 import type { Send } from "./markdown-view.ts";
 import type { Id, Wait, WakeUp } from "./proto.ts";
 import { goesOn, waiting } from "./words.ts";
@@ -32,7 +33,8 @@ export class Waits {
         cancel.disabled = true;
         setTimeout(() => (cancel.disabled = false), 10_000);
       } }, "Cancel");
-      const line = lineOf(waiting(wait, Date.now()), " ", cancel);
+      const said = waiting(wait, Date.now()).map((part) => (typeof part === "string" ? part : drawThread(part, this.#send)));
+      const line = lineOf(...said, " ", cancel);
       this.#drawn.set(wait.id, line);
       this.#wakeUps.before(line);
     }

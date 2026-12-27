@@ -201,7 +201,18 @@ test("what it goes on with by itself says when, as far as it's known", () => {
 test("what it waits for says until when", () => {
   const c18 = clock(at(18, 0));
   const wait = { id: "w", for: { what: "checks" }, text: "checks on #482", until_ms: at(18, 0) } as unknown as Parameters<typeof waiting>[0];
-  assert.equal(waiting(wait, today), `Waiting for checks on #482, until ${c18}.`);
+  assert.deepEqual(waiting(wait, today), [`Waiting for checks on #482, until ${c18}.`]);
+});
+
+test("the threads it waits for can be opened by their names", () => {
+  const until = `, until ${clock(at(18, 0))}.`;
+  const said = (text: string, ...threads: string[]) => waiting({ id: "w", for: { what: "threads", threads }, text, until_ms: at(18, 0) }, today);
+  const [a, b] = [{ thread: "a", title: 'Say "hi" and "bye"' }, { thread: "b", title: "Test it" }];
+  assert.deepEqual(said('"Say "hi" and "bye""', "a"), ['Waiting for "', a, `"${until}`]);
+  assert.deepEqual(said('"Test it" and "Ship it"', "b", "c"), ['Waiting for "', b, '" and "', { thread: "c", title: "Ship it" }, `"${until}`]);
+  assert.deepEqual(said('"Test it" and 2 other threads', "b", "c", "d"), ['Waiting for "', b, `" and 2 other threads${until}`]);
+  assert.deepEqual(said('"Say "hi" and "bye"" and "Test it"', "a", "b"), [`Waiting for "Say "hi" and "bye"" and "Test it"${until}`]);
+  assert.deepEqual(said("them", "a"), [`Waiting for them${until}`]);
 });
 
 test("attachments say what made them", () => {
