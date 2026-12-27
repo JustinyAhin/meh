@@ -145,7 +145,16 @@ impl Shell {
     }
 
     pub(crate) fn pull_request_in(&self, key: &Key, cx: &App) -> Option<(&'static str, Tone)> {
-        let all = self.pull_requests(self.side.thread?, cx)?;
+        self.pull_request_of(self.side.thread?, key, cx)
+    }
+
+    pub(crate) fn pull_request_of(
+        &self,
+        owner: meh_proto::id::ThreadId,
+        key: &Key,
+        cx: &App,
+    ) -> Option<(&'static str, Tone)> {
+        let all = self.pull_requests(owner, cx)?;
         match key {
             Key::Tool(id) if id == PULL_REQUEST_PANEL => Some((all.icon, all.tone)),
             _ => None,

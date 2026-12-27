@@ -1,12 +1,20 @@
 use super::{Side, TERMINAL};
-use crate::{hub::Status, panel::subthreads::AllSubthreads, shell::Shell, ui::sentence};
+use crate::{
+    hub::{Hub, Status},
+    panel::subthreads::AllSubthreads,
+    shell::{At, Shell},
+    ui::sentence,
+};
 use gpui_kit::*;
 use meh_client::{
     cards::CardId,
     overview::icon_or_puzzle,
     query::{Fresh, LiveQuery, Shows},
     said::BlockRef,
-    tabs::{Key, Tab, Tabs, is_same_key, local_port, news, read_url},
+    tabs::{
+        Key, RowTab, Tab, Tabs, is_same_key, local_port, news, read_url, root_of, row_entries,
+        step_row,
+    },
     things::ThingsIn,
     views::{needs_a_newer_gateway, place},
 };
@@ -33,18 +41,204 @@ impl Side {
 }
 
 impl Shell {
-    pub(crate) fn keep_tabs(&self, cx: &mut Context<Self>) {
+    pub(crate) fn tabs_of_thread<'a>(&'a self, thread: ThreadId, hub: &'a Hub) -> Option<&'a Tabs> {
+        if self.side.thread == Some(thread) {
+            return Some(&self.side.tabs);
+        }
+        hub.prefs.tabs.get(&thread)
+    }
+
+    pub(crate) fn sync_tabs_from_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.side.thread else {
+            return;
+        };
+        let stored = self.hub.read(cx).prefs.tabs.get(&thread).cloned();
+        if stored == self.side.last_kept_tabs {
+            return;
+        }
+        self.side.last_kept_tabs = stored.clone();
+        let next = stored.unwrap_or_default().restored();
+        let things = self
+            .side
+            .tabs
+            .main
+            .iter()
+            .find(|tab| tab.key == Key::Things)
+            .cloned();
+        self.side.tabs.main = next.main;
+        if let Some(things) = things {
+            self.side.tabs.main.push(things);
+        }
+        self.side.tabs.subthreads = next.subthreads;
+        let side_moved = self
+            .side
+            .tabs
+            .at
+            .as_ref()
+            .is_some_and(|at| self.side.tabs.has_main(at));
+        if side_moved {
+            self.side.tabs.go_home();
+        }
+        let main_closed = self
+            .side
+            .tabs
+            .main_at
+            .as_ref()
+            .is_some_and(|at| !self.side.tabs.has_main(at));
+        if main_closed {
+            self.side.tabs.main_at = None;
+        }
+        if side_moved || main_closed {
+            self.show_tab(window, cx);
+            self.see_if_its_front(window, cx);
+        }
+    }
+
+    pub(crate) fn update_thread_tabs<R>(
+        &mut self,
+        thread: ThreadId,
+        f: impl FnOnce(&mut Tabs) -> R,
+        cx: &mut Context<Self>,
+    ) -> R {
+        if self.side.thread == Some(thread) {
+            let out = f(&mut self.side.tabs);
+            self.keep_tabs(cx);
+            return out;
+        }
+        let prev = self.hub.read(cx).prefs.tabs.get(&thread).cloned();
+        let mut tabs = prev.clone().unwrap_or_default().restored();
+        let out = f(&mut tabs);
+        let kept = tabs.kept();
+        let already = *prev.as_ref().unwrap_or(&Tabs::default()) == kept;
+        if !already {
+            self.hub.update(cx, |hub, cx| {
+                hub.remember(cx, |prefs| drop(prefs.tabs.insert(thread, kept)));
+            });
+        }
+        out
+    }
+
+    pub(crate) fn row_tabs(&self, cx: &App) -> Option<(ThreadId, Vec<RowTab>)> {
+        let At::Thread(current) = self.at else {
+            return None;
+        };
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        if !index.threads.contains_key(&current) {
+            return None;
+        }
+        let root = root_of(index, current);
+        let empty = Tabs::default();
+        let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
+        let entries = row_entries(
+            root,
+            root_tabs,
+            |id| self.tabs_of_thread(id, hub),
+            |id| index.threads.contains_key(&id) && root_of(index, id) == root,
+        );
+        Some((root, entries))
+    }
+
+    pub(crate) fn current_row_tab(&self) -> Option<RowTab> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        match &self.side.tabs.main_at {
+            Some(key) => Some(RowTab::Item {
+                owner: thread,
+                key: key.clone(),
+            }),
+            None => Some(RowTab::Thread(thread)),
+        }
+    }
+
+    pub(crate) fn select_row_tab(
+        &mut self,
+        target: RowTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.widths(window).has_room_for_both() && self.kept.panel_open {
+            self.side.covers_main = false;
+            self.keep(cx, |kept| kept.panel_open = false);
+        }
+        match target {
+            RowTab::Thread(thread) => {
+                if self.at == At::Thread(thread) {
+                    self.select_tab(None, window, cx);
+                } else {
+                    self.go(At::Thread(thread), window, cx);
+                }
+            }
+            RowTab::Item { owner, key } => {
+                if self.at == At::Thread(owner) {
+                    self.select_tab(Some(key), window, cx);
+                } else {
+                    self.go_with_main_key(owner, key, window, cx);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn close_row_tab(
+        &mut self,
+        target: &RowTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match target {
+            RowTab::Item { owner, key } => {
+                if self.side.thread == Some(*owner) {
+                    let had = self.side.tabs.has_main(key);
+                    self.close_tab(key, window, cx);
+                    had
+                } else {
+                    let removed =
+                        self.update_thread_tabs(*owner, |tabs| tabs.close_main(key).is_some(), cx);
+                    if removed {
+                        cx.notify();
+                    }
+                    removed
+                }
+            }
+            RowTab::Thread(sub) => {
+                let root = root_of(&self.hub.read(cx).index, *sub);
+                if root == *sub {
+                    return false;
+                }
+                let removed = self.update_thread_tabs(root, |tabs| tabs.close_subthread(*sub), cx);
+                if self.at == At::Thread(*sub) {
+                    self.return_to_without_back(
+                        At::Thread(root),
+                        |at| *at == At::Thread(*sub),
+                        window,
+                        cx,
+                    );
+                    return true;
+                }
+                if removed {
+                    cx.notify();
+                }
+                removed
+            }
+        }
+    }
+
+    pub(crate) fn keep_tabs(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.side.thread else {
             return;
         };
         let tabs = self.side.tabs.kept();
-        let kept = &self.hub.read(cx).prefs.tabs;
-        let is_kept = *kept.get(&thread).unwrap_or(&Tabs::default()) == tabs;
-        if !is_kept {
-            self.hub.update(cx, |hub, cx| {
-                hub.remember(cx, |prefs| drop(prefs.tabs.insert(thread, tabs)));
-            });
+        let existing = self.hub.read(cx).prefs.tabs.get(&thread).cloned();
+        let is_kept = *existing.as_ref().unwrap_or(&Tabs::default()) == tabs;
+        if is_kept {
+            self.side.last_kept_tabs = existing;
+            return;
         }
+        self.side.last_kept_tabs = Some(tabs.clone());
+        self.hub.update(cx, |hub, cx| {
+            hub.remember(cx, |prefs| drop(prefs.tabs.insert(thread, tabs)));
+        });
     }
 
     pub(super) fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -161,31 +355,27 @@ impl Shell {
     }
 
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(key) = self.side.tabs.main_at.clone() else {
-            return false;
-        };
-        self.close_tab(&key, window, cx);
-        true
+        if let Some(key) = self.side.tabs.main_at.clone() {
+            self.close_tab(&key, window, cx);
+            return true;
+        }
+        if let At::Thread(thread) = self.at
+            && root_of(&self.hub.read(cx).index, thread) != thread
+        {
+            return self.close_row_tab(&RowTab::Thread(thread), window, cx);
+        }
+        false
     }
 
     pub fn step_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.side.tabs.step_main(forward) {
+        let Some((_, entries)) = self.row_tabs(cx) else {
             return;
-        }
-        if !self.widths(window).has_room_for_both() && self.kept.panel_open {
-            self.side.covers_main = false;
-            self.keep(cx, |kept| kept.panel_open = false);
-        }
-        self.let_go_of_page(cx);
-        if let Some(thread) = self.side.thread
-            && let Some(key) = &self.side.tabs.main_at
-        {
-            self.ensure_card(&CardId::new(thread, key.clone()), None, false, window, cx);
-        }
-        self.show_tab(window, cx);
-        self.see_if_its_front(window, cx);
-        if self.side.tabs.main_at.is_none() {
-            self.read_open(window, cx);
+        };
+        let Some(current) = self.current_row_tab() else {
+            return;
+        };
+        if let Some(next) = step_row(&entries, &current, forward) {
+            self.select_row_tab(next, window, cx);
         }
     }
 

@@ -1,8 +1,11 @@
-use crate::{files::name_of, overview::Row, said::GalleryItem};
-use meh_link::api::{InPanel, Listed, OnScreen, views::BeingTried, whats_new::is_the_same_page};
+use crate::{cards::MOST_OPEN, files::name_of, overview::Row, said::GalleryItem};
+use meh_link::api::{
+    InPanel, Index, Listed, OnScreen, ancestors, views::BeingTried, whats_new::is_the_same_page,
+};
 use meh_proto::{
     cards::Kind as CardKind,
     content::Block,
+    id::ThreadId,
     pr::{PULL_REQUEST_PANEL, PrId},
     thing::{At, Kind, Thing},
 };
@@ -215,6 +218,97 @@ pub fn not_on<'a>(things: &'a [Thing], screens: &[OnScreen]) -> impl Iterator<It
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenSubthread {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub place: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowTab {
+    Thread(ThreadId),
+    Item { owner: ThreadId, key: Key },
+}
+
+pub fn is_same_row_tab(one: &RowTab, other: &RowTab) -> bool {
+    match (one, other) {
+        (RowTab::Thread(a), RowTab::Thread(b)) => a == b,
+        (RowTab::Item { owner: o1, key: k1 }, RowTab::Item { owner: o2, key: k2 }) => {
+            o1 == o2 && is_same_key(k1, k2)
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RootUnit {
+    Tab(Key),
+    Subthread(ThreadId),
+}
+
+pub fn is_same_root_unit(one: &RootUnit, other: &RootUnit) -> bool {
+    match (one, other) {
+        (RootUnit::Tab(a), RootUnit::Tab(b)) => is_same_key(a, b),
+        (RootUnit::Subthread(a), RootUnit::Subthread(b)) => a == b,
+        _ => false,
+    }
+}
+
+pub fn root_of(index: &Index, thread: ThreadId) -> ThreadId {
+    let parent = |id| index.threads.get(&id)?.summary.parent;
+    std::iter::once(thread)
+        .chain(ancestors(thread, parent))
+        .filter(|id| index.threads.contains_key(id))
+        .last()
+        .unwrap_or(thread)
+}
+
+pub fn row_entries<'a>(
+    root: ThreadId,
+    root_tabs: &Tabs,
+    tabs_of: impl Fn(ThreadId) -> Option<&'a Tabs>,
+    valid_subthread: impl Fn(ThreadId) -> bool,
+) -> Vec<RowTab> {
+    let mut entries = vec![RowTab::Thread(root)];
+    for unit in root_tabs.root_units() {
+        match unit {
+            RootUnit::Tab(key) => {
+                entries.push(RowTab::Item { owner: root, key });
+            }
+            RootUnit::Subthread(sub) if sub != root && valid_subthread(sub) => {
+                entries.push(RowTab::Thread(sub));
+                if let Some(sub_tabs) = tabs_of(sub) {
+                    for tab in &sub_tabs.main {
+                        entries.push(RowTab::Item {
+                            owner: sub,
+                            key: tab.key.clone(),
+                        });
+                    }
+                }
+            }
+            RootUnit::Subthread(_) => {}
+        }
+    }
+    entries
+}
+
+pub fn step_row(entries: &[RowTab], current: &RowTab, forward: bool) -> Option<RowTab> {
+    if entries.len() <= 1 {
+        return None;
+    }
+    let pos = entries
+        .iter()
+        .position(|entry| is_same_row_tab(entry, current))
+        .unwrap_or(0);
+    let next = if forward {
+        (pos + 1) % entries.len()
+    } else {
+        (pos + entries.len() - 1) % entries.len()
+    };
+    entries.get(next).cloned()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tabs {
@@ -222,6 +316,8 @@ pub struct Tabs {
     pub at: Option<Key>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub main: Vec<Tab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subthreads: Vec<OpenSubthread>,
     #[serde(skip)]
     pub main_at: Option<Key>,
     looked: u64,
@@ -366,16 +462,17 @@ impl Tabs {
             self.go_home();
         }
         if let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, &tab.key)) {
-            let existing = self.main.remove(pos);
+            let existing = self.remove_main_at(pos);
             let key = existing.key.clone();
             let dest = at.min(self.main.len());
-            self.main.insert(dest, existing);
+            self.insert_main_at(dest, existing);
             self.main_at = Some(key.clone());
             return key;
         }
         let key = tab.key.clone();
         let dest = at.min(self.main.len());
-        self.main.insert(dest, tab);
+        self.insert_main_at(dest, tab);
+        self.trim_open_subthreads(None);
         self.main_at = Some(key.clone());
         key
     }
@@ -384,10 +481,144 @@ impl Tabs {
         let Some(from) = self.main.iter().position(|t| is_same_key(&t.key, key)) else {
             return false;
         };
-        let tab = self.main.remove(from);
+        let tab = self.remove_main_at(from);
         let dest = to.min(self.main.len());
-        self.main.insert(dest, tab);
+        self.insert_main_at(dest, tab);
         dest != from
+    }
+
+    fn insert_main_at(&mut self, dest: usize, tab: Tab) {
+        for sub in &mut self.subthreads {
+            if sub.place > dest {
+                sub.place += 1;
+            }
+        }
+        self.main.insert(dest, tab);
+    }
+
+    fn remove_main_at(&mut self, pos: usize) -> Tab {
+        let removed = self.main.remove(pos);
+        for sub in &mut self.subthreads {
+            if sub.place > pos {
+                sub.place -= 1;
+            }
+        }
+        removed
+    }
+
+    pub fn has_subthread(&self, thread: ThreadId) -> bool {
+        self.subthreads.iter().any(|sub| sub.thread == thread)
+    }
+
+    pub fn open_subthread(&mut self, thread: ThreadId) -> bool {
+        if self.has_subthread(thread) {
+            return false;
+        }
+        self.subthreads.push(OpenSubthread {
+            thread,
+            place: self.main.len(),
+        });
+        self.trim_open_subthreads(Some(thread));
+        true
+    }
+
+    fn trim_open_subthreads(&mut self, keep: Option<ThreadId>) {
+        while self.main.len() + self.subthreads.len() > MOST_OPEN {
+            let Some(pos) = self
+                .subthreads
+                .iter()
+                .position(|sub| Some(sub.thread) != keep)
+            else {
+                break;
+            };
+            self.subthreads.remove(pos);
+        }
+    }
+
+    pub fn close_subthread(&mut self, thread: ThreadId) -> bool {
+        let before = self.subthreads.len();
+        self.subthreads.retain(|sub| sub.thread != thread);
+        self.subthreads.len() != before
+    }
+
+    pub fn prune_subthreads(&mut self, keep: impl Fn(ThreadId) -> bool) -> bool {
+        let before = self.subthreads.len();
+        self.subthreads.retain(|sub| keep(sub.thread));
+        self.subthreads.len() != before
+    }
+
+    pub fn root_units(&self) -> Vec<RootUnit> {
+        let len = self.main.len();
+        let mut units = Vec::with_capacity(len + self.subthreads.len());
+        for i in 0..=len {
+            for sub in &self.subthreads {
+                if sub.place.min(len) == i {
+                    units.push(RootUnit::Subthread(sub.thread));
+                }
+            }
+            if let Some(tab) = self.main.get(i) {
+                units.push(RootUnit::Tab(tab.key.clone()));
+            }
+        }
+        units
+    }
+
+    fn apply_root_units(&mut self, units: &[RootUnit]) {
+        let mut old_main = std::mem::take(&mut self.main);
+        let mut new_main = Vec::with_capacity(old_main.len());
+        let mut new_subs = Vec::with_capacity(self.subthreads.len());
+        for unit in units {
+            match unit {
+                RootUnit::Tab(key) => {
+                    if let Some(pos) = old_main.iter().position(|t| is_same_key(&t.key, key)) {
+                        new_main.push(old_main.remove(pos));
+                    }
+                }
+                RootUnit::Subthread(thread) => {
+                    new_subs.push(OpenSubthread {
+                        thread: *thread,
+                        place: new_main.len(),
+                    });
+                }
+            }
+        }
+        new_main.extend(old_main);
+        self.main = new_main;
+        self.subthreads = new_subs;
+    }
+
+    pub fn move_root_unit(&mut self, unit: &RootUnit, to: usize) -> bool {
+        let mut units = self.root_units();
+        let Some(from) = units.iter().position(|it| is_same_root_unit(it, unit)) else {
+            return false;
+        };
+        let item = units.remove(from);
+        let dest = to.min(units.len());
+        units.insert(dest, item);
+        self.apply_root_units(&units);
+        dest != from
+    }
+
+    pub fn open_in_main_at_unit(&mut self, tab: Tab, unit_pos: usize) -> Key {
+        if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
+            self.go_home();
+        }
+        let mut units = self.root_units();
+        let key = if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
+            let key = existing.key.clone();
+            units.retain(|it| !is_same_root_unit(it, &RootUnit::Tab(key.clone())));
+            key
+        } else {
+            let key = tab.key.clone();
+            self.main.push(tab);
+            key
+        };
+        let dest = unit_pos.min(units.len());
+        units.insert(dest, RootUnit::Tab(key.clone()));
+        self.apply_root_units(&units);
+        self.trim_open_subthreads(None);
+        self.main_at = Some(key.clone());
+        key
     }
 
     pub fn move_side_to_main(&mut self) -> Option<Key> {
@@ -398,7 +629,7 @@ impl Tabs {
 
     pub fn move_main_to_side(&mut self, key: &Key) -> Option<Tab> {
         let pos = self.main.iter().position(|t| is_same_key(&t.key, key))?;
-        let tab = self.main.remove(pos);
+        let tab = self.remove_main_at(pos);
         self.at = Some(tab.key.clone());
         self.open = vec![tab.clone()];
         self.main_at = None;
@@ -422,7 +653,7 @@ impl Tabs {
 
     pub fn close_main(&mut self, key: &Key) -> Option<Key> {
         let pos = self.main.iter().position(|t| is_same_key(&t.key, key))?;
-        let removed = self.main.remove(pos);
+        let removed = self.remove_main_at(pos);
         if self
             .main_at
             .as_ref()
@@ -490,7 +721,7 @@ impl Tabs {
             .filter(|other| *other != pos)
         {
             let keep = self.main[other].key.clone();
-            self.main.remove(pos);
+            self.remove_main_at(pos);
             if was_active {
                 self.main_at = Some(keep);
             }
@@ -572,16 +803,31 @@ impl Tabs {
     }
 
     pub fn kept(&self) -> Self {
+        let mut main = Vec::with_capacity(self.main.len());
+        let mut subthreads = Vec::with_capacity(self.subthreads.len());
+        for unit in self.root_units() {
+            match unit {
+                RootUnit::Tab(key) => {
+                    if key != Key::Things
+                        && let Some(tab) = self.main.iter().find(|t| is_same_key(&t.key, &key))
+                    {
+                        main.push(tab.clone());
+                    }
+                }
+                RootUnit::Subthread(thread) => {
+                    subthreads.push(OpenSubthread {
+                        thread,
+                        place: main.len(),
+                    });
+                }
+            }
+        }
         let mut kept = Self {
             looked: self.looked,
             tried: self.tried,
             met: self.met.clone(),
-            main: self
-                .main
-                .iter()
-                .filter(|tab| tab.key != Key::Things)
-                .cloned()
-                .collect(),
+            main,
+            subthreads,
             ..Self::default()
         };
         let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
@@ -648,25 +894,42 @@ impl Tabs {
             self.open = vec![];
             self.at = None;
         }
+        let old_main = std::mem::take(&mut self.main);
+        let old_subs = std::mem::take(&mut self.subthreads);
+        let old_len = old_main.len();
         let mut main = vec![];
-        for mut tab in std::mem::take(&mut self.main) {
-            if let Key::Picture(path) = &tab.key {
-                tab.key = Key::File(path.clone());
+        let mut subthreads: Vec<OpenSubthread> = vec![];
+        for i in 0..=old_len {
+            for sub in &old_subs {
+                if sub.place.min(old_len) == i
+                    && !subthreads.iter().any(|kept| kept.thread == sub.thread)
+                {
+                    subthreads.push(OpenSubthread {
+                        thread: sub.thread,
+                        place: main.len(),
+                    });
+                }
             }
-            if tab.key == Key::Things {
-                continue;
-            }
-            if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
-                continue;
-            }
-            if !main
-                .iter()
-                .any(|kept: &Tab| is_same_key(&kept.key, &tab.key))
-            {
-                main.push(tab);
+            if let Some(mut tab) = old_main.get(i).cloned() {
+                if let Key::Picture(path) = &tab.key {
+                    tab.key = Key::File(path.clone());
+                }
+                if tab.key == Key::Things {
+                    continue;
+                }
+                if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
+                    continue;
+                }
+                if !main
+                    .iter()
+                    .any(|kept: &Tab| is_same_key(&kept.key, &tab.key))
+                {
+                    main.push(tab);
+                }
             }
         }
         self.main = main;
+        self.subthreads = subthreads;
         self.main_at = None;
         self
     }
@@ -1224,6 +1487,143 @@ mod tests {
     }
 
     #[test]
+    fn subthread_tabs_interleave_move_step_and_stay_compatible_with_old_prefs() {
+        let mut bench = Bench::new();
+        let main_id = bench.thread("Fix banner", |_| {});
+        let sub_a = bench.thread("Write tests", |s| s.parent = Some(main_id));
+        let sub_b = bench.thread("Check sign-in", |s| s.parent = Some(main_id));
+        let grand = bench.thread("Safari check", |s| s.parent = Some(sub_a));
+
+        assert_eq!(root_of(&bench.index, main_id), main_id);
+        assert_eq!(root_of(&bench.index, sub_a), main_id);
+        assert_eq!(root_of(&bench.index, grand), main_id);
+
+        let mut root_tabs = Tabs::default();
+        let changes = tool("changes");
+        let files = tool("files");
+        root_tabs.open_in_main(changes.clone());
+        assert!(root_tabs.open_subthread(sub_a));
+        assert!(!root_tabs.open_subthread(sub_a), "opens once");
+        root_tabs.open_in_main(files.clone());
+        assert!(root_tabs.open_subthread(sub_b));
+        assert!(root_tabs.open_subthread(grand));
+
+        let mut sub_a_tabs = Tabs::default();
+        let sub_file = tool("terminal");
+        sub_a_tabs.open_in_main(sub_file.clone());
+
+        let entries = row_entries(
+            main_id,
+            &root_tabs,
+            |id| (id == sub_a).then_some(&sub_a_tabs),
+            |id| bench.index.threads.contains_key(&id) && root_of(&bench.index, id) == main_id,
+        );
+        assert_eq!(
+            entries,
+            vec![
+                RowTab::Thread(main_id),
+                RowTab::Item {
+                    owner: main_id,
+                    key: changes.key.clone(),
+                },
+                RowTab::Thread(sub_a),
+                RowTab::Item {
+                    owner: sub_a,
+                    key: sub_file.key.clone(),
+                },
+                RowTab::Item {
+                    owner: main_id,
+                    key: files.key.clone(),
+                },
+                RowTab::Thread(sub_b),
+                RowTab::Thread(grand),
+            ]
+        );
+
+        assert_eq!(
+            step_row(&entries, &RowTab::Thread(sub_a), true),
+            Some(RowTab::Item {
+                owner: sub_a,
+                key: sub_file.key.clone(),
+            })
+        );
+        assert_eq!(
+            step_row(&entries, &RowTab::Thread(main_id), false),
+            Some(RowTab::Thread(grand))
+        );
+
+        assert!(root_tabs.move_root_unit(&RootUnit::Subthread(sub_a), 0));
+        let after_move = row_entries(
+            main_id,
+            &root_tabs,
+            |id| (id == sub_a).then_some(&sub_a_tabs),
+            |id| bench.index.threads.contains_key(&id) && root_of(&bench.index, id) == main_id,
+        );
+        assert_eq!(
+            after_move[0..4],
+            [
+                RowTab::Thread(main_id),
+                RowTab::Thread(sub_a),
+                RowTab::Item {
+                    owner: sub_a,
+                    key: sub_file.key.clone(),
+                },
+                RowTab::Item {
+                    owner: main_id,
+                    key: changes.key.clone(),
+                },
+            ],
+            "subthread's own tabs move along with it"
+        );
+
+        assert!(root_tabs.close_subthread(sub_a));
+        let after_close = row_entries(
+            main_id,
+            &root_tabs,
+            |id| (id == sub_a).then_some(&sub_a_tabs),
+            |id| bench.index.threads.contains_key(&id) && root_of(&bench.index, id) == main_id,
+        );
+        assert!(!after_close.contains(&RowTab::Thread(sub_a)));
+        assert!(!after_close.contains(&RowTab::Item {
+            owner: sub_a,
+            key: sub_file.key,
+        }));
+
+        bench.index.threads.remove(&main_id);
+        assert_eq!(
+            root_of(&bench.index, sub_b),
+            sub_b,
+            "orphaned subthread becomes its own root tab"
+        );
+
+        let saved_json = serde_json::to_value(root_tabs.kept()).unwrap();
+        let restored = serde_json::from_value::<Tabs>(saved_json.clone())
+            .unwrap()
+            .restored();
+        assert_eq!(restored.subthreads, root_tabs.subthreads);
+
+        let old_json = serde_json::json!({
+            "open": [],
+            "at": null,
+            "main": [changes]
+        });
+        let from_old = serde_json::from_value::<Tabs>(old_json).unwrap();
+        assert!(from_old.subthreads.is_empty());
+
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct PreviousTabsShape {
+            open: Vec<Tab>,
+            at: Option<Key>,
+            main: Vec<Tab>,
+        }
+        let read_by_older = serde_json::from_value::<PreviousTabsShape>(saved_json).unwrap();
+        assert_eq!(read_by_older.main.len(), 2);
+        assert!(read_by_older.open.is_empty());
+        assert!(read_by_older.at.is_none());
+    }
+
+    #[test]
     fn a_dot_is_there_for_what_the_gateway_says_is_new() {
         let on = OnScreen {
             by: "browser".into(),
@@ -1490,6 +1890,74 @@ mod tests {
         tabs.went(&a.key, b.clone());
         assert_eq!(tabs.main.len(), 1);
         assert_eq!(tabs.main[0].key, b.key);
-        assert_eq!(tabs.main_at, Some(b.key));
+        assert_eq!(tabs.main_at, Some(b.key.clone()));
+
+        let sub = ThreadId::made_at(42);
+        let mut with_sub = Tabs::default();
+        with_sub.open_in_main(a.clone());
+        with_sub.open_subthread(sub);
+        with_sub.open_in_main(b.clone());
+        assert_eq!(
+            with_sub.root_units(),
+            vec![
+                RootUnit::Tab(a.key.clone()),
+                RootUnit::Subthread(sub),
+                RootUnit::Tab(b.key.clone()),
+            ]
+        );
+        with_sub.select_main(Some(a.key.clone()));
+        with_sub.went(&a.key, b.clone());
+        assert_eq!(
+            with_sub.root_units(),
+            vec![RootUnit::Subthread(sub), RootUnit::Tab(b.key)]
+        );
+    }
+
+    #[test]
+    fn open_subthread_caps_total_open_tabs_at_most_open_without_evicting_front() {
+        let mut tabs = Tabs::default();
+        let ids: Vec<ThreadId> = (1..=(MOST_OPEN as u64 + 2))
+            .map(ThreadId::made_at)
+            .collect();
+        for &id in &ids {
+            assert!(tabs.open_subthread(id));
+        }
+        assert_eq!(tabs.subthreads.len(), MOST_OPEN);
+        assert!(!tabs.has_subthread(ids[0]));
+        assert!(!tabs.has_subthread(ids[1]));
+        assert!(tabs.has_subthread(ids[2]));
+        assert!(tabs.has_subthread(*ids.last().unwrap()));
+
+        let mut mixed = Tabs::default();
+        for i in 0..5 {
+            mixed.open_in_main(Tab::new(
+                Key::File(format!("f{i}.rs")),
+                format!("f{i}.rs"),
+                "file",
+            ));
+        }
+        let mixed_ids: Vec<ThreadId> = (1..=(MOST_OPEN as u64)).map(ThreadId::made_at).collect();
+        for &id in &mixed_ids {
+            mixed.open_subthread(id);
+        }
+        assert_eq!(mixed.main.len() + mixed.subthreads.len(), MOST_OPEN);
+        assert_eq!(mixed.subthreads.len(), MOST_OPEN - 5);
+        assert!(!mixed.has_subthread(mixed_ids[0]));
+        assert!(!mixed.has_subthread(mixed_ids[4]));
+        assert!(mixed.has_subthread(mixed_ids[5]));
+        assert!(mixed.has_subthread(*mixed_ids.last().unwrap()));
+
+        let mut full_main = Tabs::default();
+        for i in 0..MOST_OPEN {
+            full_main.open_in_main(Tab::new(
+                Key::File(format!("m{i}.rs")),
+                format!("m{i}.rs"),
+                "file",
+            ));
+        }
+        let front = ThreadId::made_at(999);
+        assert!(full_main.open_subthread(front));
+        assert!(full_main.has_subthread(front));
+        assert_eq!(full_main.subthreads.len(), 1);
     }
 }

@@ -7,14 +7,20 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     cards::CardId,
-    tabs::{Key, Tab, insert_index, is_same_key},
+    tabs::{Key, RootUnit, Tab, insert_index, is_same_key, is_same_root_unit, root_of},
 };
-use meh_proto::{id::ThreadId, pr::drawn::Tone};
+use meh_proto::{id::ThreadId, pr::drawn::Tone, thread::State};
 use serde_json::Value;
 
 use std::{cell::RefCell, rc::Rc};
 
-pub(crate) type TabRects = Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragScope {
+    Root(ThreadId),
+    Subthread(ThreadId),
+}
+
+pub(crate) type TabRects = Rc<RefCell<Vec<(DragScope, usize, Bounds<Pixels>)>>>;
 
 const GHOST_OFFSET_X: f32 = 8.;
 const GHOST_OFFSET_Y: f32 = 6.;
@@ -30,15 +36,54 @@ pub enum DragFrom {
 }
 
 #[derive(Clone, Debug)]
+pub enum DragKind {
+    Tab {
+        owner: ThreadId,
+        tab: Tab,
+    },
+    Subthread {
+        thread: ThreadId,
+        mark: Option<(State, bool)>,
+    },
+}
+
+#[derive(Clone, Debug)]
 pub struct DraggedTab {
     pub window: WindowId,
+    pub root: ThreadId,
     pub thread: ThreadId,
-    pub tab: Tab,
+    pub kind: DragKind,
     pub from: DragFrom,
     pub initial_at: Option<Value>,
     pub title: String,
     pub draft_name: String,
     pub pr: Option<(&'static str, Tone)>,
+}
+
+impl DraggedTab {
+    pub fn scope(&self) -> DragScope {
+        match &self.kind {
+            DragKind::Subthread { .. } => DragScope::Root(self.root),
+            DragKind::Tab { owner, .. } if *owner == self.root => DragScope::Root(self.root),
+            DragKind::Tab { owner, .. } => DragScope::Subthread(*owner),
+        }
+    }
+
+    pub fn root_unit(&self) -> Option<RootUnit> {
+        match &self.kind {
+            DragKind::Subthread { thread, .. } => Some(RootUnit::Subthread(*thread)),
+            DragKind::Tab { owner, tab } if *owner == self.root => {
+                Some(RootUnit::Tab(tab.key.clone()))
+            }
+            DragKind::Tab { .. } => None,
+        }
+    }
+
+    pub fn can_drop_side(&self, current_thread: Option<ThreadId>, has_room_for_both: bool) -> bool {
+        has_room_for_both
+            && self.from == DragFrom::Tab
+            && matches!(&self.kind, DragKind::Tab { owner, .. } if Some(*owner) == current_thread)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,10 +99,16 @@ pub struct ActiveTabDrag {
     pub ghost: WeakEntity<DragGhost>,
 }
 
+enum GhostLeading {
+    Pr(&'static str, Tone),
+    Icon(String),
+    Mark(State, bool),
+    None,
+}
+
 pub struct DragGhost {
     title: String,
-    icon: String,
-    pr: Option<(&'static str, Tone)>,
+    leading: GhostLeading,
     cursor_offset: Point<Pixels>,
     holes: ui::Holes,
 }
@@ -65,12 +116,20 @@ pub struct DragGhost {
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
-        let icon = match self.pr {
-            Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)).into_any_element(),
-            None => ui::icon(&self.icon)
-                .size(px(14.))
-                .text_color(look.quiet)
-                .into_any_element(),
+        let leading = match &self.leading {
+            GhostLeading::Pr(icon, tone) => {
+                Some(ui::pr(icon, *tone, &look).size(px(14.)).into_any_element())
+            }
+            GhostLeading::Icon(icon) => Some(
+                ui::icon(icon)
+                    .size(px(14.))
+                    .text_color(look.quiet)
+                    .into_any_element(),
+            ),
+            GhostLeading::Mark(state, moves) => {
+                Some(ui::mark(*state, *moves, &look, cx).into_any_element())
+            }
+            GhostLeading::None => None,
         };
         let pill = div()
             .relative()
@@ -93,7 +152,7 @@ impl Render for DragGhost {
                 inset: false,
             }])
             .child(self.holes.record())
-            .child(div().flex().flex_none().items_center().child(icon))
+            .children(leading.map(|el| div().flex().flex_none().items_center().child(el)))
             .child(div().min_w_0().truncate().child(self.title.clone()));
         div()
             .relative()
@@ -136,6 +195,29 @@ pub(crate) fn compute_drop_target(pos: Point<Pixels>, geo: &DropGeometry) -> Opt
     None
 }
 
+fn merged_scope_rects(
+    rects: &[(DragScope, usize, Bounds<Pixels>)],
+    scope: DragScope,
+    skip_idx: Option<usize>,
+) -> Vec<(usize, Bounds<Pixels>)> {
+    let mut out: Vec<(usize, Bounds<Pixels>)> = vec![];
+    for &(s, idx, bounds) in rects {
+        if s != scope || Some(idx) == skip_idx {
+            continue;
+        }
+        if let Some((_, existing)) = out.iter_mut().find(|(i, _)| *i == idx) {
+            let left = existing.left().min(bounds.left());
+            let top = existing.top().min(bounds.top());
+            let right = existing.right().max(bounds.right());
+            let bottom = existing.bottom().max(bounds.bottom());
+            *existing = Bounds::from_corners(point(left, top), point(right, bottom));
+        } else {
+            out.push((idx, bounds));
+        }
+    }
+    out
+}
+
 pub(crate) fn append_to_draft(current: &str, name: &str) -> String {
     if name.is_empty() {
         return current.to_owned();
@@ -170,10 +252,11 @@ impl Shell {
     }
 
     pub(crate) fn is_side_drop_lit(&self, window: &Window, cx: &App) -> bool {
-        self.widths(window).has_room_for_both()
-            && self.active_tab_drag(cx).is_some_and(|active| {
-                active.drag.from == DragFrom::Tab && active.target == Some(DropTarget::Side)
-            })
+        let has_room = self.widths(window).has_room_for_both();
+        self.active_tab_drag(cx).is_some_and(|active| {
+            active.drag.can_drop_side(self.side.thread, has_room)
+                && active.target == Some(DropTarget::Side)
+        })
     }
 
     pub(crate) fn make_dragged_tab(
@@ -186,18 +269,71 @@ impl Shell {
         cx: &App,
     ) -> Option<DraggedTab> {
         let thread = self.side.thread?;
+        let root = root_of(&self.hub.read(cx).index, thread);
         let title = custom_title.unwrap_or_else(|| self.tab_title(&tab));
         let draft_name = draft_name_for(&tab, &title);
-        let pr = self.pull_request_in(&tab.key, cx);
+        let pr = self.pull_request_of(thread, &tab.key, cx);
         Some(DraggedTab {
             window: window.window_handle().window_id(),
+            root,
             thread,
-            tab,
+            kind: DragKind::Tab { owner: thread, tab },
             from,
             initial_at,
             title,
             draft_name,
             pr,
+        })
+    }
+
+    pub(crate) fn make_row_tab_drag(
+        &self,
+        owner: ThreadId,
+        tab: Tab,
+        title: String,
+        window: &Window,
+        cx: &App,
+    ) -> Option<DraggedTab> {
+        let thread = self.side.thread?;
+        let root = root_of(&self.hub.read(cx).index, thread);
+        let draft_name = draft_name_for(&tab, &title);
+        let pr = self.pull_request_of(owner, &tab.key, cx);
+        Some(DraggedTab {
+            window: window.window_handle().window_id(),
+            root,
+            thread,
+            kind: DragKind::Tab { owner, tab },
+            from: DragFrom::Tab,
+            initial_at: None,
+            title,
+            draft_name,
+            pr,
+        })
+    }
+
+    pub(crate) fn make_dragged_subthread(
+        &self,
+        sub: ThreadId,
+        title: String,
+        mark: Option<(State, bool)>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<DraggedTab> {
+        let thread = self.side.thread?;
+        let root = root_of(&self.hub.read(cx).index, thread);
+        if sub == root {
+            return None;
+        }
+        Some(DraggedTab {
+            window: window.window_handle().window_id(),
+            root,
+            thread,
+            kind: DragKind::Subthread { thread: sub, mark },
+            from: DragFrom::Tab,
+            initial_at: None,
+            draft_name: title.clone(),
+            title,
+            pr: None,
         })
     }
 
@@ -209,10 +345,20 @@ impl Shell {
         let shell = cx.weak_entity();
         let holes = self.holes.clone();
         move |drag: &DraggedTab, cursor_offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
+            let leading = match (&drag.kind, drag.pr) {
+                (_, Some((icon, tone))) => GhostLeading::Pr(icon, tone),
+                (DragKind::Tab { tab, .. }, None) => GhostLeading::Icon(tab.icon.clone()),
+                (
+                    DragKind::Subthread {
+                        mark: Some((s, m)), ..
+                    },
+                    None,
+                ) => GhostLeading::Mark(*s, *m),
+                (DragKind::Subthread { mark: None, .. }, None) => GhostLeading::None,
+            };
             let ghost = cx.new(|_| DragGhost {
                 title: drag.title.clone(),
-                icon: drag.tab.icon.clone(),
-                pr: drag.pr,
+                leading,
                 cursor_offset,
                 holes: holes.clone(),
             });
@@ -258,7 +404,7 @@ impl Shell {
             cx.stop_active_drag(window);
             return;
         }
-        if !self.widths(window).has_room_for_both()
+        if !drag.can_drop_side(self.side.thread, self.widths(window).has_room_for_both())
             && self
                 .tab_drag
                 .as_ref()
@@ -329,30 +475,73 @@ impl Shell {
         {
             return false;
         }
-        if drag.from == DragFrom::Tab && !self.side.tabs.has_main(&drag.tab.key) {
+        let hub = self.hub.read(cx);
+        if root_of(&hub.index, drag.thread) != drag.root {
             return false;
         }
-        if drag.from == DragFrom::SideHeader
-            && (!self.is_side_open()
-                || !self
-                    .side
-                    .tabs
-                    .at
-                    .as_ref()
-                    .is_some_and(|at| is_same_key(at, &drag.tab.key)))
-        {
-            return false;
+        match &drag.kind {
+            DragKind::Subthread { thread: sub, .. } => {
+                hub.index.threads.contains_key(sub)
+                    && root_of(&hub.index, *sub) == drag.root
+                    && self
+                        .tabs_of_thread(drag.root, hub)
+                        .is_some_and(|tabs| tabs.has_subthread(*sub))
+            }
+            DragKind::Tab { owner, tab } => {
+                if drag.from == DragFrom::Tab
+                    && !self
+                        .tabs_of_thread(*owner, hub)
+                        .is_some_and(|tabs| tabs.has_main(&tab.key))
+                {
+                    return false;
+                }
+                if drag.from == DragFrom::SideHeader
+                    && (*owner != drag.thread
+                        || !self.is_side_open()
+                        || !self
+                            .side
+                            .tabs
+                            .at
+                            .as_ref()
+                            .is_some_and(|at| is_same_key(at, &tab.key)))
+                {
+                    return false;
+                }
+                if *owner == drag.thread
+                    && let Key::Screen { by, id } = &tab.key
+                    && !self
+                        .side
+                        .on_screen
+                        .iter()
+                        .any(|screen| (&screen.by, &screen.id) == (by, id))
+                {
+                    return false;
+                }
+                true
+            }
         }
-        if let Key::Screen { by, id } = &drag.tab.key
-            && !self
-                .side
-                .on_screen
-                .iter()
-                .any(|screen| (&screen.by, &screen.id) == (by, id))
-        {
-            return false;
+    }
+
+    fn dragged_scope_index(&self, drag: &DraggedTab, cx: &App) -> Option<usize> {
+        let hub = self.hub.read(cx);
+        match drag.scope() {
+            DragScope::Root(root) => {
+                let unit = drag.root_unit()?;
+                self.tabs_of_thread(root, hub)?
+                    .root_units()
+                    .iter()
+                    .position(|it| is_same_root_unit(it, &unit))
+            }
+            DragScope::Subthread(sub) => {
+                let DragKind::Tab { tab, .. } = &drag.kind else {
+                    return None;
+                };
+                self.tabs_of_thread(sub, hub)?
+                    .main
+                    .iter()
+                    .position(|t| is_same_key(&t.key, &tab.key))
+            }
         }
-        true
     }
 
     fn tab_drop_target(
@@ -362,24 +551,17 @@ impl Shell {
         window: &Window,
         cx: &App,
     ) -> Option<DropTarget> {
-        let dragged_idx = self
-            .side
-            .tabs
-            .main
-            .iter()
-            .position(|tab| is_same_key(&tab.key, &drag.tab.key));
-        let tab_mids = self
-            .tab_drag_rects
-            .borrow()
-            .iter()
-            .filter(|(idx, _)| Some(*idx) != dragged_idx)
+        let scope = drag.scope();
+        let dragged_idx = self.dragged_scope_index(drag, cx);
+        let tab_mids = merged_scope_rects(&self.tab_drag_rects.borrow(), scope, dragged_idx)
+            .into_iter()
             .map(|(_, bounds)| f32::from(bounds.left() + bounds.size.width / 2.))
             .collect();
         let composer = (!self.is_side_alone(window) && self.expired(cx).is_none())
             .then(|| self.composer_bounds.get())
             .flatten();
         let widths = self.widths(window);
-        let allow_side = drag.from == DragFrom::Tab && widths.has_room_for_both();
+        let allow_side = drag.can_drop_side(self.side.thread, widths.has_room_for_both());
         let side_zone = allow_side.then(|| {
             let viewport = window.viewport_size();
             let panel = px(widths.panel());
@@ -419,55 +601,90 @@ impl Shell {
         }
         match target {
             DropTarget::Row(slot) => {
-                let dragged_idx = self
-                    .side
-                    .tabs
-                    .main
-                    .iter()
-                    .position(|tab| is_same_key(&tab.key, &drag.tab.key));
-                let visible: Vec<usize> = self
-                    .tab_drag_rects
-                    .borrow()
-                    .iter()
-                    .map(|(idx, _)| *idx)
-                    .filter(|idx| Some(*idx) != dragged_idx)
-                    .collect();
-                let dest = insert_index(&visible, dragged_idx, slot, self.side.tabs.main.len());
-                if drag.from == DragFrom::Tab {
-                    if self.side.tabs.move_main(&drag.tab.key, dest) {
-                        self.keep_tabs(cx);
-                        cx.notify();
+                let scope = drag.scope();
+                let dragged_idx = self.dragged_scope_index(drag, cx);
+                let visible: Vec<usize> =
+                    merged_scope_rects(&self.tab_drag_rects.borrow(), scope, dragged_idx)
+                        .into_iter()
+                        .map(|(idx, _)| idx)
+                        .collect();
+                match scope {
+                    DragScope::Root(root) => {
+                        let total = self
+                            .tabs_of_thread(root, self.hub.read(cx))
+                            .map_or(0, |t| t.root_units().len());
+                        let dest = insert_index(&visible, dragged_idx, slot, total);
+                        match &drag.kind {
+                            DragKind::Subthread { thread: sub, .. } => {
+                                let moved = self.update_thread_tabs(
+                                    root,
+                                    |tabs| tabs.move_root_unit(&RootUnit::Subthread(*sub), dest),
+                                    cx,
+                                );
+                                if moved {
+                                    cx.notify();
+                                }
+                            }
+                            DragKind::Tab { tab, .. } if drag.from == DragFrom::Tab => {
+                                let moved = self.update_thread_tabs(
+                                    root,
+                                    |tabs| {
+                                        tabs.move_root_unit(&RootUnit::Tab(tab.key.clone()), dest)
+                                    },
+                                    cx,
+                                );
+                                if moved {
+                                    cx.notify();
+                                }
+                            }
+                            DragKind::Tab { tab, .. } => {
+                                if let Key::Tool(id) = &tab.key {
+                                    self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+                                }
+                                self.side.clicked = None;
+                                self.side.subthreads = AllSubthreads::default();
+                                let key = self.side.tabs.open_in_main_at_unit(tab.clone(), dest);
+                                self.finish_open_dropped_tab(drag, key, window, cx);
+                            }
+                        }
                     }
-                    return;
+                    DragScope::Subthread(sub) => {
+                        let DragKind::Tab { tab, .. } = &drag.kind else {
+                            return;
+                        };
+                        let total = self
+                            .tabs_of_thread(sub, self.hub.read(cx))
+                            .map_or(0, |t| t.main.len());
+                        let dest = insert_index(&visible, dragged_idx, slot, total);
+                        if drag.from == DragFrom::Tab {
+                            let moved = self.update_thread_tabs(
+                                sub,
+                                |tabs| tabs.move_main(&tab.key, dest),
+                                cx,
+                            );
+                            if moved {
+                                cx.notify();
+                            }
+                            return;
+                        }
+                        if let Key::Tool(id) = &tab.key {
+                            self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+                        }
+                        self.side.clicked = None;
+                        self.side.subthreads = AllSubthreads::default();
+                        let key = self.side.tabs.open_in_main_at(tab.clone(), dest);
+                        self.finish_open_dropped_tab(drag, key, window, cx);
+                    }
                 }
-                if let Key::Tool(id) = &drag.tab.key {
-                    self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
-                }
-                self.side.clicked = None;
-                self.side.subthreads = AllSubthreads::default();
-                let key = self.side.tabs.open_in_main_at(drag.tab.clone(), dest);
-                if !self.widths(window).has_room_for_both() && self.kept.panel_open {
-                    self.side.covers_main = false;
-                    self.keep(cx, |kept| kept.panel_open = false);
-                }
-                self.ensure_card(
-                    &CardId::new(drag.thread, key),
-                    drag.initial_at.clone(),
-                    false,
-                    window,
-                    cx,
-                );
-                self.let_go_of_page(cx);
-                self.keep_tabs(cx);
-                self.follow_panels(window, cx);
-                self.show_tab(window, cx);
-                self.see_if_its_front(window, cx);
             }
             DropTarget::Side => {
-                if drag.from != DragFrom::Tab || !self.widths(window).has_room_for_both() {
+                if !drag.can_drop_side(self.side.thread, self.widths(window).has_room_for_both()) {
                     return;
                 }
-                let Some(tab) = self.side.tabs.move_main_to_side(&drag.tab.key) else {
+                let DragKind::Tab { tab, .. } = &drag.kind else {
+                    return;
+                };
+                let Some(tab) = self.side.tabs.move_main_to_side(&tab.key) else {
                     return;
                 };
                 self.side.clicked = None;
@@ -485,6 +702,31 @@ impl Shell {
                 }
             }
         }
+    }
+
+    fn finish_open_dropped_tab(
+        &mut self,
+        drag: &DraggedTab,
+        key: Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.widths(window).has_room_for_both() && self.kept.panel_open {
+            self.side.covers_main = false;
+            self.keep(cx, |kept| kept.panel_open = false);
+        }
+        self.ensure_card(
+            &CardId::new(drag.thread, key),
+            drag.initial_at.clone(),
+            false,
+            window,
+            cx,
+        );
+        self.let_go_of_page(cx);
+        self.keep_tabs(cx);
+        self.follow_panels(window, cx);
+        self.show_tab(window, cx);
+        self.see_if_its_front(window, cx);
     }
 }
 
@@ -548,6 +790,30 @@ mod tests {
             None,
             "narrow window disables side drop"
         );
+    }
+
+    #[test]
+    fn merged_scope_rects_combines_subthread_and_its_attached_tabs_into_one_span() {
+        let root = ThreadId::made_at(1);
+        let sub = ThreadId::made_at(2);
+        let rects = vec![
+            (DragScope::Root(root), 0, rect(300., 7., 100., 30.)),
+            (DragScope::Root(root), 1, rect(404., 7., 110., 30.)),
+            (DragScope::Root(root), 1, rect(518., 7., 90., 30.)),
+            (DragScope::Subthread(sub), 0, rect(518., 7., 90., 30.)),
+            (DragScope::Root(root), 2, rect(612., 7., 100., 30.)),
+        ];
+
+        let root_merged = merged_scope_rects(&rects, DragScope::Root(root), None);
+        assert_eq!(root_merged.len(), 3);
+        assert_eq!(root_merged[1].0, 1);
+        assert_eq!(root_merged[1].1.left(), px(404.));
+        assert_eq!(root_merged[1].1.right(), px(608.));
+
+        let sub_only = merged_scope_rects(&rects, DragScope::Subthread(sub), None);
+        assert_eq!(sub_only.len(), 1);
+        assert_eq!(sub_only[0].0, 0);
+        assert_eq!(sub_only[0].1.left(), px(518.));
     }
 
     #[test]

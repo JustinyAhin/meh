@@ -101,6 +101,7 @@ pub struct Side {
     tries: Option<u64>,
     pub(crate) covers_main: bool,
     pub(crate) is_brief: bool,
+    pub(crate) last_kept_tabs: Option<Tabs>,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
 }
@@ -160,6 +161,7 @@ impl Side {
             .unwrap_or_default();
         self.thread = thread;
         self.tabs = tabs;
+        self.last_kept_tabs = None;
         self.panels = LiveQueries::default();
         self.there = Arc::default();
         self.things = Arc::default();
@@ -514,6 +516,15 @@ impl Shell {
     }
 
     pub fn side_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.side_opened_at(None, window, cx);
+    }
+
+    pub(crate) fn side_opened_at(
+        &mut self,
+        select_main_key: Option<Key>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let thread = match self.at {
             At::Thread(thread) => Some(thread),
             _ => None,
@@ -521,8 +532,8 @@ impl Shell {
         if self.side.thread == thread {
             return;
         }
-        let kept = |thread| self.hub.read(cx).prefs.tabs.get(&thread).cloned();
-        let mut tabs = thread.and_then(kept).unwrap_or_default().restored();
+        let stored = thread.and_then(|thread| self.hub.read(cx).prefs.tabs.get(&thread).cloned());
+        let mut tabs = stored.clone().unwrap_or_default().restored();
         let restored_pr = thread.and_then(|thread| {
             let hub = self.hub.read(cx);
             let listed = hub.index.threads.get(&thread);
@@ -539,12 +550,21 @@ impl Shell {
                 })
             })
         });
+        tabs.main_at = None;
+        if let Some(key) = select_main_key {
+            tabs.select_main(Some(key));
+        }
         self.side.switch_thread(thread, tabs);
+        self.side.last_kept_tabs = stored;
         if let (Some(thread), Some(id)) = (thread, restored_pr) {
             self.cards.put_saved(
                 CardId::new(thread, Key::Tool(PULL_REQUEST_PANEL.to_owned())),
                 json!({ "looking": { "pr": id } }),
             );
+        }
+        if let (Some(thread), Some(key)) = (thread, self.side.tabs.main_at.clone()) {
+            self.ensure_card(&CardId::new(thread, key), None, false, window, cx);
+            self.let_go_of_page(cx);
         }
         if thread.is_some() {
             self.follow_screens(window, cx);

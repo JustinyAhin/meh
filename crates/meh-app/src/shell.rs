@@ -57,7 +57,7 @@ use meh_client::{
     shut_out::ShutOut,
     sidebar::{self, Page, Showing, Way},
     skills,
-    tabs::local_port,
+    tabs::{Key, local_port, root_of},
     to_thread::ToThread,
 };
 use meh_desktop::prefs;
@@ -214,6 +214,7 @@ pub struct Shell {
     pub savings: Vec<Saving>,
     pub letting_in: Option<LettingIn>,
     pub side: Side,
+    pub(crate) tab_row_root: Option<ThreadId>,
     pub cards: Cards<Box<dyn OpenCard>>,
     pub in_projects: InProjects,
     pub html: Entity<HtmlView>,
@@ -516,6 +517,7 @@ impl Shell {
             savings: vec![],
             letting_in: None,
             side: Side::default(),
+            tab_row_root: None,
             cards: Cards::new(),
             in_projects: InProjects::default(),
             html,
@@ -654,14 +656,38 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let told = told.into();
-        let index = &self.hub.read(cx).index;
-        let left = match self.at {
-            At::Thread(open) => sidebar::project_left(index, open, told.thread()),
-            _ => None,
+        let away = told.thread();
+        let (left, away_root, family_away) = {
+            let index = &self.hub.read(cx).index;
+            let family_away = meh_link::api::family(&index.threads, away);
+            let left = match self.at {
+                At::Thread(open) => sidebar::project_left(index, open, away),
+                _ => None,
+            };
+            let away_root = Some(root_of(index, away))
+                .filter(|root| *root != away && !family_away.contains(root));
+            (left, away_root, family_away)
         };
+        if let Some(root) = away_root {
+            self.update_thread_tabs(
+                root,
+                |tabs| tabs.prune_subthreads(|sub| sub != away && !family_away.contains(&sub)),
+                cx,
+            );
+            self.back
+                .retain(|at| !matches!(at, At::Thread(t) if *t == away || family_away.contains(t)));
+        }
         self.tell(told, cx);
         if let Some(project) = left {
-            self.go(At::New(Some(project)), window, cx);
+            match away_root {
+                Some(root) => self.return_to_without_back(
+                    At::Thread(root),
+                    |at| matches!(at, At::Thread(t) if *t == away || family_away.contains(t)),
+                    window,
+                    cx,
+                ),
+                None => self.go(At::New(Some(project)), window, cx),
+            }
         }
     }
 
@@ -792,12 +818,82 @@ impl Shell {
             }
         }
         self.finds_your_place(window, cx);
+        self.sync_tabs_from_prefs(window, cx);
         if let At::Thread(thread) = self.at
             && self.hub.read(cx).status == Status::Online
-            && !self.hub.read(cx).index.threads.contains_key(&thread)
         {
-            self.at = At::Nothing;
-            self.starts_with_a_new_thread(window, cx);
+            let exists = self.hub.read(cx).index.threads.contains_key(&thread);
+            if !exists {
+                let fallback = self.tab_row_root.filter(|root| {
+                    *root != thread && self.hub.read(cx).index.threads.contains_key(root)
+                });
+                if let Some(root) = fallback {
+                    self.update_thread_tabs(root, |tabs| tabs.close_subthread(thread), cx);
+                    self.return_to_without_back(
+                        At::Thread(root),
+                        |at| *at == At::Thread(thread),
+                        window,
+                        cx,
+                    );
+                } else {
+                    self.at = At::Nothing;
+                    self.starts_with_a_new_thread(window, cx);
+                }
+            } else {
+                let prev_root = self.tab_row_root;
+                let root = root_of(&self.hub.read(cx).index, thread);
+                let root_changed = prev_root != Some(root);
+                self.tab_row_root = Some(root);
+                if root_changed {
+                    if let Some(old_root) = prev_root
+                        && old_root != root
+                        && old_root != thread
+                    {
+                        self.update_thread_tabs(old_root, |tabs| tabs.close_subthread(thread), cx);
+                    }
+                    if root != thread
+                        && !self
+                            .tabs_of_thread(root, self.hub.read(cx))
+                            .is_some_and(|tabs| tabs.has_subthread(thread))
+                    {
+                        self.update_thread_tabs(root, |tabs| tabs.open_subthread(thread), cx);
+                    }
+                } else if root != thread
+                    && !self
+                        .tabs_of_thread(root, self.hub.read(cx))
+                        .is_some_and(|tabs| tabs.has_subthread(thread))
+                {
+                    self.return_to_without_back(
+                        At::Thread(root),
+                        |at| *at == At::Thread(thread),
+                        window,
+                        cx,
+                    );
+                }
+                let invalid: Vec<ThreadId> = {
+                    let hub = self.hub.read(cx);
+                    self.tabs_of_thread(root, hub)
+                        .map(|tabs| {
+                            tabs.subthreads
+                                .iter()
+                                .map(|sub| sub.thread)
+                                .filter(|&sub| {
+                                    sub == root
+                                        || !hub.index.threads.contains_key(&sub)
+                                        || root_of(&hub.index, sub) != root
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                if !invalid.is_empty() {
+                    self.update_thread_tabs(
+                        root,
+                        |tabs| tabs.prune_subthreads(|sub| !invalid.contains(&sub)),
+                        cx,
+                    );
+                }
+            }
         }
         self.leave_if_removed_elsewhere(window, cx);
         if let Some(setup) = &mut self.setup {
@@ -910,14 +1006,44 @@ impl Shell {
         self.moves_to_with(at, Some((tab, in_tab)), window, cx);
     }
 
+    pub(crate) fn go_with_main_key(
+        &mut self,
+        thread: ThreadId,
+        key: Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
+        let at = At::Thread(thread);
+        self.chooses(at, cx);
+        if self.at == at {
+            self.select_tab(Some(key), window, cx);
+            return;
+        }
+        self.moves_to_with_key(at, None, Some(key), window, cx);
+    }
+
     fn moves_to(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
-        self.moves_to_with(at, None, window, cx);
+        self.moves_to_with_key(at, None, None, window, cx);
     }
 
     fn moves_to_with(
         &mut self,
         at: At,
         open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.moves_to_with_key(at, open_in_tab, None, window, cx);
+    }
+
+    fn moves_to_with_key(
+        &mut self,
+        at: At,
+        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        select_main_key: Option<Key>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -931,6 +1057,10 @@ impl Shell {
                     if let At::Thread(thread) = at {
                         self.open_tab_in(thread, tab, in_tab, window, cx);
                     }
+                    return;
+                }
+                if let Some(key) = select_main_key {
+                    self.select_tab(Some(key), window, cx);
                     return;
                 }
                 if self.has_active_tab() {
@@ -960,7 +1090,7 @@ impl Shell {
         if self.at != At::Nothing {
             self.back.push(self.at);
         }
-        self.arrive_with(at, open_in_tab, window, cx);
+        self.arrive_with_key(at, open_in_tab, select_main_key, window, cx);
     }
 
     pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1014,6 +1144,7 @@ impl Shell {
         self.fields = Fields::default();
         self.in_projects = InProjects::default();
         self.page.update(cx, |page, _| page.close());
+        self.tab_row_root = None;
         self.side_left();
         self.sync_html_page(window, cx);
         window.set_window_title("meh");
@@ -1048,14 +1179,38 @@ impl Shell {
         self.arrive(at, window, cx);
     }
 
-    fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
-        self.arrive_with(at, None, window, cx);
+    pub(crate) fn return_to_without_back(
+        &mut self,
+        at: At,
+        forget: impl Fn(&At) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
+        self.back.retain(|item| !forget(item));
+        self.back.pop_if(|last| *last == at);
+        self.chooses(at, cx);
+        self.coming = None;
+        if let At::Thread(thread) = at
+            && !self.is_there(at, cx)
+        {
+            self.waits_for(thread, By::Someone, window, cx);
+            return;
+        }
+        self.arrive(at, window, cx);
     }
 
-    fn arrive_with(
+    fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.arrive_with_key(at, None, None, window, cx);
+    }
+
+    fn arrive_with_key(
         &mut self,
         at: At,
         open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        select_main_key: Option<Key>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1063,6 +1218,15 @@ impl Shell {
         self.setup
             .take_if(|setup| matches!(setup.step, Step::Extensions { .. }));
         self.at = at;
+        if let At::Thread(thread) = at {
+            let root = root_of(&self.hub.read(cx).index, thread);
+            self.tab_row_root = Some(root);
+            if root != thread {
+                self.update_thread_tabs(root, |tabs| tabs.open_subthread(thread), cx);
+            }
+        } else {
+            self.tab_row_root = None;
+        }
         self.coming = None;
         self.tell_whats_open(window, cx);
         self.was_there = self.is_there(at, cx);
@@ -1098,7 +1262,7 @@ impl Shell {
         self.fill_composer(window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
         self.arrive_at_settings(window, cx);
-        self.side_opened(window, cx);
+        self.side_opened_at(select_main_key, window, cx);
         if let (At::Thread(thread), Some((tab, in_tab))) = (at, open_in_tab) {
             self.open_tab_in(thread, tab, in_tab, window, cx);
         }

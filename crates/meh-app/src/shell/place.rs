@@ -59,18 +59,19 @@ impl Shell {
         let project = listed.project;
         let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
         let (within, opens) = match meh_client::parent(index, thread) {
-            Some((parent, title)) => {
+            Some((parent, title)) if meh_client::tabs::root_of(index, thread) == thread => {
                 let aloud = format!("Back to {title}");
                 let within = part("within", small("corner-left-up"), title, aloud);
-                (within, Some(At::Thread(parent)))
+                (Some(within), Some(At::Thread(parent)))
             }
+            Some(_) => (None, None),
             None => {
                 let name = meh_client::project_name(index, project);
                 let aloud = format!("{name} settings");
                 let is_chat = index.state.is_for_chats(project);
                 let icon = small(meh_client::project_icon(index, project));
                 let within = part("within", icon, name, aloud);
-                (within, (!is_chat).then_some(At::Project(project)))
+                (Some(within), (!is_chat).then_some(At::Project(project)))
             }
         };
         let elsewhere = meh_client::project_elsewhere(index, thread).map(|project| {
@@ -108,14 +109,22 @@ impl Shell {
                 .child(self.spots.record(PULL_REQUESTS.into()));
             (part, has_several)
         });
+        if within.is_none()
+            && elsewhere.is_none()
+            && room.is_none()
+            && device.is_none()
+            && pr.is_none()
+        {
+            return None;
+        }
         let go = |part: Stateful<Div>, to: At| {
             self.lead(part, cx)
                 .on_click(cx.listener(move |shell, _, window, cx| shell.go(to, window, cx)))
         };
-        let within = match opens {
+        let within = within.map(|within| match opens {
             Some(to) => go(within, to),
             None => within,
-        };
+        });
         let elsewhere = elsewhere.map(|(part, to)| go(part, to));
         let device = device.map(|(part, to)| go(part, to));
         let pr = pr.map(|(part, has_several)| {
@@ -139,7 +148,7 @@ impl Shell {
             .text_size(px(12.))
             .line_height(px(16.))
             .text_color(look.quiet)
-            .child(within)
+            .children(within)
             .children(elsewhere)
             .children(room)
             .children(device)

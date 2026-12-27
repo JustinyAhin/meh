@@ -5,7 +5,7 @@ use super::{
 use crate::{
     look::look,
     names,
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, RingGroup},
 };
 use gpui_kit::{
@@ -371,7 +371,7 @@ impl Shell {
             .child(words)
             .children(right)
             .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.go(At::Thread(thread), window, cx);
+                shell.select_row_tab(meh_client::tabs::RowTab::Thread(thread), window, cx);
             }))
             .into_any_element()
     }
