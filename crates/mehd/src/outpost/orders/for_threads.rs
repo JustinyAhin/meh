@@ -58,8 +58,11 @@ impl Outpost {
             }
             ForThread::Fetch(fetch) => {
                 answer(fetch, async |its| {
-                    self.may_open(thread, &format!("http://localhost:{}/", its.fetch.port))
-                        .await?;
+                    self.check_sandbox_url(
+                        thread,
+                        &format!("http://localhost:{}/", its.fetch.port),
+                    )
+                    .await?;
                     let host = self.0.runtime.preview_host(thread);
                     let host = host.ok_or("its dev server isn't running")?;
                     let fetched = preview::fetch(host, its.fetch).await?;

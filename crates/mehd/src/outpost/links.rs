@@ -1,6 +1,6 @@
 use super::{
     Outpost,
-    guarded::{Chosen, Guard, Way},
+    folder_guard::{AllowedFolder, FolderGuard, PathAccess},
 };
 use crate::{
     formatting::error_string,
@@ -99,10 +99,10 @@ fn openable(user: &Path, path: &Path) -> Result<PathBuf, Failure> {
     if !cfg!(target_os = "macos") {
         return Ok(path.to_owned());
     }
-    match Guard::of(user).way_to(path, &Chosen::NOTHING) {
-        Way::Open(path) => Ok(path),
-        Way::Guarded => Err(GUARDED.into()),
-        Way::Nowhere => Err(why_not(ExportError::IsMissing)),
+    match FolderGuard::for_home(user).resolve(path, &AllowedFolder::NONE) {
+        PathAccess::Allowed(path) => Ok(path),
+        PathAccess::Protected => Err(GUARDED.into()),
+        PathAccess::Missing => Err(why_not(ExportError::IsMissing)),
     }
 }
 

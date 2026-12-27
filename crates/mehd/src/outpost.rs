@@ -6,17 +6,16 @@ mod commands;
 mod device_info;
 pub mod extensions;
 mod folder;
+mod folder_guard;
 mod folders;
 mod follow;
 mod found_servers;
-mod guarded;
 mod hardware;
 mod janitor;
 mod known_folders;
-pub mod landlord;
 pub(crate) mod last_used;
 mod leftover_processes;
-mod lending;
+mod lent_keys;
 mod limits;
 mod links;
 mod load;
@@ -32,6 +31,7 @@ mod pushes;
 mod remote_lookup;
 mod reporting;
 mod repos;
+pub mod sandbox_host;
 mod sandboxes;
 mod screen_usage;
 mod serving;
@@ -70,7 +70,7 @@ use extensions::Here;
 use folders::Folders;
 use hardware::OwnHardware;
 pub use janitor::Tried;
-use lending::{Keys, Lending};
+use lent_keys::{KeyStatus, LentKeys};
 use meh_link::{api::order, load::Load};
 use meh_proto::{
     id::{DeviceId, ParcelId, ProfileId, ThreadId},
@@ -110,7 +110,7 @@ struct Inner {
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
     updates: Updater,
-    lending: Lending,
+    lent_keys: LentKeys,
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
     measures_from: Mutex<Option<Instant>>,
@@ -150,7 +150,7 @@ struct Held {
     models: Option<models::Models>,
     chosen: WithLater<BTreeMap<Harness, bool>>,
     trouble: Vec<String>,
-    keys: Keys,
+    keys: KeyStatus,
     signing_in: WithLater<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
     checking: BTreeSet<u64>,
@@ -206,7 +206,7 @@ impl Outpost {
             models: None,
             chosen: worker.setting("agents")?,
             trouble: vec![],
-            keys: Keys::default(),
+            keys: KeyStatus::default(),
             signing_in: worker.setting(signing_in::KEPT)?,
             begun: signing_in::Begun::default(),
             checking: BTreeSet::new(),
@@ -227,7 +227,7 @@ impl Outpost {
             catalog,
             runtime,
             updates,
-            lending: Lending::default(),
+            lent_keys: LentKeys::default(),
             held,
             measured: watch::Sender::default(),
             measures_from: Mutex::default(),
@@ -279,7 +279,7 @@ impl Outpost {
         let own = &self.0;
         own.worker.is_broken()
             || own.held.is_poisoned()
-            || own.lending.is_broken()
+            || own.lent_keys.is_broken()
             || own.pending_queries.is_broken()
             || own.reporting.is_broken()
             || own.skills.is_broken()

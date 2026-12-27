@@ -642,7 +642,7 @@ impl Tools {
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
                 let uri = page_address(&text).map_err(Problem::usage)?;
                 outpost
-                    .may_open(thread, &uri)
+                    .check_sandbox_url(thread, &uri)
                     .await
                     .map_err(Problem::refused)?;
                 let title = arguments["title"].as_str().map(str::trim);

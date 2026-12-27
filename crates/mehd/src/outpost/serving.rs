@@ -1,4 +1,4 @@
-use super::{Outpost, lending::secrets_for};
+use super::{Outpost, lent_keys::server_secrets_from};
 use crate::{
     connector_cache::ConnectorCache,
     formatting::error_string,
@@ -73,7 +73,7 @@ impl Outpost {
                 }
                 None => format!("this project has no server called {name}"),
             })?;
-        let (secrets, token, signed_in_ms) = self.lent_for(&config)?;
+        let (secrets, token, signed_in_ms) = self.credentials_for_server(&config)?;
         let local = self.0.worker.local(thread).map_err(error_string)?;
         Ok(mcp_proxy::ServerSetup {
             config,
@@ -122,9 +122,9 @@ impl Outpost {
         if all.is_empty() {
             return;
         }
-        let lent = self.0.lending.all();
+        let lent = self.0.lent_keys.snapshot();
         let hidden = |serving: ServerConfig| {
-            let (secrets, token) = secrets_for(&serving, &lent).ok()?;
+            let (secrets, token) = server_secrets_from(&serving, &lent).ok()?;
             let hidden = Hidden::new(secrets.values(), token.as_ref());
             Some((serving, hidden))
         };
@@ -154,7 +154,7 @@ impl Outpost {
         let found = self.state().connectors.get(&id).cloned();
         let connector = found.ok_or("that connector was removed")?;
         let config = ServerConfig::from_connector(id, &connector);
-        let (secrets, token) = secrets_for(&config, lent)?;
+        let (secrets, token) = server_secrets_from(&config, lent)?;
         let folder = match connector.used_in.only_for() {
             Some(project) => {
                 let held = self.0.held.lock().unwrap();
@@ -248,7 +248,7 @@ mod tests {
         assert!(connectors.has_saved_what_to_describe(&serving));
 
         let key = (connector_secret(id, "NOTES_KEY"), "ntn-secret-1".into());
-        outpost.is_lent([key].into());
+        outpost.set_lent_keys_for_test([key].into());
         outpost.describe_what_was_saved();
         let told = async || outpost.info().connectors.used.get(&id).cloned();
         let is_described =

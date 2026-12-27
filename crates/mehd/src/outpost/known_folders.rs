@@ -1,7 +1,7 @@
 use super::{
     Outpost, clones,
+    folder_guard::{AllowedFolder, FolderGuard, PathAccess},
     found_servers::Places,
-    guarded::{Chosen, Guard, Way},
 };
 use crate::{formatting::error_string, repository};
 use meh_link::api::{CloneFolder, CloneFolders, FoundRepository};
@@ -13,7 +13,7 @@ use std::{
 const MOST: usize = 500;
 
 pub struct KnownFolders {
-    pub guard: Guard,
+    pub guard: FolderGuard,
     pub user: PathBuf,
     pub own: PathBuf,
     pub clones: PathBuf,
@@ -29,7 +29,7 @@ pub struct Known {
 impl KnownFolders {
     pub fn look(&self) -> Vec<Known> {
         let guard = &self.guard;
-        let chosen = guard.chosen(&self.clones);
+        let allowed = guard.allow_folder(&self.clones);
         let mut open = BTreeMap::<PathBuf, PathBuf>::new();
         let mut guarded = vec![];
         for entry in std::fs::read_dir(&self.clones)
@@ -38,23 +38,24 @@ impl KnownFolders {
             .flatten()
         {
             if !clones::is_unfinished(&entry.path())
-                && let Some(at) = guard.opens(&entry.path(), &chosen)
-                && let Some(config) = guard.config_of(&at, &chosen)
+                && let Some(at) = guard.resolve_allowed(&entry.path(), &allowed)
+                && let Some(config) = guard.git_config(&at, &allowed)
             {
                 open.insert(at, config);
             }
         }
         for folder in self.places.worked_in(guard) {
-            match guard.way_to_whats_left(&folder, &Chosen::NOTHING) {
-                Way::Open(at) => {
+            match guard.resolve_nearest_ancestor(&folder, &AllowedFolder::NONE) {
+                PathAccess::Allowed(at) => {
                     let mut above = at.ancestors().take_while(|at| !self.user.starts_with(at));
-                    let its = above.find_map(|at| guard.repository_with(at, &Chosen::NOTHING));
+                    let its =
+                        above.find_map(|at| guard.repository_and_config(at, &AllowedFolder::NONE));
                     if let Some((at, config)) = its.filter(|(at, _)| !self.is_passing(at)) {
                         open.entry(at).or_insert(config);
                     }
                 }
-                Way::Guarded if self.could_be_one(&folder) => guarded.push(folder),
-                Way::Guarded | Way::Nowhere => {}
+                PathAccess::Protected if self.could_be_one(&folder) => guarded.push(folder),
+                PathAccess::Protected | PathAccess::Missing => {}
             }
         }
         let is_open = |folder: &PathBuf| folder.ancestors().any(|at| open.contains_key(at));
@@ -91,8 +92,8 @@ impl KnownFolders {
             name.starts_with(b".")
         };
         let above = guarded.parent();
-        let above = above.map(|above| self.guard.way_to(above, &Chosen::NOTHING));
-        above == Some(Way::Guarded) && !guarded.components().any(is_hidden)
+        let above = above.map(|above| self.guard.resolve(above, &AllowedFolder::NONE));
+        above == Some(PathAccess::Protected) && !guarded.components().any(is_hidden)
     }
 
     fn is_passing(&self, at: &Path) -> bool {
@@ -134,7 +135,7 @@ impl Outpost {
     pub(super) fn known_folders(&self) -> Result<KnownFolders, String> {
         let own = self.0.home.repositories();
         Ok(KnownFolders {
-            guard: Guard::of(&self.0.user),
+            guard: FolderGuard::for_home(&self.0.user),
             user: self.0.user.clone(),
             clones: self.clones_folder()?,
             own,

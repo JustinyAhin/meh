@@ -153,7 +153,7 @@ pub async fn stay_linked(
                     code,
                     message: last_error.clone(),
                 }));
-                outpost.forget_lent();
+                outpost.clear_lent_keys();
                 let again = match code {
                     ErrorCode::Suspended => SUSPENDED_RETRY,
                     _ => REMOVED_RETRY,

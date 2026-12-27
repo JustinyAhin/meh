@@ -17,7 +17,7 @@ use crate::{
     link, log_error,
     mdns_advertiser::MdnsAdvertiser,
     now_ms,
-    outpost::{Outpost, landlord::Outposts, models::Retries},
+    outpost::{Outpost, models::Retries, sandbox_host::SandboxHost},
     panics::{self, keep},
     ports,
     runner::{client::Runners, multi_runtime::MultiRuntime},
@@ -87,7 +87,7 @@ impl Daemon {
         let mut store = Store::open(&home.0.join("threads.db"))?;
         let host = Arc::new(tools.clone());
         let on_host = Runners::new(home.clone(), program.clone(), host.clone());
-        let landlord = Outposts::new();
+        let sandbox_host = SandboxHost::new();
         let both = Internet::usual_and_one_that_can_switch_protocols;
         let [internet, switches] = meh_telemetry::blocking(both).await?;
         let grounds = Grounds {
@@ -96,7 +96,7 @@ impl Daemon {
             program,
             agents: installer.where_they_are(),
             isolation: isolation::platform_backend(home_folder()),
-            landlord: landlord.clone(),
+            landlord: sandbox_host.clone(),
             internet: switches,
         };
         let lodgers = Arc::new(BlockingMutex::new(
@@ -156,7 +156,7 @@ impl Daemon {
         outpost.set_info(|info| info.update.is_proving = rollback::is_on_trial(&home));
         outpost.attach_servers(live_servers);
         tools.connect(outpost.clone());
-        landlord.connect(outpost.clone());
+        sandbox_host.connect(outpost.clone());
         installer.asks(outpost.asks_for_agents());
         outpost.installs_commands_with(installer.clone());
         runners.begin_all(store_acked, outpost.tokens()).await;

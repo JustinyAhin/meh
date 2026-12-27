@@ -395,7 +395,8 @@ impl McpProxy {
             return Err("it was removed or replaced".into());
         }
         if setup.config.signs_in() {
-            (setup.secrets, setup.token, setup.signed_in_ms) = outpost.lent_for(&setup.config)?;
+            (setup.secrets, setup.token, setup.signed_in_ms) =
+                outpost.credentials_for_server(&setup.config)?;
         }
         if let Some((previous, server)) = slot.as_ref()
             && previous.matches(&setup)

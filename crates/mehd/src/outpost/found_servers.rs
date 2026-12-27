@@ -1,6 +1,6 @@
 use super::{
     Outpost,
-    guarded::{Chosen, Guard},
+    folder_guard::{AllowedFolder, FolderGuard},
 };
 use crate::{
     formatting::error_string,
@@ -52,9 +52,9 @@ impl Places {
         }
     }
 
-    pub fn worked_in(&self, guard: &Guard) -> BTreeSet<PathBuf> {
+    pub fn worked_in(&self, guard: &FolderGuard) -> BTreeSet<PathBuf> {
         let read = |(_, its): &(Harness, OwnSettings)| {
-            let file = guard.opens(&its.file, &Chosen::NOTHING)?;
+            let file = guard.resolve_allowed(&its.file, &AllowedFolder::NONE)?;
             Some((its.read)(&text_of(&file)).in_folders.into_keys())
         };
         let folders = self.settings.iter().filter_map(read).flatten();

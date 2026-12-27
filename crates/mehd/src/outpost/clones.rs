@@ -1,4 +1,4 @@
-use super::guarded::Guard;
+use super::folder_guard::FolderGuard;
 use crate::{git_proxy::GitProxy, habitat, repository};
 use meh_link::{
     api::{CloneFolder, FoundRepository},
@@ -77,8 +77,8 @@ pub fn repository_name(remote: &str, project: &str) -> String {
     }
 }
 
-pub fn spot(guard: &Guard, folder: &Path, name: &str, remote: &str) -> Option<Spot> {
-    let chosen = guard.chosen(folder);
+pub fn spot(guard: &FolderGuard, folder: &Path, name: &str, remote: &str) -> Option<Spot> {
+    let allowed = guard.allow_folder(folder);
     (1..=MOST_NAMES).find_map(|n| {
         let path = folder.join(match n {
             1 => name.to_owned(),
@@ -87,8 +87,8 @@ pub fn spot(guard: &Guard, folder: &Path, name: &str, remote: &str) -> Option<Sp
         if path.symlink_metadata().is_err() {
             return Some(Spot::Free(path));
         }
-        let config = guard.config_of(&path, &chosen);
-        let config = config.or_else(|| guard.config_of_a_link(&path, &chosen));
+        let config = guard.git_config(&path, &allowed);
+        let config = config.or_else(|| guard.worktree_git_config(&path, &allowed));
         let its = config.and_then(|config| repository::remote_in(&config));
         let is_it = its.is_some_and(|its| same_remote(&its, remote));
         is_it.then_some(Spot::Here(path))
@@ -191,7 +191,7 @@ mod tests {
     fn a_clone_never_lands_on_something_else() {
         let folder = Folder::new();
         let remote = "https://github.com/acme/api";
-        let guard = Guard::of(&folder.0);
+        let guard = FolderGuard::for_home(&folder.0);
         let spot = || spot(&guard, &folder.0, "api", remote).unwrap();
         assert_eq!(spot(), Spot::Free(folder.0.join("api")));
         folder.repository("api", "https://github.com/other/api");

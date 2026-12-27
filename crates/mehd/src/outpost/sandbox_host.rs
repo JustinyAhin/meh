@@ -25,7 +25,10 @@ const NOT_ITS_PAGE: &str =
 const NOT_STARTED: &str = "meh is still starting";
 
 impl Outpost {
-    pub(super) fn gets_to_its_models(&self, id: ProfileId) -> Result<GetsToItsModels, String> {
+    pub(super) fn model_service_for_profile(
+        &self,
+        id: ProfileId,
+    ) -> Result<GetsToItsModels, String> {
         let held = self.0.held.lock().unwrap();
         let profile = held.settings.state().profile(id)?;
         let provider = provider_of(held.settings.state(), &profile.account);
@@ -49,11 +52,11 @@ impl Outpost {
             profile,
             repository: instance.repository,
             dev_server_port: local.port,
-            models: self.gets_to_its_models(profile)?,
+            models: self.model_service_for_profile(profile)?,
         })
     }
 
-    pub async fn may_open(&self, thread: ThreadId, address: &str) -> Result<(), String> {
+    pub async fn check_sandbox_url(&self, thread: ThreadId, address: &str) -> Result<(), String> {
         if !self.0.worker.is_sandboxed(thread).map_err(error_string)? {
             return Ok(());
         }
@@ -86,17 +89,17 @@ impl Outpost {
             .profiles
             .get(&id)
             .cloned();
-        let key = profile.and_then(|profile| self.lent_to(id, &profile));
+        let key = profile.and_then(|profile| self.lent_key_for_profile(id, &profile));
         key.ok_or_else(|| "this device has no sign-in for that profile".to_owned())
     }
 }
 
 #[derive(Default)]
-pub struct Outposts {
+pub struct SandboxHost {
     outpost: OnceLock<Outpost>,
 }
 
-impl Outposts {
+impl SandboxHost {
     pub fn new() -> Arc<Self> {
         Arc::default()
     }
@@ -106,7 +109,7 @@ impl Outposts {
     }
 }
 
-impl ProxyHost for Outposts {
+impl ProxyHost for SandboxHost {
     fn gateway_client(&self) -> Option<GatewayClient> {
         self.outpost.get()?.gateway_client()
     }
@@ -134,7 +137,7 @@ impl ProxyHost for Outposts {
     }
 }
 
-impl Landlord for Outposts {
+impl Landlord for SandboxHost {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         self.outpost.get().ok_or(NOT_STARTED)?.proxy_config(thread)
     }

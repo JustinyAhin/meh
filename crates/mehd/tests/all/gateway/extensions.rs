@@ -15,7 +15,7 @@ use meh_proto::{
 };
 use mehd::{
     habitat::sandbox::Landlord as _,
-    outpost::landlord::Outposts,
+    outpost::sandbox_host::SandboxHost,
     runner::{CallContext, HostCall as _},
     worker::{Cleanup, OnUnsaved},
 };
@@ -937,12 +937,15 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     };
     assert!(listed.contains(r#""toy":"a wheel""#), "{listed}");
 
-    let outposts = Outposts::new();
-    outposts.connect(remote.outpost.clone());
-    assert!(outposts.read_by_extensions().is_empty());
+    let sandbox_host = SandboxHost::new();
+    sandbox_host.connect(remote.outpost.clone());
+    assert!(sandbox_host.read_by_extensions().is_empty());
     remote.answers(r#"{"ready": true, "reads": ["/opt/toy"]}"#);
     remote.checks_again(Works::READY, true).await;
-    assert_eq!(outposts.read_by_extensions(), [PathBuf::from("/opt/toy")]);
+    assert_eq!(
+        sandbox_host.read_by_extensions(),
+        [PathBuf::from("/opt/toy")]
+    );
     remote.is_tagged(true).await;
     remote.serves(thread, true).await;
     let gone = json!({"missing": "a wheel"});

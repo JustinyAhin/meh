@@ -477,13 +477,13 @@ impl Outpost {
             let headers = session.map(|header| says_its_session(&header, &id.to_string()));
             let lent_as = provider_key(key);
             let offers = match uses_adapter(profile.harness) {
-                true => self.offers_of(&lent_as, state, profile.harness),
+                true => self.lent_model_offers(&lent_as, state, profile.harness),
                 false => vec![],
             };
             return Some(SignInSpec {
                 home: Some(self.0.home.accounts().join(account_name(profile)?)),
                 provider: Some(ProviderSpec {
-                    key: self.lent_to(id, profile)?,
+                    key: self.lent_key_for_profile(id, profile)?,
                     lent_as,
                     offers,
                     headers: headers.unwrap_or_default(),
@@ -493,7 +493,7 @@ impl Outpost {
             });
         }
         if let Some(name) = account_name(profile) {
-            let lent = self.lent_to(id, profile)?;
+            let lent = self.lent_key_for_profile(id, profile)?;
             let (api_key, plan) = if is_chatgpt(&name) {
                 (None, Some(self.0.catalog.plan(&name)))
             } else {
@@ -515,8 +515,8 @@ impl Outpost {
 
     pub(super) fn is_refused(&self, held: &Held, id: ProfileId, profile: &Profile) -> bool {
         if profile.account.is_shared() {
-            let lent = self.lent_to(id, profile);
-            return lent.is_some_and(|key| held.keys.are_refused(&key));
+            let lent = self.lent_key_for_profile(id, profile);
+            return lent.is_some_and(|key| held.keys.is_refused(&key));
         }
         let place = held.places.iter().find(|place| place.is_for(profile));
         place.is_some_and(|place| place.refused)
@@ -528,8 +528,8 @@ impl Outpost {
             return;
         };
         if profile.account.is_shared() {
-            if let Some(key) = self.lent_to(id, &profile) {
-                held.keys.works(key, works);
+            if let Some(key) = self.lent_key_for_profile(id, &profile) {
+                held.keys.set_working(key, works);
             }
         } else if let Some(place) = held.places.iter_mut().find(|place| place.is_for(&profile)) {
             place.refused = !works;
@@ -605,7 +605,7 @@ impl Outpost {
             .collect();
         projects.extend(held.settings.state().chats());
         let mut info = WorkerInfo {
-            is_getting_ready: !(held.settings.have_been_heard() && held.keys.have_come()),
+            is_getting_ready: !(held.settings.have_been_heard() && held.keys.has_received()),
             projects: ProjectsThere {
                 has: projects,
                 remotes,
@@ -697,7 +697,7 @@ impl Outpost {
         let (_, models) = self.0.catalog.inspect(harness, &sign_in).await?;
         let account = Account::key(key);
         let mut held = self.0.held.lock().unwrap();
-        held.keys.works(key.to_owned(), true);
+        held.keys.set_working(key.to_owned(), true);
         self.match_up(&mut held);
         Ok(FoundAccount {
             harness,
@@ -753,7 +753,7 @@ impl Outpost {
             return Err("that isn't a ChatGPT plan".to_owned());
         };
         let name = chatgpt_name(id);
-        self.lends_more(lent);
+        self.extend_lent_keys(lent);
         let harness = agent_accepting(AdditionalAccountKind::ChatGptPlan);
         let sign_in = SignInSpec {
             plan: Some(self.0.catalog.plan(&name)),
@@ -964,9 +964,9 @@ mod tests {
         assert!(outpost.info().is_getting_ready);
         assert_eq!(says(None), ([(id, in_one("1"))].into(), true));
         assert!(outpost.info().is_getting_ready, "a key may still come");
-        outpost.forget_lent();
+        outpost.clear_lent_keys();
         assert!(outpost.info().is_getting_ready, "it was turned away");
-        outpost.set_lent(Lend::nothing());
+        outpost.set_lent_keys(Lend::nothing());
         assert!(!outpost.info().is_getting_ready);
         assert_eq!(says(Some(in_one("1"))), ([].into(), true));
         assert_eq!(says(Some(in_one("2"))), ([].into(), false), "another one's");
@@ -1022,7 +1022,7 @@ mod tests {
             let keys = keys
                 .iter()
                 .map(|(name, key)| (name.clone(), (*key).to_owned()));
-            outpost.is_lent(keys.collect());
+            outpost.set_lent_keys_for_test(keys.collect());
         };
         let has = |id, profile: &Profile| {
             outpost
@@ -1074,7 +1074,7 @@ mod tests {
         assert_eq!(has(&state, Harness::Codex), None, "it isn't lent yet");
 
         let name = provider_key(key);
-        outpost.is_lent([(name.clone(), "sk-acme-4f2a".to_owned())].into());
+        outpost.set_lent_keys_for_test([(name.clone(), "sk-acme-4f2a".to_owned())].into());
         assert_eq!(outpost.token(&name).as_deref(), Some("sk-acme-4f2a"));
         for (of, api) in [
             (Harness::ClaudeCode, "https://acme.dev/api"),
@@ -1125,7 +1125,7 @@ mod tests {
             [Harness::Codex, pi].map(|of| its.contains(&of))
         };
         assert!(!outpost.knows_whats_used());
-        outpost.is_lent([(provider_key(key), "sk-or-4f2a".to_owned())].into());
+        outpost.set_lent_keys_for_test([(provider_key(key), "sk-or-4f2a".to_owned())].into());
         outpost.set_state(state.clone());
         assert!(outpost.knows_whats_used());
         assert_eq!(used(), [true, false]);

@@ -1,7 +1,7 @@
 use super::{
     Held, Outpost, Toward,
     clones::{self, Spot},
-    guarded::Guard,
+    folder_guard::FolderGuard,
 };
 use crate::{
     formatting::error_string,
@@ -363,7 +363,8 @@ impl Outpost {
         }
         let own_name = clones::repository_name(&remote, name);
         let (user, address) = (self.0.user.clone(), remote.clone());
-        let look = move || clones::spot(&Guard::of(&user), &folder, &own_name, &address);
+        let look =
+            move || clones::spot(&FolderGuard::for_home(&user), &folder, &own_name, &address);
         let spot = meh_telemetry::blocking(look).await.map_err(error_string)?;
         let cloned = match spot {
             None => Err("every name for it is taken".to_owned()),

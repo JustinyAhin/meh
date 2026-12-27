@@ -93,7 +93,7 @@ impl Session {
                 fine(())
             }),
             What::Lend(lend) => answer_now(lend, |its| {
-                outpost.set_lent(its);
+                outpost.set_lent_keys(its);
                 outpost.describe_what_was_saved();
                 outpost.lets_threads_start();
                 fine(())

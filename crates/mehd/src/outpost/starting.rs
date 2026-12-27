@@ -207,7 +207,7 @@ impl Outpost {
         profile: ProfileId,
         repo: &Path,
     ) -> Result<NewSandbox, String> {
-        self.gets_to_its_models(profile)?;
+        self.model_service_for_profile(profile)?;
         let can = self.0.runtime.check_sandboxes_available().await;
         can.map_err(|its| its.why)?;
         let home = &self.0.home;

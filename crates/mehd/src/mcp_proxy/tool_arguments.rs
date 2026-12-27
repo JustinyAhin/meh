@@ -56,7 +56,7 @@ pub async fn prepare_tool_arguments(
         }
         for name in addresses {
             if let Some(address) = extract_string_arg(&mut params, &name)? {
-                outpost.may_open(thread, address).await?;
+                outpost.check_sandbox_url(thread, address).await?;
             }
         }
     }
