@@ -195,22 +195,20 @@ impl Shell {
         let mut details = columns.details(id.is_some());
         let repository = it.repository.as_ref().filter(|_| notice.is_none());
         let show_detail = columns.table.is_wide || repository.is_none() || says.is_some();
-        if show_detail {
-            details = details.child(self.detail_cell(&it.id, &it.about, says, cx));
-        }
-        if let Some(name) = repository {
-            let source = small(name.clone(), cx)
-                .id(SharedString::from(format!("from-{}", it.id)))
+        let detail = show_detail.then(|| {
+            let cell = self.detail_cell(&it.id, &it.about, says, cx);
+            cell.flex_none().w_full()
+        });
+        let source = repository.map(|name| small(name.clone(), cx).w_full());
+        details = details.child(
+            div()
+                .flex_1()
                 .min_w_0()
-                .truncate()
-                .tooltip(ui::tip(name.clone(), &self.holes));
-            let source = if columns.table.is_wide {
-                source.flex_none().w(px(if it.opens { 124. } else { 104. }))
-            } else {
-                source.flex_1()
-            };
-            details = details.child(source);
-        }
+                .flex()
+                .flex_col()
+                .children(detail)
+                .children(source),
+        );
         let sign = if notice.is_some() {
             None
         } else {
