@@ -1131,3 +1131,40 @@ async fn offline_fallback_skips_archived_and_detached_subthreads() {
         "{threads_section}"
     );
 }
+
+#[tokio::test]
+async fn coordinator_sends_session_note_only_on_new_session() {
+    let mut bench = Bench::new();
+    let coordinator = bench.coordinator_thread("What is in greet.py?").await;
+    bench.started().await;
+
+    let first_prompt = bench.fake.heard().pop().unwrap();
+    assert!(
+        first_prompt.contains(meh_thread::coordinator::INSTRUCTIONS),
+        "{first_prompt}"
+    );
+
+    bench.fake.say(EventKind::AgentMessage {
+        id: MessageId::made_at(580),
+        content: vec![Block::text("greet.py defines greet().")],
+    });
+    bench.finish().await;
+    bench.worker.settled().await;
+
+    bench.say_as_a_person(coordinator, "And calc.py?").await;
+    bench.started().await;
+
+    let second_prompt = bench.fake.heard().pop().unwrap();
+    assert!(
+        !second_prompt.contains(meh_thread::coordinator::INSTRUCTIONS),
+        "{second_prompt}"
+    );
+    assert!(second_prompt.contains("And calc.py?"), "{second_prompt}");
+
+    bench.fake.say(EventKind::AgentMessage {
+        id: MessageId::made_at(581),
+        content: vec![Block::text("calc.py defines add().")],
+    });
+    bench.finish().await;
+    bench.worker.settled().await;
+}

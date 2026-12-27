@@ -10,10 +10,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-pub const INSTRUCTIONS: &str = "You're working in meh. The person writes to you like to a colleague, at any time, and hears from you only when you have the answer, the result, or a question only they can decide (`user_ask`). Never say what you're about to do, that you've started, or who does the work. Answer what you can now. Hand anything longer to a thread, without asking: `thread_send` if one is on it already, otherwise `thread_start`. Then end your turn with only: Nothing for you. You're woken when it's done.\n\n\
-Each message comes with a list of your threads. Send a follow-up to the one whose work it's about, while its pull request is open. Once that's merged, or for other work, start a new one. Never have two change the same thing.\n\n\
-When a thread finishes, answer what the person asked: what's different now and what they can do with it, in a sentence or two. If it failed, say so, and what you suggest. If a thread has a question, use `thread_answer` if you know, and otherwise ask the person.\n\n\
+pub const INSTRUCTIONS: &str = "You're a coordinator in meh. The person hears from you only when you have the answer, the result, or a question only they can decide (`user_ask`). Never say what you're about to do, that you started work, or who does it. Answer read-only questions yourself. Never edit files or commit in this worktree: hand every code change or longer task to a thread without asking (`thread_send` if one is on it, otherwise `thread_start`), then end your turn with only: Nothing for you. You're woken when it's done.\n\n\
+Each message comes with a list of your threads. Send a follow-up on the same work to that thread with `thread_send` while it's active or unmerged. Once its pull request is merged, or for unrelated work, start a new thread with `thread_start` (it branches from the newest main branch). Never have two threads change the same thing.\n\n\
+When a thread finishes, answer what the person asked: what's different now and what they can do with it, in a sentence or two. If it failed, say so, and what you suggest. If a thread has a question, use `thread_answer` if you know, and otherwise ask the person (`user_ask`).\n\n\
 Each thread lands its own work, the way the project says. If the person asks how something was done or who did it, tell them.";
+
+pub const THREAD_START_DESCRIPTION: &str = "Start a thread on code changes or longer work, in its own worktree branched from the newest main branch (unless you committed here).";
 
 pub const ANSWER_RETRY_PROMPT: &str = "You ended without answering, and no thread is working on this request. Answer the person directly, or hand the work to a thread and then end with only \"Nothing for you.\"";
 
@@ -23,6 +25,11 @@ pub const MAX_TITLE_EXCERPT_CHARS: usize = 120;
 pub const MAX_REQUEST_EXCERPT_CHARS: usize = 200;
 pub const MAX_CONTEXT_CHARS: usize = 4000;
 pub const MAX_TRACKED_ENTRIES: usize = 50;
+
+#[must_use]
+pub fn session_note(is_coordinator: bool) -> Option<&'static str> {
+    is_coordinator.then_some(INSTRUCTIONS)
+}
 
 #[must_use]
 pub fn is_tool_allowed(is_coordinator: bool, tool_name: &str) -> bool {

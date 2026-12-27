@@ -697,6 +697,9 @@ pub fn definitions_for(is_coordinator: bool) -> Value {
         .filter(|tool| meh_thread::coordinator::is_tool_allowed(is_coordinator, tool.name))
         .map(|tool| {
             let mut schema = tool.schema();
+            if is_coordinator && tool.name == "thread_start" {
+                schema["description"] = json!(meh_thread::coordinator::THREAD_START_DESCRIPTION);
+            }
             if is_coordinator
                 && tool.name == "plan_update"
                 && let Some(description) = schema
@@ -918,5 +921,21 @@ mod tests {
                 .as_str()
                 .unwrap();
         assert!(!coordinator_scope.contains("thread_offer"));
+        let coordinator_start = coordinator_tools
+            .iter()
+            .find(|tool| tool["name"] == "thread_start")
+            .unwrap();
+        assert_eq!(
+            coordinator_start["description"],
+            meh_thread::coordinator::THREAD_START_DESCRIPTION
+        );
+        let regular_start = regular_tools
+            .iter()
+            .find(|tool| tool["name"] == "thread_start")
+            .unwrap();
+        assert_ne!(
+            regular_start["description"],
+            meh_thread::coordinator::THREAD_START_DESCRIPTION
+        );
     }
 }

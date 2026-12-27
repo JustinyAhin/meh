@@ -422,7 +422,18 @@ impl Actor {
                     Ok(content) => content,
                     Err(error) => break Err(NotSent::Refused(error.to_string())),
                 };
-            content.splice(0..0, so_far.as_deref().map(note));
+            let mut preface = Vec::new();
+            if is_new {
+                if let Some(guide) =
+                    meh_thread::coordinator::session_note(self.summary.is_coordinator)
+                {
+                    preface.push(note(guide));
+                }
+                if let Some(so_far) = so_far.as_deref() {
+                    preface.push(note(so_far));
+                }
+            }
+            content.splice(0..0, preface);
             let Some(session) = self.process.session() else {
                 return;
             };

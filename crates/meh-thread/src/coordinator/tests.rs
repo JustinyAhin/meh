@@ -62,6 +62,9 @@ fn first_paragraph_fits_codex_limit() {
     );
     assert!(INSTRUCTIONS.contains("Nothing for you."));
     assert!(ANSWER_RETRY_PROMPT.contains("Nothing for you."));
+    assert_eq!(session_note(true), Some(INSTRUCTIONS));
+    assert_eq!(session_note(false), None);
+    assert!(!THREAD_START_DESCRIPTION.is_empty());
 }
 
 #[test]
