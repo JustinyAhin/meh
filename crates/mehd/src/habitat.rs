@@ -41,34 +41,34 @@ pub(crate) use worktree::{
 type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;
 
 pub trait Habitat: Send + Sync {
-    fn is_there(&self) -> bool;
-    fn is_away(&self) -> bool;
-    fn answers_at_once(&self) -> bool;
+    fn exists(&self) -> bool;
+    fn needs_sandbox_restore(&self) -> bool;
+    fn can_query_without_waking(&self) -> bool;
     fn runs_in(&self) -> PathBuf;
     fn opened(&self) -> Result<PathBuf, WorkerError>;
     fn ask(&self, question: Question) -> Reply<'_, Value>;
-    fn take_out(
+    fn export_file(
         &self,
         path: String,
         limits: ExportLimits,
     ) -> Reply<'_, Result<ExportedFile, ExportError>>;
 
-    fn look(&self) -> Reply<'_, WorktreeStatus>;
+    fn worktree_status(&self) -> Reply<'_, WorktreeStatus>;
     fn has_nothing_saved(&self) -> Reply<'_, bool>;
-    fn comes_back_at(&self) -> Reply<'_, String>;
-    fn comes_home(&self) -> Reply<'_, ()>;
-    fn was_pushed(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()>;
+    fn current_or_saved_head(&self) -> Reply<'_, String>;
+    fn sync_to_repo(&self) -> Reply<'_, ()>;
+    fn sync_after_push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()>;
     fn push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed>;
     fn pack(&self) -> Reply<'_, Commits>;
-    fn hears_of(&self, branch: String) -> Reply<'_, ()>;
+    fn import_branch(&self, branch: String) -> Reply<'_, ()>;
     fn for_agents(&self) -> Reply<'_, ForAgents>;
     fn name_branch(&self, title: String) -> Reply<'_, Option<String>>;
-    fn copy_in(&self) -> Reply<'_, ()>;
+    fn copy_included_files(&self) -> Reply<'_, ()>;
 
-    fn rests(&self) -> Reply<'_, bool>;
-    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>>;
+    fn close_if_idle(&self) -> Reply<'_, bool>;
+    fn prepare_removal(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>>;
     fn restore(&self) -> Reply<'_, Restored>;
-    fn has_come_back(&self) -> Reply<'_, bool>;
+    fn has_expected_branch(&self) -> Reply<'_, bool>;
     fn expire(&self) -> Reply<'_, ()>;
     fn discard(&self, has_folder: bool) -> Reply<'_, ()>;
 }

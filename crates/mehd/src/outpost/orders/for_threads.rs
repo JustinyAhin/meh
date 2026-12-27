@@ -60,7 +60,7 @@ impl Outpost {
                 answer(fetch, async |its| {
                     self.may_open(thread, &format!("http://localhost:{}/", its.fetch.port))
                         .await?;
-                    let host = self.0.runtime.leads_in(thread);
+                    let host = self.0.runtime.preview_host(thread);
                     let host = host.ok_or("its dev server isn't running")?;
                     let fetched = preview::fetch(host, its.fetch).await?;
                     fine(match self.0.worker.is_sandboxed(thread) {

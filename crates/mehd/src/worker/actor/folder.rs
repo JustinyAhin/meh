@@ -121,7 +121,7 @@ impl Actor {
         self.halt().await;
         self.happened(self.what_it_leaves(None));
         let habitat = self.habitat();
-        let Some(script) = cleanup.filter(|_| habitat.is_there()) else {
+        let Some(script) = cleanup.filter(|_| habitat.exists()) else {
             return self.remove_folder(on_unsaved, Some(done)).await;
         };
         let (folder, thread, port) = (habitat.runs_in(), self.thread, self.local.port);
@@ -182,7 +182,7 @@ impl Actor {
         if on_unsaved != OnUnsaved::Save {
             return Ok(None);
         }
-        let status = self.habitat().look().await?;
+        let status = self.habitat().worktree_status().await?;
         Ok((!status.is_full_snapshot_eligible()).then_some(Cleanup::Kept))
     }
 
@@ -299,12 +299,12 @@ impl Actor {
         on_unsaved: OnUnsaved,
         done: Option<oneshot::Sender<Result<Cleanup>>>,
     ) {
-        let mut put_away = self.habitat().put_away(on_unsaved).await;
+        let mut put_away = self.habitat().prepare_removal(on_unsaved).await;
         if let Err(error) = &put_away
             && self.gives_up()
         {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "deletes a worktree that couldn't be saved");
-            put_away = self.habitat().put_away(OnUnsaved::GoAnyway).await;
+            put_away = self.habitat().prepare_removal(OnUnsaved::GoAnyway).await;
         }
         if matches!(put_away, Ok(Some(_))) {
             let mut local = self.next_local();
@@ -485,7 +485,7 @@ impl Actor {
         let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
             let folder = habitat.runs_in();
-            if let Err(error) = habitat.copy_in().await {
+            if let Err(error) = habitat.copy_included_files().await {
                 return SetUp::without_a_script(Err(error.to_string()));
             }
             match setup.script {

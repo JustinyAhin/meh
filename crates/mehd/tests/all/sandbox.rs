@@ -494,7 +494,7 @@ async fn only_what_it_left_is_stopped_from_outside() {
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let runtime = its.runners.runtime();
-    let stops = || runtime.stop_left(its.thread, None);
+    let stops = || runtime.stop_leftover_processes(its.thread, None);
     let waits = "sh -c 'echo > began; until [ -e go ]; do sleep 0.05; done'";
     let spec = its.script(&format!(
         "{ALONE_AND_KNOWN_OUTSIDE} {waits} && echo went > said"

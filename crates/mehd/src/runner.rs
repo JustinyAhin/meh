@@ -276,28 +276,32 @@ pub trait Runtime: Send + Sync {
         threads: &'a [ThreadId],
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()>;
-    fn has_room(&self, _thread: ThreadId) -> Result<bool, String> {
+    fn has_sandbox(&self, _thread: ThreadId) -> Result<bool, String> {
         Ok(false)
     }
-    fn leads_in(&self, _thread: ThreadId) -> Option<&'static str> {
+    fn preview_host(&self, _thread: ThreadId) -> Option<&'static str> {
         Some(LOCALHOST)
     }
-    fn serves(&self, _thread: ThreadId, port: u16) -> Result<bool, String> {
+    fn is_port_listening(&self, _thread: ThreadId, port: u16) -> Result<bool, String> {
         Ok(takes_connections(port))
     }
-    fn can_make_rooms(&self) -> Reply<'_, (), WhyNot> {
+    fn check_sandboxes_available(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async { Err("this device can't make sandboxes".into()) })
     }
-    fn ask_room(&self, _thread: ThreadId, _request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
+    fn sandbox_request(
+        &self,
+        _thread: ThreadId,
+        _request: SandboxRequest,
+    ) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async { Err(NO_SANDBOX.to_owned().into()) })
     }
-    fn rooms_awake(&self) -> Vec<ThreadId> {
+    fn running_sandboxes(&self) -> Vec<ThreadId> {
         vec![]
     }
-    fn rest_room(&self, _thread: ThreadId) -> Reply<'_, bool> {
+    fn close_idle_sandbox(&self, _thread: ThreadId) -> Reply<'_, bool> {
         Box::pin(async { Ok(false) })
     }
-    fn end_room(&self, _thread: ThreadId) -> Reply<'_, ()> {
+    fn stop_sandbox(&self, _thread: ThreadId) -> Reply<'_, ()> {
         Box::pin(async { Err("that thread has no sandbox".to_owned()) })
     }
     fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
@@ -308,7 +312,11 @@ pub trait Runtime: Send + Sync {
     }
     fn uses(&self) -> Reply<'_, Uses>;
     fn runners(&self) -> Vec<u32>;
-    fn stop_left(&self, thread: ThreadId, only: Option<String>) -> Reply<'_, Vec<String>> {
+    fn stop_leftover_processes(
+        &self,
+        thread: ThreadId,
+        only: Option<String>,
+    ) -> Reply<'_, Vec<String>> {
         let runners = self.runners();
         let stops = move || processes::stop_left(thread, only.as_deref(), &runners);
         Box::pin(async { meh_telemetry::blocking(stops).await.map_err(error_string) })

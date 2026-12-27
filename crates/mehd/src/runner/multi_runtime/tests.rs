@@ -355,9 +355,9 @@ async fn sandbox_port_liveness_checks_delegate_to_sandbox_handle() {
     let runtime = it.multi_runtime.runtime();
     let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = here.local_addr().unwrap().port();
-    assert_eq!(runtime.serves(it.its, port), Ok(false));
-    assert_eq!(runtime.serves(it.other, port), Ok(true));
-    let lost = runtime.serves(it.lost, port);
+    assert_eq!(runtime.is_port_listening(it.its, port), Ok(false));
+    assert_eq!(runtime.is_port_listening(it.other, port), Ok(true));
+    let lost = runtime.is_port_listening(it.lost, port);
     assert_eq!(lost, Err("nobody knows where it lives".to_owned()));
 }
 
@@ -405,6 +405,6 @@ async fn older_sandbox_runner_reports_unsupported_request() {
     let asked = json!({"tree": tree, "what": {"ask": "look"}});
     let asked = serde_json::from_value(asked).unwrap();
     let runtime = it.multi_runtime.runtime();
-    let why = runtime.ask_room(it.its, asked).await.unwrap_err();
+    let why = runtime.sandbox_request(it.its, asked).await.unwrap_err();
     assert!(matches!(why, NoAnswer::IsOlder), "{why:?}");
 }

@@ -122,7 +122,7 @@ impl Agents {
         thread: ThreadId,
         id: ProfileId,
     ) -> Result<Option<(Harness, SignInSpec)>, String> {
-        if !self.runtime.has_room(thread)? {
+        if !self.runtime.has_sandbox(thread)? {
             return Ok(None);
         }
         let on_its_plan = |(of, its): (Harness, SignInSpec)| {
@@ -172,7 +172,7 @@ impl Agents {
     }
 
     async fn ask_its_session(&self, asks: &Asks) -> Result<Known, String> {
-        if self.runtime.has_room(asks.thread)? {
+        if self.runtime.has_sandbox(asks.thread)? {
             return Err(ONLY_ON_THE_HOST.to_owned());
         }
         let (harness, sign_in) = self.profile(asks.profile)?;
@@ -374,7 +374,7 @@ impl Catalog for Agents {
         session: String,
     ) -> Reply<'_, NotStarted> {
         Box::pin(async move {
-            match self.runtime.has_room(thread)? {
+            match self.runtime.has_sandbox(thread)? {
                 true => Ok(NotStarted::SessionGone),
                 false => self.is_really_gone(profile, session).await,
             }

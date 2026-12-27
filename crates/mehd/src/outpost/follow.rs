@@ -61,7 +61,7 @@ impl Outpost {
                         && let Ok(habitat) = self.worker().habitat(thread)
                     {
                         tokio::spawn(async move {
-                            let home = habitat.comes_home().await;
+                            let home = habitat.sync_to_repo().await;
                             log_error("couldn't bring a sandbox's commits home", home);
                         });
                     }

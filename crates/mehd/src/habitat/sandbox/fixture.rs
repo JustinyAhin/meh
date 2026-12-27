@@ -45,10 +45,10 @@ impl Runtime for Inhabited {
     fn uses(&self) -> Reply<'_, Uses> {
         unreachable!()
     }
-    fn end_room(&self, _: ThreadId) -> Reply<'_, ()> {
+    fn stop_sandbox(&self, _: ThreadId) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn ask_room(&self, _: ThreadId, request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
+    fn sandbox_request(&self, _: ThreadId, request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
             let is_listing = matches!(request.what, SandboxAction::List { .. });
             if self.is_older && is_listing {

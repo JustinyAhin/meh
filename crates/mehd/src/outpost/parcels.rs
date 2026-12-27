@@ -149,7 +149,7 @@ impl Outpost {
         limits.home = Some(self.0.user.clone());
         limits.files_root = Some(self.home().files().root().to_owned());
         habitat
-            .take_out(given.to_owned(), limits)
+            .export_file(given.to_owned(), limits)
             .await
             .map_err(error_string)
     }

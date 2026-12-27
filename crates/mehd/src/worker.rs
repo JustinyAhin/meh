@@ -497,9 +497,9 @@ impl Shared {
         if !apart(&its) || !apart(&to_its) {
             return Ok(());
         }
-        self.habitat(of, &its).comes_home().await?;
+        self.habitat(of, &its).sync_to_repo().await?;
         self.habitat(to, &to_its)
-            .hears_of(its.worktree.branch)
+            .import_branch(its.worktree.branch)
             .await
     }
 

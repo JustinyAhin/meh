@@ -60,9 +60,13 @@ async fn is_put_away_with_commits_that_cant_come_home(project: &Project) -> (San
     let elsewhere = elsewhere(project);
     let add = ["worktree", "add", "--quiet", &elsewhere, &its.tree.branch];
     git(&project.repo(), add).unwrap();
-    let staged = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+    let staged = its
+        .prepare_removal(OnUnsaved::SaveSome)
+        .await
+        .unwrap()
+        .unwrap();
     staged.delete().unwrap();
-    assert!(its.is_away());
+    assert!(its.needs_sandbox_restore());
     assert_eq!(branches_with(project, &head), "");
     (its, head)
 }
@@ -124,7 +128,7 @@ async fn commits_that_still_cant_come_home_get_a_branch_of_their_own() {
 async fn a_sandbox_that_came_back_may_have_new_commits() {
     let project = Project::new();
     let its = a_sandbox(&project);
-    let staged = its.put_away(OnUnsaved::Save).await.unwrap().unwrap();
+    let staged = its.prepare_removal(OnUnsaved::Save).await.unwrap().unwrap();
     staged.delete().unwrap();
     its.restore().await.unwrap();
     commit(&its.tree.path, "later");
@@ -144,7 +148,11 @@ async fn the_name_of_a_branch_means_its_new_end_once_a_sandbox_came_back() {
             commit(&repo, "by-the-person");
             git(&repo, ["branch", "--force", &its.tree.branch]).unwrap();
         }
-        let staged = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+        let staged = its
+            .prepare_removal(OnUnsaved::SaveSome)
+            .await
+            .unwrap()
+            .unwrap();
         staged.delete().unwrap();
         if is_dropped {
             git(&repo, ["branch", "--quiet", "-D", &its.tree.branch]).unwrap();
@@ -152,7 +160,7 @@ async fn the_name_of_a_branch_means_its_new_end_once_a_sandbox_came_back() {
         its.restore().await.unwrap();
         its.for_agents().await.unwrap();
         commit(&its.tree.path, "later");
-        its.comes_home().await.unwrap();
+        its.sync_to_repo().await.unwrap();
         let head = git(&its.tree.path, ["rev-parse", "HEAD"]).unwrap();
         let named = git(&repo, ["rev-parse", &its.tree.branch]).unwrap();
         assert_eq!(named, head, "moved: {was_moved}, dropped: {is_dropped}");
@@ -168,7 +176,11 @@ async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, Stri
     }
     std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
     std::fs::write(its.instance.room.agent_dir().join("session.jsonl"), "said").unwrap();
-    let staged = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
+    let staged = its
+        .prepare_removal(OnUnsaved::SaveSome)
+        .await
+        .unwrap()
+        .unwrap();
     staged.delete().unwrap();
     (its, head)
 }

@@ -155,7 +155,11 @@ impl Actor {
     }
 
     pub(super) async fn stop_what_it_left(&mut self, only: Option<String>) -> Result<()> {
-        let stopped = self.shared.runtime.stop_left(self.thread, only).await;
+        let stopped = self
+            .shared
+            .runtime
+            .stop_leftover_processes(self.thread, only)
+            .await;
         let stopped = stopped.map_err(WorkerError::Agent)?;
         if stopped.is_empty() {
             return Err(WorkerError::NotRunning);

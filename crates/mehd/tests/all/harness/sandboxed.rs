@@ -315,7 +315,7 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let paid_last = &heard.last().unwrap().0;
     assert_eq!(paid_last.contains(RENEWED), on_a_plan, "{paid_last}");
     let home = first.worker.habitat(thread).unwrap();
-    let home = home.comes_back_at().await.unwrap();
+    let home = home.current_or_saved_head().await.unwrap();
     let fix = git(
         its.bench.site.path("repo"),
         &["show", &format!("{home}:fix")],

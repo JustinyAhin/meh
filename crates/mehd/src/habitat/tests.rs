@@ -54,7 +54,7 @@ fn a_thread() -> Lives {
 
 impl Lives {
     async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
-        let staged = self.habitat.put_away(on_unsaved).await.unwrap();
+        let staged = self.habitat.prepare_removal(on_unsaved).await.unwrap();
         staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 
@@ -73,7 +73,7 @@ async fn a_thread_comes_back_with_all_it_had() {
     assert_eq!(its.habitat.changes().await.unwrap().len(), 2);
 
     assert!(its.is_put_away(OnUnsaved::Save).await);
-    assert!(!its.habitat.is_there());
+    assert!(!its.habitat.exists());
     assert!(!its.habitat.has_nothing_saved().await.unwrap());
 
     let restored = its.habitat.restore().await.unwrap();
@@ -119,7 +119,7 @@ async fn a_chat_that_was_forgotten_starts_over_where_it_was() {
         (tree.folder(), &tree.branch)
     );
     assert_eq!(again.base, git(&repo, ["rev-parse", "HEAD"]).unwrap());
-    assert!(its.habitat.is_there() && !its.has("notes"));
+    assert!(its.habitat.exists() && !its.has("notes"));
 }
 
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn what_a_chat_has_is_committed_for_its_subthread() {
     let its = a_thread();
     fs::write(its.habitat.runs_in().join("notes"), "n").unwrap();
     its.habitat.commit_all("For a subthread").await.unwrap();
-    let from = its.habitat.comes_back_at().await.unwrap();
+    let from = its.habitat.current_or_saved_head().await.unwrap();
     let files = ["ls-tree", "--name-only", &from];
     let files = git(&its.fixture.repo(), files).unwrap();
     assert!(files.lines().any(|file| file == "notes"));

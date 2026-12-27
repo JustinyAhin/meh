@@ -58,7 +58,7 @@ impl Outpost {
             return Ok(());
         }
         let port = self.0.worker.local(thread).map_err(error_string)?.port;
-        let is_led_in = self.0.runtime.leads_in(thread).is_some();
+        let is_led_in = self.0.runtime.preview_host(thread).is_some();
         let its_own = |its: &Url| {
             let here = matches!(its.host_str(), Some("localhost" | "127.0.0.1"));
             is_led_in && its.scheme() == "http" && here && its.port_or_known_default() == port

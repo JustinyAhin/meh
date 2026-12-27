@@ -38,16 +38,16 @@ impl Folder {
 }
 
 impl Habitat for Folder {
-    fn is_there(&self) -> bool {
+    fn exists(&self) -> bool {
         self.path.is_dir()
     }
 
-    fn is_away(&self) -> bool {
+    fn needs_sandbox_restore(&self) -> bool {
         false
     }
 
-    fn answers_at_once(&self) -> bool {
-        self.is_there()
+    fn can_query_without_waking(&self) -> bool {
+        self.exists()
     }
 
     fn runs_in(&self) -> PathBuf {
@@ -62,7 +62,7 @@ impl Habitat for Folder {
         self.does(move |path| question.answer_in_folder(path))
     }
 
-    fn take_out(
+    fn export_file(
         &self,
         path: String,
         limits: ExportLimits,
@@ -83,7 +83,7 @@ impl Habitat for Folder {
         })
     }
 
-    fn look(&self) -> Reply<'_, WorktreeStatus> {
+    fn worktree_status(&self) -> Reply<'_, WorktreeStatus> {
         Box::pin(async { Ok(WorktreeStatus::NONE_UNSAVED) })
     }
 
@@ -91,15 +91,15 @@ impl Habitat for Folder {
         Box::pin(async { Ok(true) })
     }
 
-    fn comes_back_at(&self) -> Reply<'_, String> {
+    fn current_or_saved_head(&self) -> Reply<'_, String> {
         Box::pin(async { Ok(String::new()) })
     }
 
-    fn comes_home(&self) -> Reply<'_, ()> {
+    fn sync_to_repo(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
-    fn was_pushed(&self, _gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
+    fn sync_after_push(&self, _gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
@@ -119,7 +119,7 @@ impl Habitat for Folder {
         })
     }
 
-    fn hears_of(&self, _branch: String) -> Reply<'_, ()> {
+    fn import_branch(&self, _branch: String) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
@@ -131,15 +131,15 @@ impl Habitat for Folder {
         Box::pin(async { Ok(None) })
     }
 
-    fn copy_in(&self) -> Reply<'_, ()> {
+    fn copy_included_files(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
-    fn rests(&self) -> Reply<'_, bool> {
+    fn close_if_idle(&self) -> Reply<'_, bool> {
         Box::pin(async { Ok(false) })
     }
 
-    fn put_away(&self, _on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
+    fn prepare_removal(&self, _on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -147,7 +147,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(Restored::AsItWas) })
     }
 
-    fn has_come_back(&self) -> Reply<'_, bool> {
+    fn has_expected_branch(&self) -> Reply<'_, bool> {
         Box::pin(async { Ok(true) })
     }
 

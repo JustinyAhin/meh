@@ -54,7 +54,7 @@ impl Life {
 
     async fn takes(&self, path: &str, limits: ExportLimits) -> Result<ExportedFile, ExportError> {
         self.sandbox
-            .take_out(path.to_owned(), limits)
+            .export_file(path.to_owned(), limits)
             .await
             .unwrap()
     }

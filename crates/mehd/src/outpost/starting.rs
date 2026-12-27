@@ -122,9 +122,10 @@ impl Outpost {
             String::new()
         } else {
             match (parent, from) {
-                (Some(Ok((_, habitat))), _) => {
-                    habitat.comes_back_at().await.map_err(error_string)?
-                }
+                (Some(Ok((_, habitat))), _) => habitat
+                    .current_or_saved_head()
+                    .await
+                    .map_err(error_string)?,
                 (Some(Err(_)), Some(commits)) => {
                     let commit = commits.commit.clone();
                     let git_proxy = self.git_proxy(&at, Toward::Fetching).await;
@@ -207,7 +208,7 @@ impl Outpost {
         repo: &Path,
     ) -> Result<NewSandbox, String> {
         self.gets_to_its_models(profile)?;
-        let can = self.0.runtime.can_make_rooms().await;
+        let can = self.0.runtime.check_sandboxes_available().await;
         can.map_err(|its| its.why)?;
         let home = &self.0.home;
         Ok(NewSandbox {

@@ -32,11 +32,14 @@ impl Panel for Preview {
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
         let port = context.outpost.worker().local(context.thread).ok()?.port?;
         let runtime = context.outpost.runtime();
-        runtime.leads_in(context.thread)?;
-        runtime.serves(context.thread, port).ok()?.then(|| Tab {
-            url: Some(format!("http://localhost:{port}/")),
-            ..tab
-        })
+        runtime.preview_host(context.thread)?;
+        runtime
+            .is_port_listening(context.thread, port)
+            .ok()?
+            .then(|| Tab {
+                url: Some(format!("http://localhost:{port}/")),
+                ..tab
+            })
     }
 
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
@@ -64,7 +67,11 @@ impl Panel for Preview {
             }
             if url.is_none()
                 && let Some(port) = worker.local(context.thread).map_err(error_string)?.port
-                && context.outpost.runtime().leads_in(context.thread).is_some()
+                && context
+                    .outpost
+                    .runtime()
+                    .preview_host(context.thread)
+                    .is_some()
                 && serves(&context, port).await?
             {
                 url = Some(format!("http://localhost:{port}/"));
@@ -76,7 +83,7 @@ impl Panel for Preview {
 
 async fn serves(context: &Context<'_>, port: u16) -> Result<bool, String> {
     let (runtime, thread) = (context.outpost.runtime_arc(), context.thread);
-    let looks = meh_telemetry::blocking(move || runtime.serves(thread, port));
+    let looks = meh_telemetry::blocking(move || runtime.is_port_listening(thread, port));
     looks.await.map_err(error_string)?
 }
 

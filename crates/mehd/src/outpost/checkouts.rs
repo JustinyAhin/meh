@@ -180,7 +180,7 @@ impl Outpost {
                 })
             } else {
                 let habitat = worker.habitat_of(thread, local);
-                if !habitat.answers_at_once() {
+                if !habitat.can_query_without_waking() {
                     return Ok(false);
                 }
                 habitat.made_since(counted.clone(), next).await?

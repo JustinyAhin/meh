@@ -482,34 +482,38 @@ impl Runtime for Arc<MultiRuntime> {
         })
     }
 
-    fn has_room(&self, thread: ThreadId) -> Result<bool, String> {
+    fn has_sandbox(&self, thread: ThreadId) -> Result<bool, String> {
         Ok(self.sandboxes.sandbox_for(thread)?.is_some())
     }
 
-    fn leads_in(&self, thread: ThreadId) -> Option<&'static str> {
+    fn preview_host(&self, thread: ThreadId) -> Option<&'static str> {
         match self.sandboxes.sandbox_for(thread).ok()? {
             Some(sandbox) => sandbox.preview_host(),
             None => Some(LOCALHOST),
         }
     }
 
-    fn serves(&self, thread: ThreadId, port: u16) -> Result<bool, String> {
+    fn is_port_listening(&self, thread: ThreadId, port: u16) -> Result<bool, String> {
         match self.sandboxes.sandbox_for(thread)? {
             Some(sandbox) => sandbox.is_port_listening(port),
             None => Ok(takes_connections(port)),
         }
     }
 
-    fn can_make_rooms(&self) -> Reply<'_, (), WhyNot> {
+    fn check_sandboxes_available(&self) -> Reply<'_, (), WhyNot> {
         self.sandboxes.check_available()
     }
 
-    fn ask_room(&self, thread: ThreadId, request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
+    fn sandbox_request(
+        &self,
+        thread: ThreadId,
+        request: SandboxRequest,
+    ) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
             match self.sandboxes.sandbox_for(thread)? {
                 Some(_) => {
                     self.runtime_for_thread(thread)?
-                        .ask_room(thread, request)
+                        .sandbox_request(thread, request)
                         .await
                 }
                 None => Err(NO_SANDBOX.to_owned().into()),
@@ -517,14 +521,14 @@ impl Runtime for Arc<MultiRuntime> {
         })
     }
 
-    fn rooms_awake(&self) -> Vec<ThreadId> {
+    fn running_sandboxes(&self) -> Vec<ThreadId> {
         let all = self.sandbox_runners_snapshot().into_iter();
         all.filter(|(_, runners)| runners.is_running())
             .map(|(thread, _)| thread)
             .collect()
     }
 
-    fn rest_room(&self, thread: ThreadId) -> Reply<'_, bool> {
+    fn close_idle_sandbox(&self, thread: ThreadId) -> Reply<'_, bool> {
         Box::pin(async move {
             match self.sandboxes.sandbox_for(thread)? {
                 Some(_) => Ok(self.runners_for_thread(thread)?.rests().await),
@@ -533,7 +537,7 @@ impl Runtime for Arc<MultiRuntime> {
         })
     }
 
-    fn end_room(&self, thread: ThreadId) -> Reply<'_, ()> {
+    fn stop_sandbox(&self, thread: ThreadId) -> Reply<'_, ()> {
         Box::pin(async move {
             let runners = self.sandbox_runners.lock().unwrap().remove(&thread);
             if let Some(runners) = runners {

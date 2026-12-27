@@ -118,14 +118,14 @@ impl Sandbox {
         let tree = self.tree.clone();
         let request = self
             .runtime
-            .ask_room(self.thread, SandboxRequest { tree, what });
+            .sandbox_request(self.thread, SandboxRequest { tree, what });
         let reply = timeout(REQUEST_TIMEOUT, request).await;
         let reply = reply.map_err(|_| "the sandbox doesn't answer".to_owned())?;
         serde_json::from_value(reply?).map_err(|error| error.to_string().into())
     }
 
     fn is_running(&self) -> bool {
-        self.runtime.rooms_awake().contains(&self.thread)
+        self.runtime.running_sandboxes().contains(&self.thread)
     }
 
     fn cached_status(&self) -> Option<CachedStatus> {
@@ -196,7 +196,7 @@ impl Sandbox {
     async fn sync_remaining_commits(&self, has_folder: bool) -> Outcome<()> {
         let git = self.instance.room.git_dir();
         let mut sandbox = self.clone();
-        if !has_folder || !self.is_there() {
+        if !has_folder || !self.exists() {
             if !git.exists() || self.instance.room.no_extra_work_marker().exists() {
                 return Ok(());
             }
@@ -217,7 +217,7 @@ impl Sandbox {
     }
 
     async fn teardown(&self, has_folder: bool) -> Outcome<()> {
-        let ended = self.runtime.end_room(self.thread).await;
+        let ended = self.runtime.stop_sandbox(self.thread).await;
         ended.map_err(WorkerError::Agent)?;
         self.in_repo(move |repo, sandbox| {
             clone::discard(repo, &sandbox.tree, has_folder)?;
@@ -317,16 +317,16 @@ impl Sandbox {
 }
 
 impl Habitat for Sandbox {
-    fn is_there(&self) -> bool {
+    fn exists(&self) -> bool {
         self.tree.path.join(".git").symlink_metadata().is_ok()
     }
 
-    fn is_away(&self) -> bool {
-        !self.is_there()
+    fn needs_sandbox_restore(&self) -> bool {
+        !self.exists()
     }
 
-    fn answers_at_once(&self) -> bool {
-        self.is_there() && self.is_running()
+    fn can_query_without_waking(&self) -> bool {
+        self.exists() && self.is_running()
     }
 
     fn runs_in(&self) -> PathBuf {
@@ -348,7 +348,7 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn take_out(
+    fn export_file(
         &self,
         path: String,
         limits: ExportLimits,
@@ -356,9 +356,9 @@ impl Habitat for Sandbox {
         Box::pin(self.carries_out(path, limits))
     }
 
-    fn look(&self) -> Reply<'_, WorktreeStatus> {
+    fn worktree_status(&self) -> Reply<'_, WorktreeStatus> {
         Box::pin(async move {
-            if !self.is_there() {
+            if !self.exists() {
                 return Ok(WorktreeStatus::NONE_UNSAVED);
             }
             match self.cached_status() {
@@ -375,26 +375,26 @@ impl Habitat for Sandbox {
         }))
     }
 
-    fn comes_back_at(&self) -> Reply<'_, String> {
+    fn current_or_saved_head(&self) -> Reply<'_, String> {
         Box::pin(async move {
-            self.comes_home().await?;
+            self.sync_to_repo().await?;
             self.in_repo(|repo, sandbox| worktree::current_or_saved_head(repo, &sandbox.tree))
                 .await
         })
     }
 
-    fn comes_home(&self) -> Reply<'_, ()> {
+    fn sync_to_repo(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            match self.is_there() {
+            match self.exists() {
                 true => self.sync_commits_to_repo().await.map(drop),
                 false => Ok(()),
             }
         })
     }
 
-    fn was_pushed(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
+    fn sync_after_push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
         Box::pin(async move {
-            self.comes_home().await?;
+            self.sync_to_repo().await?;
             self.fetch_pushed_head(gateway_client).await.map(drop)
         })
     }
@@ -436,13 +436,13 @@ impl Habitat for Sandbox {
 
     fn pack(&self) -> Reply<'_, Commits> {
         Box::pin(async move {
-            self.comes_home().await?;
+            self.sync_to_repo().await?;
             self.in_repo(|repo, sandbox| repository::pack(repo, &sandbox.tree.branch))
                 .await
         })
     }
 
-    fn hears_of(&self, branch: String) -> Reply<'_, ()> {
+    fn import_branch(&self, branch: String) -> Reply<'_, ()> {
         Box::pin(async move {
             let name = branch.clone();
             let packed = self.in_repo(move |repo, sandbox| {
@@ -456,8 +456,8 @@ impl Habitat for Sandbox {
 
     fn for_agents(&self) -> Reply<'_, ForAgents> {
         Box::pin(async move {
-            if self.answers_at_once() {
-                self.comes_home().await?;
+            if self.can_query_without_waking() {
+                self.sync_to_repo().await?;
             }
             self.in_repo(|repo, sandbox| {
                 let commit = worktree::current_or_saved_head(repo, &sandbox.tree)?;
@@ -472,7 +472,7 @@ impl Habitat for Sandbox {
         Box::pin(async move { self.rename_branch_if_untouched(&title).await })
     }
 
-    fn copy_in(&self) -> Reply<'_, ()> {
+    fn copy_included_files(&self) -> Reply<'_, ()> {
         Box::pin(async move {
             let from = self.instance.room.shared_files_dir();
             let files = self.in_repo(|repo, sandbox| {
@@ -491,19 +491,19 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn rests(&self) -> Reply<'_, bool> {
+    fn close_if_idle(&self) -> Reply<'_, bool> {
         Box::pin(async move {
             if !self.is_running() {
                 return Ok(false);
             }
-            if self.is_there() {
+            if self.exists() {
                 let status = self.capture_idle_status().await?;
                 self.instance
                     .room
                     .write_cached_status(&status)
                     .map_err(agent_error)?;
             }
-            let rested = self.runtime.rest_room(self.thread).await;
+            let rested = self.runtime.close_idle_sandbox(self.thread).await;
             if !matches!(rested, Ok(true)) {
                 self.instance
                     .room
@@ -515,12 +515,12 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
+    fn prepare_removal(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async move {
-            if self.is_there() && !self.prepare_for_removal(on_unsaved).await? {
+            if self.exists() && !self.prepare_for_removal(on_unsaved).await? {
                 return Ok(None);
             }
-            let ended = self.runtime.end_room(self.thread).await;
+            let ended = self.runtime.stop_sandbox(self.thread).await;
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(move |repo, sandbox| {
                 let staged = clone::put_away(repo, &sandbox.tree)?;
@@ -545,7 +545,7 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn has_come_back(&self) -> Reply<'_, bool> {
+    fn has_expected_branch(&self) -> Reply<'_, bool> {
         Box::pin(async move {
             let checked = (self as &dyn Habitat).checked_out().await?;
             Ok(checked.is_some_and(|(_, on)| on.as_ref() == Some(&self.tree.branch)))

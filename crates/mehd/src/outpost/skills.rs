@@ -294,7 +294,7 @@ impl Outpost {
         };
         match of.thread.and_then(its) {
             Some(habitat) => {
-                let opened = habitat.is_there().then(|| habitat.opened().ok());
+                let opened = habitat.exists().then(|| habitat.opened().ok());
                 if let Some(folder) = opened.flatten() {
                     return Ok(folder);
                 }

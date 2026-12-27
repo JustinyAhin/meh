@@ -68,16 +68,16 @@ impl Host {
 }
 
 impl Habitat for Host {
-    fn is_there(&self) -> bool {
+    fn exists(&self) -> bool {
         self.tree.path.is_dir()
     }
 
-    fn is_away(&self) -> bool {
+    fn needs_sandbox_restore(&self) -> bool {
         false
     }
 
-    fn answers_at_once(&self) -> bool {
-        self.is_there()
+    fn can_query_without_waking(&self) -> bool {
+        self.exists()
     }
 
     fn runs_in(&self) -> PathBuf {
@@ -92,7 +92,7 @@ impl Habitat for Host {
         self.does(move |host| question.answer(&host.tree))
     }
 
-    fn take_out(
+    fn export_file(
         &self,
         path: String,
         limits: ExportLimits,
@@ -117,7 +117,7 @@ impl Habitat for Host {
         })
     }
 
-    fn look(&self) -> Reply<'_, WorktreeStatus> {
+    fn worktree_status(&self) -> Reply<'_, WorktreeStatus> {
         self.in_repo(|repo, host| worktree::inspect(repo, &host.tree))
     }
 
@@ -125,15 +125,15 @@ impl Habitat for Host {
         self.in_repo(|repo, host| worktree::has_nothing_saved(repo, &host.tree))
     }
 
-    fn comes_back_at(&self) -> Reply<'_, String> {
+    fn current_or_saved_head(&self) -> Reply<'_, String> {
         self.in_repo(|repo, host| worktree::current_or_saved_head(repo, &host.tree))
     }
 
-    fn comes_home(&self) -> Reply<'_, ()> {
+    fn sync_to_repo(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
-    fn was_pushed(&self, _gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
+    fn sync_after_push(&self, _gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
@@ -155,7 +155,7 @@ impl Habitat for Host {
         self.in_repo(|repo, host| repository::pack(repo, &host.tree.branch))
     }
 
-    fn hears_of(&self, _branch: String) -> Reply<'_, ()> {
+    fn import_branch(&self, _branch: String) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 
@@ -174,7 +174,7 @@ impl Habitat for Host {
         self.in_repo(move |repo, host| worktree::name_branch(repo, &host.tree, &title))
     }
 
-    fn copy_in(&self) -> Reply<'_, ()> {
+    fn copy_included_files(&self) -> Reply<'_, ()> {
         self.in_repo(|repo, host| {
             let files = worktree_include_files(repo, &host.tree.base)?;
             let copied = repository::copy(repo, &host.tree.path, &files);
@@ -184,11 +184,11 @@ impl Habitat for Host {
         })
     }
 
-    fn rests(&self) -> Reply<'_, bool> {
+    fn close_if_idle(&self) -> Reply<'_, bool> {
         Box::pin(async { Ok(false) })
     }
 
-    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
+    fn prepare_removal(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         self.in_repo(move |repo, host| {
             worktree::prepare_removal(repo, &host.tree, on_unsaved, host.is_chat)
         })
@@ -203,7 +203,7 @@ impl Habitat for Host {
         })
     }
 
-    fn has_come_back(&self) -> Reply<'_, bool> {
+    fn has_expected_branch(&self) -> Reply<'_, bool> {
         self.in_repo(|repo, host| worktree::has_expected_branch(repo, &host.tree))
     }
 

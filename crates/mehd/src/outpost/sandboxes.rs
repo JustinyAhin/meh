@@ -179,7 +179,7 @@ impl Outpost {
     }
 
     async fn sees_if_it_can_run_sandboxes(&self) -> bool {
-        let can = self.0.runtime.can_make_rooms().await;
+        let can = self.0.runtime.check_sandboxes_available().await;
         let can = can.map_or_else(Sandboxes::Refused, |()| Sandboxes::Ready);
         let is_ready = can == Sandboxes::Ready;
         self.set_info(|info| info.habitats.sandboxes = Some(can));

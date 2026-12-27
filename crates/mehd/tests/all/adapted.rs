@@ -685,7 +685,10 @@ impl Agent {
         let used = used.next().unwrap();
         assert_eq!((used.input, used.output), (18, 4), "two answers of 9 and 2");
         talks.closes().await;
-        let left = place.runners.stop_left(place.thread, None).await;
+        let left = place
+            .runners
+            .stop_leftover_processes(place.thread, None)
+            .await;
         assert_eq!(left.unwrap(), Vec::<String>::new());
 
         let mut again = place.starts(Some(&talks.id)).await;

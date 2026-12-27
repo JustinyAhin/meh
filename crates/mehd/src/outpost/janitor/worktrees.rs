@@ -118,11 +118,11 @@ impl Outpost {
     }
 
     pub(super) async fn rest_sandboxes(&self) {
-        for thread in self.runtime().rooms_awake() {
+        for thread in self.runtime().running_sandboxes() {
             if self.is_used(thread) {
                 continue;
             }
-            let rests = async { self.worker().habitat(thread)?.rests().await };
+            let rests = async { self.worker().habitat(thread)?.close_if_idle().await };
             log_error("couldn't close an idle sandbox", rests.await);
         }
     }

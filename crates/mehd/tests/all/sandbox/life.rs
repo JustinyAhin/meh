@@ -135,7 +135,7 @@ impl Life {
     }
 
     async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
-        let staged = self.sandbox.put_away(on_unsaved).await.unwrap();
+        let staged = self.sandbox.prepare_removal(on_unsaved).await.unwrap();
         staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 }
@@ -156,14 +156,14 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     let its = Life { sandbox, ..its };
     let habitat: &dyn Habitat = &its.sandbox;
 
-    habitat.copy_in().await.unwrap();
+    habitat.copy_included_files().await.unwrap();
     assert_eq!(
         fs::read_to_string(its.at().join(".env")).unwrap(),
         "PORT=1\n"
     );
     fs::write(its.at().join("fix"), "fixed\n").unwrap();
     habitat.commit_all("Fix it").await.unwrap();
-    let home = habitat.comes_back_at().await.unwrap();
+    let home = habitat.current_or_saved_head().await.unwrap();
     assert_eq!(git(&its.repo, &["show", &format!("{home}:fix")]), "fixed");
     assert_eq!(
         git(&its.repo, &["log", "-1", "--format=%s", &named]),
@@ -176,7 +176,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     fs::create_dir(its.at().join("some")).unwrap();
     let exported = async |file: &str| {
         let limits = ExportLimits::file(1024);
-        let exported = habitat.take_out(file.to_owned(), limits).await.unwrap();
+        let exported = habitat.export_file(file.to_owned(), limits).await.unwrap();
         exported.map(|exported| {
             assert!(exported.is_copy());
             fs::read_to_string(exported.path()).unwrap()
@@ -193,7 +193,9 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     }
     fs::remove_file(its.at().join("planted")).unwrap();
     meh_testing::pretend(&its.at().join("some"), "tool", "echo runs");
-    let app = habitat.take_out("some".to_owned(), ExportLimits::APP).await;
+    let app = habitat
+        .export_file("some".to_owned(), ExportLimits::APP)
+        .await;
     let app = app.unwrap().unwrap();
     let ran = std::process::Command::new(app.path().join("tool")).output();
     assert_eq!(ran.unwrap().stdout, b"runs\n");
@@ -208,32 +210,41 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     symlink(&secret, ship.with_file_name("planted")).unwrap();
     habitat.commit_all("Ship").await.unwrap();
     assert_eq!(its.lists_skills().await, ["local", "ship"]);
-    let home = habitat.comes_back_at().await.unwrap();
+    let home = habitat.current_or_saved_head().await.unwrap();
     git(&its.repo, &["branch", "meh/other", &home]);
-    habitat.hears_of("meh/other".to_owned()).await.unwrap();
+    habitat.import_branch("meh/other".to_owned()).await.unwrap();
     assert_eq!(git(&its.at(), &["rev-parse", "meh/other"]), {
         git(&its.repo, &["rev-parse", &home])
     });
 
     let runtime = its.multi_runtime.runtime();
-    assert_eq!(runtime.rooms_awake(), [its.sandbox.thread]);
+    assert_eq!(runtime.running_sandboxes(), [its.sandbox.thread]);
     let worked_in = habitat.last_worked_in_ms().await.unwrap();
-    assert!(habitat.rests().await.unwrap());
-    assert!(runtime.rooms_awake().is_empty());
+    assert!(habitat.close_if_idle().await.unwrap());
+    assert!(runtime.running_sandboxes().is_empty());
     assert_eq!(habitat.last_worked_in_ms().await.unwrap(), worked_in);
     assert!(!habitat.is_untouched().await.unwrap());
-    assert!(runtime.rooms_awake().is_empty(), "asking didn't wake it");
+    assert!(
+        runtime.running_sandboxes().is_empty(),
+        "asking didn't wake it"
+    );
     fs::write(its.repo.join(".worktreeinclude"), "").unwrap();
     git(&its.repo, &["commit", "--quiet", "-am", "Copy nothing"]);
     assert_eq!(its.lists_skills().await, ["local", "ship"]);
-    assert!(runtime.rooms_awake().is_empty(), "listing didn't wake it");
+    assert!(
+        runtime.running_sandboxes().is_empty(),
+        "listing didn't wake it"
+    );
     assert!(!habitat.changes().await.unwrap().is_empty());
-    assert_eq!(runtime.rooms_awake(), [its.sandbox.thread]);
+    assert_eq!(runtime.running_sandboxes(), [its.sandbox.thread]);
 
-    assert!(habitat.rests().await.unwrap());
-    let status = habitat.look().await.unwrap();
+    assert!(habitat.close_if_idle().await.unwrap());
+    let status = habitat.worktree_status().await.unwrap();
     assert!(status.can_remove_without_saving());
-    assert!(runtime.rooms_awake().is_empty(), "looking didn't wake it");
+    assert!(
+        runtime.running_sandboxes().is_empty(),
+        "looking didn't wake it"
+    );
     let run = its
         ._folder
         .join("rooms")
@@ -243,11 +254,11 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
 
     habitat.changes().await.unwrap();
     fs::write(its.at().join("half"), "done\n").unwrap();
-    assert!(habitat.look().await.unwrap().unsaved.uncommitted);
+    assert!(habitat.worktree_status().await.unwrap().unsaved.uncommitted);
     assert!(its.is_put_away(OnUnsaved::Save).await);
     assert!(!its.at().exists());
     assert!(!habitat.has_nothing_saved().await.unwrap());
-    assert!(habitat.is_away());
+    assert!(habitat.needs_sandbox_restore());
 
     habitat.restore().await.unwrap();
     assert_eq!(fs::read_to_string(its.at().join("half")).unwrap(), "done\n");

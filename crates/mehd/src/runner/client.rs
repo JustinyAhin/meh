@@ -1731,7 +1731,7 @@ impl Runtime for Arc<Runners> {
         })
     }
 
-    fn ask_room(&self, _: ThreadId, asked: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
+    fn sandbox_request(&self, _: ThreadId, asked: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
             let runner = self.ensure_own_runner().await?;
             let asked = RunnerRequest::AskRoom { asked };

@@ -38,6 +38,10 @@ impl Actor {
 
     async fn has_its_folder(&mut self) -> bool {
         let habitat = self.habitat();
-        habitat.is_there() && habitat.has_come_back().await.is_ok_and(|is_back| is_back)
+        habitat.exists()
+            && habitat
+                .has_expected_branch()
+                .await
+                .is_ok_and(|is_back| is_back)
     }
 }
