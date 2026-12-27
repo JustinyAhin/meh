@@ -1,5 +1,5 @@
 use crate::{
-    gateway::shared::coming::{Coming, is_coming},
+    gateway::shared::partial_file::{PartialFile, is_partial_file},
     packs::{
         Saved,
         copy::{Copy, sum_of_all},
@@ -39,12 +39,12 @@ pub(super) struct Copies {
 pub(super) struct Written {
     place: Place,
     size: u64,
-    coming: Coming,
+    partial: PartialFile,
 }
 
 impl Written {
     pub fn stays(self) -> io::Result<(Place, u64)> {
-        self.coming.stays_as(&self.place.sum)?;
+        self.partial.rename_to(&self.place.sum)?;
         Ok((self.place, self.size))
     }
 }
@@ -86,12 +86,12 @@ impl Place {
             return Err(io::Error::other("it isn't that version"));
         }
         let written = copy.written()?;
-        let coming = Coming::to(&self.folder(root))?;
-        fs::write(coming.path(), &written)?;
+        let partial = PartialFile::in_dir(&self.folder(root))?;
+        fs::write(partial.path(), &written)?;
         Ok(Written {
             place: self,
             size: written.len() as u64,
-            coming,
+            partial,
         })
     }
 
@@ -132,7 +132,7 @@ impl Copies {
         let folder = home.join("skills");
         let mut there = BTreeMap::new();
         for (name, _) in each_in(&folder)? {
-            if is_coming(&name) {
+            if is_partial_file(&name) {
                 fs::remove_file(folder.join(name))?;
             }
         }
@@ -143,7 +143,7 @@ impl Copies {
                     if is_a_sum(&sum) {
                         let source = source.clone();
                         there.insert(Place { of, source, sum }, about.len());
-                    } else if is_coming(&sum) {
+                    } else if is_partial_file(&sum) {
                         fs::remove_file(its.join(sum))?;
                     }
                 }
@@ -228,9 +228,9 @@ mod tests {
     }
 
     fn left_by_a_crash(folder: &Path) -> PathBuf {
-        let coming = std::mem::ManuallyDrop::new(Coming::to(folder).unwrap());
-        fs::write(coming.path(), "half").unwrap();
-        coming.path().to_owned()
+        let partial = std::mem::ManuallyDrop::new(PartialFile::in_dir(folder).unwrap());
+        fs::write(partial.path(), "half").unwrap();
+        partial.path().to_owned()
     }
 
     #[test]
