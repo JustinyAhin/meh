@@ -1,36 +1,51 @@
-.md { display: flex; flex-direction: column; gap: var(--prose-gap); min-width: 0; }
+.md { display: flex; flex-direction: column; gap: var(--prose-gap); min-width: 0; font-kerning: normal; }
 .md p, .entry.line, .act, .hint, .warning p { text-wrap: pretty; }
+.md > p + :is(ul, ol) { margin-top: -6px; }
+.md > :is(ul, ol) + p { margin-top: 2px; }
+.md > :is(h2, h3, h4, h5, h6) + * { margin-top: -6px; }
+.md > :is(h2, h3, h4, h5, h6) + :is(h2, h3, h4, h5, h6) { margin-top: -4px; }
+
 .md :is(h2, h3, h4, h5, h6) { font-weight: 600; color: var(--text); text-wrap: balance; }
-.md h2 { margin: 1.25em 0 -0.15em; font-size: var(--prose-h1); line-height: 1.3; letter-spacing: -0.015em; }
-.md h3 { margin: 1.15em 0 -0.15em; font-size: var(--prose-h2); line-height: 1.33; letter-spacing: -0.01em; }
-.md h4 { margin: 0.95em 0 -0.25em; font-size: var(--prose-h3); line-height: 1.38; letter-spacing: -0.006em; }
-.md h5 { margin: 0.85em 0 -0.35em; font-size: var(--prose-h4); line-height: 1.45; }
-.md h6 { margin: 0.75em 0 -0.35em; font-size: var(--prose-h5); line-height: 1.43; color: var(--thread); }
-.md :is(h2, h3, h4, h5, h6) + :is(h2, h3, h4, h5, h6) { margin-top: 4px; }
+.md h2 { margin: 16px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--prose-rule); font-size: var(--prose-h1); line-height: 1.28; letter-spacing: -0.02em; }
+.md h3 { margin: 12px 0 0; padding-bottom: 5px; border-bottom: 1px solid var(--prose-rule); font-size: var(--prose-h2); line-height: 1.35; letter-spacing: -0.015em; }
+.md h4 { margin: 10px 0 0; font-size: var(--prose-h3); line-height: 1.4; letter-spacing: -0.012em; }
+.md h5 { margin: 8px 0 0; font-size: var(--prose-h4); line-height: 1.45; letter-spacing: -0.008em; }
+.md h6 { margin: 6px 0 0; font-size: var(--prose-h5); line-height: 1.43; color: var(--thread); }
 .md hr + :is(h2, h3, h4, h5, h6) { margin-top: 0; }
 :is(.md, .md blockquote) > :first-child { margin-top: 0; }
-.md :is(h2, h3, h4, h5, h6) > code { font-size: 0.87em; font-weight: 500; color: inherit; }
-.md strong > code { color: var(--text); }
+
+.md :not(pre) > code { line-height: inherit; }
+.md :is(h2, h3, h4, h5, h6, strong) > code { font-size: 0.93em; font-weight: 600; color: inherit; }
 .md code.nowrap { white-space: nowrap; }
 @media (max-width: 420px) { .md code.nowrap { white-space: normal; } }
 
-.md :is(ul, ol) { padding-inline-start: var(--indent); display: flex; flex-direction: column; gap: var(--prose-list-gap); }
+.md ul { list-style: none; padding-inline-start: var(--indent); display: flex; flex-direction: column; gap: var(--prose-list-gap); }
+.md ul > li:not(.task) { position: relative; }
+.md ul > li:not(.task)::before { content: ""; position: absolute; inset-inline-start: -15px; top: 0.65em; width: 4.5px; height: 4.5px; border-radius: 50%; background: var(--prose-marker); }
+.md ul ul > li:not(.task)::before { background: transparent; box-shadow: inset 0 0 0 1.2px var(--prose-marker); }
+.md ol { padding-inline-start: var(--indent); display: flex; flex-direction: column; gap: var(--prose-list-gap); }
+.md ol ol { list-style-type: lower-alpha; }
+.md ol ol ol { list-style-type: lower-roman; }
 .md li :is(ul, ol) { gap: var(--prose-list-nested-gap); }
-.md li > :is(h2, h3, h4, h5, h6) { margin: 0; }
+.md li > :is(h2, h3, h4, h5, h6) { margin: 0; padding-bottom: 0; border-bottom: 0; }
 .md li > :not(.mark) + * { margin-top: 8px; }
 .md li > p:not(.mark) + :is(ul, ol) { margin-top: 6px; }
-.md :is(ul, ol):has(> li > :not(.mark) + :not(ul, ol), > li > :not(.mark, p) + *) { gap: 9px; }
-.md li::marker { color: var(--quiet); font-variant-numeric: tabular-nums; }
+.md :is(ul, ol):has(> li > :not(.mark) + :not(ul, ol), > li > :not(.mark, p) + *) { gap: 10px; }
+.md ol > li::marker { color: var(--prose-marker); font-variant-numeric: tabular-nums; font-size: 0.93em; }
 .md li.task { list-style: none; margin-inline-start: calc(-1 * var(--indent)); padding-inline-start: var(--indent); position: relative; }
 .md li.task > .mark { position: absolute; inset-inline-start: 0; top: 5px; display: flex; }
+.md li.task.is-done { color: var(--quiet); }
 
+.md blockquote { position: relative; margin-block: 4px; padding-block: 3px; padding-inline: 14px 0; font-size: 0.933em; line-height: 1.57; color: var(--prose-quote); display: flex; flex-direction: column; gap: 8px; }
+.md blockquote::before { content: ""; position: absolute; inset-block: 2px; inset-inline-start: 0; width: 2.5px; border-radius: 1.5px; background: var(--prose-quote-bar); }
+.md li > blockquote { margin-top: 8px; margin-bottom: 4px; }
 .md blockquote > :is(h5, h6) { margin-bottom: -4px; }
-.md blockquote { padding-block: 2px; padding-inline: 14px 0; border-inline-start: 2px solid var(--line); color: var(--quiet); display: flex; flex-direction: column; gap: 8px; }
-.md hr { width: 100%; border: 0; height: 1px; background: var(--line); margin: 10px 0; }
+.md blockquote :not(pre) > code { color: var(--prose-body); }
+.md hr { width: 100%; border: 0; height: 1px; background: var(--prose-rule); margin: 12px 0; }
 .md :is(sub, sup) { font-size: 0.75em; line-height: 0; }
 .md > [dir="rtl"] { width: 100%; margin-left: auto; }
 .md li > :is(p, h2, h3, h4, h5, h6)[dir="rtl"] { text-align: left; }
 .md li > :is(p, h2, h3, h4, h5, h6)[dir="ltr"] { text-align: right; }
 [dir="rtl"] :not(pre) > code { direction: ltr; unicode-bidi: isolate; }
 [dir="rtl"] .link { unicode-bidi: plaintext; }
-.md kbd { display: inline-block; min-width: 20px; padding: 0 5px; }
+.md kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid var(--line); box-shadow: inset 0 -1px 0 var(--line); }

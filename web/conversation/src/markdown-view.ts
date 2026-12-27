@@ -109,7 +109,7 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
         if (item.done !== null) {
           const mark = el("span", { class: "mark", label: item.done ? "Done" : "Not done" }, icon(item.done ? "done" : "pending"));
           mark.setAttribute("role", "img");
-          li.className = "task";
+          li.className = item.done ? "task is-done" : "task";
           li.prepend(mark);
         }
         list.append(li);

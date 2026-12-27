@@ -54,6 +54,7 @@ button, .link { transition: background-color var(--quick), color var(--quick), o
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--ink); color: var(--thread); font: 15px/1.6 var(--sans); overflow: hidden; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; transition: opacity var(--quick); }
+:root:not([data-theme="light"]) body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 body[inert] { opacity: 0.28; }
 p, h1, h2, h3, h4, h5, h6, ul, ol, pre, figure, blockquote { margin: 0; padding: 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
@@ -122,8 +123,9 @@ main:has(> .sending[hidden]) > .log:not(:has(~ :not([hidden]))) > .turn:last-chi
 .theirs:not(.task) .words { font-size: var(--control); line-height: 20px; }
 .theirs:not(.task) :is(.words, .md) { gap: 8px; }
 .theirs:not(.task) .words :not(pre, .link) > code { display: inline-block; line-height: inherit; max-width: 100%; vertical-align: bottom; padding: 0; background: none; color: inherit; font-size: 12px; }
-.theirs:not(.task) .md :is(h2, h3, h4, h5, h6) { font-size: var(--control); line-height: 20px; letter-spacing: normal; color: var(--text); }
+.theirs:not(.task) .md :is(h2, h3, h4, h5, h6) { font-size: var(--control); line-height: 20px; letter-spacing: normal; color: var(--text); padding-bottom: 0; border-bottom: 0; }
 .theirs:not(.task) .md :is(h2, h3, h4, h5, h6):not(li > *) { margin: 4px 0 -4px; }
+.theirs:not(.task) .md > * + * { margin-top: 0; }
 .task { --shown: 288px; }
 .what > .asked { font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .asked .md { gap: 8px; }
@@ -316,14 +318,17 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 code { font-family: var(--mono); font-size: var(--prose-code-size); line-height: 1; }
 :is(.line, table) code { font-size: 12px; }
 .line code { color: var(--code); }
-:is(.words, .asks, .prose) :not(pre) > code { padding: 0.1em 0.36em; border-radius: 4px; background: var(--prose-code-bg); color: var(--thread); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-:is(.words, .asks, .prose) .link > code { padding: 0; background: none; font-size: 0.88em; color: inherit; }
+:is(.agent, .prose) .md { color: var(--prose-body); }
+:is(.words, .asks, .prose) :not(pre) > code { color: var(--text); }
+:is(.words, .asks, .prose) .link > code { color: inherit; }
 .words .md :is(p, h2, h3, h4, h5, h6, blockquote) { max-width: 650px; }
 strong { font-weight: 600; color: var(--text); }
 .added { color: var(--added); }
 .removed { color: var(--removed); }
-.link { cursor: pointer; text-decoration: underline; text-decoration-color: var(--underline); text-underline-offset: 3px; }
+.link { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--underline); text-underline-offset: 3px; }
 .link:hover { text-decoration-color: currentColor; }
+:is(.agent, .asks, .prose) .md .link { color: var(--prose-link); text-decoration-color: var(--prose-link-line); }
+:is(.agent, .asks, .prose) .md .link:hover { text-decoration-color: currentColor; }
 
 .details > button { display: block; width: fit-content; max-width: 100%; color: var(--quiet); border-radius: 4px; }
 .details > button:hover { color: var(--text); }
@@ -338,6 +343,7 @@ th, td { padding: 8px 20px 8px 0; text-align: left; vertical-align: top; }
 thead th { padding-top: 6px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--quiet); }
 tbody td { border-bottom: 1px solid var(--prose-row-line); }
 tbody tr:last-child td { border-bottom: 0; }
+@media (hover: hover) { .md tbody tr:hover td { background: color-mix(in srgb, var(--text) 3%, transparent); } }
 .wide > table { --needs: calc(var(--longest-words) * 0.52em + var(--columns) * 20px); }
 .wide th { min-width: clamp(0px, (var(--needs) - 100cqw) * 1000, min(var(--letters) * 0.6em, 14em) + 20px); }
 .number { text-align: right; }

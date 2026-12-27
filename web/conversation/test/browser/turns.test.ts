@@ -2040,8 +2040,9 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     "# One",
     "## Two",
     "### Three",
-    "#### Four",
-    "Body with `#[serde(default)]` and `#[serde(default, skip_serializing_if = \"Option::is_none\")]`.",
+    "#### Four `core`",
+    "**Bold `core`** with `#[serde(default)]` and `#[serde(default, skip_serializing_if = \"Option::is_none\")]`.",
+    "- [x] Done item\n- [ ] Open item",
     "```sh\nmise test\n```",
     "```rust\nlet a = 1;\nlet very_long_line_that_overflows_the_reading_column = \"01234567890123456789012345678901234567890123456789\";\n```",
     "```diff\n-old\n+new\n```",
@@ -2053,6 +2054,12 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     sizes: number[];
     h5Color: string;
     textColor: string;
+    h5CodeWeight: string;
+    strongCodeWeight: string;
+    codeBg: string;
+    codeLineHeight: string;
+    pLineHeight: string;
+    doneDimmed: boolean;
     shortNowrap: boolean;
     longNowrap: boolean;
     heads: number;
@@ -2067,7 +2074,12 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     const sizes = ['h2', 'h3', 'h4', 'h5', 'p'].map((tag) => parseFloat(getComputedStyle(last.querySelector(tag)).fontSize));
     const h5Color = getComputedStyle(last.querySelector('h5')).color;
     const textColor = getComputedStyle(last.querySelector('h2')).color;
-    const [shortCode, longCode] = [...last.querySelectorAll('p > code')];
+    const h5CodeWeight = getComputedStyle(last.querySelector('h5 code')).fontWeight;
+    const strongCodeWeight = getComputedStyle(last.querySelector('strong code')).fontWeight;
+    const p = last.querySelector('p');
+    const [shortCode, longCode] = [...p.querySelectorAll(':scope > code')];
+    const codeStyle = getComputedStyle(shortCode);
+    const doneDimmed = last.querySelector('li.task').classList.contains('is-done');
     const boxes = [...last.querySelectorAll('.codebox')];
     const scroll = boxes[1].querySelector('.code-scroll');
     const pre = boxes[1].querySelector('pre');
@@ -2079,6 +2091,12 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
       sizes,
       h5Color,
       textColor,
+      h5CodeWeight,
+      strongCodeWeight,
+      codeBg: codeStyle.backgroundColor,
+      codeLineHeight: codeStyle.lineHeight,
+      pLineHeight: getComputedStyle(p).lineHeight,
+      doneDimmed,
       shortNowrap: shortCode.classList.contains('nowrap'),
       longNowrap: longCode.classList.contains('nowrap'),
       heads: boxes.filter((b) => b.classList.contains('has-head')).length,
@@ -2091,8 +2109,13 @@ test("headings step down cleanly, multi-line code has a wrap bar, and short inli
     };
   `);
   const [h2, h3, h4, h5, p] = info.sizes;
-  assert.ok(h2! > h3! && h3! > h4! && h4! > h5! && h5! >= p!, `expected h2 > h3 > h4 > h5 >= p, got ${info.sizes}`);
+  assert.ok(h2! > h3! && h3! > h4! && h4! > h5! && h5! > p!, `expected h2 > h3 > h4 > h5 > p, got ${info.sizes}`);
   assert.equal(info.h5Color, info.textColor);
+  assert.equal(info.h5CodeWeight, "600");
+  assert.equal(info.strongCodeWeight, "600");
+  assert.equal(info.codeBg, "rgba(0, 0, 0, 0)");
+  assert.ok(parseFloat(info.codeLineHeight) <= parseFloat(info.pLineHeight), `expected code line-height <= p line-height, got ${info.codeLineHeight} vs ${info.pLineHeight}`);
+  assert.equal(info.doneDimmed, true);
   assert.equal(info.shortNowrap, true);
   assert.equal(info.longNowrap, false);
   assert.equal(info.heads, 2);
