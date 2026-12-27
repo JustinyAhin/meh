@@ -46,7 +46,7 @@ impl Habitat for Folder {
         false
     }
 
-    fn can_query_without_waking(&self) -> bool {
+    fn is_ready_for_live_queries(&self) -> bool {
         self.exists()
     }
 
@@ -91,7 +91,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(true) })
     }
 
-    fn current_or_saved_head(&self) -> Reply<'_, String> {
+    fn thread_branch_tip_or_saved_head(&self) -> Reply<'_, String> {
         Box::pin(async { Ok(String::new()) })
     }
 
@@ -147,7 +147,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(Restored::AsItWas) })
     }
 
-    fn has_expected_branch(&self) -> Reply<'_, bool> {
+    fn checkout_matches_expectations(&self) -> Reply<'_, bool> {
         Box::pin(async { Ok(true) })
     }
 

@@ -325,7 +325,7 @@ impl Habitat for Sandbox {
         !self.exists()
     }
 
-    fn can_query_without_waking(&self) -> bool {
+    fn is_ready_for_live_queries(&self) -> bool {
         self.exists() && self.is_running()
     }
 
@@ -375,11 +375,13 @@ impl Habitat for Sandbox {
         }))
     }
 
-    fn current_or_saved_head(&self) -> Reply<'_, String> {
+    fn thread_branch_tip_or_saved_head(&self) -> Reply<'_, String> {
         Box::pin(async move {
             self.sync_to_repo().await?;
-            self.in_repo(|repo, sandbox| worktree::current_or_saved_head(repo, &sandbox.tree))
-                .await
+            self.in_repo(|repo, sandbox| {
+                worktree::thread_branch_tip_or_saved_head(repo, &sandbox.tree)
+            })
+            .await
         })
     }
 
@@ -456,11 +458,11 @@ impl Habitat for Sandbox {
 
     fn for_agents(&self) -> Reply<'_, ForAgents> {
         Box::pin(async move {
-            if self.can_query_without_waking() {
+            if self.is_ready_for_live_queries() {
                 self.sync_to_repo().await?;
             }
             self.in_repo(|repo, sandbox| {
-                let commit = worktree::current_or_saved_head(repo, &sandbox.tree)?;
+                let commit = worktree::thread_branch_tip_or_saved_head(repo, &sandbox.tree)?;
                 let copied = agent_worktree_include_files(repo, &sandbox.tree.base)?;
                 for_agents(repo.to_owned(), &commit, &copied)
             })
@@ -545,7 +547,7 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn has_expected_branch(&self) -> Reply<'_, bool> {
+    fn checkout_matches_expectations(&self) -> Reply<'_, bool> {
         Box::pin(async move {
             let checked = (self as &dyn Habitat).checked_out().await?;
             Ok(checked.is_some_and(|(_, on)| on.as_ref() == Some(&self.tree.branch)))

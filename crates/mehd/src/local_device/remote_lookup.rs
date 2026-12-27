@@ -116,11 +116,11 @@ impl LocalDevice {
         thread: ThreadId,
         project: ProjectId,
     ) -> bool {
-        let known = self.lookup_remote_thread(project, thread).await;
+        let known = self.lookup_thread_in_project(project, thread).await;
         known.is_ok_and(|its| its.is_some_and(|its| its.hears_once))
     }
 
-    pub async fn lookup_remote_thread(
+    pub async fn lookup_thread_in_project(
         &self,
         project: ProjectId,
         thread: ThreadId,

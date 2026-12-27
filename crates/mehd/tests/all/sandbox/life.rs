@@ -163,7 +163,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     );
     fs::write(its.at().join("fix"), "fixed\n").unwrap();
     habitat.commit_all("Fix it").await.unwrap();
-    let home = habitat.current_or_saved_head().await.unwrap();
+    let home = habitat.thread_branch_tip_or_saved_head().await.unwrap();
     assert_eq!(git(&its.repo, &["show", &format!("{home}:fix")]), "fixed");
     assert_eq!(
         git(&its.repo, &["log", "-1", "--format=%s", &named]),
@@ -210,7 +210,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     symlink(&secret, ship.with_file_name("planted")).unwrap();
     habitat.commit_all("Ship").await.unwrap();
     assert_eq!(its.lists_skills().await, ["local", "ship"]);
-    let home = habitat.current_or_saved_head().await.unwrap();
+    let home = habitat.thread_branch_tip_or_saved_head().await.unwrap();
     git(&its.repo, &["branch", "meh/other", &home]);
     habitat.import_branch("meh/other".to_owned()).await.unwrap();
     assert_eq!(git(&its.at(), &["rev-parse", "meh/other"]), {

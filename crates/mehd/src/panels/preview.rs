@@ -39,7 +39,7 @@ impl Panel for Preview {
         let runtime = context.local_device.runtime();
         runtime.preview_host(context.thread)?;
         runtime
-            .is_port_listening(context.thread, port)
+            .probe_local_port(context.thread, port)
             .ok()?
             .then(|| Tab {
                 url: Some(format!("http://localhost:{port}/")),
@@ -88,7 +88,7 @@ impl Panel for Preview {
 
 async fn serves(context: &Context<'_>, port: u16) -> Result<bool, String> {
     let (runtime, thread) = (context.local_device.runtime_arc(), context.thread);
-    let looks = meh_telemetry::blocking(move || runtime.is_port_listening(thread, port));
+    let looks = meh_telemetry::blocking(move || runtime.probe_local_port(thread, port));
     looks.await.map_err(error_string)?
 }
 

@@ -34,8 +34,8 @@ pub use worktree::{
 };
 #[cfg(test)]
 pub(crate) use worktree::{
-    Project, checked_out, create, current_or_saved_head, discard, has_nothing_saved, inspect,
-    prepare_removal, restore,
+    Project, checked_out, create, discard, has_nothing_saved, inspect, prepare_removal, restore,
+    thread_branch_tip_or_saved_head,
 };
 
 type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;
@@ -43,7 +43,7 @@ type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;
 pub trait Habitat: Send + Sync {
     fn exists(&self) -> bool;
     fn needs_sandbox_restore(&self) -> bool;
-    fn can_query_without_waking(&self) -> bool;
+    fn is_ready_for_live_queries(&self) -> bool;
     fn runs_in(&self) -> PathBuf;
     fn opened(&self) -> Result<PathBuf, WorkerError>;
     fn ask(&self, question: Question) -> Reply<'_, Value>;
@@ -55,7 +55,7 @@ pub trait Habitat: Send + Sync {
 
     fn worktree_status(&self) -> Reply<'_, WorktreeStatus>;
     fn has_nothing_saved(&self) -> Reply<'_, bool>;
-    fn current_or_saved_head(&self) -> Reply<'_, String>;
+    fn thread_branch_tip_or_saved_head(&self) -> Reply<'_, String>;
     fn sync_to_repo(&self) -> Reply<'_, ()>;
     fn sync_after_push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()>;
     fn push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed>;
@@ -68,7 +68,7 @@ pub trait Habitat: Send + Sync {
     fn close_if_idle(&self) -> Reply<'_, bool>;
     fn prepare_removal(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>>;
     fn restore(&self) -> Reply<'_, Restored>;
-    fn has_expected_branch(&self) -> Reply<'_, bool>;
+    fn checkout_matches_expectations(&self) -> Reply<'_, bool>;
     fn expire(&self) -> Reply<'_, ()>;
     fn discard(&self, has_folder: bool) -> Reply<'_, ()>;
 }

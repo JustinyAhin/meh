@@ -559,7 +559,7 @@ impl Shared {
     async fn comes_back(self: Arc<Self>, thread: ThreadId, commands: mpsc::UnboundedReceiver<Ask>) {
         match self.actor(thread) {
             Ok(mut actor) => {
-                actor.handle_interruption(CutOff::Meh, None);
+                actor.recover_after_disconnect(CutOff::Meh, None);
                 self.run(actor, commands).await;
             }
             Err(error) => {
@@ -754,7 +754,7 @@ impl Worker {
                 }
             }
             if !handled {
-                actor.handle_interruption(CutOff::Meh, None);
+                actor.recover_after_disconnect(CutOff::Meh, None);
             }
             actors.push((thread, actor));
         }

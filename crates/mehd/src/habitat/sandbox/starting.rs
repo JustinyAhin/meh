@@ -354,10 +354,10 @@ impl SandboxHandle for SandboxLauncher {
         self.network.lock().unwrap().as_ref()?.preview_host
     }
 
-    fn is_port_listening(&self, port: u16) -> Result<bool, String> {
+    fn probe_local_port(&self, port: u16) -> Result<bool, String> {
         self.grounds
             .isolation
-            .is_port_listening(&self.layout, port)
+            .probe_local_port(&self.layout, port)
             .map_err(said)
     }
 

@@ -75,7 +75,7 @@ impl Actor {
         }
         self.catch_up().await;
         if self.process.is_running() {
-            self.handle_agent_crash(None);
+            self.handle_agent_disconnect(None);
             self.look_soon(false);
         }
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");

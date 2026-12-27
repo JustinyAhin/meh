@@ -282,7 +282,7 @@ pub trait Runtime: Send + Sync {
     fn preview_host(&self, _thread: ThreadId) -> Option<&'static str> {
         Some(LOCALHOST)
     }
-    fn is_port_listening(&self, _thread: ThreadId, port: u16) -> Result<bool, String> {
+    fn probe_local_port(&self, _thread: ThreadId, port: u16) -> Result<bool, String> {
         Ok(takes_connections(port))
     }
     fn check_sandboxes_available(&self) -> Reply<'_, (), WhyNot> {

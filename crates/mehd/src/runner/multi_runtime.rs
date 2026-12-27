@@ -38,7 +38,7 @@ pub trait SandboxHandle: Starts {
     fn socket_dir(&self) -> PathBuf;
     fn ensure_proxy_open(&self) -> Result<(), String>;
     fn preview_host(&self) -> Option<&'static str>;
-    fn is_port_listening(&self, port: u16) -> Result<bool, String>;
+    fn probe_local_port(&self, port: u16) -> Result<bool, String>;
     fn rewrite_path(&self, path: String) -> String;
     fn passes_sign_in_precheck(&self) -> bool;
     fn prepare_session(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
@@ -493,9 +493,9 @@ impl Runtime for Arc<MultiRuntime> {
         }
     }
 
-    fn is_port_listening(&self, thread: ThreadId, port: u16) -> Result<bool, String> {
+    fn probe_local_port(&self, thread: ThreadId, port: u16) -> Result<bool, String> {
         match self.sandboxes.sandbox_for(thread)? {
-            Some(sandbox) => sandbox.is_port_listening(port),
+            Some(sandbox) => sandbox.probe_local_port(port),
             None => Ok(takes_connections(port)),
         }
     }

@@ -220,7 +220,7 @@ impl IsolationBackend for Seatbelt {
         Box::pin(self.spawn_guarded(spec, launch))
     }
 
-    fn is_port_listening(&self, _: &SandboxLayout, port: u16) -> io::Result<bool> {
+    fn probe_local_port(&self, _: &SandboxLayout, port: u16) -> io::Result<bool> {
         Ok(takes_connections(port))
     }
 

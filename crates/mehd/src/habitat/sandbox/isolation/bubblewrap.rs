@@ -410,7 +410,7 @@ impl IsolationBackend for Bubblewrap {
         })
     }
 
-    fn is_port_listening(&self, layout: &SandboxLayout, port: u16) -> io::Result<bool> {
+    fn probe_local_port(&self, layout: &SandboxLayout, port: u16) -> io::Result<bool> {
         for pid in running_sandbox_pids(layout)? {
             let listening = is_served_beside(pid.as_raw_pid(), port);
             if running_sandbox_pids(layout)?.contains(&pid) && listening? {

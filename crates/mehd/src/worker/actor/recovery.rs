@@ -90,7 +90,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn handle_agent_crash(&mut self, error: Option<String>) {
+    pub(super) fn handle_agent_disconnect(&mut self, error: Option<String>) {
         if self.was_working() {
             self.traced.span().in_scope(|| {
                 tracing::error!(
@@ -99,7 +99,7 @@ impl Actor {
                 );
             });
         }
-        self.handle_interruption(CutOff::Agent, error);
+        self.recover_after_disconnect(CutOff::Agent, error);
     }
 
     fn clear_agent_state(&mut self, local: &mut Local) {
@@ -119,7 +119,11 @@ impl Actor {
         self.happened(change);
     }
 
-    pub(in crate::worker) fn handle_interruption(&mut self, by: CutOff, error: Option<String>) {
+    pub(in crate::worker) fn recover_after_disconnect(
+        &mut self,
+        by: CutOff,
+        error: Option<String>,
+    ) {
         let mut local = self.next_local();
         self.clear_agent_state(&mut local);
         let was_working = self.was_working();

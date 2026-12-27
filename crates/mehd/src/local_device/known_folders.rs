@@ -55,7 +55,7 @@ impl KnownFolders {
                     }
                 }
                 PathAccess::Protected if self.could_be_one(&folder) => guarded.push(folder),
-                PathAccess::Protected | PathAccess::Missing => {}
+                PathAccess::Protected | PathAccess::Unresolved => {}
             }
         }
         let is_open = |folder: &PathBuf| folder.ancestors().any(|at| open.contains_key(at));

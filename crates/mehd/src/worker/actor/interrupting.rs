@@ -125,7 +125,7 @@ impl Actor {
 
     pub(super) fn forget_an_interrupt_thats_over(&mut self) {
         let mut local = self.next_local();
-        let is_under_way = self.gives_way_by.is_some() || self.has_unconfirmed_handovers();
+        let is_under_way = self.gives_way_by.is_some() || self.needs_session_probe();
         if local.interrupt.is_none() || is_under_way || !self.unread_since_it_began().is_empty() {
             return;
         }

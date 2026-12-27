@@ -40,7 +40,7 @@ impl Actor {
         let habitat = self.habitat();
         habitat.exists()
             && habitat
-                .has_expected_branch()
+                .checkout_matches_expectations()
                 .await
                 .is_ok_and(|is_back| is_back)
     }

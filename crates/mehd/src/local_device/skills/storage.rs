@@ -190,7 +190,7 @@ enum DirCheck {
     Differs(FileDiffs),
 }
 
-fn unified_diff_lines(before: &[u8], now: &[u8]) -> Option<Vec<String>> {
+fn diff_preview_lines(before: &[u8], now: &[u8]) -> Option<Vec<String>> {
     let (before, now) = (std::str::from_utf8(before), std::str::from_utf8(now));
     let (before, now) = (before.ok()?, now.ok()?);
     if [before, now].iter().any(|text| text.contains('\0')) {
@@ -257,7 +257,7 @@ impl DirVerifier<'_> {
             .all(|text| text.len() as u64 <= MAX_DIFF_BYTES);
         if is_small
             && self.differs.text.len() < MAX_DIFFED_FILES
-            && let Some(lines) = unified_diff_lines(file.content, now)
+            && let Some(lines) = diff_preview_lines(file.content, now)
         {
             self.differs.text.insert(file.path.to_owned(), lines);
         }
@@ -482,14 +482,14 @@ mod tests {
 
     #[test]
     fn diff_includes_context_and_respects_line_limits() {
-        let of = |before: &str, now: &str| unified_diff_lines(before.as_bytes(), now.as_bytes());
+        let of = |before: &str, now: &str| diff_preview_lines(before.as_bytes(), now.as_bytes());
         let before = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
         let now = "one\n2\nthree\nfour\nfive\nsix\nseven\neight";
         let told = of(before, now).unwrap();
         let expected = ["  one", "- two", "+ 2", "  three", "  seven", "+ eight"];
         assert_eq!(told, expected);
         assert_eq!(
-            unified_diff_lines(b"a", &[0xff, 0xfe]),
+            diff_preview_lines(b"a", &[0xff, 0xfe]),
             None,
             "it's no text"
         );

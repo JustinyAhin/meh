@@ -106,7 +106,7 @@ impl DeliveryBatch {
     }
 }
 
-pub(super) fn requeue_undelivered(handover: &str) -> Change {
+pub(super) fn requeue_handover_and_withdraw_history(handover: &str) -> Change {
     let comes_back = ItemChange::ComeBack {
         handover: handover.to_owned(),
         is_doubtful: false,
@@ -262,7 +262,7 @@ impl Actor {
         self.happened(change);
     }
 
-    pub(super) async fn reclaim_message(&mut self, message: MessageId) -> Result<()> {
+    pub(super) async fn try_reclaim_message(&mut self, message: MessageId) -> Result<()> {
         let store = &self.shared.store;
         let handover = store.with(|store| store.handover_of(self.thread, message))?;
         let began_its_turn = |handover: &String| self.local.began_with.as_ref() == Some(handover);
@@ -360,10 +360,10 @@ impl Actor {
         );
         if error == NotSent::Unsure {
             self.look_soon(false);
-            return self.handle_agent_crash(None);
+            return self.handle_agent_disconnect(None);
         }
         if error == NotSent::NotSignedIn {
-            let mut change = requeue_undelivered(&handover);
+            let mut change = requeue_handover_and_withdraw_history(&handover);
             change.local = Some(before);
             self.happened(change);
             self.detach_agent(Change::default());
@@ -373,7 +373,7 @@ impl Actor {
             return self.look_soon(false);
         }
         if error == NotSent::Stopped && fresh.is_none() {
-            let mut change = requeue_undelivered(&handover);
+            let mut change = requeue_handover_and_withdraw_history(&handover);
             change.local = Some(before);
             self.happened(change);
             self.look_soon(false);
@@ -395,7 +395,7 @@ impl Actor {
         } else if let Some(local) = &mut change.local {
             local.hold.set(WaitsForYou::Failed);
         }
-        change.and(requeue_undelivered(&handover));
+        change.and(requeue_handover_and_withdraw_history(&handover));
         let local = change.local.as_ref();
         let stuck = local.and_then(|local| self.fails_its_goal(local));
         change.events.extend(stuck);

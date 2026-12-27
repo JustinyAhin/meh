@@ -37,8 +37,8 @@ pub use made::{Counted, MadeSince, made_since};
 pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use pushing::{Within, is_on_its_own, push, why_not, why_off_its_own};
 pub use removal::{
-    STAGED_DELETE_PREFIX, StagedDeletion, cleanup_staged_deletions, current_or_saved_head, delete,
-    delete_saved_refs, discard, has_expected_branch, prepare_removal, restore,
+    STAGED_DELETE_PREFIX, StagedDeletion, checkout_matches_expectations, cleanup_staged_deletions,
+    delete, delete_saved_refs, discard, prepare_removal, restore, thread_branch_tip_or_saved_head,
 };
 pub use status::{OnUnsaved, WorktreeStatus, inspect, last_worked_in_ms};
 

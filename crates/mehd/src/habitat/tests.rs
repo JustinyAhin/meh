@@ -127,7 +127,7 @@ async fn what_a_chat_has_is_committed_for_its_subthread() {
     let its = a_thread();
     fs::write(its.habitat.runs_in().join("notes"), "n").unwrap();
     its.habitat.commit_all("For a subthread").await.unwrap();
-    let from = its.habitat.current_or_saved_head().await.unwrap();
+    let from = its.habitat.thread_branch_tip_or_saved_head().await.unwrap();
     let files = ["ls-tree", "--name-only", &from];
     let files = git(&its.fixture.repo(), files).unwrap();
     assert!(files.lines().any(|file| file == "notes"));

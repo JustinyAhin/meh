@@ -33,7 +33,7 @@ use crate::{
     thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
     traced::Traced,
 };
-use delivery::requeue_undelivered;
+use delivery::requeue_handover_and_withdraw_history;
 use folder::{Cleaning, SettingUp, Unpacking, finished};
 use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
@@ -144,7 +144,7 @@ impl Shared {
         self.trace(thread, None);
         let mut actor = self.actor(thread)?;
         if goes_on {
-            actor.handle_interruption(CutOff::Meh, None);
+            actor.recover_after_disconnect(CutOff::Meh, None);
         } else {
             actor.halt_after_repeated_interruptions(
                 actor.next_local(),
@@ -455,7 +455,7 @@ impl Actor {
                 () = is_left, if may_leave_then => {}
                 () = comes(idle_close_at) => self.close_if_idle_deadline().await,
                 () = comes(self.gives_way_by) => self.ends_to_go_on().await,
-                () = comes(read_ack_deadline_at) => self.abort_unacknowledged_agent(),
+                () = comes(read_ack_deadline_at) => self.handle_read_ack_timeout(),
                 result = await_probe(&mut self.session_probe) => self.handle_probe_result(&result),
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()),
                 () = sleep(a_wait_ends), if a_wait_ends.is_some() => self.look_soon(false),
@@ -567,7 +567,7 @@ impl Actor {
         | Command::BeginEdit { message, .. }
         | Command::Move { message, .. } = &command
         {
-            self.reclaim_message(*message).await?;
+            self.try_reclaim_message(*message).await?;
         }
         match command {
             Command::Send {
@@ -1385,17 +1385,17 @@ impl Actor {
         }
         if error == NotSent::Unsure {
             self.look_soon(false);
-            return self.handle_agent_crash(None);
+            return self.handle_agent_disconnect(None);
         }
         if error == NotSent::Stopped {
-            let change = requeue_undelivered(&handover);
+            let change = requeue_handover_and_withdraw_history(&handover);
             self.happened(change);
             self.look_soon(false);
             return self.detach_agent(Change::default());
         }
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::Failed);
-        let mut change = requeue_undelivered(&handover);
+        let mut change = requeue_handover_and_withdraw_history(&handover);
         change.events.push(failed(&error.to_string()));
         change.local = Some(local);
         self.happened(change);
@@ -1405,12 +1405,12 @@ impl Actor {
         if self.process.fresh().is_some() {
             return self.handle_startup_exit(error);
         }
-        self.handle_agent_crash(error);
+        self.handle_agent_disconnect(error);
         self.look_soon(false);
     }
 
     fn agent_did(&mut self, kind: EventKind) {
-        if !agent_events::is_agent_event(&kind) {
+        if !agent_events::is_allowed_agent_event(&kind) {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent said what only meh says");
             return;
         }

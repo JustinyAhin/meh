@@ -123,7 +123,7 @@ impl LocalDevice {
         } else {
             match (parent, from) {
                 (Some(Ok((_, habitat))), _) => habitat
-                    .current_or_saved_head()
+                    .thread_branch_tip_or_saved_head()
                     .await
                     .map_err(error_string)?,
                 (Some(Err(_)), Some(commits)) => {

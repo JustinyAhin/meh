@@ -180,7 +180,7 @@ impl LocalDevice {
                 })
             } else {
                 let habitat = worker.habitat_of(thread, local);
-                if !habitat.can_query_without_waking() {
+                if !habitat.is_ready_for_live_queries() {
                     return Ok(false);
                 }
                 habitat.made_since(counted.clone(), next).await?

@@ -53,7 +53,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn failed_item_backs_off_for_an_hour_and_expires_after_a_day() {
+    fn failure_backs_off_for_an_hour_and_has_a_day_retry_window() {
         let (mut backoff, start) = (RetryBackoff::default(), Instant::now());
         assert!(!backoff.is_backing_off(&1, start) && !backoff.is_within_retry_window(&1, start));
         backoff.record_failure(1, start);

@@ -22,7 +22,7 @@ const MAX_SYMLINK_DEPTH: usize = 40;
 pub enum PathAccess {
     Allowed(PathBuf),
     Protected,
-    Missing,
+    Unresolved,
 }
 
 pub struct AllowedFolder(Option<PathBuf>);
@@ -103,7 +103,7 @@ impl FolderGuard {
             named.map(|part| part.as_os_str().to_owned()).collect()
         };
         if !path.is_absolute() {
-            return PathAccess::Missing;
+            return PathAccess::Unresolved;
         }
         let (mut at, mut left) = match path.strip_prefix(&self.home) {
             Ok(rest) => (self.home.clone(), VecDeque::from(parts(rest))),
@@ -121,7 +121,7 @@ impl FolderGuard {
                 return PathAccess::Protected;
             }
             let Ok(is) = next.symlink_metadata() else {
-                return PathAccess::Missing;
+                return PathAccess::Unresolved;
             };
             if !is.is_symlink() {
                 at = next;
@@ -129,7 +129,7 @@ impl FolderGuard {
             }
             links += 1;
             let Some(to) = next.read_link().ok().filter(|_| links <= MAX_SYMLINK_DEPTH) else {
-                return PathAccess::Missing;
+                return PathAccess::Unresolved;
             };
             if to.is_absolute() {
                 at = PathBuf::from("/");
@@ -144,7 +144,7 @@ impl FolderGuard {
     pub fn resolve_allowed(&self, path: &Path, allowed: &AllowedFolder) -> Option<PathBuf> {
         match self.resolve(path, allowed) {
             PathAccess::Allowed(path) => Some(path),
-            PathAccess::Protected | PathAccess::Missing => None,
+            PathAccess::Protected | PathAccess::Unresolved => None,
         }
     }
 
@@ -156,7 +156,7 @@ impl FolderGuard {
         self.resolve_allowed(&git.join("config"), allowed)
     }
 
-    fn worktree_git_dir(&self, worktree: &Path, allowed: &AllowedFolder) -> Option<PathBuf> {
+    fn worktree_common_git_dir(&self, worktree: &Path, allowed: &AllowedFolder) -> Option<PathBuf> {
         let leads_to = |file: PathBuf, before: &str| {
             let text = std::fs::read_to_string(self.resolve_allowed(&file, allowed)?).ok()?;
             let to = text.strip_prefix(before)?.trim_end();
@@ -170,7 +170,7 @@ impl FolderGuard {
     }
 
     pub fn worktree_git_config(&self, worktree: &Path, allowed: &AllowedFolder) -> Option<PathBuf> {
-        let git = self.worktree_git_dir(worktree, allowed)?;
+        let git = self.worktree_common_git_dir(worktree, allowed)?;
         self.resolve_allowed(&git.join("config"), allowed)
     }
 
@@ -182,7 +182,7 @@ impl FolderGuard {
         if let Some(config) = self.git_config(folder, allowed) {
             return Some((folder.to_owned(), config));
         }
-        let git = self.worktree_git_dir(folder, allowed)?;
+        let git = self.worktree_common_git_dir(folder, allowed)?;
         let repository = git.parent().filter(|_| git.ends_with(".git"))?;
         let config = self.git_config(repository, allowed)?;
         Some((repository.to_owned(), config))
@@ -190,8 +190,8 @@ impl FolderGuard {
 
     pub fn resolve_nearest_ancestor(&self, path: &Path, allowed: &AllowedFolder) -> PathAccess {
         let mut ways = path.ancestors().map(|at| self.resolve(at, allowed));
-        ways.find(|way| *way != PathAccess::Missing)
-            .unwrap_or(PathAccess::Missing)
+        ways.find(|way| *way != PathAccess::Unresolved)
+            .unwrap_or(PathAccess::Unresolved)
     }
 }
 
@@ -271,8 +271,8 @@ mod tests {
             resolve("fine/api"),
             PathAccess::Allowed(home.join("code/api"))
         );
-        assert_eq!(resolve("loop"), PathAccess::Missing);
-        assert_eq!(resolve("code/none"), PathAccess::Missing);
+        assert_eq!(resolve("loop"), PathAccess::Unresolved);
+        assert_eq!(resolve("code/none"), PathAccess::Unresolved);
     }
 
     #[test]

@@ -34,7 +34,7 @@ impl SandboxHandle for CantStart {
         None
     }
 
-    fn is_port_listening(&self, _: u16) -> Result<bool, String> {
+    fn probe_local_port(&self, _: u16) -> Result<bool, String> {
         Ok(false)
     }
 
@@ -355,9 +355,9 @@ async fn sandbox_port_liveness_checks_delegate_to_sandbox_handle() {
     let runtime = it.multi_runtime.runtime();
     let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = here.local_addr().unwrap().port();
-    assert_eq!(runtime.is_port_listening(it.its, port), Ok(false));
-    assert_eq!(runtime.is_port_listening(it.other, port), Ok(true));
-    let lost = runtime.is_port_listening(it.lost, port);
+    assert_eq!(runtime.probe_local_port(it.its, port), Ok(false));
+    assert_eq!(runtime.probe_local_port(it.other, port), Ok(true));
+    let lost = runtime.probe_local_port(it.lost, port);
     assert_eq!(lost, Err("nobody knows where it lives".to_owned()));
 }
 

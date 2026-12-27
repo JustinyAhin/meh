@@ -52,13 +52,13 @@ struct HandoverCheck {
 }
 
 impl HandoverCheck {
-    fn needs_requeue(&self) -> bool {
+    fn receipt_unconfirmed(&self) -> bool {
         self.verdict != DeliveryVerdict::Received
     }
 }
 
 impl Actor {
-    pub(super) fn has_unconfirmed_handovers(&self) -> bool {
+    pub(super) fn needs_session_probe(&self) -> bool {
         self.process.is_gone() && self.was_told()
     }
 
@@ -77,13 +77,13 @@ impl Actor {
         self.read_ack_deadline_at
     }
 
-    pub(super) fn abort_unacknowledged_agent(&mut self) {
+    pub(super) fn handle_read_ack_timeout(&mut self) {
         self.read_ack_deadline_at = None;
         tracing::warn!(
             "gen_ai.conversation.id" = %self.thread,
             "an agent never said that it read what it was told, so its session is asked"
         );
-        self.handle_interruption(CutOff::Agent, Some(NEVER_READ_IT.to_owned()));
+        self.recover_after_disconnect(CutOff::Agent, Some(NEVER_READ_IT.to_owned()));
         self.look_soon(false);
     }
 
@@ -183,7 +183,7 @@ impl Actor {
         }
         change.local = Some(local);
         self.happened(change);
-        if !self.has_unconfirmed_handovers() {
+        if !self.needs_session_probe() {
             self.look_soon(false);
         }
     }
@@ -216,7 +216,7 @@ impl Actor {
             its.map(|item| item.id).collect::<Vec<_>>()
         };
         let newer = go_ons(self.waiting_items());
-        let back = checks.iter().filter(|check| check.needs_requeue());
+        let back = checks.iter().filter(|check| check.receipt_unconfirmed());
         let back = go_ons(back.flat_map(|check| check.items.clone()).collect());
         if begins_again {
             change.items.push(ItemChange::Withdraw(newer));

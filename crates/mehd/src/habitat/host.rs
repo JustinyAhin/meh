@@ -76,7 +76,7 @@ impl Habitat for Host {
         false
     }
 
-    fn can_query_without_waking(&self) -> bool {
+    fn is_ready_for_live_queries(&self) -> bool {
         self.exists()
     }
 
@@ -125,8 +125,8 @@ impl Habitat for Host {
         self.in_repo(|repo, host| worktree::has_nothing_saved(repo, &host.tree))
     }
 
-    fn current_or_saved_head(&self) -> Reply<'_, String> {
-        self.in_repo(|repo, host| worktree::current_or_saved_head(repo, &host.tree))
+    fn thread_branch_tip_or_saved_head(&self) -> Reply<'_, String> {
+        self.in_repo(|repo, host| worktree::thread_branch_tip_or_saved_head(repo, &host.tree))
     }
 
     fn sync_to_repo(&self) -> Reply<'_, ()> {
@@ -164,7 +164,7 @@ impl Habitat for Host {
             if host.is_chat && !repo.exists() {
                 return Ok(ForAgents::default());
             }
-            let at = worktree::current_or_saved_head(repo, &host.tree)?;
+            let at = worktree::thread_branch_tip_or_saved_head(repo, &host.tree)?;
             let copied = agent_worktree_include_files(repo, &host.tree.base)?;
             for_agents(repo.to_owned(), &at, &copied)
         })
@@ -203,8 +203,8 @@ impl Habitat for Host {
         })
     }
 
-    fn has_expected_branch(&self) -> Reply<'_, bool> {
-        self.in_repo(|repo, host| worktree::has_expected_branch(repo, &host.tree))
+    fn checkout_matches_expectations(&self) -> Reply<'_, bool> {
+        self.in_repo(|repo, host| worktree::checkout_matches_expectations(repo, &host.tree))
     }
 
     fn expire(&self) -> Reply<'_, ()> {

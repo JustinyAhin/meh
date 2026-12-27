@@ -151,7 +151,7 @@ impl Actor {
     }
 
     fn delivery_status(&self) -> Told {
-        if !self.has_unconfirmed_handovers() {
+        if !self.needs_session_probe() {
             return if self.first_unread_handover().is_some() {
                 Told::Unread
             } else {

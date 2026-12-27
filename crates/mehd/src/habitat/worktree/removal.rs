@@ -273,17 +273,17 @@ fn prepare_existing_checkout(repo: &Path, tree: &Worktree) -> Result<bool> {
         detach_worktree(repo, tree)?.delete_or_warn();
         return Ok(false);
     }
-    has_expected_branch(repo, tree)
+    checkout_matches_expectations(repo, tree)
 }
 
-pub fn has_expected_branch(repo: &Path, tree: &Worktree) -> Result<bool> {
+pub fn checkout_matches_expectations(repo: &Path, tree: &Worktree) -> Result<bool> {
     let Some(branch) = checked_out(tree)? else {
         return Ok(false);
     };
     Ok(branch == tree.branch || Some(branch) == recorded_checked_out_branch(repo, tree)?)
 }
 
-pub fn current_or_saved_head(repo: &Path, tree: &Worktree) -> Result<String> {
+pub fn thread_branch_tip_or_saved_head(repo: &Path, tree: &Worktree) -> Result<String> {
     let ended = where_it_ended(repo, &tree.branch);
     ended
         .and_then(|ref_name| commit_at(repo, &ref_name))

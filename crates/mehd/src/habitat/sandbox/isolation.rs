@@ -67,7 +67,7 @@ pub trait IsolationBackend: Send + Sync {
         launch: LaunchCommand,
     ) -> Reply<'a, SpawnedSandbox>;
     fn terminate<'a>(&'a self, layout: &'a SandboxLayout) -> Reply<'a, ()>;
-    fn is_port_listening(&self, layout: &SandboxLayout, port: u16) -> io::Result<bool>;
+    fn probe_local_port(&self, layout: &SandboxLayout, port: u16) -> io::Result<bool>;
 
     fn runner_or_supervisor_pid(&self, supervisor_pid: u32) -> u32 {
         supervisor_pid

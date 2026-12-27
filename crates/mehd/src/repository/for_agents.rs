@@ -161,7 +161,7 @@ mod tests {
     use super::*;
     use crate::{
         git::git,
-        habitat::{OnUnsaved, current_or_saved_head, discard},
+        habitat::{OnUnsaved, discard, thread_branch_tip_or_saved_head},
         repository::{
             clone, fetch,
             fixture::{Repo, commit, give_identity},
@@ -308,7 +308,7 @@ mod tests {
         commit(tree.folder(), ".agents/skills/own/SKILL.md");
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         let has_its_own = || {
-            let at = current_or_saved_head(&repo.repo(), &tree).unwrap();
+            let at = thread_branch_tip_or_saved_head(&repo.repo(), &tree).unwrap();
             let its = for_agents(repo.repo(), &at, &[]).unwrap();
             !its.listed.is_empty()
         };
@@ -316,6 +316,6 @@ mod tests {
         git(&repo.repo(), ["branch", "-D", &tree.branch]).unwrap();
         assert!(has_its_own(), "also once its branch is gone");
         discard(&repo.repo(), &tree, true).unwrap();
-        assert!(current_or_saved_head(&repo.repo(), &tree).is_err());
+        assert!(thread_branch_tip_or_saved_head(&repo.repo(), &tree).is_err());
     }
 }

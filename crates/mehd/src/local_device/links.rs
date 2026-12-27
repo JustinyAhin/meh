@@ -102,7 +102,7 @@ fn openable(user: &Path, path: &Path) -> Result<PathBuf, Failure> {
     match FolderGuard::for_home(user).resolve(path, &AllowedFolder::NONE) {
         PathAccess::Allowed(path) => Ok(path),
         PathAccess::Protected => Err(GUARDED.into()),
-        PathAccess::Missing => Err(why_not(ExportError::IsMissing)),
+        PathAccess::Unresolved => Err(why_not(ExportError::IsMissing)),
     }
 }
 
