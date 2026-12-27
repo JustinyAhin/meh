@@ -215,7 +215,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 | **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/together/threads/expiring/by_itself.rs` with `meh-thread/src/letting_go.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
 | **An expired thread's output and attachments** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
-| **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleaned.rs` |
+| **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleanup_log.rs` |
 | **What something else owns,** such as skills | With its owner, which the chore calls |
 
 **To clean up something new,** add a `Chore`, and the compiler asks for the rest. It goes in `QUICK`, or in `SLOW` if it runs
@@ -226,7 +226,7 @@ towards the limit. An extension [lists what it made](../web/site/src/content/doc
   in it. Never add a reason to keep it, or a question, a setting or a button about it. A snapshot is what protects work, and it has
   what git can hold.
 - **Look at what's there now.** A chore keeps no list of what to do, so a restart costs a round and nothing else. If one thing
-  can fail every minute, `Tried` makes it wait an hour.
+  can fail every minute, `RetryBackoff` makes it wait an hour.
 - **Whoever can't tell, keeps it.** An error, or not having heard from the gateway yet, is never a reason to delete. Only an
   archived worktree goes anyway, once that has gone on for a day.
 - **Only what can be made again goes early.** The rest goes in a snapshot first, or, if its thread is open, stays.

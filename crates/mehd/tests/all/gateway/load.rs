@@ -5,7 +5,7 @@ use meh_link::{
     load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
     shared::advanced::{Limit, TemporaryLimit},
 };
-use mehd::{outpost::Tried, runner::Uses};
+use mehd::{outpost::RetryBackoff, runner::Uses};
 
 const GIB: u64 = 1 << 30;
 
@@ -158,9 +158,9 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     outpost.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let hours_later = now_ms() + 2 * 60 * 60 * 1000;
     let removed = async || {
-        let mut tried = Tried::default();
+        let mut backoff = RetryBackoff::default();
         outpost
-            .clean_worktrees(&mut tried, hours_later)
+            .clean_worktrees(&mut backoff, hours_later)
             .await
             .unwrap();
         let is_removed = |thread: &ThreadId| worker.local(*thread).unwrap().removed;
@@ -208,8 +208,8 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     std::fs::write(&edited, "by hand").unwrap();
     let is_removed_in = async |hours: u64| {
         let later = now_ms() + hours * 60 * 60 * 1000;
-        let mut tried = Tried::default();
-        outpost.clean_worktrees(&mut tried, later).await.unwrap();
+        let mut backoff = RetryBackoff::default();
+        outpost.clean_worktrees(&mut backoff, later).await.unwrap();
         worker.local(thread).unwrap().removed
     };
     let in_a_day = std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 60 * 60);
@@ -235,7 +235,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     meh_testing::until(async || edited.exists(), |it| *it).await;
     let is_back = async || !worker.local(thread).unwrap().removed;
     meh_testing::until(is_back, |it| *it).await;
-    outpost.note_what_came_back().unwrap();
+    outpost.mark_restored_cleanups().unwrap();
     meh_testing::until(report, |it| it.cleaned[0].came_back).await;
 }
 
@@ -261,7 +261,7 @@ async fn a_pinned_threads_worktree_stays_until_its_archived_and_then_always_goes
     let is_removed_in = async |minutes: u64| {
         let later = now_ms() + minutes * 60 * 1000;
         outpost
-            .clean_worktrees(&mut Tried::default(), later)
+            .clean_worktrees(&mut RetryBackoff::default(), later)
             .await
             .unwrap();
         worker.local(thread).unwrap().removed

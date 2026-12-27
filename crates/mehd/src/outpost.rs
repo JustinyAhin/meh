@@ -69,7 +69,7 @@ use device_info::DeviceInfo;
 use extensions::Here;
 use folders::Folders;
 use hardware::OwnHardware;
-pub use janitor::Tried;
+pub use janitor::RetryBackoff;
 use lent_keys::{KeyStatus, LentKeys};
 use meh_link::{api::order, load::Load};
 use meh_proto::{

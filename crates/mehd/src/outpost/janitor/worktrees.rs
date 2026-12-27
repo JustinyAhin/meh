@@ -1,4 +1,4 @@
-use super::Tried;
+use super::RetryBackoff;
 use crate::{
     habitat::{self, LivesIn},
     log_error, now_ms,
@@ -56,7 +56,7 @@ fn over(limit: TemporaryLimit) -> Why {
 impl Outpost {
     pub async fn clean_worktrees(
         &self,
-        tried: &mut Tried<Attempt>,
+        backoff: &mut RetryBackoff<Attempt>,
         now_ms: u64,
     ) -> Result<(), WorkerError> {
         let advanced = self.worker().advanced();
@@ -79,7 +79,7 @@ impl Outpost {
                 has_expired,
             };
             let is_used = !is_put_away && self.is_used(thread);
-            if is_used || tried.is_too_soon(&attempt, Instant::now()) {
+            if is_used || backoff.is_backing_off(&attempt, Instant::now()) {
                 continue;
             }
             let why = if is_put_away {
@@ -90,26 +90,26 @@ impl Outpost {
                 over(limit)
             } else {
                 if is_due {
-                    tried.in_vain(attempt, Instant::now());
+                    backoff.record_failure(attempt, Instant::now());
                 }
                 continue;
             };
             let bytes = folder.bytes;
             match self.remove_worktree(folder).await {
                 Ok(Cleanup::Removed) => {
-                    tried.went_well(&attempt);
+                    backoff.clear(&attempt);
                     all_bytes = all_bytes.saturating_sub(bytes);
                     is_short = self.is_short(limit, all_bytes).await?;
                     self.has_cleaned_up(thread, why)?;
                     tracing::info!("gen_ai.conversation.id" = %thread, bytes, ?why, "cleaned up a worktree");
                 }
                 Ok(Cleanup::RemovedInPart(_)) => {
-                    tried.went_well(&attempt);
+                    backoff.clear(&attempt);
                     self.has_removed_the_folder_of(thread);
                 }
-                Ok(Cleanup::Kept) => tried.in_vain(attempt, Instant::now()),
+                Ok(Cleanup::Kept) => backoff.record_failure(attempt, Instant::now()),
                 Err(error) => {
-                    tried.in_vain(attempt, Instant::now());
+                    backoff.record_failure(attempt, Instant::now());
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a worktree");
                 }
             }
@@ -208,7 +208,7 @@ impl Outpost {
     }
 
     fn has_cleaned_up(&self, thread: ThreadId, why: Why) -> Result<(), WorkerError> {
-        self.note_a_clean_up(thread, why, now_ms())?;
+        self.record_cleanup(thread, why, now_ms())?;
         self.has_removed_the_folder_of(thread);
         Ok(())
     }

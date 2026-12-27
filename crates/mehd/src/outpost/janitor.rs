@@ -1,11 +1,11 @@
 mod archiving;
+mod backoff;
 mod branches;
-mod cleaned;
+mod cleanup_log;
 mod leftovers;
 mod measuring;
 mod sessions;
 mod snapshots;
-mod tried;
 mod worktrees;
 
 use crate::{
@@ -14,13 +14,13 @@ use crate::{
     store::sessions::Left,
     worker::WorkerError,
 };
+pub use backoff::RetryBackoff;
 pub use measuring::{Owners, Part};
 use meh_proto::id::ThreadId;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
-pub use tried::Tried;
 
 const EVERY: Duration = Duration::from_secs(60);
 const MEASURES_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -112,10 +112,10 @@ struct Janitor {
     outpost: Outpost,
     chores: &'static [Chore],
     began: HashMap<Chore, Instant>,
-    snapshots: Tried<ThreadId>,
-    worktrees: Tried<worktrees::Attempt>,
-    extensions: Tried<Leftover>,
-    sessions: Tried<Left>,
+    snapshots: RetryBackoff<ThreadId>,
+    worktrees: RetryBackoff<worktrees::Attempt>,
+    extensions: RetryBackoff<Leftover>,
+    sessions: RetryBackoff<Left>,
 }
 
 impl Janitor {
@@ -125,10 +125,10 @@ impl Janitor {
             outpost,
             chores,
             began: wait.map(|chore| (*chore, now)).collect(),
-            snapshots: Tried::default(),
-            worktrees: Tried::default(),
-            extensions: Tried::default(),
-            sessions: Tried::default(),
+            snapshots: RetryBackoff::default(),
+            worktrees: RetryBackoff::default(),
+            extensions: RetryBackoff::default(),
+            sessions: RetryBackoff::default(),
         }
     }
 
@@ -168,7 +168,7 @@ impl Janitor {
             Chore::DropMergedBranches => outpost.drop_merged_branches().await,
             Chore::ForgetSnapshots => outpost.forget_snapshots(&mut self.snapshots).await,
             Chore::ForgetSessions => outpost.forget_sessions(&mut self.sessions).await,
-            Chore::NoteWhatCameBack => outpost.note_what_came_back(),
+            Chore::NoteWhatCameBack => outpost.mark_restored_cleanups(),
             Chore::CleanChats => outpost.clean_chats().await,
             Chore::CleanRooms => outpost.clean_rooms().await,
             Chore::CleanFiles => outpost.clean_files().await,

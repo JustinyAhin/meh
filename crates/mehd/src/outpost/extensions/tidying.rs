@@ -4,7 +4,7 @@ use crate::{
     log_error, mcp_servers,
     outpost::{
         Outpost, commands,
-        janitor::{Owners, Part, Tried},
+        janitor::{Owners, Part, RetryBackoff},
     },
     private, processes,
     worker::WorkerError,
@@ -57,13 +57,16 @@ impl Outpost {
         move || left_in(&home.extensions().join(DATA), &home.0, &ids)
     }
 
-    pub async fn tidy_extensions(&self, tried: &mut Tried<Leftover>) -> Result<(), WorkerError> {
+    pub async fn tidy_extensions(
+        &self,
+        backoff: &mut RetryBackoff<Leftover>,
+    ) -> Result<(), WorkerError> {
         self.tidy_trials().await?;
         let Some(state) = self.heard_state() else {
             return Ok(());
         };
         let used = self.used_by_extensions(&state)?;
-        let waiting = self.let_extensions_clean_up(&used, tried).await?;
+        let waiting = self.let_extensions_clean_up(&used, backoff).await?;
         let (all, code) = (self.home().extensions(), self.home().code_of_extensions());
         let outpost = self.clone();
         let tidying = meh_telemetry::blocking(move || {
@@ -107,19 +110,19 @@ impl Outpost {
     async fn let_extensions_clean_up(
         &self,
         used: &Used,
-        tried: &mut Tried<Leftover>,
+        backoff: &mut RetryBackoff<Leftover>,
     ) -> Result<BTreeSet<Leftover>, WorkerError> {
         let data = self.home().extensions().join(DATA);
         let mut waiting = BTreeSet::new();
         for left in to_clean_up(&data, |thread, folder| used.is_at_work(thread, folder))? {
-            if !tried.is_too_soon(&left, Instant::now()) {
+            if !backoff.is_backing_off(&left, Instant::now()) {
                 let cleaned = self.clean_up(&left).await;
                 match log_error("couldn't let an extension clean up", cleaned) {
-                    Some(()) => tried.went_well(&left),
-                    None => tried.in_vain(left.clone(), Instant::now()),
+                    Some(()) => backoff.clear(&left),
+                    None => backoff.record_failure(left.clone(), Instant::now()),
                 }
             }
-            if tried.may_still_work(&left, Instant::now()) {
+            if backoff.is_within_retry_window(&left, Instant::now()) {
                 waiting.insert(left);
             }
         }

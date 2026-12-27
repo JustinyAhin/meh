@@ -57,7 +57,7 @@ fn turned(on: bool) -> Asks {
 
 impl Remote {
     async fn tidies(&self) {
-        let mut never_tried = mehd::outpost::Tried::default();
+        let mut never_tried = mehd::outpost::RetryBackoff::default();
         self.outpost
             .tidy_extensions(&mut never_tried)
             .await
@@ -1096,9 +1096,9 @@ async fn what_an_extension_couldnt_clean_up_is_tried_again() {
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
     change(&remote.app, [is_removed()]).await;
     remote.has_heard_all().await;
-    let mut tried = mehd::outpost::Tried::default();
+    let mut backoff = mehd::outpost::RetryBackoff::default();
     for _ in 0..2 {
-        remote.outpost.tidy_extensions(&mut tried).await.unwrap();
+        remote.outpost.tidy_extensions(&mut backoff).await.unwrap();
         assert_eq!(times(), 1, "not again right away");
         assert!(data.join("clean-up").exists(), "so it still counts");
     }

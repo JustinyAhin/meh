@@ -456,9 +456,9 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
     assert!(!r.outpost.worker().local(thread).unwrap().removed);
     assert!(code.join("api/file.txt").exists());
 
-    let mut tried = mehd::outpost::Tried::default();
+    let mut backoff = mehd::outpost::RetryBackoff::default();
     r.outpost
-        .clean_worktrees(&mut tried, u64::MAX)
+        .clean_worktrees(&mut backoff, u64::MAX)
         .await
         .unwrap();
     assert!(!r.outpost.worker().local(thread).unwrap().removed);
