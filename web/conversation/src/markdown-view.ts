@@ -145,7 +145,9 @@ function drawTurned(block: Md, send: Send, folds: Folds, way: Way, resolveFile?:
       return grows(box, (next) => {
         tables.set(box, tables.get(next)!);
         const nextTable = next.querySelector("table")!;
-        wide.replaceChildren(nextTable);
+        table.style.setProperty("--columns", nextTable.style.getPropertyValue("--columns"));
+        table.style.setProperty("--longest-words", nextTable.style.getPropertyValue("--longest-words"));
+        patch(table, [...nextTable.childNodes]);
         syncTableOverflow(wide);
       });
     }
@@ -178,7 +180,12 @@ function fold(head: HTMLElement, inside: Node[], isOpenAtFirst: boolean, { key, 
 }
 
 export function openAround(node: Element) {
-  for (let at = node.closest(".details > [hidden]"); at; at = at.closest(".details > [hidden]")) openers.get(at)!();
+  for (;;) {
+    const at = node.closest(".details > [hidden], .code-scroll.is-folded");
+    if (!at) return;
+    openers.get(at)?.();
+    if (at.matches(".details > [hidden], .code-scroll.is-folded")) return;
+  }
 }
 
 export function drawInline(nodes: Inline[], send: Send, resolveFile?: ResolveFile): Node[] {
@@ -320,12 +327,15 @@ export function codeBlock(text: string, lang: string, send: Send, title?: string
       foldButton.setAttribute("aria-expanded", String(!isFolded));
     }
   };
+  const toggleFold = () => {
+    if (!folds) return;
+    if (!folds.opened.delete(foldKey)) folds.opened.add(foldKey);
+    syncFold(lineCountOf(codes.get(box)!));
+  };
+  openers.set(scroll, toggleFold);
   foldButton.onclick = () => {
     if (!folds) return;
-    folds.keep(foldButton, () => {
-      if (!folds.opened.delete(foldKey)) folds.opened.add(foldKey);
-      syncFold(lineCountOf(codes.get(box)!));
-    });
+    folds.keep(foldButton, toggleFold);
   };
   const box: HTMLElement = el("div", { class: hasHead ? "codebox has-head" : "codebox" }, head, scroll, foldButton, !hasHead && copy);
   codes.set(box, text);

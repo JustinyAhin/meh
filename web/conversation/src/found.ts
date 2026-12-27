@@ -15,16 +15,36 @@ export function lineWith(node: HTMLElement, words: string[]): HTMLElement {
 
 export function pointOut(line: HTMLElement | null, words: string[] = []) {
   const ranges: Range[] = [];
-  const texts = line && document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-  while (texts?.nextNode()) {
-    const text = texts.currentNode as Text;
-    const said = text.data.toLowerCase();
-    for (const word of said.length === text.length ? lower(words) : []) {
-      for (let at = said.indexOf(word); at >= 0; at = said.indexOf(word, at + word.length)) {
-        const range = document.createRange();
-        range.setStart(text, at);
-        range.setEnd(text, at + word.length);
-        ranges.push(range);
+  const wanted = lower(words);
+  if (line && wanted.length) {
+    const nodes: { node: Text; start: number; end: number }[] = [];
+    let whole = "";
+    const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const node = texts.currentNode as Text;
+      const start = whole.length;
+      whole += node.data;
+      nodes.push({ node, start, end: whole.length });
+    }
+    const said = whole.toLowerCase();
+    if (said.length === whole.length) {
+      const locate = (offset: number, isEnd: boolean): [Text, number] | null => {
+        for (const item of nodes) {
+          if (isEnd ? offset <= item.end : offset < item.end) return [item.node, offset - item.start];
+        }
+        return null;
+      };
+      for (const word of wanted) {
+        for (let at = said.indexOf(word); at >= 0; at = said.indexOf(word, at + word.length)) {
+          const from = locate(at, false);
+          const to = locate(at + word.length, true);
+          if (from && to) {
+            const range = document.createRange();
+            range.setStart(from[0], from[1]);
+            range.setEnd(to[0], to[1]);
+            ranges.push(range);
+          }
+        }
       }
     }
   }

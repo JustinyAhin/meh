@@ -467,7 +467,7 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
       const link = readLink(source, char === "!" ? i + 1 : i);
       if (link) {
         const to = target(decoded(link.to));
-        const label = inline(link.label, options, depth + 1).flatMap(unlinked);
+        const label = inline(link.label, { ...options, linkCodePaths: false }, depth + 1).flatMap(unlinked);
         if (to && ("url" in to || options.linkFiles !== false)) {
           push({ is: "link", to, of: label.length ? label : [{ is: "text", text: link.to }] });
         } else if (to || link.to.startsWith("#")) {
@@ -504,7 +504,9 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
 }
 
 function unlinked(node: Inline): Inline[] {
-  return node.is === "link" ? node.of : [node];
+  if (node.is === "link") return node.of.flatMap(unlinked);
+  if ("of" in node) return [{ ...node, of: node.of.flatMap(unlinked) }];
+  return [node];
 }
 
 function findRun(source: string, run: string, from: number): number {

@@ -230,13 +230,13 @@ function highlightHtml(line: string): Token[] {
   return out;
 }
 
-function highlightMarkdown(line: string, state: { inBlockComment: boolean; fence: Lang | null }): Token[] {
+function highlightMarkdown(line: string, state: { inBlockComment: boolean; inTemplate: boolean; fence: Lang | null }): Token[] {
   const trimmed = line.trimStart();
   if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
     state.fence = state.fence ? null : languageOf(trimmed.slice(3).trim().split(/\s/)[0] ?? "");
     return [{ start: 0, end: line.length, kind: "cmt" }];
   }
-  if (state.fence) return highlightLine(state.fence, line, { inBlockComment: false, fence: null });
+  if (state.fence) return highlightLine(state.fence, line, { inBlockComment: false, inTemplate: false, fence: null });
   if (trimmed.startsWith("#")) return [{ start: 0, end: line.length, kind: "kw" }];
   const out: Token[] = [];
   for (let i = 0; i < line.length; i++) {
@@ -251,16 +251,35 @@ function highlightMarkdown(line: string, state: { inBlockComment: boolean; fence
   return out;
 }
 
-function highlightCodeLine(lang: Lang, line: string, state: { inBlockComment: boolean }): Token[] {
+function highlightCodeLine(lang: Lang, line: string, state: { inBlockComment: boolean; inTemplate: boolean }): Token[] {
   const out: Token[] = [];
   const hasSlashComment = lang !== "py" && lang !== "sh" && lang !== "sql";
   const hasHashComment = lang === "py" || lang === "sh";
   const hasDashComment = lang === "sql";
   const hasBlockComment = lang !== "py" && lang !== "sh";
+  const hasBacktick = lang === "js" || lang === "go" || lang === "sh";
   const keywords = KEYWORDS[lang];
   let i = 0;
 
   while (i < line.length) {
+    if (state.inTemplate) {
+      const start = i;
+      while (i < line.length) {
+        const ch = line.charCodeAt(i);
+        if (ch === 92 && lang !== "go" && i + 1 < line.length) {
+          i += 2;
+          continue;
+        }
+        if (ch === 96) {
+          i++;
+          state.inTemplate = false;
+          break;
+        }
+        i++;
+      }
+      out.push({ start, end: i, kind: "str" });
+      continue;
+    }
     if (state.inBlockComment) {
       const close = line.indexOf("*/", i);
       const end = close < 0 ? line.length : close + 2;
@@ -282,7 +301,28 @@ function highlightCodeLine(lang: Lang, line: string, state: { inBlockComment: bo
       out.push({ start: i, end: line.length, kind: "cmt" });
       break;
     }
-    if (c === 34 || (c === 39 && !isRustLifetime(lang, line, i)) || (c === 96 && (lang === "js" || lang === "go" || lang === "sh"))) {
+    if (hasBacktick && c === 96) {
+      const start = i;
+      i++;
+      let closed = false;
+      while (i < line.length) {
+        const ch = line.charCodeAt(i);
+        if (ch === 92 && lang !== "go" && i + 1 < line.length) {
+          i += 2;
+          continue;
+        }
+        if (ch === 96) {
+          i++;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) state.inTemplate = true;
+      out.push({ start, end: i, kind: "str" });
+      continue;
+    }
+    if (c === 34 || (c === 39 && !isRustLifetime(lang, line, i))) {
       const start = i;
       i = scanQuoted(line, i, c);
       out.push({ start, end: i, kind: "str" });
@@ -314,7 +354,7 @@ function highlightCodeLine(lang: Lang, line: string, state: { inBlockComment: bo
   return out;
 }
 
-export function highlightLine(lang: Lang, line: string, state: { inBlockComment: boolean; fence: Lang | null }): Token[] {
+export function highlightLine(lang: Lang, line: string, state: { inBlockComment: boolean; inTemplate: boolean; fence: Lang | null }): Token[] {
   if (!line || line.length > MAX_LINE_BYTES) return [];
   switch (lang) {
     case "json":
@@ -336,7 +376,7 @@ export function highlightCode(text: string, langName: string): Node[] | null {
   const lang = languageOf(langName);
   if (!lang || text.length > MAX_BYTES) return null;
   const lines = text.split("\n");
-  const state = { inBlockComment: false, fence: null as Lang | null };
+  const state = { inBlockComment: false, inTemplate: false, fence: null as Lang | null };
   const out: Node[] = [];
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx]!;

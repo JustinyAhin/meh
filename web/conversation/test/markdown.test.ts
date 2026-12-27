@@ -270,8 +270,8 @@ test("bare file paths inside inline code auto-link only when enabled and safe", 
     "<p>See <code>crates/meh-client/src/link.rs:697-714</code>.</p>",
   );
   assert.equal(
-    linked("Explicit [`src/a.rs`](https://example.com/a)."),
-    "<p>Explicit <a https://example.com/a><code>src/a.rs</code></a>.</p>",
+    linked("Explicit [`src/a.rs`](https://example.com/a) and [**`src/b.rs`**](https://example.com/b)."),
+    "<p>Explicit <a https://example.com/a><code>src/a.rs</code></a> and <a https://example.com/b><strong><code>src/b.rs</code></strong></a>.</p>",
   );
 });
 

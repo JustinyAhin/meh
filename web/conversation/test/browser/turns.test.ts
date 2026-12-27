@@ -2250,6 +2250,68 @@ test("refined backticks, syntax highlighting, fence filenames, tall code folds, 
   assert.ok(copied && "text" in copied && copied.text.includes("| `cache_read` field |"));
 });
 
+test("search expands folded code and highlights across syntax tokens, nested bold path links stay single, and tables keep selection and clean padding", async () => {
+  const tallLines = Array.from({ length: 40 }, (_, i) => (i === 36 ? "let target = Foo::bar();" : `let line_${i + 1} = ${i + 1};`)).join("\n");
+  const md = [
+    "See [**`src/main.rs`**](https://example.com/docs).",
+    "```" + "verylongunbrokenlanguagename".repeat(3) + "\nfirst\nsecond\n```",
+    "```rust\n" + tallLines + "\n```",
+    "| One | Two | [Go](https://example.org) |\n|---|---|---:|\n| alpha | مرحبا | omega |",
+  ].join("\n\n");
+  const { tab, scene } = await host.open("finished", { width: 380, edit: says(md) });
+  await tab.run(atRest);
+  const msg = [...scene.events].reverse().find((e) => e.kind === "agent_message")!;
+  await tab.run(`meh.hear({ tell: "find", seq: ${msg.seq}, words: ["Foo::bar"] })`);
+  await tab.run(atRest);
+  const info = await tab.run<{
+    nestedLinks: number;
+    wrapInsideHead: boolean;
+    foldedAfterSearch: boolean;
+    foundText: string;
+    arabicCellPadRight: number;
+    headerLinkTopOfCopy: boolean;
+    selectionKept: string;
+  }>(`
+    const last = [...document.querySelectorAll('.agent .md')].at(-1);
+    const nestedLinks = last.querySelectorAll('a a').length;
+    const head = last.querySelector('.code-head');
+    const headRect = head.getBoundingClientRect();
+    const copyRect = head.querySelector('.copy').getBoundingClientRect();
+    const tallBox = [...last.querySelectorAll('.codebox')][1];
+    const foldedAfterSearch = tallBox.querySelector('.code-scroll').classList.contains('is-folded');
+    const foundText = [...(CSS.highlights?.get('found') ?? [])].map(String).join(',');
+    const cells = [...last.querySelectorAll('tbody td')];
+    const arabicCellPadRight = parseFloat(getComputedStyle(cells[1]).paddingRight);
+    const goLink = last.querySelector('thead a.link');
+    goLink.scrollIntoView({ block: 'center' });
+    const goRect = goLink.getBoundingClientRect();
+    const hit = document.elementFromPoint(goRect.left + goRect.width / 2, goRect.top + goRect.height / 2);
+    const sel = getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(cells[0]);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    meh.hear({ tell: "append", event: { seq: ${scene.summary.seq + 1}, at_ms: ${msg.at_ms + 1}, kind: "agent_message", id: ${JSON.stringify(msg.id)}, content: [{ type: "text", text: ${JSON.stringify(md + "\n| beta | مرحبا | delta |")} }] }, summary: ${JSON.stringify({ ...scene.summary, seq: scene.summary.seq + 1 })} });
+    ${atRest}
+    return {
+      nestedLinks,
+      wrapInsideHead: copyRect.right <= headRect.right + 1,
+      foldedAfterSearch,
+      foundText,
+      arabicCellPadRight,
+      headerLinkTopOfCopy: !!hit?.closest('a.link'),
+      selectionKept: getSelection().toString(),
+    };
+  `);
+  assert.equal(info.nestedLinks, 0);
+  assert.equal(info.wrapInsideHead, true);
+  assert.equal(info.foldedAfterSearch, false);
+  assert.equal(info.foundText, "Foo::bar");
+  assert.equal(info.arabicCellPadRight, 20);
+  assert.equal(info.headerLinkTopOfCopy, true);
+  assert.equal(info.selectionKept, "alpha");
+});
+
 test("expanding long command output keeps the last line in view and focuses the pre", async () => {
   const { tab } = await host.open("finished", {
     edit: (scene) => {

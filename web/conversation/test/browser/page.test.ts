@@ -549,10 +549,16 @@ test("a heading in a page an agent made has the page's own colour", async () => 
     rtl.innerHTML = '<blockquote><p>مرحبا</p></blockquote><table><thead><tr><th>عمود</th><th>ثاني</th></tr></thead><tbody><tr><td>قيمة</td><td>ب</td></tr></tbody><tfoot><tr><td>مجموع</td><td>1</td></tr></tfoot></table>';
     const dl = document.body.appendChild(document.createElement('dl'));
     dl.innerHTML = '<dt>Key</dt><dd>Press <kbd>R</kbd></dd>';
+    const authorStyle = document.head.appendChild(document.createElement('style'));
+    authorStyle.textContent = '.custom td { padding: 12px; }';
+    const customTable = document.body.appendChild(document.createElement('table'));
+    customTable.className = 'custom';
+    customTable.innerHTML = '<tbody><tr><td>A</td><td>B</td></tr></tbody>';
     const q = getComputedStyle(rtl.querySelector('blockquote'));
     const ths = [...rtl.querySelectorAll('th')];
     const tfootTd = getComputedStyle(rtl.querySelector('tfoot td'));
     const kbd = getComputedStyle(dl.querySelector('kbd'));
+    const customLastPadRight = parseFloat(getComputedStyle(customTable.querySelectorAll('td')[1]).paddingRight);
     return {
       heading: getComputedStyle(heading).color,
       pre: getComputedStyle(pre).color,
@@ -568,6 +574,7 @@ test("a heading in a page an agent made has the page's own colour", async () => 
       rtlThAlign: getComputedStyle(ths[0]).textAlign,
       thVerticalAlign: getComputedStyle(ths[0]).verticalAlign,
       lastThInlineEnd: parseFloat(getComputedStyle(ths[1]).paddingInlineEnd),
+      customLastPadRight,
       tfootBorderTop: parseFloat(tfootTd.borderTopWidth),
       ddPadStart: parseFloat(getComputedStyle(dl.querySelector('dd')).paddingInlineStart),
       kbdBorder: parseFloat(kbd.borderTopWidth),
@@ -588,6 +595,7 @@ test("a heading in a page an agent made has the page's own colour", async () => 
     rtlThAlign: string;
     thVerticalAlign: string;
     lastThInlineEnd: number;
+    customLastPadRight: number;
     tfootBorderTop: number;
     ddPadStart: number;
     kbdBorder: number;
@@ -605,6 +613,7 @@ test("a heading in a page an agent made has the page's own colour", async () => 
   assert.equal(result.rtlThAlign, "start");
   assert.equal(result.thVerticalAlign, "bottom");
   assert.equal(result.lastThInlineEnd, 0);
+  assert.equal(result.customLastPadRight, 12);
   assert.ok(result.tfootBorderTop > 0);
   assert.equal(result.ddPadStart, 16);
   assert.ok(result.kbdBorder > 0);

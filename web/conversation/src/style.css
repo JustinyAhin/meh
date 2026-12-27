@@ -340,20 +340,22 @@ thead th code { font-weight: 600; }
 .details > button > span { padding-right: 18px; }
 .details > .md { margin: 8px 0 4px; padding-left: var(--indent); }
 
-.tablebox { position: relative; min-width: 0; }
+.tablebox { position: relative; min-width: 0; display: flex; flex-direction: column; }
 .table-scroll { position: relative; min-width: 0; }
 .you .tablebox { --table-ground: var(--raise-2); }
 .asks .tablebox { --table-ground: var(--raise); }
 .table-scroll.has-overflow::after { content: ""; position: absolute; inset-block: 0; inset-inline-end: 0; width: 32px; pointer-events: none; background: linear-gradient(to right, transparent, var(--table-ground, var(--ink))); }
 .tablebox[dir="rtl"] .table-scroll.has-overflow::after { background: linear-gradient(to left, transparent, var(--table-ground, var(--ink))); }
-.tablebox > .copy { position: absolute; top: 2px; inset-inline-end: 0; width: 25px; height: 25px; z-index: 1; background: var(--chip); box-shadow: 0 0 0 4px var(--table-ground, var(--ink)); opacity: 0; }
+.tablebox > .copy { align-self: flex-end; width: 24px; height: 22px; margin: 4px 0 -8px auto; opacity: 0; }
 .tablebox:hover > .copy, .tablebox > .copy:focus-visible { opacity: 1; }
-@media (hover: none) { .tablebox > .copy { position: static; margin: 6px 0 0 auto; box-shadow: none; opacity: 1; } }
+@media (hover: none) { .tablebox > .copy { opacity: 1; margin-bottom: 0; } }
 .wide { overflow-x: auto; max-width: 100%; overflow-wrap: break-word; }
 .entry:not(.you) .md .wide, .asks .wide { container-type: inline-size; }
 table { border-collapse: collapse; font-size: 13.5px; line-height: 20px; font-variant-numeric: tabular-nums; }
-th, td { padding-block: 8px; padding-inline: 0 20px; text-align: start; vertical-align: top; }
-:is(th, td):last-child { padding-inline-end: 0; }
+th, td { padding: 8px 20px 8px 0; text-align: start; vertical-align: top; }
+:is(th, td):last-child { padding-right: 0; }
+[dir="rtl"] > table :is(th, td), .tablebox[dir="rtl"] :is(th, td) { padding: 8px 0 8px 20px; }
+[dir="rtl"] > table :is(th, td):last-child, .tablebox[dir="rtl"] :is(th, td):last-child { padding-left: 0; }
 thead th { padding-top: 6px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--quiet); vertical-align: bottom; }
 tbody td { border-bottom: 1px solid var(--prose-row-line); }
 tbody tr:last-child td { border-bottom: 0; }
@@ -367,9 +369,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .codebox.has-head { border-radius: var(--corner-card); background: var(--ground); overflow: hidden; }
 .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px var(--bleed); border-bottom: 1px solid var(--prose-row-line); font: 500 12px/20px var(--mono); color: var(--faint); user-select: none; -webkit-user-select: none; }
 .code-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.code-lang { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-title .code-lang { flex: 0 1 auto; }
 .code-sep { flex: none; color: color-mix(in srgb, var(--faint) 55%, transparent); }
-.code-file { min-width: 0; color: var(--prose-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-file { flex: 1 1 auto; min-width: 0; color: var(--prose-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-acts { flex: none; display: flex; align-items: center; gap: 4px; font-family: var(--sans); }
 .code-wrap { height: 24px; padding: 0 7px; border-radius: 4px; font-size: 12px; line-height: 20px; color: var(--quiet); }
 .code-wrap:hover, .code-wrap[aria-pressed="true"] { background: var(--chip); color: var(--text); }
@@ -391,6 +394,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .code .tok-num { color: var(--syntax-num); }
 .code .tok-typ { color: var(--syntax-typ); }
 .code .tok-cmt { color: var(--syntax-cmt); }
+.you .code { --syntax-kw: color-mix(in srgb, var(--merged) 28%, var(--text)); --syntax-str: color-mix(in srgb, var(--needs-you) 25%, var(--text)); --syntax-num: color-mix(in srgb, var(--news) 35%, var(--text)); --syntax-typ: color-mix(in srgb, var(--open) 30%, var(--text)); --syntax-cmt: color-mix(in srgb, var(--quiet) 60%, var(--text)); }
 .diff { padding: 8px 0; font-size: 12px; line-height: 21px; display: grid; grid-template-columns: minmax(min-content, 1fr); }
 .diff.is-wrapped { grid-template-columns: minmax(0, 1fr); }
 .diff span { padding: 0 var(--bleed); }

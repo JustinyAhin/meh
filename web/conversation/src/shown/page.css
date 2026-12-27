@@ -45,8 +45,10 @@
 :where(blockquote > :last-child) { margin-bottom: 0; }
 :where(hr) { border: 0; height: 1px; background: color-mix(in srgb, currentColor 14%, transparent); margin: 14px 0; }
 :where(table) { border-collapse: collapse; font-size: 13.5px; line-height: 20px; font-variant-numeric: tabular-nums; }
-:where(th, td) { padding-block: 8px; padding-inline: 0 20px; text-align: start; vertical-align: top; }
-:where(th, td):last-child { padding-inline-end: 0; }
+:where(th, td) { padding: 8px 20px 8px 0; text-align: start; vertical-align: top; }
+:where(th:last-child, td:last-child) { padding-right: 0; }
+:where([dir="rtl"] table th, [dir="rtl"] table td, table[dir="rtl"] th, table[dir="rtl"] td) { padding: 8px 0 8px 20px; }
+:where([dir="rtl"] table th:last-child, [dir="rtl"] table td:last-child, table[dir="rtl"] th:last-child, table[dir="rtl"] td:last-child) { padding-left: 0; }
 :where(thead th) { padding-top: 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-size: 12.5px; font-weight: 600; color: color-mix(in srgb, currentColor 68%, transparent); vertical-align: bottom; }
 :where(tbody td) { border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
 :where(tbody tr:last-child td) { border-bottom: 0; }

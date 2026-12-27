@@ -6,7 +6,7 @@ import type { Component, Files, Its } from "./component.ts";
 import { fromWords } from "./words.ts";
 
 function resolveRelative(base: string, raw: string): string | null {
-  const stripped = raw.split(/[?#]/)[0]!.replace(/\\/g, "/");
+  const stripped = raw.split(/[?#]/)[0]!.replace(/:\d+(?:[:-]\d+)*$/, "").replace(/\\/g, "/");
   if (!stripped || stripped.startsWith("/") || stripped.startsWith("~/") || stripped === "~" || /^[a-z]:/i.test(stripped)) {
     return null;
   }
