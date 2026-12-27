@@ -1,0 +1,567 @@
+use crate::{
+    look::look,
+    panel::subthreads::AllSubthreads,
+    shell::{At, GAP, Shell},
+    titlebar, ui,
+};
+use gpui_kit::*;
+use meh_client::{
+    cards::CardId,
+    tabs::{Key, Tab, insert_index, is_same_key},
+};
+use meh_proto::{id::ThreadId, pr::drawn::Tone};
+use serde_json::Value;
+
+use std::{cell::RefCell, rc::Rc};
+
+pub(crate) type TabRects = Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>;
+
+const GHOST_OFFSET_X: f32 = 8.;
+const GHOST_OFFSET_Y: f32 = 6.;
+const ROW_TOP_SLACK: f32 = 12.;
+const ROW_BOTTOM_SLACK: f32 = 6.;
+const SIDE_DROP_TRIGGER: f32 = 268.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragFrom {
+    Tab,
+    SideHeader,
+    Overview,
+}
+
+#[derive(Clone, Debug)]
+pub struct DraggedTab {
+    pub window: WindowId,
+    pub thread: ThreadId,
+    pub tab: Tab,
+    pub from: DragFrom,
+    pub initial_at: Option<Value>,
+    pub title: String,
+    pub draft_name: String,
+    pub pr: Option<(&'static str, Tone)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropTarget {
+    Row(usize),
+    Side,
+    Composer,
+}
+
+pub struct ActiveTabDrag {
+    pub drag: DraggedTab,
+    pub target: Option<DropTarget>,
+    pub ghost: WeakEntity<DragGhost>,
+}
+
+pub struct DragGhost {
+    title: String,
+    icon: String,
+    pr: Option<(&'static str, Tone)>,
+    cursor_offset: Point<Pixels>,
+    holes: ui::Holes,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look(cx);
+        let icon = match self.pr {
+            Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)).into_any_element(),
+            None => ui::icon(&self.icon)
+                .size(px(14.))
+                .text_color(look.quiet)
+                .into_any_element(),
+        };
+        let pill = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .h(px(32.))
+            .px(px(12.))
+            .max_w(px(220.))
+            .rounded(px(9.))
+            .bg(look.raise_3)
+            .text_color(look.text)
+            .font_family(crate::look::SANS)
+            .text_size(px(13.))
+            .shadow(vec![BoxShadow {
+                color: hsla(0., 0., 0., 0.2),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(self.holes.record())
+            .child(div().flex().flex_none().items_center().child(icon))
+            .child(div().min_w_0().truncate().child(self.title.clone()));
+        div()
+            .relative()
+            .left(self.cursor_offset.x + px(GHOST_OFFSET_X))
+            .top(self.cursor_offset.y + px(GHOST_OFFSET_Y))
+            .child(pill)
+    }
+}
+
+pub(crate) struct DropGeometry {
+    pub top_row: Option<Bounds<Pixels>>,
+    pub tab_mids: Vec<f32>,
+    pub composer: Option<Bounds<Pixels>>,
+    pub side_zone: Option<Bounds<Pixels>>,
+    pub allow_side: bool,
+}
+
+pub(crate) fn compute_drop_target(pos: Point<Pixels>, geo: &DropGeometry) -> Option<DropTarget> {
+    if let Some(row) = geo.top_row
+        && pos.x >= row.left()
+        && pos.x <= row.right()
+        && pos.y >= row.top() - px(ROW_TOP_SLACK)
+        && pos.y <= row.bottom() + px(ROW_BOTTOM_SLACK)
+    {
+        let x = f32::from(pos.x);
+        let slot = geo.tab_mids.iter().filter(|&&mid| x > mid).count();
+        return Some(DropTarget::Row(slot));
+    }
+    if let Some(composer) = geo.composer
+        && composer.contains(&pos)
+    {
+        return Some(DropTarget::Composer);
+    }
+    if geo.allow_side
+        && let Some(side) = geo.side_zone
+        && side.contains(&pos)
+    {
+        return Some(DropTarget::Side);
+    }
+    None
+}
+
+pub(crate) fn append_to_draft(current: &str, name: &str) -> String {
+    if name.is_empty() {
+        return current.to_owned();
+    }
+    if current.is_empty() || current.ends_with(char::is_whitespace) {
+        format!("{current}{name}")
+    } else {
+        format!("{current} {name}")
+    }
+}
+
+pub(crate) fn draft_name_for(tab: &Tab, title: &str) -> String {
+    match &tab.key {
+        Key::File(path) | Key::Picture(path) => path.clone(),
+        _ => title.to_owned(),
+    }
+}
+
+impl Shell {
+    pub(crate) fn active_tab_drag(&self, cx: &App) -> Option<&ActiveTabDrag> {
+        let active = self.tab_drag.as_ref()?;
+        (cx.has_active_drag() && active.ghost.upgrade().is_some()).then_some(active)
+    }
+
+    pub(crate) fn tab_drag_target(&self, cx: &App) -> Option<DropTarget> {
+        self.active_tab_drag(cx).and_then(|active| active.target)
+    }
+
+    pub(crate) fn is_dragging_side_header(&self, cx: &App) -> bool {
+        self.active_tab_drag(cx)
+            .is_some_and(|active| active.drag.from == DragFrom::SideHeader)
+    }
+
+    pub(crate) fn is_side_drop_lit(&self, window: &Window, cx: &App) -> bool {
+        self.widths(window).has_room_for_both()
+            && self.active_tab_drag(cx).is_some_and(|active| {
+                active.drag.from == DragFrom::Tab && active.target == Some(DropTarget::Side)
+            })
+    }
+
+    pub(crate) fn make_dragged_tab(
+        &self,
+        tab: Tab,
+        from: DragFrom,
+        initial_at: Option<Value>,
+        custom_title: Option<String>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<DraggedTab> {
+        let thread = self.side.thread?;
+        let title = custom_title.unwrap_or_else(|| self.tab_title(&tab));
+        let draft_name = draft_name_for(&tab, &title);
+        let pr = self.pull_request_in(&tab.key, cx);
+        Some(DraggedTab {
+            window: window.window_handle().window_id(),
+            thread,
+            tab,
+            from,
+            initial_at,
+            title,
+            draft_name,
+            pr,
+        })
+    }
+
+    pub(crate) fn tab_drag_constructor(
+        &self,
+        cx: &Context<Self>,
+    ) -> impl Fn(&DraggedTab, Point<Pixels>, &mut Window, &mut App) -> Entity<DragGhost> + 'static
+    {
+        let shell = cx.weak_entity();
+        let holes = self.holes.clone();
+        move |drag: &DraggedTab, cursor_offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
+            let ghost = cx.new(|_| DragGhost {
+                title: drag.title.clone(),
+                icon: drag.tab.icon.clone(),
+                pr: drag.pr,
+                cursor_offset,
+                holes: holes.clone(),
+            });
+            let weak = ghost.downgrade();
+            let started = drag.clone();
+            let _ = shell.update(cx, |shell, cx| {
+                shell.begin_tab_drag(started, weak, window, cx);
+            });
+            ghost
+        }
+    }
+
+    fn begin_tab_drag(
+        &mut self,
+        drag: DraggedTab,
+        ghost: WeakEntity<DragGhost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.let_go_of_page(cx);
+        self.let_go_of_cards(cx);
+        window.focus(&self.focus, cx);
+        let target = self.tab_drop_target(window.mouse_position(), &drag, window, cx);
+        self.tab_drag = Some(ActiveTabDrag {
+            drag,
+            target,
+            ghost,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn sync_tab_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = &self.tab_drag else {
+            return;
+        };
+        if !cx.has_active_drag() || active.ghost.upgrade().is_none() {
+            self.tab_drag = None;
+            return;
+        }
+        let drag = active.drag.clone();
+        if !window.is_window_active() || !self.is_tab_drag_valid(&drag, cx) {
+            self.tab_drag = None;
+            cx.stop_active_drag(window);
+            return;
+        }
+        if !self.widths(window).has_room_for_both()
+            && self
+                .tab_drag
+                .as_ref()
+                .is_some_and(|it| it.target == Some(DropTarget::Side))
+            && let Some(active) = &mut self.tab_drag
+        {
+            active.target = None;
+        }
+    }
+
+    pub(crate) fn cancel_tab_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.active_tab_drag(cx).is_none() {
+            self.tab_drag = None;
+            return false;
+        }
+        self.tab_drag = None;
+        cx.stop_active_drag(window);
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn drag_tab_move(
+        &mut self,
+        event: &DragMoveEvent<DraggedTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = event.drag(cx).clone();
+        if drag.window != window.window_handle().window_id() {
+            return;
+        }
+        if !self.is_tab_drag_valid(&drag, cx) {
+            self.cancel_tab_drag(window, cx);
+            return;
+        }
+        let next = self.tab_drop_target(event.event.position, &drag, window, cx);
+        if let Some(active) = &mut self.tab_drag
+            && active.target != next
+        {
+            active.target = next;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn finish_tab_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(active) = self.active_tab_drag(cx) else {
+            return false;
+        };
+        if active.drag.window != window.window_handle().window_id() {
+            return false;
+        }
+        let Some(active) = self.tab_drag.take() else {
+            return false;
+        };
+        cx.stop_active_drag(window);
+        if let Some(target) = active.target {
+            self.apply_tab_drop(&active.drag, target, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    fn is_tab_drag_valid(&self, drag: &DraggedTab, cx: &App) -> bool {
+        if self.at != At::Thread(drag.thread)
+            || self.side.thread != Some(drag.thread)
+            || self.shows_trouble
+            || self.is_covered(cx)
+        {
+            return false;
+        }
+        if drag.from == DragFrom::Tab && !self.side.tabs.has_main(&drag.tab.key) {
+            return false;
+        }
+        if drag.from == DragFrom::SideHeader
+            && (!self.is_side_open()
+                || !self
+                    .side
+                    .tabs
+                    .at
+                    .as_ref()
+                    .is_some_and(|at| is_same_key(at, &drag.tab.key)))
+        {
+            return false;
+        }
+        if let Key::Screen { by, id } = &drag.tab.key
+            && !self
+                .side
+                .on_screen
+                .iter()
+                .any(|screen| (&screen.by, &screen.id) == (by, id))
+        {
+            return false;
+        }
+        true
+    }
+
+    fn tab_drop_target(
+        &self,
+        pos: Point<Pixels>,
+        drag: &DraggedTab,
+        window: &Window,
+        cx: &App,
+    ) -> Option<DropTarget> {
+        let dragged_idx = self
+            .side
+            .tabs
+            .main
+            .iter()
+            .position(|tab| is_same_key(&tab.key, &drag.tab.key));
+        let tab_mids = self
+            .tab_drag_rects
+            .borrow()
+            .iter()
+            .filter(|(idx, _)| Some(*idx) != dragged_idx)
+            .map(|(_, bounds)| f32::from(bounds.left() + bounds.size.width / 2.))
+            .collect();
+        let composer = (!self.is_side_alone(window) && self.expired(cx).is_none())
+            .then(|| self.composer_bounds.get())
+            .flatten();
+        let widths = self.widths(window);
+        let allow_side = drag.from == DragFrom::Tab && widths.has_room_for_both();
+        let side_zone = allow_side.then(|| {
+            let viewport = window.viewport_size();
+            let panel = px(widths.panel());
+            let open_or_lit =
+                self.is_side_open() || self.tab_drag_target(cx) == Some(DropTarget::Side);
+            let width = if open_or_lit {
+                panel + px(GAP)
+            } else {
+                panel.min(px(SIDE_DROP_TRIGGER))
+            };
+            Bounds::from_corners(
+                point((viewport.width - width).max(px(0.)), px(titlebar::HEADER)),
+                point(viewport.width, viewport.height),
+            )
+        });
+        compute_drop_target(
+            pos,
+            &DropGeometry {
+                top_row: self.tab_drag_row.get(),
+                tab_mids,
+                composer,
+                side_zone,
+                allow_side,
+            },
+        )
+    }
+
+    pub(crate) fn apply_tab_drop(
+        &mut self,
+        drag: &DraggedTab,
+        target: DropTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_tab_drag_valid(drag, cx) {
+            return;
+        }
+        match target {
+            DropTarget::Row(slot) => {
+                let dragged_idx = self
+                    .side
+                    .tabs
+                    .main
+                    .iter()
+                    .position(|tab| is_same_key(&tab.key, &drag.tab.key));
+                let visible: Vec<usize> = self
+                    .tab_drag_rects
+                    .borrow()
+                    .iter()
+                    .map(|(idx, _)| *idx)
+                    .filter(|idx| Some(*idx) != dragged_idx)
+                    .collect();
+                let dest = insert_index(&visible, dragged_idx, slot, self.side.tabs.main.len());
+                if drag.from == DragFrom::Tab {
+                    if self.side.tabs.move_main(&drag.tab.key, dest) {
+                        self.keep_tabs(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
+                if let Key::Tool(id) = &drag.tab.key {
+                    self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+                }
+                self.side.clicked = None;
+                self.side.subthreads = AllSubthreads::default();
+                let key = self.side.tabs.open_in_main_at(drag.tab.clone(), dest);
+                if !self.widths(window).has_room_for_both() && self.kept.panel_open {
+                    self.side.covers_main = false;
+                    self.keep(cx, |kept| kept.panel_open = false);
+                }
+                self.ensure_card(
+                    &CardId::new(drag.thread, key),
+                    drag.initial_at.clone(),
+                    false,
+                    window,
+                    cx,
+                );
+                self.let_go_of_page(cx);
+                self.keep_tabs(cx);
+                self.follow_panels(window, cx);
+                self.show_tab(window, cx);
+                self.see_if_its_front(window, cx);
+            }
+            DropTarget::Side => {
+                if drag.from != DragFrom::Tab || !self.widths(window).has_room_for_both() {
+                    return;
+                }
+                let Some(tab) = self.side.tabs.move_main_to_side(&drag.tab.key) else {
+                    return;
+                };
+                self.side.clicked = None;
+                self.side.subthreads = AllSubthreads::default();
+                self.side.is_brief = false;
+                self.ensure_card(&CardId::new(drag.thread, tab.key), None, false, window, cx);
+                self.let_go_of_page(cx);
+                self.show_side(window, cx);
+                self.see_if_its_front(window, cx);
+                self.read_open(window, cx);
+            }
+            DropTarget::Composer => {
+                if !self.is_side_alone(window) && self.expired(cx).is_none() {
+                    self.append_to_composer(&drag.draft_name, window, cx);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn compute_drop_target_picks_row_slot_composer_and_side_zones() {
+        let geo = DropGeometry {
+            top_row: Some(rect(280., 0., 820., 44.)),
+            tab_mids: vec![560., 700.],
+            composer: Some(rect(340., 680., 460., 80.)),
+            side_zone: Some(rect(832., 44., 268., 756.)),
+            allow_side: true,
+        };
+
+        assert_eq!(
+            compute_drop_target(point(px(320.), px(20.)), &geo),
+            Some(DropTarget::Row(0)),
+            "pointing over the thread tab still lands after it at slot 0"
+        );
+        assert_eq!(
+            compute_drop_target(point(px(620.), px(20.)), &geo),
+            Some(DropTarget::Row(1))
+        );
+        assert_eq!(
+            compute_drop_target(point(px(820.), px(20.)), &geo),
+            Some(DropTarget::Row(2))
+        );
+        assert_eq!(
+            compute_drop_target(point(px(500.), px(710.)), &geo),
+            Some(DropTarget::Composer)
+        );
+        assert_eq!(
+            compute_drop_target(point(px(950.), px(300.)), &geo),
+            Some(DropTarget::Side)
+        );
+        assert_eq!(
+            compute_drop_target(point(px(500.), px(300.)), &geo),
+            None,
+            "neutral main area drops nowhere"
+        );
+        assert_eq!(
+            compute_drop_target(point(px(120.), px(20.)), &geo),
+            None,
+            "sidebar area above sidebar drops nowhere"
+        );
+
+        let narrow = DropGeometry {
+            allow_side: false,
+            ..geo
+        };
+        assert_eq!(
+            compute_drop_target(point(px(950.), px(300.)), &narrow),
+            None,
+            "narrow window disables side drop"
+        );
+    }
+
+    #[test]
+    fn append_to_draft_adds_space_only_when_needed() {
+        assert_eq!(append_to_draft("", "banner.tsx"), "banner.tsx");
+        assert_eq!(
+            append_to_draft("Check", "src/banner.tsx"),
+            "Check src/banner.tsx"
+        );
+        assert_eq!(
+            append_to_draft("Check ", "src/banner.tsx"),
+            "Check src/banner.tsx"
+        );
+        assert_eq!(append_to_draft("Check\n", "Terminal"), "Check\nTerminal");
+        assert_eq!(append_to_draft("Check", ""), "Check");
+    }
+}

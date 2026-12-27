@@ -6,6 +6,7 @@ use crate::{
     look::{MONO, look},
     over::then,
     shell::Shell,
+    tab_drag::{DragFrom, DraggedTab},
     ui::{self, Weight},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -14,7 +15,7 @@ use meh_client::{
     overview::icon_or_puzzle,
     printed::Says,
     pull_request::Together,
-    tabs::{Tab, address, local_port},
+    tabs::{Key, Tab, address, local_port},
     words,
     workflow::WorkflowProgress,
 };
@@ -121,6 +122,8 @@ impl Shell {
         let task = up.task.clone();
         ui::icon_button_with(mark, id, name, &self.holes, cx)
             .mr(px(-4.))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 match (shell.side.thread, task.clone()) {
@@ -134,6 +137,7 @@ impl Shell {
         &self,
         up: &[Up],
         new_items: &[Tab],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if up.is_empty() {
@@ -165,6 +169,7 @@ impl Shell {
                         is_new,
                         trailing: Some(stop),
                     },
+                    window,
                     cx,
                 );
                 return row.into_any_element();
@@ -273,13 +278,14 @@ impl Shell {
     pub(super) fn render_work(
         &self,
         changes: Option<&str>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let look = look(cx);
         let prs = self.side.thread.and_then(|it| self.pull_requests(it, cx));
         let next = self.side.plugin(PULL_REQUEST_PANEL);
         let mut next = next.and_then(|plugin| plugin.next.clone());
-        let prs = prs.map(|all| self.render_pull_requests(&all, &mut next, cx));
+        let prs = prs.map(|all| self.render_pull_requests(&all, &mut next, window, cx));
         let changed = changes.and_then(|id| self.side.plugin(id));
         let changed = changed.filter(|plugin| plugin.glance.is_some());
         if prs.is_none() && changed.is_none() {
@@ -298,6 +304,14 @@ impl Shell {
             let counts = glance.counts.map(|counts| {
                 added_and_removed(counts, &look).group_hover(group.clone(), |s| s.invisible())
             });
+            let drag = self.make_dragged_tab(
+                self.plugin_tab(plugin),
+                DragFrom::Overview,
+                None,
+                None,
+                window,
+                cx,
+            );
             line("changes", plugin.name.clone(), cx)
                 .relative()
                 .group(group)
@@ -326,6 +340,9 @@ impl Shell {
                         cx,
                     );
                 }))
+                .when_some(drag, |row, drag| {
+                    row.on_drag(drag, self.tab_drag_constructor(cx))
+                })
         });
         let next = next.filter(|_| prs.is_none());
         let next = next.map(|next| {
@@ -356,10 +373,65 @@ impl Shell {
         self.render_does(PULL_REQUEST_PANEL, label, next, weight, cx)
     }
 
+    fn drag_for_pull_request(
+        &self,
+        pr: &Drawn,
+        is_leading: bool,
+        has_several: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<DraggedTab> {
+        if self.hub.read(cx).index.state.github_is_off() {
+            return None;
+        }
+        let id = PrId::of_url(&pr.url).filter(|_| self.has_each_pull_request(cx));
+        let initial_at = match id {
+            Some(id) if has_several => Some(json!({ "pr": id })),
+            _ if is_leading => Some(Value::Null),
+            _ => return None,
+        };
+        let label = self
+            .side
+            .plugin(PULL_REQUEST_PANEL)
+            .map_or_else(|| "Pull request".to_owned(), |plugin| plugin.name.clone());
+        let tab = Tab::new(
+            Key::Tool(PULL_REQUEST_PANEL.to_owned()),
+            label,
+            "git-pull-request",
+        );
+        let mut drag = self.make_dragged_tab(
+            tab,
+            DragFrom::Overview,
+            initial_at,
+            Some(format!("#{} {}", pr.number, pr.title)),
+            window,
+            cx,
+        )?;
+        drag.pr = Some((pr.icon, pr.tone));
+        Some(drag)
+    }
+
+    fn drag_for_all_pull_requests(&self, window: &Window, cx: &App) -> Option<DraggedTab> {
+        if self.hub.read(cx).index.state.github_is_off() {
+            return None;
+        }
+        let label = self
+            .side
+            .plugin(PULL_REQUEST_PANEL)
+            .map_or_else(|| "Pull requests".to_owned(), |plugin| plugin.name.clone());
+        let tab = Tab::new(
+            Key::Tool(PULL_REQUEST_PANEL.to_owned()),
+            label,
+            "git-pull-request",
+        );
+        self.make_dragged_tab(tab, DragFrom::Overview, Some(Value::Null), None, window, cx)
+    }
+
     fn render_pull_requests(
         &self,
         all: &Together,
         next: &mut Option<Button>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let look = look(cx);
@@ -367,11 +439,14 @@ impl Shell {
         let listed = self.side.thread.and_then(|thread| threads.get(&thread));
         let leading = listed.and_then(|listed| listed.summary.pr.as_ref());
         let leading = leading.map(|pr| pr.url.clone());
+        let has_several = listed.is_some_and(|it| it.summary.pull_requests().nth(1).is_some());
         let (first, more) = all.at_a_glance();
         let rows = first.iter().enumerate().map(|(at, pr)| match at {
             0 => self.render_leading(
                 pr,
                 next.take_if(|next| is_about(next, pr, leading.as_deref())),
+                has_several,
+                window,
                 cx,
             ),
             _ => {
@@ -388,6 +463,8 @@ impl Shell {
                     cx.stop_propagation();
                     shell.open_pull_request_where(&url_tab, true, window, cx);
                 }));
+                let is_leading = leading.as_deref() == Some(pr.url.as_str());
+                let drag = self.drag_for_pull_request(pr, is_leading, has_several, window, cx);
                 let row = render_pull_request_row(pr, &self.holes, cx)
                     .relative()
                     .group(group)
@@ -410,11 +487,16 @@ impl Shell {
                         cx,
                     );
                 });
-                row.on_click(open).into_any_element()
+                row.on_click(open)
+                    .when_some(drag, |row, drag| {
+                        row.on_drag(drag, self.tab_drag_constructor(cx))
+                    })
+                    .into_any_element()
             }
         });
         let mut rows: Vec<_> = rows.collect();
         rows.extend(more.map(|more| {
+            let drag = self.drag_for_all_pull_requests(window, cx);
             line("more-pull-requests", more.clone(), cx)
                 .items_center()
                 .h(px(32.))
@@ -428,6 +510,9 @@ impl Shell {
                 .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
                     shell.open_pull_requests_where(event.modifiers().secondary(cx), window, cx);
                 }))
+                .when_some(drag, |row, drag| {
+                    row.on_drag(drag, self.tab_drag_constructor(cx))
+                })
                 .into_any_element()
         }));
         rows
@@ -437,6 +522,8 @@ impl Shell {
         &self,
         pr: &Drawn,
         next: Option<Button>,
+        has_several: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
@@ -456,6 +543,8 @@ impl Shell {
             &self.holes,
             cx,
         )
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
             shell.open_link(&url, window, cx);
@@ -468,6 +557,7 @@ impl Shell {
                 cx.stop_propagation();
                 shell.open_pull_request_where(&url_tab, true, window, cx);
             }));
+        let drag = self.drag_for_pull_request(pr, true, has_several, window, cx);
         let url = pr.url.clone();
         line("pull-request", format!("{}, {}", pr.title, pr.says), cx)
             .group(group)
@@ -506,6 +596,9 @@ impl Shell {
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 shell.open_pull_request_where(&url, event.modifiers().secondary(cx), window, cx);
             }))
+            .when_some(drag, |row, drag| {
+                row.on_drag(drag, self.tab_drag_constructor(cx))
+            })
             .into_any_element()
     }
 
@@ -526,6 +619,8 @@ impl Shell {
             weight,
             cx,
         )
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(ui::working(is_doing, weight, cx))
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();

@@ -4,6 +4,7 @@ use crate::{
     look::{button_ground, look},
     names::Named as _,
     over::{Line as MenuLine, Sits},
+    tab_drag::{DragFrom, DropTarget},
     titlebar,
     ui::{self, Ring as _, Weight, shortcut},
     zoom,
@@ -30,6 +31,8 @@ const TAB_GAP: f32 = 4.;
 const MORE_BUTTON_WIDTH: f32 = 76.;
 const DRAG_RESERVE: f32 = 48.;
 const CHAR_WIDTH: f32 = 7.4;
+const SLOT_WIDTH: f32 = 112.;
+const DIMMED_OPACITY: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Layout {
@@ -114,6 +117,26 @@ struct TabShell {
     leading: Option<AnyElement>,
     title: String,
     trailing: Option<AnyElement>,
+}
+
+struct ItemTab<'a> {
+    idx: usize,
+    tab: &'a Tab,
+    title: String,
+    active: bool,
+    dimmed: bool,
+}
+
+fn render_tab_slot(cx: &App) -> AnyElement {
+    let look = look(cx);
+    div()
+        .id("tab-drop-slot")
+        .flex_none()
+        .w(px(SLOT_WIDTH))
+        .h(px(TAB_HEIGHT))
+        .rounded(px(TAB_RADIUS))
+        .bg(look.raise_2)
+        .into_any_element()
 }
 
 fn tab_shell(
@@ -236,7 +259,7 @@ impl Shell {
         let right_reserved = layout.right_pad + waits_width + trouble_width + side_toggle_width;
         let tabs_available = (window_width - layout.left_used() - right_reserved).max(0.);
         let tabs: Vec<AnyElement> = if let (Some(thread), Some(title)) = (thread, thread_title) {
-            self.render_thread_tabs(thread, title, thread_mark, tabs_available, cx)
+            self.render_thread_tabs(thread, title, thread_mark, tabs_available, window, cx)
         } else if let Some((icon, name)) = page.as_ref() {
             let leading = ui::icon(icon)
                 .size(px(14.))
@@ -299,7 +322,9 @@ impl Shell {
         } else {
             px(24.)
         };
+        let row_bounds = self.tab_drag_row.clone();
         let right = div()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -307,6 +332,14 @@ impl Shell {
             .items_center()
             .gap(px(TAB_GAP))
             .pr(px(layout.right_pad))
+            .child(
+                canvas(
+                    move |bounds, _, _| row_bounds.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .children(back_to_threads)
             .children(tabs)
             .children(why_old)
@@ -333,6 +366,7 @@ impl Shell {
         title: String,
         thread_mark: Option<(State, bool)>,
         available: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let look = look(cx);
@@ -362,22 +396,43 @@ impl Shell {
             },
             &self.holes,
             cx,
-        );
+        )
+        .occlude();
         if !thread_active {
             thread_tab = thread_tab
                 .role(Role::Button)
                 .named(title.clone())
-                .occlude()
                 .on_click(cx.listener(|shell, _, window, cx| shell.select_tab(None, window, cx)));
         }
         let main_tabs = &self.side.tabs.main;
+        let active_drag = self.active_tab_drag(cx);
+        let row_slot = active_drag.and_then(|active| match active.target {
+            Some(DropTarget::Row(slot)) => Some(slot),
+            _ => None,
+        });
         if main_tabs.is_empty() {
-            return vec![thread_tab.into_any_element()];
+            let mut elements = vec![thread_tab.into_any_element()];
+            if row_slot.is_some() {
+                elements.push(render_tab_slot(cx));
+            }
+            return elements;
         }
+        let dragged_idx = active_drag.and_then(|active| {
+            main_tabs
+                .iter()
+                .position(|tab| is_same_key(&tab.key, &active.drag.tab.key))
+        });
+        let hide_dragged = row_slot.is_some() && dragged_idx.is_some();
+        let dimmed_idx = active_drag
+            .filter(|active| row_slot.is_none() && active.drag.from == DragFrom::Tab)
+            .and(dragged_idx);
         let titles: Vec<String> = main_tabs.iter().map(|tab| self.tab_title(tab)).collect();
-        let tab_widths: Vec<f32> = titles
+        let remaining: Vec<usize> = (0..main_tabs.len())
+            .filter(|idx| !(hide_dragged && dragged_idx == Some(*idx)))
+            .collect();
+        let tab_widths: Vec<f32> = remaining
             .iter()
-            .map(|title| estimate_item_tab_width(title))
+            .map(|&idx| estimate_item_tab_width(&titles[idx]))
             .collect();
         let active_idx = self
             .side
@@ -385,38 +440,72 @@ impl Shell {
             .main_at
             .as_ref()
             .and_then(|at| main_tabs.iter().position(|tab| is_same_key(&tab.key, at)));
+        let active_in_remaining =
+            active_idx.and_then(|idx| remaining.iter().position(|&item| item == idx));
+        let layout_available = if row_slot.is_some() {
+            (available - SLOT_WIDTH - TAB_GAP).max(0.)
+        } else {
+            available
+        };
         let placed = layout_tabs(
-            available,
+            layout_available,
             estimate_thread_tab_width(&title),
             &tab_widths,
-            active_idx,
+            active_in_remaining,
             TAB_GAP,
             MORE_BUTTON_WIDTH,
             DRAG_RESERVE,
         );
-        let mut elements =
-            Vec::with_capacity(1 + placed.visible.len() + usize::from(!placed.overflow.is_empty()));
+        let mut elements = Vec::with_capacity(
+            1 + placed.visible.len()
+                + usize::from(row_slot.is_some())
+                + usize::from(!placed.overflow.is_empty()),
+        );
         elements.push(thread_tab.into_any_element());
-        for idx in placed.visible {
-            let tab = &main_tabs[idx];
-            let tab_title = titles[idx].clone();
-            let active = active_idx == Some(idx);
-            elements.push(self.render_item_tab(idx, tab, tab_title, active, cx));
+        for (pos, &rem_idx) in placed.visible.iter().enumerate() {
+            if row_slot == Some(pos) {
+                elements.push(render_tab_slot(cx));
+            }
+            let idx = remaining[rem_idx];
+            elements.push(self.render_item_tab(
+                ItemTab {
+                    idx,
+                    tab: &main_tabs[idx],
+                    title: titles[idx].clone(),
+                    active: active_idx == Some(idx),
+                    dimmed: dimmed_idx == Some(idx),
+                },
+                window,
+                cx,
+            ));
+        }
+        if row_slot.is_some_and(|slot| slot >= placed.visible.len()) {
+            elements.push(render_tab_slot(cx));
         }
         if !placed.overflow.is_empty() {
-            elements.push(self.render_more_tabs(&placed.overflow, &titles, cx));
+            let overflow: Vec<usize> = placed
+                .overflow
+                .into_iter()
+                .map(|rem_idx| remaining[rem_idx])
+                .collect();
+            elements.push(self.render_more_tabs(&overflow, &titles, cx));
         }
         elements
     }
 
     fn render_item_tab(
         &self,
-        idx: usize,
-        tab: &Tab,
-        title: String,
-        active: bool,
+        item: ItemTab<'_>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ItemTab {
+            idx,
+            tab,
+            title,
+            active,
+            dimmed,
+        } = item;
         let look = look(cx);
         let icon = match self.pull_request_in(&tab.key, cx) {
             Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)).into_any_element(),
@@ -442,6 +531,7 @@ impl Shell {
             .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
             .tooltip(ui::tip("Close tab", &self.holes))
             .child(ui::icon("x").size(px(12.)).text_color(look.quiet))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.close_tab(&close_key, window, cx);
@@ -449,6 +539,15 @@ impl Shell {
             .into_any_element();
         let select_key = tab.key.clone();
         let mid_key = tab.key.clone();
+        let rects = self.tab_drag_rects.clone();
+        let drag = self.make_dragged_tab(
+            tab.clone(),
+            DragFrom::Tab,
+            None,
+            Some(title.clone()),
+            window,
+            cx,
+        );
         tab_shell(
             ("thread-tab", idx),
             TabShell {
@@ -461,9 +560,19 @@ impl Shell {
             &self.holes,
             cx,
         )
+        .relative()
         .role(Role::Button)
         .named(title)
         .occlude()
+        .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
+        .child(
+            canvas(
+                move |bounds, _, _| rects.borrow_mut().push((idx, bounds)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.select_tab(Some(select_key.clone()), window, cx);
         }))
@@ -474,6 +583,9 @@ impl Shell {
                 shell.close_tab(&mid_key, window, cx);
             }),
         )
+        .when_some(drag, |el, drag| {
+            el.on_drag(drag, self.tab_drag_constructor(cx))
+        })
         .into_any_element()
     }
 

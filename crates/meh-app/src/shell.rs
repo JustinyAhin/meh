@@ -28,6 +28,7 @@ use crate::{
     settings::Fields,
     setup::{Settling, Setup, Step, add_device::Added, first_run::own_name},
     speech::{Talk, TalkKey},
+    tab_drag::{ActiveTabDrag, TabRects},
     tips::Tips,
     titlebar,
     toasts::Toasts,
@@ -217,6 +218,10 @@ pub struct Shell {
     pub in_projects: InProjects,
     pub html: Entity<HtmlView>,
     pub held: Option<WeakEntity<Held>>,
+    pub(crate) tab_drag: Option<ActiveTabDrag>,
+    pub(crate) tab_drag_row: Region,
+    pub(crate) tab_drag_rects: TabRects,
+    pub(crate) composer_bounds: Region,
     pub setup: Option<Setup>,
     pub pairing_from_shut_out: bool,
     was_shut_out: Option<ShutOut>,
@@ -515,6 +520,10 @@ impl Shell {
             in_projects: InProjects::default(),
             html,
             held: None,
+            tab_drag: None,
+            tab_drag_row: Rc::default(),
+            tab_drag_rects: Rc::default(),
+            composer_bounds: Rc::default(),
             setup: None,
             pairing_from_shut_out: false,
             was_shut_out: None,
@@ -995,6 +1004,7 @@ impl Shell {
         self.left_unread = None;
         self.peek = None;
         self.over = None;
+        self.tab_drag = None;
         self.settling = None;
         self.savings.clear();
         self.letting_in = None;
@@ -2114,6 +2124,10 @@ impl Render for Shell {
         names::forget();
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
+        self.sync_tab_drag(window, cx);
+        self.tab_drag_row.set(None);
+        self.tab_drag_rects.borrow_mut().clear();
+        self.composer_bounds.set(None);
         self.places.next();
         self.sync_visible_cards(window, cx);
         self.sync_html_page(window, cx);
@@ -2280,7 +2294,7 @@ impl Render for Shell {
             }
         };
         let watch = {
-            let (away, shell) = (self.away.clone(), cx.entity_id());
+            let (away, shell, shell_weak) = (self.away.clone(), cx.entity_id(), cx.weak_entity());
             let mut pages = vec![(self.page.read(cx).names(), self.region.clone(), None)];
             pages.extend(self.card_names(cx));
             pages.extend(self.html.read(cx).names(cx));
@@ -2290,6 +2304,17 @@ impl Render for Shell {
                     PageAt { names, bounds, tab }
                 });
                 names::tell(window, pages.collect(), cx);
+                let shell_up = shell_weak.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let handled = shell_up
+                            .update(cx, |shell, cx| shell.finish_tab_drag(window, cx))
+                            .unwrap_or(false);
+                        if handled {
+                            cx.stop_propagation();
+                        }
+                    }
+                });
                 window.on_mouse_event({
                     let away = away.clone();
                     move |_: &MouseExitEvent, _, _, cx| {
@@ -2397,6 +2422,13 @@ impl Render for Shell {
             }))
             .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                 shell.is_used(cx);
+                if event.keystroke.key == "escape"
+                    && !event.keystroke.modifiers.modified()
+                    && shell.cancel_tab_drag(window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 let blocks_enter = if is_plain_enter(&event.keystroke) {
                     if event.is_held {
                         shell.prompt_enter_guard.mark_held(Instant::now());
@@ -2426,6 +2458,9 @@ impl Render for Shell {
                 shell.prompt_enter_guard.on_non_enter();
                 shell.let_go_of_page(cx);
             }))
+            .on_drag_move(
+                cx.listener(|shell, event, window, cx| shell.drag_tab_move(event, window, cx)),
+            )
             .on_mouse_move(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
             .on_scroll(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
             .children(titlebar::drag_strip(&self.grip, window))

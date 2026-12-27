@@ -1,11 +1,15 @@
-use crate::{look::look, shell::Shell, ui};
+use crate::{look::look, shell::Shell, tab_drag::DragFrom, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::tabs::{Key, is_same_key};
 use meh_proto::pr::{PULL_REQUEST_PANEL, drawn::Tone};
 
 impl Shell {
-    pub(super) fn render_panel_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_panel_header(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
         let at_home = self.side.tabs.at.is_none() && !self.side.subthreads.open;
         let why_old = self
@@ -49,9 +53,9 @@ impl Shell {
                 )
             })
             .on_click(cx.listener(|shell, _, window, cx| shell.open_overview(window, cx)));
-        let (icon, title) = if self.side.subthreads.open {
+        let (icon, title, drag) = if self.side.subthreads.open {
             let icon = ui::icon("network").size(px(14.)).text_color(look.quiet);
-            (Some(icon), "Subthreads".to_owned())
+            (Some(icon), "Subthreads".to_owned(), None)
         } else if let Some(tab) = self.side.tabs.current() {
             let pr = self.pull_request_in(&tab.key, cx);
             let called = self.tab_title(tab);
@@ -59,9 +63,17 @@ impl Shell {
                 Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)),
                 None => ui::icon(&tab.icon).size(px(14.)).text_color(look.quiet),
             };
-            (Some(icon), called)
+            let drag = self.make_dragged_tab(
+                tab.clone(),
+                DragFrom::SideHeader,
+                None,
+                Some(called.clone()),
+                window,
+                cx,
+            );
+            (Some(icon), called, drag)
         } else {
-            (None, String::new())
+            (None, String::new(), None)
         };
         let to_tab = (!self.side.subthreads.open).then(|| {
             ui::icon_button(
@@ -74,13 +86,15 @@ impl Shell {
             .occlude()
             .on_click(cx.listener(|shell, _, window, cx| shell.move_side_to_tab(window, cx)))
         });
-        div()
+        let handle = div()
+            .id("panel-drag")
             .flex()
             .flex_1()
             .min_w_0()
+            .h_full()
             .items_center()
             .gap(px(4.))
-            .child(back)
+            .when(drag.is_some(), |el| el.cursor_grab())
             .children(icon.map(|icon| {
                 div()
                     .w(px(16.))
@@ -102,6 +116,19 @@ impl Shell {
                     .tooltip(ui::tip(title.clone(), &self.holes))
                     .child(title),
             )
+            .when_some(drag, |el, drag| {
+                el.on_drag(drag, self.tab_drag_constructor(cx))
+            });
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .gap(px(4.))
+            .when(self.is_dragging_side_header(cx), |el| el.opacity(0.45))
+            .child(back)
+            .child(handle)
             .children(why_old)
             .children(to_tab)
             .into_any_element()

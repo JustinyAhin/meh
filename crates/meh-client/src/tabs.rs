@@ -279,6 +279,32 @@ pub fn layout_tabs(
     TabLayout { visible, overflow }
 }
 
+pub fn insert_index(visible: &[usize], dragged: Option<usize>, slot: usize, total: usize) -> usize {
+    let adjust = |index: usize| match dragged {
+        Some(from) if from < index => index - 1,
+        _ => index,
+    };
+    let remaining_total = match dragged {
+        Some(from) if from < total => total - 1,
+        _ => total,
+    };
+    let prev_vis = slot.checked_sub(1).and_then(|i| visible.get(i).copied());
+    let next_vis = visible.get(slot).copied();
+    if let Some(from) = dragged
+        && prev_vis.is_none_or(|prev| prev < from)
+        && next_vis.is_none_or(|next| from < next)
+    {
+        return from.min(remaining_total);
+    }
+    if let Some(next) = next_vis {
+        return adjust(next).min(remaining_total);
+    }
+    match prev_vis {
+        Some(prev) => (adjust(prev) + 1).min(remaining_total),
+        None => 0,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct KeptPullRequest {
     id: PrId,
@@ -331,16 +357,52 @@ impl Tabs {
             self.main_at = Some(key.clone());
             return key;
         }
+        let end = self.main.len();
+        self.open_in_main_at(tab, end)
+    }
+
+    pub fn open_in_main_at(&mut self, tab: Tab, at: usize) -> Key {
+        if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
+            self.go_home();
+        }
+        if let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, &tab.key)) {
+            let existing = self.main.remove(pos);
+            let key = existing.key.clone();
+            let dest = at.min(self.main.len());
+            self.main.insert(dest, existing);
+            self.main_at = Some(key.clone());
+            return key;
+        }
         let key = tab.key.clone();
-        self.main.push(tab);
+        let dest = at.min(self.main.len());
+        self.main.insert(dest, tab);
         self.main_at = Some(key.clone());
         key
+    }
+
+    pub fn move_main(&mut self, key: &Key, to: usize) -> bool {
+        let Some(from) = self.main.iter().position(|t| is_same_key(&t.key, key)) else {
+            return false;
+        };
+        let tab = self.main.remove(from);
+        let dest = to.min(self.main.len());
+        self.main.insert(dest, tab);
+        dest != from
     }
 
     pub fn move_side_to_main(&mut self) -> Option<Key> {
         let tab = self.current()?.clone();
         self.go_home();
         Some(self.open_in_main(tab))
+    }
+
+    pub fn move_main_to_side(&mut self, key: &Key) -> Option<Tab> {
+        let pos = self.main.iter().position(|t| is_same_key(&t.key, key))?;
+        let tab = self.main.remove(pos);
+        self.at = Some(tab.key.clone());
+        self.open = vec![tab.clone()];
+        self.main_at = None;
+        Some(tab)
     }
 
     pub fn select_main(&mut self, key: Option<Key>) -> bool {
@@ -1027,6 +1089,138 @@ mod tests {
         );
         assert!(!tight.overflow.is_empty(), "extra tabs move to N more");
         assert_eq!(tight.visible.len() + tight.overflow.len(), widths.len());
+    }
+
+    #[test]
+    fn move_insert_and_return_tabs_keep_order_and_single_location() {
+        let mut tabs = Tabs::default();
+        let changes = tool("changes");
+        let files = tool("files");
+        let term = tool("terminal");
+        let page = Tab::page("http://localhost:5173");
+
+        tabs.open_in_main(changes.clone());
+        tabs.open_in_main(files.clone());
+        tabs.open_in_main(term.clone());
+        tabs.select_main(None);
+
+        let keys =
+            |tabs: &Tabs| -> Vec<Key> { tabs.main.iter().map(|tab| tab.key.clone()).collect() };
+
+        assert!(tabs.move_main(&term.key, 0));
+        assert_eq!(
+            keys(&tabs),
+            vec![term.key.clone(), changes.key.clone(), files.key.clone()]
+        );
+        assert_eq!(
+            tabs.main_at, None,
+            "reordering keeps current tab selection unchanged"
+        );
+
+        assert!(!tabs.move_main(&term.key, 0), "same slot reports unchanged");
+        assert!(tabs.move_main(&term.key, 99), "clamps to end");
+        assert_eq!(
+            keys(&tabs),
+            vec![changes.key.clone(), files.key.clone(), term.key.clone()]
+        );
+
+        tabs.open(page.clone());
+        assert_eq!(tabs.at, Some(page.key.clone()));
+        assert_eq!(tabs.open_in_main_at(page.clone(), 1), page.key);
+        assert_eq!(tabs.at, None, "leaves side panel when dragged to tabs");
+        assert_eq!(tabs.main_at, Some(page.key.clone()));
+        assert_eq!(
+            keys(&tabs),
+            vec![
+                changes.key.clone(),
+                page.key.clone(),
+                files.key.clone(),
+                term.key.clone()
+            ]
+        );
+
+        assert_eq!(
+            tabs.open_in_main_at(term.clone(), 0),
+            term.key,
+            "dragging an already-open tab from overview moves and selects it without duplicating"
+        );
+        assert_eq!(
+            keys(&tabs),
+            vec![
+                term.key.clone(),
+                changes.key.clone(),
+                page.key.clone(),
+                files.key.clone()
+            ]
+        );
+        assert_eq!(tabs.main_at, Some(term.key.clone()));
+
+        let moved = tabs.move_main_to_side(&page.key);
+        assert_eq!(moved.map(|tab| tab.key), Some(page.key.clone()));
+        assert_eq!(tabs.at, Some(page.key.clone()));
+        assert_eq!(tabs.main_at, None);
+        assert_eq!(
+            keys(&tabs),
+            vec![term.key.clone(), changes.key.clone(), files.key.clone()]
+        );
+
+        let saved = serde_json::to_value(tabs.kept()).unwrap();
+        let restored = serde_json::from_value::<Tabs>(saved).unwrap().restored();
+        assert_eq!(
+            keys(&restored),
+            vec![term.key.clone(), changes.key.clone(), files.key.clone()],
+            "reordered tab order persists"
+        );
+        assert_eq!(restored.at, Some(page.key));
+    }
+
+    #[test]
+    fn open_in_main_keeps_existing_position_when_already_open() {
+        let mut tabs = Tabs::default();
+        let a = tool("a");
+        let b = tool("b");
+        tabs.open_in_main(a.clone());
+        tabs.open_in_main(b.clone());
+        tabs.open_in_main(a.clone());
+        assert_eq!(
+            tabs.main.iter().map(|t| t.key.clone()).collect::<Vec<_>>(),
+            vec![a.key.clone(), b.key.clone()]
+        );
+        assert_eq!(tabs.main_at, Some(a.key));
+    }
+
+    #[test]
+    fn insert_index_maps_visible_slots_with_and_without_overflow() {
+        assert_eq!(insert_index(&[1, 2], Some(0), 0, 3), 0);
+        assert_eq!(insert_index(&[1, 2], Some(0), 1, 3), 1);
+        assert_eq!(insert_index(&[1, 2], Some(0), 2, 3), 2);
+
+        assert_eq!(insert_index(&[0, 1], Some(2), 0, 3), 0);
+        assert_eq!(insert_index(&[0, 1], Some(2), 1, 3), 1);
+        assert_eq!(insert_index(&[0, 1], Some(2), 2, 3), 2);
+
+        assert_eq!(insert_index(&[0, 1], Some(3), 2, 4), 3);
+        assert_eq!(
+            insert_index(&[0], Some(2), 1, 3),
+            2,
+            "partial overflow keeps position when dropped in its own visible slot"
+        );
+        assert_eq!(
+            insert_index(&[3], Some(0), 0, 4),
+            0,
+            "partial overflow keeps leading tab in place when dropped before a later visible tab"
+        );
+        assert_eq!(
+            insert_index(&[], Some(2), 0, 3),
+            2,
+            "reordering when all other tabs overflowed keeps its position"
+        );
+        assert_eq!(insert_index(&[0, 1], None, 0, 2), 0);
+        assert_eq!(insert_index(&[0, 1], None, 1, 2), 1);
+        assert_eq!(insert_index(&[0, 1], None, 2, 2), 2);
+        assert_eq!(insert_index(&[0, 1], None, 2, 4), 2);
+        assert_eq!(insert_index(&[], None, 0, 0), 0);
+        assert_eq!(insert_index(&[], None, 0, 2), 0);
     }
 
     #[test]

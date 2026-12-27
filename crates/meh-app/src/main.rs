@@ -51,6 +51,7 @@ mod sidebar;
 mod skill_dialog;
 mod speech;
 mod switch_list;
+mod tab_drag;
 mod table;
 mod terminal;
 mod tips;

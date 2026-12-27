@@ -193,7 +193,11 @@ impl Shell {
         let pages = self.render_pages_of_extensions(cx);
         let has_pages = pages.is_some();
         list = list.children(pages);
-        if !has_pinned && cx.has_active_drag() && self.held_edge(cx).is_none() {
+        if !has_pinned
+            && cx.has_active_drag()
+            && self.held_edge(cx).is_none()
+            && self.active_tab_drag(cx).is_none()
+        {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }

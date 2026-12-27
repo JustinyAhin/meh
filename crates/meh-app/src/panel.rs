@@ -11,7 +11,7 @@ pub(crate) mod overview;
 #[cfg(all(test, target_os = "linux"))]
 mod parts;
 mod pick;
-mod subthreads;
+pub(crate) mod subthreads;
 pub(crate) mod surface;
 mod tabs;
 mod trial;
@@ -78,7 +78,7 @@ struct OverviewState {
 
 #[derive(Default)]
 pub struct Side {
-    thread: Option<ThreadId>,
+    pub(crate) thread: Option<ThreadId>,
     panels: LiveQueries<GetPanels>,
     there: Arc<Panels>,
     pub(crate) tabs: Tabs,
@@ -87,19 +87,19 @@ pub struct Side {
     used: LiveQueries<GetThreadUsage>,
     info_look: Option<LiveQuery<LookAtPanel>>,
     info_view: Option<Arc<Looked>>,
-    subthreads: AllSubthreads,
-    clicked: Option<(String, bool)>,
+    pub(crate) subthreads: AllSubthreads,
+    pub(crate) clicked: Option<(String, bool)>,
     is_there: Option<bool>,
     lost_gateway: bool,
     prints: BTreeSet<String>,
     details_scroll: ScrollHandle,
     doing: Option<clicks::Doing>,
-    on_screen: Vec<OnScreen>,
+    pub(crate) on_screen: Vec<OnScreen>,
     following: Option<Task<()>>,
     file_meta: BTreeMap<String, (String, u64)>,
     tries: Option<u64>,
     pub(crate) covers_main: bool,
-    is_brief: bool,
+    pub(crate) is_brief: bool,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
 }
@@ -301,7 +301,7 @@ impl Shell {
         self.cards.sync_visible(&[], &mut ctx);
     }
 
-    pub(super) fn ensure_card(
+    pub(crate) fn ensure_card(
         &mut self,
         id: &CardId,
         initial_at: Option<Value>,
@@ -639,7 +639,7 @@ impl Shell {
         Some(GetPanels { thread, only })
     }
 
-    pub(super) fn follow_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn follow_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.panels_asked_for(cx);
         self.side.panels.are(&self.hub.read(cx).board, asked);
         let tries = self.trying(cx).map(|its| its.since);
@@ -914,7 +914,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.is_side_open().then(|| self.render_tool(window, cx))
+        let lit = self.is_side_drop_lit(window, cx);
+        if self.is_side_open() {
+            return Some(self.render_tool(lit, window, cx));
+        }
+        lit.then(|| {
+            let look = look(cx);
+            div()
+                .id("side-drop-zone")
+                .flex_none()
+                .w(px(self.widths(window).panel()))
+                .h_full()
+                .rounded(px(10.))
+                .bg(look.raise_2)
+                .into_any_element()
+        })
     }
 
     pub fn room_beside(&self, window: &Window) -> f32 {
@@ -1008,7 +1022,12 @@ impl Shell {
         )
     }
 
-    fn render_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tool(
+        &mut self,
+        lit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
         if let Some(look) = &self.side.info_look {
@@ -1031,7 +1050,7 @@ impl Shell {
             .h(px(titlebar::HEADER))
             .pl(start)
             .pr(px(10.))
-            .child(self.render_panel_header(cx));
+            .child(self.render_panel_header(window, cx));
         let trial = self.render_trial(self.side.tabs.at.as_ref(), cx);
         let body = if at_home {
             self.render_overview(window, cx)
@@ -1048,6 +1067,11 @@ impl Shell {
         } else {
             div().into_any_element()
         };
+        let cover_web = lit
+            && self
+                .side_card_id()
+                .and_then(|id| self.cards.get(&id)?.surface(cx))
+                .is_some();
         div()
             .relative()
             .flex()
@@ -1060,11 +1084,21 @@ impl Shell {
                 }
             })
             .h_full()
-            .bg(look.ink)
+            .bg(if lit { look.raise_2 } else { look.ink })
             .rounded(px(10.))
             .child(head)
             .children(trial)
             .child(div().flex_1().min_h_0().child(body))
+            .when(cover_web, |panel| {
+                panel.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(10.))
+                        .bg(look.raise_2)
+                        .child(self.holes.record()),
+                )
+            })
             .when(!wide, |panel| {
                 panel.child(self.render_edge(Edge::Panel, cx))
             })

@@ -8,6 +8,7 @@ use crate::{
     names::Named as _,
     over::{Kind, Line},
     shell::Shell,
+    tab_drag::DragFrom,
     ui::{self, Ring as _},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -15,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
-    tabs::{Key, Tab, is_same_key},
+    tabs::{Key, Tab, is_same_key, read_url},
     views::CHANGE,
     words,
 };
@@ -44,18 +45,18 @@ impl Shell {
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
         let (say, tools) = self.without_a_place(changes.as_ref());
-        let tools = self.render_buttons(&tools, &new_items, cx);
+        let tools = self.render_buttons(&tools, &new_items, window, cx);
         let say: Vec<_> = say
             .into_iter()
             .map(|it| {
                 let is_new = has_new_key(&new_items, &Key::Tool(it.id.clone()));
-                self.render_glance(it, is_new, cx)
+                self.render_glance(it, is_new, window, cx)
             })
             .collect();
-        let work = self.render_work(changes.as_deref(), cx);
-        let running = self.render_running(&up, &new_items, cx);
+        let work = self.render_work(changes.as_deref(), window, cx);
+        let running = self.render_running(&up, &new_items, window, cx);
         let subthreads = self.render_subthreads(cx);
-        let made = self.render_made(&up, &new_items, cx);
+        let made = self.render_made(&up, &new_items, window, cx);
         let is_empty = work.is_none()
             && running.is_none()
             && subthreads.is_none()
@@ -116,6 +117,7 @@ impl Shell {
         &self,
         tools: &[&Plugin],
         new_items: &[Tab],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let opened = self.hub.read(cx).index.panels_opened.clone();
@@ -128,7 +130,7 @@ impl Shell {
             .into_iter()
             .map(|it| {
                 let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
-                self.render_tool_button(it, is_new, cx)
+                self.render_tool_button(it, is_new, window, cx)
             })
             .collect();
         its.extend(all.map(|says| {
@@ -164,6 +166,7 @@ impl Shell {
         &self,
         up: &[Up],
         new_items: &[Tab],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let is_up = |thing: &Thing| {
@@ -192,16 +195,16 @@ impl Shell {
         let live = made.live.into_iter().enumerate();
         let live = live.map(|(at, row)| {
             let is_new = has_new_key(new_items, &row.tab.key);
-            self.render_shown(("on-screen", at), row, is_new, cx)
+            self.render_shown(("on-screen", at), row, is_new, window, cx)
         });
         let mut rows: Vec<_> = live.collect();
         let things = made.things.into_iter().enumerate();
         rows.extend(things.map(|(at, row)| {
             let is_new = has_new_key(new_items, &row.tab.key);
-            self.render_shown(("thing", at), row, is_new, cx)
+            self.render_shown(("thing", at), row, is_new, window, cx)
         }));
         if let Some(says) = made.all {
-            rows.push(self.render_all(says, all_has_news, cx));
+            rows.push(self.render_all(says, all_has_news, window, cx));
         }
         if all.items.is_empty() && self.side_trouble(cx).is_none() {
             let why = self.newest_things().why_not();
@@ -216,6 +219,7 @@ impl Shell {
         id: impl Into<ElementId>,
         row: Row,
         is_new: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let when = row.when(words::ago);
@@ -229,13 +233,22 @@ impl Shell {
                 is_new,
                 trailing: None,
             },
+            window,
             cx,
         )
         .into_any_element()
     }
 
-    fn render_all(&self, says: String, is_new: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_all(
+        &self,
+        says: String,
+        is_new: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
+        let tab = Tab::new(Key::Things, self.shown_by(cx), "list");
+        let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
         line("all-of-them", says.clone(), cx)
             .items_center()
             .h(px(32.))
@@ -246,6 +259,9 @@ impl Shell {
             .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
                 shell.open_all_things(event.modifiers().secondary(cx), window, cx);
             }))
+            .when_some(drag, |row, drag| {
+                row.on_drag(drag, self.tab_drag_constructor(cx))
+            })
             .into_any_element()
     }
 
@@ -255,10 +271,23 @@ impl Shell {
         overview::shown_by(profile)
     }
 
+    pub(super) fn plugin_tab(&self, plugin: &Plugin) -> Tab {
+        if let Some(url) = plugin.url.as_deref().and_then(read_url) {
+            self.side.tab_for(&url)
+        } else {
+            Tab::new(
+                Key::Tool(plugin.id.clone()),
+                &plugin.name,
+                icon_or_puzzle(&plugin.icon),
+            )
+        }
+    }
+
     pub(super) fn render_opens(
         &self,
         id: impl Into<ElementId>,
         open: OpenRow,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let OpenRow {
@@ -293,6 +322,7 @@ impl Shell {
         if !has_trailing {
             meta = meta.group_hover(group.clone(), |style| style.invisible());
         }
+        let drag = self.make_dragged_tab(tab.clone(), DragFrom::Overview, None, None, window, cx);
         line(id, tab.name.clone(), cx)
             .relative()
             .group(group)
@@ -318,12 +348,16 @@ impl Shell {
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 shell.open_tab_where(tab.clone(), event.modifiers().secondary(cx), window, cx);
             }))
+            .when_some(drag, |row, drag| {
+                row.on_drag(drag, self.tab_drag_constructor(cx))
+            })
     }
 
     fn render_tool_button(
         &self,
         plugin: &Plugin,
         is_new: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = plugin.id.clone();
@@ -341,6 +375,14 @@ impl Shell {
             cx.stop_propagation();
             shell.open_tool_where(&id_tab, Value::Null, true, window, cx);
         }));
+        let drag = self.make_dragged_tab(
+            self.plugin_tab(plugin),
+            DragFrom::Overview,
+            None,
+            None,
+            window,
+            cx,
+        );
         button(
             key,
             icon_or_puzzle(&plugin.icon),
@@ -369,10 +411,19 @@ impl Shell {
                 cx,
             );
         }))
+        .when_some(drag, |button, drag| {
+            button.on_drag(drag, self.tab_drag_constructor(cx))
+        })
         .into_any_element()
     }
 
-    fn render_glance(&self, plugin: &Plugin, is_new: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_glance(
+        &self,
+        plugin: &Plugin,
+        is_new: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
         let Glance {
             says,
@@ -405,6 +456,14 @@ impl Shell {
             .child(note(says, &look))
             .children(counts.map(|counts| added_and_removed(counts, &look)))
             .group_hover(group.clone(), |style| style.invisible());
+        let drag = self.make_dragged_tab(
+            self.plugin_tab(plugin),
+            DragFrom::Overview,
+            None,
+            None,
+            window,
+            cx,
+        );
         line(group.clone(), plugin.name.clone(), cx)
             .relative()
             .group(group)
@@ -433,6 +492,9 @@ impl Shell {
                     cx,
                 );
             }))
+            .when_some(drag, |row, drag| {
+                row.on_drag(drag, self.tab_drag_constructor(cx))
+            })
             .into_any_element()
     }
 }
@@ -445,6 +507,8 @@ pub(crate) fn open_in_tab_button(
 ) -> Stateful<Div> {
     ui::icon_button(id, "panel-top", "Open in new tab", holes, cx)
         .size(px(22.))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .hide_until_focused(look(cx).focus)
         .group_hover(group, |style| style.opacity(1.))
 }

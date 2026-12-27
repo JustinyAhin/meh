@@ -33,7 +33,7 @@ impl Side {
 }
 
 impl Shell {
-    pub(super) fn keep_tabs(&self, cx: &mut Context<Self>) {
+    pub(crate) fn keep_tabs(&self, cx: &mut Context<Self>) {
         let Some(thread) = self.side.thread else {
             return;
         };
@@ -494,14 +494,14 @@ impl Shell {
         self.show_side(window, cx);
     }
 
-    pub(super) fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep(cx, |kept| kept.panel_open = true);
         self.keep_tabs(cx);
         self.follow_panels(window, cx);
         self.show_tab(window, cx);
     }
 
-    pub(super) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_visible_cards(window, cx);
         self.follow_usage(cx);
         self.follow_info(cx);

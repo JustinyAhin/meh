@@ -78,6 +78,9 @@ impl Shell {
     }
 
     fn close_whats_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.cancel_tab_drag(window, cx) {
+            return true;
+        }
         if self.over.is_none() && self.close_extension_dialog(window, cx) {
             return true;
         }

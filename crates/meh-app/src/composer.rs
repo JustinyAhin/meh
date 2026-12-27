@@ -814,6 +814,23 @@ impl Shell {
         self.composer.focus(window, cx);
     }
 
+    pub(crate) fn append_to_composer(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self.composer.field.read(cx).value();
+        let next = crate::tab_drag::append_to_draft(&typed, name);
+        let end = next.len();
+        self.composer.field.update(cx, |field, cx| {
+            field.set_value(lists::content(next), window, cx);
+            field.set_selected_range(end..end, cx);
+        });
+        self.composer_changed(cx);
+        self.composer.focus(window, cx);
+    }
+
     fn turns_to(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.field.update(cx, |field, cx| {
             let (selected, before) = (field.selected_range(), field.value());
@@ -1169,6 +1186,10 @@ impl Shell {
                 box_.rounded_t(px(0.)).border_t_1().border_color(look.line)
             })
             .bg(look.raise)
+            .when(
+                self.tab_drag_target(cx) == Some(crate::tab_drag::DropTarget::Composer),
+                |box_| box_.bg(look.raise_3),
+            )
             .p(px(11.))
             .children(self.render_attached(cx))
             .child(
@@ -1183,6 +1204,15 @@ impl Shell {
             .child(chips)
             .child(self.holes.record())
             .child(self.spots.record_borderless("composer".into()))
+            .child({
+                let bounds_cell = self.composer_bounds.clone();
+                canvas(
+                    move |bounds, _, _| bounds_cell.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            })
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.raise_3))
             .on_drop(cx.listener(|shell, paths: &ExternalPaths, _, cx| {
                 shell.attach_files(paths.paths().to_vec(), cx);
