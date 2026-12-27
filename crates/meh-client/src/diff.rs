@@ -127,7 +127,7 @@ pub fn parse_lines(text: &str) -> ParsedDiff {
         match raw.as_bytes().first().copied() {
             Some(b'+') => {
                 let text = expand_tabs(&raw[1..]);
-                parsed.max_line_chars = parsed.max_line_chars.max(char_count(&text));
+                parsed.max_line_chars = parsed.max_line_chars.max(display_columns(&text));
                 parsed.max_line_number = parsed.max_line_number.max(new_line);
                 parsed.total_lines += 1;
                 hunk.lines.push(DiffLine {
@@ -142,7 +142,7 @@ pub fn parse_lines(text: &str) -> ParsedDiff {
             }
             Some(b'-') => {
                 let text = expand_tabs(&raw[1..]);
-                parsed.max_line_chars = parsed.max_line_chars.max(char_count(&text));
+                parsed.max_line_chars = parsed.max_line_chars.max(display_columns(&text));
                 parsed.max_line_number = parsed.max_line_number.max(old_line);
                 parsed.total_lines += 1;
                 hunk.lines.push(DiffLine {
@@ -157,7 +157,7 @@ pub fn parse_lines(text: &str) -> ParsedDiff {
             }
             Some(b' ') => {
                 let text = expand_tabs(&raw[1..]);
-                parsed.max_line_chars = parsed.max_line_chars.max(char_count(&text));
+                parsed.max_line_chars = parsed.max_line_chars.max(display_columns(&text));
                 parsed.max_line_number = parsed.max_line_number.max(old_line).max(new_line);
                 parsed.total_lines += 1;
                 hunk.lines.push(DiffLine {
@@ -194,12 +194,31 @@ pub fn parse_lines(text: &str) -> ParsedDiff {
     parsed
 }
 
-fn char_count(text: &str) -> usize {
+fn display_columns(text: &str) -> usize {
     if text.is_ascii() {
-        text.len()
-    } else {
-        text.chars().count()
+        return text.len();
     }
+    text.chars()
+        .map(|ch| if is_wide_char(ch) { 2 } else { 1 })
+        .sum()
+}
+
+fn is_wide_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x1100..=0x115F
+            | 0x2329..=0x232A
+            | 0x2E80..=0x303E
+            | 0x3040..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+            | 0x20000..=0x3FFFD
+    )
 }
 
 fn expand_tabs(text: &str) -> String {
@@ -241,38 +260,60 @@ pub fn annotate_intraline(lines: &mut [DiffLine]) {
 }
 
 pub fn annotate_intraline_range(lines: &mut [DiffLine], range: Range<usize>) {
+    let _ = annotate_intraline_range_visited(lines, range);
+}
+
+fn annotate_intraline_range_visited(lines: &mut [DiffLine], range: Range<usize>) -> usize {
     let mut start = range.start.min(lines.len());
     let mut end = range.end.min(lines.len());
     if start >= end {
-        return;
+        return 0;
     }
 
+    let limit = MAX_INTRALINE_BLOCK + 1;
     if lines[start].kind == LineKind::Added {
-        while start > 0 && lines[start - 1].kind == LineKind::Added {
+        let mut walked = 0;
+        while start > 0 && walked < limit && lines[start - 1].kind == LineKind::Added {
             start -= 1;
+            walked += 1;
         }
-        while start > 0 && lines[start - 1].kind == LineKind::Removed {
-            start -= 1;
+        if walked < limit {
+            let mut rem_walked = 0;
+            while start > 0 && rem_walked < limit && lines[start - 1].kind == LineKind::Removed {
+                start -= 1;
+                rem_walked += 1;
+            }
         }
     } else if lines[start].kind == LineKind::Removed {
-        while start > 0 && lines[start - 1].kind == LineKind::Removed {
+        let mut walked = 0;
+        while start > 0 && walked < limit && lines[start - 1].kind == LineKind::Removed {
             start -= 1;
+            walked += 1;
         }
     }
 
     if lines[end - 1].kind == LineKind::Removed {
-        while end < lines.len() && lines[end].kind == LineKind::Removed {
+        let mut walked = 0;
+        while end < lines.len() && walked < limit && lines[end].kind == LineKind::Removed {
             end += 1;
+            walked += 1;
         }
-        while end < lines.len() && lines[end].kind == LineKind::Added {
-            end += 1;
+        if walked < limit {
+            let mut add_walked = 0;
+            while end < lines.len() && add_walked < limit && lines[end].kind == LineKind::Added {
+                end += 1;
+                add_walked += 1;
+            }
         }
     } else if lines[end - 1].kind == LineKind::Added {
-        while end < lines.len() && lines[end].kind == LineKind::Added {
+        let mut walked = 0;
+        while end < lines.len() && walked < limit && lines[end].kind == LineKind::Added {
             end += 1;
+            walked += 1;
         }
     }
 
+    let visited = end - start;
     let mut at = start;
     while at < end {
         if lines[at].kind != LineKind::Removed {
@@ -301,6 +342,7 @@ pub fn annotate_intraline_range(lines: &mut [DiffLine], range: Range<usize>) {
             lines[add_start + pair].changed = added_spans;
         }
     }
+    visited
 }
 
 fn intraline_spans(old: &str, new: &str) -> (Vec<Span>, Vec<Span>) {
@@ -589,5 +631,39 @@ index 111..222 100644
                 .iter()
                 .all(|line| line.changed.is_empty())
         );
+
+        let wide = parse_lines("@@ -1 +1 @@\n+日本語😀\n");
+        assert_eq!(wide.max_line_chars(), 8);
+    }
+
+    #[test]
+    fn annotate_intraline_range_bounds_work_on_oversized_runs() {
+        let mut added_only = String::from("@@ -0,0 +1,10000 @@\n");
+        for i in 0..10_000 {
+            added_only.push_str(&format!("+let line_{i} = {i};\n"));
+        }
+        let mut parsed = parse_lines(&added_only);
+        let mut total_visited = 0_usize;
+        for chunk in (0..10_000).step_by(256) {
+            let visited = annotate_intraline_range_visited(
+                &mut parsed.hunks[0].lines,
+                chunk..(chunk + 256).min(10_000),
+            );
+            assert!(visited <= 256 + 2 * (MAX_INTRALINE_BLOCK + 1), "{visited}");
+            total_visited += visited;
+        }
+        assert!(total_visited < 20_000, "{total_visited}");
+
+        let mut oversized = String::from("@@ -1,80 +1,10 @@\n");
+        for i in 0..80 {
+            oversized.push_str(&format!("-let same_prefix_{i} = old;\n"));
+        }
+        for i in 0..10 {
+            oversized.push_str(&format!("+let same_prefix_{i} = new;\n"));
+        }
+        let full = parse(&oversized);
+        let mut chunked = parse_lines(&oversized);
+        annotate_intraline_range(&mut chunked.hunks[0].lines, 85..90);
+        assert_eq!(chunked, full);
     }
 }

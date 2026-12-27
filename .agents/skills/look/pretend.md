@@ -8,6 +8,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `quick` | One sentence |
 | `long` | Headings, lists, code and a table, enough to scroll |
 | `huge` * | Hundreds of steps and 60 pictures, for how fast it opens. |
+| `diffs` * | 45 changed files including a 10,000-line file with long lines, for Changes and Files at scale. |
 | `slow` | A thread that keeps running. What you say meanwhile is queued |
 | `meanwhile` * | A question, and 15 seconds of work before you see it. |
 | `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds, and then has nothing for you |

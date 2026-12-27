@@ -728,6 +728,13 @@ impl Queries {
         }
     }
 
+    pub fn cached<K: Query>(&self, its: &K) -> Option<Arc<K::Answer>> {
+        let all = self.all();
+        let entry = all.entries.get(&name_of(its))?;
+        let shown = entry.shown()?;
+        Arc::downcast::<K::Answer>(shown.its.clone()).ok()
+    }
+
     pub fn brings<K: Query>(&self, its: &K) {
         let mut all = self.all();
         let (entry, _) = all.entry(its);

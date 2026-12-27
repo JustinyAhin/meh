@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pawn } from '../../web/conversation/dev/model.ts';
 import { beside, escape, leaves, wide } from './escape.mjs';
-import { fix, heardIn, kind, links, long, picture, pushMore, saveHeard, skills, sleep, title } from './pretend.mjs';
+import { diffs, fix, heardIn, kind, links, long, picture, pushMore, saveHeard, skills, sleep, title } from './pretend.mjs';
 import { known, works_on } from './storefront.mjs';
 
 const signs = join(import.meta.dirname, '../../target/ios-uitest/homes');
@@ -457,6 +457,10 @@ async function turn(run, words, handover) {
     }
     if (what === 'busy') {
       for (let at = 1; at <= 900; at++) await step('Read', { file_path: `part-${at}.py` }, 'x = 1\n', 200);
+      return end();
+    }
+    if (what === 'diffs') {
+      await say(diffs(folders.get(run)));
       return end();
     }
     if (what === 'links') {

@@ -12,7 +12,7 @@ export function title(exchange) {
   return (asked[0].toUpperCase() + asked.slice(1, 60)).replace(/ #\w+$/, '');
 }
 
-export const kind = (words) => /\b(adopt|quick|meanwhile|fail|long|slow|busy|huge|wait|later|background|notes|reply|pull|split|across|elsewhere|nest|pictures|models|show|mocks|wide|escape|leaves|connector|browser|blender|phone|offer|secret|suggest|panel|sees|low|out|rounds|tells|wants|links|tools|gives)\b/i.exec(words)?.[1].toLowerCase();
+export const kind = (words) => /\b(adopt|quick|meanwhile|fail|long|slow|busy|huge|diffs|wait|later|background|notes|reply|pull|split|across|elsewhere|nest|pictures|models|show|mocks|wide|escape|leaves|connector|browser|blender|phone|offer|secret|suggest|panel|sees|low|out|rounds|tells|wants|links|tools|gives)\b/i.exec(words)?.[1].toLowerCase();
 
 export function fix(folder) {
   const file = join(folder, 'calc.py');
@@ -46,6 +46,23 @@ export function skills(folder, packs = []) {
 }
 
 const refresh = Array.from({ length: 300 }, (_, at) => `const LINE_${at + 1}: usize = ${at + 1};`).join('\n');
+
+export function diffs(folder) {
+  fix(folder);
+  const src = join(folder, 'src');
+  fs.mkdirSync(src, { recursive: true });
+  const large = Array.from({ length: 10_000 }, (_, at) =>
+    at % 250 === 0
+      ? `pub fn section_${at}(input: &str) -> String { format!("long_segment_alpha={} long_segment_beta={} long_segment_gamma={} long_segment_delta={}", input, ${at}, ${at * 2}, ${at * 3}) }`
+      : `    let value_${at} = compute(${at}, "line_${at}");`,
+  ).join('\n');
+  fs.writeFileSync(join(src, 'large.rs'), `${large}\n`);
+  for (let i = 0; i < 44; i++) {
+    const body = Array.from({ length: 120 }, (_, at) => `    let entry_${at} = ${i * 1000 + at};`).join('\n');
+    fs.writeFileSync(join(src, `module_${String(i).padStart(2, '0')}.rs`), `pub fn run_${i}() {\n${body}\n}\n`);
+  }
+  return 'Wrote 45 changed files including a 10,000-line diff in `src/large.rs`.';
+}
 
 export function links(folder) {
   fs.mkdirSync(join(folder, 'src'), { recursive: true });

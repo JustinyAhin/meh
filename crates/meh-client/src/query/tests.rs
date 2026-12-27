@@ -704,3 +704,20 @@ async fn a_part_doesnt_hide_that_the_rest_fails_each_time() {
     assert_eq!(part, "a part");
     assert!(matches!(is, Fresh::Failed(_)), "{is:?}");
 }
+
+#[tokio::test]
+async fn cached_returns_retained_answer_without_live_query_and_clears_on_move() {
+    let local = LocalStore::memory();
+    let mut bench = Bench::on(&local);
+    bench.store.is_back();
+    let query = file("a.rs");
+    let shown = bench.store.shows(query.clone());
+    bench.will_say(found("a.rs"));
+    bench.goes_on().await;
+    assert!(shown.now().here().is_some());
+    drop(shown);
+
+    assert!(bench.store.cached(&query).is_some());
+    bench.store.moves_to(LocalStore::memory());
+    assert!(bench.store.cached(&query).is_none());
+}

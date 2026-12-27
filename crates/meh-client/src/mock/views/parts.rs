@@ -82,6 +82,9 @@ pub fn adds(index: &mut Index) {
 }
 
 pub(super) fn look(at: &Value, from: String) -> Looked {
+    if at["part"] == "large-diff" {
+        return looked(large_diff(), Around::default(), from);
+    }
     let page = PAGES.iter().find(|page| at["part"] == page.name);
     let (view, around) = match page {
         Some(page) => (page.view.clone(), page.around.clone()),
@@ -89,6 +92,18 @@ pub(super) fn look(at: &Value, from: String) -> Looked {
         None => (View::nothing("It leads here"), Around::default()),
     };
     looked(view, around, from)
+}
+
+fn large_diff() -> View {
+    let mut text = String::from("@@ -1,5000 +1,5000 @@ pub fn huge()\n");
+    for i in 0..5000 {
+        text.push_str(&format!("-    let old_{i} = value({i});\n"));
+        text.push_str(&format!("+    let new_{i} = value({i});\n"));
+    }
+    View::Diff {
+        path: "src/large.rs".to_owned(),
+        text,
+    }
 }
 
 fn list() -> View {

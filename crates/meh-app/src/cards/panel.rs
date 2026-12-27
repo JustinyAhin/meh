@@ -314,11 +314,16 @@ impl PanelView {
             if navigated {
                 self.places.keep(prev_at, prev_scroll);
             }
-            if (was_empty || navigated)
-                && !is_typing
-                && let Some(before) = self.places.of(&self.shown_at)
-            {
-                self.diff_list.set_pending_scroll(before);
+            if (was_empty || navigated) && !is_typing {
+                if self.uses_diff_list() {
+                    if let Some(before) = self.places.of(&self.shown_at) {
+                        self.diff_list.set_pending_scroll(before);
+                    } else {
+                        self.diff_list.clear_pending_scroll();
+                    }
+                } else {
+                    self.diff_list.clear_pending_scroll();
+                }
             }
         }
         came

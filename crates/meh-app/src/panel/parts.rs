@@ -133,4 +133,31 @@ async fn opens_each(cx: &mut AsyncApp) {
         assert!(beside.len() >= page.in_one_line.len(), "{beside:?}");
         assert!(beside.windows(2).all(|two| two[0] == two[1]), "{beside:?}");
     }
+
+    names::LAST_DRAWN_VIEW.with_borrow_mut(|last| *last = None);
+    crate::panel::code::RENDERED_DIFF_LINES.store(0, std::sync::atomic::Ordering::Relaxed);
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_tool(EVERY_PART, json!({"part": "large-diff"}), window, cx)
+            });
+        })
+        .unwrap();
+    until(cx, "large-diff", |_: &mut App| {
+        names::LAST_DRAWN_VIEW.with_borrow(|view| {
+            matches!(
+                view.as_ref(),
+                Some(meh_proto::ui::View::Diff { path, .. }) if path == "src/large.rs"
+            )
+            .then_some(())
+        })
+    })
+    .await;
+    draws(1, window, cx).await;
+    let rendered =
+        crate::panel::code::RENDERED_DIFF_LINES.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        rendered > 0 && rendered < 400,
+        "10,000-line diff must only render viewport + overscan rows, rendered {rendered}"
+    );
 }

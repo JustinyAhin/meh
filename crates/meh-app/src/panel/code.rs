@@ -613,6 +613,10 @@ pub(crate) fn render_hunk_header(
         )
 }
 
+#[cfg(test)]
+pub(crate) static RENDERED_DIFF_LINES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 #[expect(clippy::too_many_arguments, reason = "internal render helper")]
 pub(crate) fn render_diff_line(
     diff: &PreparedDiff,
@@ -624,6 +628,8 @@ pub(crate) fn render_diff_line(
     scroll_x: Pixels,
     look: &Look,
 ) -> Div {
+    #[cfg(test)]
+    RENDERED_DIFF_LINES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let line = diff.line(hunk_idx, line_idx, look);
     let (row_bg, accent, sign, base_color) = match line.kind {
         LineKind::Added => (look.added_row, Some(look.added), "+", look.text),

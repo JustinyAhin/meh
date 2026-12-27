@@ -697,6 +697,10 @@ impl Board {
         shown
     }
 
+    pub fn cached<K: Query>(&self, its: &K) -> Option<Arc<K::Answer>> {
+        self.queries.cached(its)
+    }
+
     pub fn brings<K: Query>(&self, its: &K) {
         self.queries.brings(its);
     }

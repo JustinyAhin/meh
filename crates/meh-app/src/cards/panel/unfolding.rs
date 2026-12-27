@@ -41,12 +41,13 @@ use std::{
 
 const DRAWN_BEYOND_THE_EDGES: Pixels = px(400.);
 const MOST_LIVE_QUERIES: usize = 32;
-const LOADED_DIFFS_MAX_BYTES: usize = 64 * 1024 * 1024;
+const ESTIMATED_VISIBLE_ROWS: usize = 48;
 const FILTER_LABEL: &str = "Filter files";
 const SCROLL_WHEEL_LINE_PX: f32 = 24.;
 
 #[derive(Clone, Copy, Default)]
 struct HorizontalScrollInner {
+    viewport_width: Pixels,
     content_width: Pixels,
     offset_x: Pixels,
 }
@@ -65,14 +66,35 @@ impl HorizontalScroll {
         }
     }
 
+    fn sync_viewport(&self) {
+        let mut inner = self.inner.get();
+        inner.viewport_width = self.list.viewport_bounds().size.width;
+        let max_x = Self::max_scroll_x_for(inner.content_width, inner.viewport_width);
+        let clamped = inner.offset_x.clamp(-max_x, px(0.));
+        inner.offset_x = clamped;
+        self.inner.set(inner);
+    }
+
+    fn clamped_offset_x(&self) -> Pixels {
+        let mut inner = self.inner.get();
+        let max_x = Self::max_scroll_x_for(inner.content_width, inner.viewport_width);
+        let clamped = inner.offset_x.clamp(-max_x, px(0.));
+        if clamped != inner.offset_x {
+            inner.offset_x = clamped;
+            self.inner.set(inner);
+        }
+        clamped
+    }
+
     pub(super) fn scroll_x(&self) -> Pixels {
-        (-self.inner.get().offset_x).max(px(0.))
+        (-self.clamped_offset_x()).max(px(0.))
     }
 
     fn set_content_width(&self, width: Pixels) {
         let mut inner = self.inner.get();
+        inner.viewport_width = self.list.viewport_bounds().size.width;
         inner.content_width = width;
-        let max_x = self.max_scroll_x(width);
+        let max_x = Self::max_scroll_x_for(width, inner.viewport_width);
         let clamped = inner.offset_x.clamp(-max_x, px(0.));
         let changed = clamped != inner.offset_x;
         inner.offset_x = clamped;
@@ -91,22 +113,22 @@ impl HorizontalScroll {
     }
 
     fn scroll_by(&self, delta_x: Pixels) -> bool {
-        let inner = self.inner.get();
-        let max_x = self.max_scroll_x(inner.content_width);
-        let next_x = (inner.offset_x + delta_x).clamp(-max_x, px(0.));
+        let mut inner = self.inner.get();
+        inner.viewport_width = self.list.viewport_bounds().size.width;
+        let max_x = Self::max_scroll_x_for(inner.content_width, inner.viewport_width);
+        let current = inner.offset_x.clamp(-max_x, px(0.));
+        let next_x = (current + delta_x).clamp(-max_x, px(0.));
         if next_x == inner.offset_x {
+            self.inner.set(inner);
             return false;
         }
-        self.inner.set(HorizontalScrollInner {
-            offset_x: next_x,
-            ..inner
-        });
+        inner.offset_x = next_x;
+        self.inner.set(inner);
         self.list.splice(0..0, 0);
         true
     }
 
-    fn max_scroll_x(&self, content_width: Pixels) -> Pixels {
-        let viewport_width = self.list.viewport_bounds().size.width;
+    fn max_scroll_x_for(content_width: Pixels, viewport_width: Pixels) -> Pixels {
         if viewport_width <= px(0.) {
             content_width.max(px(0.))
         } else {
@@ -121,19 +143,21 @@ impl ScrollbarHandle for HorizontalScroll {
     }
 
     fn offset(&self) -> Point<Pixels> {
+        self.sync_viewport();
         point(self.inner.get().offset_x, px(0.))
     }
 
     fn set_offset(&self, offset: Point<Pixels>) {
-        let inner = self.inner.get();
-        let max_x = self.max_scroll_x(inner.content_width);
+        let mut inner = self.inner.get();
+        inner.viewport_width = self.list.viewport_bounds().size.width;
+        let max_x = Self::max_scroll_x_for(inner.content_width, inner.viewport_width);
         let next_x = offset.x.clamp(-max_x, px(0.));
         if next_x != inner.offset_x {
-            self.inner.set(HorizontalScrollInner {
-                offset_x: next_x,
-                ..inner
-            });
+            inner.offset_x = next_x;
+            self.inner.set(inner);
             self.list.splice(0..0, 0);
+        } else {
+            self.inner.set(inner);
         }
     }
 
@@ -142,11 +166,6 @@ impl ScrollbarHandle for HorizontalScroll {
         let width = self.inner.get().content_width.max(vp.width);
         size(width, vp.height)
     }
-}
-
-struct LoadedDiff {
-    looked: Arc<Looked>,
-    approx_bytes: usize,
 }
 
 #[derive(PartialEq, Eq)]
@@ -161,7 +180,8 @@ struct DiffListKey {
     view_ptr: usize,
     wrap: bool,
     can_open_file: bool,
-    filters: Vec<(String, String)>,
+    files_loaded: usize,
+    fields: Vec<(String, String)>,
     unfolded: Vec<Value>,
     unfolded_states: Vec<UnfoldedKeyState>,
 }
@@ -399,16 +419,14 @@ pub(super) struct DiffList {
     rows: Rc<Vec<DiffListRow>>,
     diffs: Rc<Vec<Rc<PreparedDiff>>>,
     prepared_by_looked: HashMap<usize, (Weak<Looked>, Rc<PreparedDiff>)>,
-    loaded_diffs: HashMap<Value, LoadedDiff>,
-    loaded_bytes: usize,
-    loaded_from: Option<String>,
     file_row_spans: Vec<(Value, Range<usize>)>,
     visible_range: Rc<Cell<(usize, usize)>>,
     scroll_handler_wired: bool,
     last_follow_queries: Vec<Value>,
     last_follow_active: bool,
     last_key: Option<DiffListKey>,
-    pending_scroll: Option<Point<Pixels>>,
+    last_files_loaded: usize,
+    pending_scroll: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 impl Default for DiffList {
@@ -422,16 +440,14 @@ impl Default for DiffList {
             rows: Rc::new(Vec::new()),
             diffs: Rc::new(Vec::new()),
             prepared_by_looked: HashMap::new(),
-            loaded_diffs: HashMap::new(),
-            loaded_bytes: 0,
-            loaded_from: None,
             file_row_spans: Vec::new(),
             visible_range: Rc::new(Cell::new((0, 0))),
             scroll_handler_wired: false,
             last_follow_queries: Vec::new(),
             last_follow_active: false,
             last_key: None,
-            pending_scroll: None,
+            last_files_loaded: 0,
+            pending_scroll: Rc::new(Cell::new(None)),
         }
     }
 }
@@ -444,8 +460,12 @@ impl DiffList {
         )
     }
 
-    pub(super) fn set_pending_scroll(&mut self, offset: Point<Pixels>) {
-        self.pending_scroll = Some(offset);
+    pub(super) fn set_pending_scroll(&self, offset: Point<Pixels>) {
+        self.pending_scroll.set(Some(offset));
+    }
+
+    pub(super) fn clear_pending_scroll(&self) {
+        self.pending_scroll.set(None);
     }
 
     pub(super) fn on_wrap_toggled(&mut self) {
@@ -464,14 +484,27 @@ impl DiffList {
         self.scroll_x.reset();
         self.rows = Rc::new(Vec::new());
         self.diffs = Rc::new(Vec::new());
-        self.loaded_diffs.clear();
-        self.loaded_bytes = 0;
-        self.loaded_from = None;
         self.file_row_spans.clear();
         self.visible_range.set((0, 0));
         self.last_follow_queries.clear();
         self.last_follow_active = false;
         self.last_key = None;
+        self.last_files_loaded = 0;
+        self.pending_scroll.set(None);
+    }
+
+    fn sync_visible_from_list(&self) {
+        let count = self.rows.len();
+        if count == 0 {
+            self.visible_range.set((0, 0));
+            return;
+        }
+        let top = self.list.logical_scroll_top().item_ix.min(count - 1);
+        let (prev_start, prev_end) = self.visible_range.get();
+        if top != prev_start || prev_end <= prev_start {
+            let end = top.saturating_add(ESTIMATED_VISIBLE_ROWS).min(count);
+            self.visible_range.set((top, end));
+        }
     }
 
     fn prepare_for_looked(
@@ -496,61 +529,12 @@ impl DiffList {
         prepared
     }
 
-    fn remember_loaded(&mut self, open: &Value, looked: Arc<Looked>, approx_bytes: usize) {
-        if let Some(existing) = self.loaded_diffs.get(open)
-            && Arc::ptr_eq(&existing.looked, &looked)
-        {
-            return;
-        }
-        if let Some(old) = self.loaded_diffs.remove(open) {
-            self.loaded_bytes = self.loaded_bytes.saturating_sub(old.approx_bytes);
-        }
-        self.loaded_bytes = self.loaded_bytes.saturating_add(approx_bytes);
-        self.loaded_diffs.insert(
-            open.clone(),
-            LoadedDiff {
-                looked,
-                approx_bytes,
-            },
-        );
-        self.trim_loaded_cache();
-    }
-
-    fn trim_loaded_cache(&mut self) {
-        if self.loaded_bytes <= LOADED_DIFFS_MAX_BYTES || self.loaded_diffs.len() <= 2 {
-            return;
-        }
-        let (vis_start, vis_end) = self.visible_range.get();
-        let center = (vis_start + vis_end) / 2;
-        let mut by_distance: Vec<(usize, Value)> = self
-            .loaded_diffs
-            .keys()
-            .map(|open| {
-                let dist = self
-                    .file_row_spans
-                    .iter()
-                    .find(|(key, _)| key == open)
-                    .map(|(_, span)| span_distance(span, center))
-                    .unwrap_or(usize::MAX);
-                (dist, open.clone())
-            })
-            .collect();
-        by_distance.sort_by_key(|a| std::cmp::Reverse(a.0));
-        for (_, open) in by_distance {
-            if self.loaded_bytes <= LOADED_DIFFS_MAX_BYTES || self.loaded_diffs.len() <= 2 {
-                break;
-            }
-            if let Some(removed) = self.loaded_diffs.remove(&open) {
-                self.loaded_bytes = self.loaded_bytes.saturating_sub(removed.approx_bytes);
-            }
-        }
-    }
-
     fn sync_rows(
         &mut self,
         new_rows: Vec<DiffListRow>,
         new_diffs: Vec<Rc<PreparedDiff>>,
         filter_handles: &HashMap<String, FocusHandle>,
+        files_loaded: usize,
     ) {
         let max_width = new_diffs
             .iter()
@@ -562,10 +546,16 @@ impl DiffList {
             .fold(px(0.), Pixels::max);
         self.scroll_x.set_content_width(max_width);
 
+        let files_changed = files_loaded != self.last_files_loaded;
+        self.last_files_loaded = files_loaded;
+
         let old_rows = &self.rows;
         let (old_range, new_range) = diff_row_slice(old_rows, &new_rows);
         if old_range.is_empty() && new_range.is_empty() {
             self.diffs = Rc::new(new_diffs);
+            if files_changed {
+                self.remeasure_embedded_views();
+            }
             return;
         }
 
@@ -588,15 +578,31 @@ impl DiffList {
 
         self.rows = Rc::new(new_rows);
         self.diffs = Rc::new(new_diffs);
+        if files_changed {
+            self.remeasure_embedded_views();
+        }
     }
 
-    fn apply_pending_scroll(
-        &mut self,
-        wrap: bool,
-        entity: WeakEntity<PanelView>,
-        window: &mut Window,
-    ) {
-        if self.rows.is_empty() || self.pending_scroll.is_none() {
+    fn remeasure_embedded_views(&self) {
+        for (ix, row) in self.rows.iter().enumerate() {
+            if matches!(
+                row,
+                DiffListRow::Preamble { .. } | DiffListRow::UnfoldedOther { .. }
+            ) {
+                self.list.remeasure_items(ix..ix + 1);
+            }
+        }
+    }
+
+    fn apply_pending_scroll(&self, wrap: bool, entity: WeakEntity<PanelView>, window: &mut Window) {
+        if self.list.is_scrollbar_dragging() {
+            self.pending_scroll.set(None);
+            return;
+        }
+        let Some(offset) = self.pending_scroll.get() else {
+            return;
+        };
+        if self.rows.is_empty() {
             return;
         }
         if self.list.viewport_bounds().size.height <= px(0.) {
@@ -605,14 +611,20 @@ impl DiffList {
             });
             return;
         }
-        let Some(offset) = self.pending_scroll.take() else {
-            return;
-        };
         if offset.y < px(0.) {
             self.list.set_offset_from_scrollbar(point(px(0.), offset.y));
         }
         if !wrap && offset.x < px(0.) {
             self.scroll_x.set_offset(point(offset.x, px(0.)));
+        }
+        let has_loading = self
+            .rows
+            .iter()
+            .any(|row| matches!(row, DiffListRow::UnfoldedLoading { .. }));
+        let target_y = (-offset.y).max(px(0.));
+        let reached = self.list.max_offset_for_scrollbar().y >= target_y;
+        if !has_loading || reached {
+            self.pending_scroll.set(None);
         }
     }
 }
@@ -732,6 +744,23 @@ fn looked_in(now: &Shows<Looked>) -> Option<&Arc<Looked>> {
         Shows::Here { answer, .. } | Shows::Before { answer, .. } => Some(answer),
         Shows::NotYet { .. } | Shows::Not { .. } => None,
     }
+}
+
+fn flush_preamble(pending: &mut Vec<(String, View)>, rows: &mut Vec<DiffListRow>) {
+    if pending.is_empty() {
+        return;
+    }
+    if pending.len() == 1 {
+        let (key, view) = pending.remove(0);
+        rows.push(DiffListRow::Preamble { view, key });
+        return;
+    }
+    let key = pending[0].0.clone();
+    let children = pending.drain(..).map(|(_, view)| view).collect();
+    rows.push(DiffListRow::Preamble {
+        view: View::Column { children },
+        key,
+    });
 }
 
 fn push_diff_rows(
@@ -887,8 +916,10 @@ impl PanelView {
         }
         self.diff_list.scroll_handler_wired = true;
         let visible_range = self.diff_list.visible_range.clone();
+        let pending_scroll = self.diff_list.pending_scroll.clone();
         let entity = cx.entity().downgrade();
         self.diff_list.list.set_scroll_handler(move |event, _, cx| {
+            pending_scroll.set(None);
             let next = (event.visible_range.start, event.visible_range.end);
             let prev = visible_range.replace(next);
             if prev != next {
@@ -904,6 +935,21 @@ impl PanelView {
         });
     }
 
+    fn unfolded_looked_for(&self, open: &Value, cx: &App) -> (Shows<Looked>, Option<Arc<Looked>>) {
+        let query = LookAtPanel {
+            thread: self.thread,
+            panel: self.panel.clone(),
+            at: Some(open.clone()),
+            page_hash: None,
+            supports_prompt: false,
+        };
+        let now = self.unfolded_views.now(&query);
+        let looked = looked_in(&now)
+            .cloned()
+            .or_else(|| self.hub.read(cx).board.cached(&query));
+        (now, looked)
+    }
+
     pub(super) fn render_diff_list_view(
         &mut self,
         looked: &Arc<Looked>,
@@ -917,10 +963,9 @@ impl PanelView {
         let spots = ctx.spots.clone();
         self.wire_diff_scroll_handler(cx);
 
-        if self.diff_list.loaded_from.as_deref() != Some(looked.from.as_str()) {
-            self.diff_list.loaded_diffs.clear();
-            self.diff_list.loaded_bytes = 0;
-            self.diff_list.loaded_from = Some(looked.from.clone());
+        self.diff_list.sync_visible_from_list();
+        if self.unfolded.len() > MOST_LIVE_QUERIES {
+            self.follow_unfolded(cx);
         }
 
         let wrap = !self.diff_nowrap;
@@ -955,10 +1000,11 @@ impl PanelView {
                     can_open_file,
                 });
                 let file_id = hash_u64(&(key, path));
-                push_diff_rows(&mut rows, &mut diffs, prepared, file_id, 0, true);
+                push_diff_rows(&mut rows, &mut diffs, prepared, file_id, 1, true);
                 rows.push(DiffListRow::BottomPad);
             } else {
-                let mut file_ordinal = 0_usize;
+                let mut file_ordinal = 1_usize;
+                let mut pending_preamble = Vec::new();
                 self.build_unfolding_rows(
                     view,
                     key,
@@ -967,6 +1013,7 @@ impl PanelView {
                     &holes,
                     &spots,
                     &mut file_ordinal,
+                    &mut pending_preamble,
                     &mut rows,
                     &mut diffs,
                     &mut filter_handles,
@@ -974,13 +1021,16 @@ impl PanelView {
                     window,
                     cx,
                 );
+                flush_preamble(&mut pending_preamble, &mut rows);
                 rows.push(DiffListRow::BottomPad);
             }
 
             self.diff_list.file_row_spans = file_row_spans;
-            self.diff_list.sync_rows(rows, diffs, &filter_handles);
+            self.diff_list
+                .sync_rows(rows, diffs, &filter_handles, self.files.len());
             self.diff_list.last_key = Some(next_key);
 
+            self.diff_list.sync_visible_from_list();
             if self.unfolded.len() > MOST_LIVE_QUERIES {
                 self.follow_unfolded(cx);
             }
@@ -988,8 +1038,14 @@ impl PanelView {
 
         self.diff_list
             .apply_pending_scroll(wrap, cx.entity().downgrade(), window);
+        self.diff_list.sync_visible_from_list();
+        self.diff_list.scroll_x.sync_viewport();
+        if self.unfolded.len() > MOST_LIVE_QUERIES {
+            self.follow_unfolded(cx);
+        }
 
         let scroll_x = self.diff_list.scroll_x.clone();
+        let current_scroll_x = scroll_x.scroll_x();
         let list_state = self.diff_list.list.clone();
         let rows_rc = self.diff_list.rows.clone();
         let diffs_rc = self.diff_list.diffs.clone();
@@ -1004,7 +1060,7 @@ impl PanelView {
                     row,
                     &diffs_rc,
                     !this.diff_nowrap,
-                    this.diff_list.scroll_x.scroll_x(),
+                    current_scroll_x,
                     &holes,
                     &spots,
                     window,
@@ -1013,37 +1069,58 @@ impl PanelView {
             }),
         );
 
-        let wheel_scroll_x = scroll_x.clone();
+        let capture_scroll_x = scroll_x.clone();
+        let capture_pending = self.diff_list.pending_scroll.clone();
+        let is_nowrap = self.diff_nowrap;
+        let wheel_capture = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let capture_scroll_x = capture_scroll_x.clone();
+                let capture_pending = capture_pending.clone();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                        return;
+                    }
+                    capture_pending.set(None);
+                    if !is_nowrap {
+                        return;
+                    }
+                    let delta = event.delta.pixel_delta(px(SCROLL_WHEEL_LINE_PX));
+                    if event.modifiers.shift && delta.y != px(0.) {
+                        if capture_scroll_x.scroll_by(delta.y) {
+                            window.refresh();
+                        }
+                        cx.stop_propagation();
+                    } else if delta.x != px(0.) && capture_scroll_x.scroll_by(delta.x) {
+                        window.refresh();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+
         let key_list = list_state.clone();
+        let key_pending = self.diff_list.pending_scroll.clone();
         let sel_id = SharedString::from(format!("diff-list-sel-{}", self.panel));
 
         div()
             .id("tool")
             .relative()
             .size_full()
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
-                if !this.diff_nowrap {
-                    return;
-                }
-                let delta = event.delta.pixel_delta(px(SCROLL_WHEEL_LINE_PX));
-                let dx = if delta.x != px(0.) {
-                    delta.x
-                } else if event.modifiers.shift && delta.y != px(0.) {
-                    delta.y
-                } else {
-                    px(0.)
-                };
-                if dx != px(0.) && wheel_scroll_x.scroll_by(dx) {
-                    cx.notify();
-                }
-            }))
-            .capture_key_down(cx.listener(move |_, event, _, cx| {
+            .capture_key_down(cx.listener(move |this, event, _, cx| {
                 if scrolls_by_page(&key_list, event) {
+                    key_pending.set(None);
+                    this.diff_list.sync_visible_from_list();
+                    if this.unfolded.len() > MOST_LIVE_QUERIES {
+                        this.follow_unfolded(cx);
+                    }
                     cx.stop_propagation();
                     cx.notify();
                 }
             }))
             .child(rendered_list.size_full())
+            .child(wheel_capture)
             .vertical_scrollbar(&list_state)
             .when(!wrap, |el| el.horizontal_scrollbar(&scroll_x))
             .contain_text_selection(sel_id)
@@ -1063,28 +1140,19 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> DiffListKey {
-        let mut filters = Vec::new();
         if standalone_diff_in(view).is_none() {
-            self.collect_filter_words(view, key, holes, spots, &mut filters, window, cx);
+            self.ensure_filter_fields(view, key, holes, spots, window, cx);
         }
+        let fields = self
+            .fields
+            .iter()
+            .map(|(k, field)| (k.clone(), field.read(cx).value().to_string()))
+            .collect();
         let unfolded_states = self
             .unfolded
             .iter()
             .map(|open| {
-                let query = LookAtPanel {
-                    thread: self.thread,
-                    panel: self.panel.clone(),
-                    at: Some(open.clone()),
-                    page_hash: None,
-                    supports_prompt: false,
-                };
-                let now = self.unfolded_views.now(&query);
-                let cached = looked_in(&now).cloned().or_else(|| {
-                    self.diff_list
-                        .loaded_diffs
-                        .get(open)
-                        .map(|entry| entry.looked.clone())
-                });
+                let (now, cached) = self.unfolded_looked_for(open, cx);
                 if let Some(ans) = cached {
                     UnfoldedKeyState::Loaded(Arc::as_ptr(&ans) as usize)
                 } else {
@@ -1100,27 +1168,26 @@ impl PanelView {
             view_ptr: Arc::as_ptr(looked) as usize,
             wrap,
             can_open_file,
-            filters,
+            files_loaded: self.files.len(),
+            fields,
             unfolded: self.unfolded.clone(),
             unfolded_states,
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "internal filter helper")]
-    fn collect_filter_words(
+    fn ensure_filter_fields(
         &mut self,
         view: &View,
         key: &str,
         holes: &ui::Holes,
         spots: &ui::Spots,
-        out: &mut Vec<(String, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let View::Column { children } = view {
             for (at, child) in children.iter().enumerate() {
                 let child_key = format!("{key}.{at}");
-                self.collect_filter_words(child, &child_key, holes, spots, out, window, cx);
+                self.ensure_filter_fields(child, &child_key, holes, spots, window, cx);
             }
             return;
         }
@@ -1137,8 +1204,7 @@ impl PanelView {
         if let Some(label) = filter_label {
             let entity = cx.entity();
             let mut host = PanelViewHost::new(self, entity, holes.clone(), spots.clone());
-            let field = view::find_field(&mut host, key, &label, window, cx);
-            out.push((key.to_owned(), field.read(cx).value().to_string()));
+            let _ = view::find_field(&mut host, key, &label, window, cx);
         }
     }
 
@@ -1152,6 +1218,7 @@ impl PanelView {
         holes: &ui::Holes,
         spots: &ui::Spots,
         file_ordinal: &mut usize,
+        pending_preamble: &mut Vec<(String, View)>,
         rows: &mut Vec<DiffListRow>,
         diffs: &mut Vec<Rc<PreparedDiff>>,
         filter_handles: &mut HashMap<String, FocusHandle>,
@@ -1170,6 +1237,7 @@ impl PanelView {
                     holes,
                     spots,
                     file_ordinal,
+                    pending_preamble,
                     rows,
                     diffs,
                     filter_handles,
@@ -1182,12 +1250,11 @@ impl PanelView {
         }
 
         let Some(file_rows) = unfolding_rows(view) else {
-            rows.push(DiffListRow::Preamble {
-                view: view.clone(),
-                key: key.to_owned(),
-            });
+            pending_preamble.push((key.to_owned(), view.clone()));
             return;
         };
+
+        flush_preamble(pending_preamble, rows);
 
         let find = match view {
             View::Rows { find, .. } => find.as_deref(),
@@ -1262,20 +1329,7 @@ impl PanelView {
             });
 
             if is_open && let Some(open) = &row.open {
-                let query = LookAtPanel {
-                    thread: self.thread,
-                    panel: self.panel.clone(),
-                    at: Some(open.clone()),
-                    page_hash: None,
-                    supports_prompt: false,
-                };
-                let now = self.unfolded_views.now(&query);
-                let looked = looked_in(&now).cloned().or_else(|| {
-                    self.diff_list
-                        .loaded_diffs
-                        .get(open)
-                        .map(|cached| cached.looked.clone())
-                });
+                let (now, looked) = self.unfolded_looked_for(open, cx);
                 if let Some(looked) = looked {
                     match &looked.is {
                         Saw::View(inner_view) => match inner_view.as_ref() {
@@ -1289,11 +1343,6 @@ impl PanelView {
                                     &looked,
                                     effective_path,
                                     text,
-                                );
-                                self.diff_list.remember_loaded(
-                                    open,
-                                    looked.clone(),
-                                    prepared.approx_bytes,
                                 );
                                 let file_id = hash_u64(&card_key);
                                 push_diff_rows(
@@ -1490,6 +1539,7 @@ impl PanelView {
                     if let Some(open) = open_for_toggle.clone() {
                         toggle_entity.update(cx, |this, cx| {
                             this.toggle_unfolded(open);
+                            this.diff_list.sync_visible_from_list();
                             this.follow_unfolded(cx);
                             cx.notify();
                         });
@@ -1779,7 +1829,8 @@ fn render_unfolded_error(
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_row_slice, select_active_unfolded};
+    use super::{DiffList, DiffListRow, diff_row_slice, flush_preamble, select_active_unfolded};
+    use meh_proto::ui::View;
     use serde_json::json;
 
     #[test]
@@ -1836,13 +1887,64 @@ mod tests {
 
         scroll.set_offset(point(px(-120.), px(0.)));
         assert_eq!(scroll.scroll_x(), px(120.));
+        scroll.set_content_width(px(60.));
+        assert_eq!(scroll.scroll_x(), px(60.));
         scroll.reset();
         assert_eq!(scroll.scroll_x(), px(0.));
     }
 
     #[test]
+    fn reset_for_navigation_clears_pending_scroll_and_sync_tracks_logical_top() {
+        use gpui_kit::{ListOffset, point, px};
+        use std::collections::HashMap;
+
+        let mut diff_list = DiffList::default();
+        diff_list.set_pending_scroll(point(px(0.), px(-400.)));
+        diff_list.reset_for_navigation();
+        assert!(diff_list.pending_scroll.get().is_none());
+
+        let rows: Vec<DiffListRow> = (0..100).map(|_| DiffListRow::BottomPad).collect();
+        diff_list.sync_rows(rows, Vec::new(), &HashMap::new(), 0);
+        diff_list.list.scroll_to(ListOffset {
+            item_ix: 60,
+            offset_in_item: px(0.),
+        });
+        diff_list.sync_visible_from_list();
+        assert_eq!(diff_list.visible_range.get(), (60, 100));
+    }
+
+    #[test]
+    fn consecutive_preamble_views_stay_grouped_in_a_column() {
+        let mut pending = vec![
+            (
+                "k.0".to_owned(),
+                View::Heading {
+                    text: "One".to_owned(),
+                },
+            ),
+            (
+                "k.1".to_owned(),
+                View::Quiet {
+                    text: "Two".to_owned(),
+                },
+            ),
+        ];
+        let mut rows = Vec::new();
+        flush_preamble(&mut pending, &mut rows);
+        assert!(pending.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(
+            &rows[0],
+            DiffListRow::Preamble {
+                view: View::Column { children },
+                ..
+            } if children.len() == 2
+        ));
+    }
+
+    #[test]
     fn list_state_splices_50k_rows_incrementally() {
-        use super::{DiffList, DiffListRow, push_diff_rows};
+        use super::push_diff_rows;
         use crate::panel::code::PreparedDiff;
         use std::{collections::HashMap, rc::Rc};
 
@@ -1855,7 +1957,7 @@ mod tests {
         let mut diff_list = DiffList::default();
         let mut rows = Vec::new();
         let mut diffs = Vec::new();
-        for file in 0..10 {
+        for file in 1..=10 {
             push_diff_rows(
                 &mut rows,
                 &mut diffs,
@@ -1867,13 +1969,13 @@ mod tests {
         }
         let total_rows = rows.len();
         assert!(total_rows > 50_000);
-        diff_list.sync_rows(rows.clone(), diffs.clone(), &HashMap::new());
+        diff_list.sync_rows(rows.clone(), diffs.clone(), &HashMap::new(), 0);
         assert_eq!(diff_list.list.item_count(), total_rows);
 
         let mut rows_after_collapse = Vec::new();
         let mut diffs_after_collapse = Vec::new();
         rows_after_collapse.push(DiffListRow::NoMatches);
-        for file in 1..10 {
+        for file in 2..=10 {
             push_diff_rows(
                 &mut rows_after_collapse,
                 &mut diffs_after_collapse,
@@ -1883,11 +1985,16 @@ mod tests {
                 false,
             );
         }
-        let (old_range, new_range) = super::diff_row_slice(&rows, &rows_after_collapse);
+        let (old_range, new_range) = diff_row_slice(&rows, &rows_after_collapse);
         assert_eq!(old_range.start, 0);
         assert_eq!(old_range.len(), 5002);
         assert_eq!(new_range.len(), 1);
-        diff_list.sync_rows(rows_after_collapse, diffs_after_collapse, &HashMap::new());
+        diff_list.sync_rows(
+            rows_after_collapse,
+            diffs_after_collapse,
+            &HashMap::new(),
+            0,
+        );
         assert_eq!(diff_list.list.item_count(), total_rows - 5001);
     }
 }
