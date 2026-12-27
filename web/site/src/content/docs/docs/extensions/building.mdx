@@ -269,7 +269,7 @@ Adds a search box above a view for results that aren't loaded yet. As someone ty
 <Part is="html">
 `ui.html({ data, threads, text })`
 
-[HTML and code of your own](#html-of-your-own), for what the built-in parts can't show. It fills the view, so it can't go inside `ui.column`, though `ui.under` can wrap it.
+Experimental. [HTML and code of your own](#html-of-your-own), for what the built-in parts can't show. It fills the view, so it can't go inside `ui.column`, though `ui.under` can wrap it.
 </Part>
 
 ### Rows
@@ -409,6 +409,9 @@ stays visible while a picker update loads, and clears immediately when the sign-
 while trying an extension because there is no sign-in yet.
 
 ## HTML of your own<a id="graphs" /><a id="boxes" />
+
+HTML views and the related multi-page, local SQLite, and prompt-handoff APIs (`pages`, `database`, and `meh.open({ prompt })`) are
+experimental and may change while we test them in the [Sentry](/docs/extensions/sentry/) extension.
 
 A panel or a page can also be drawn by HTML, CSS and code that you bring, for example for a map, a graph or a board. Use it only for what the
 [parts](#drawing) can't show, because those fit every app without any work. It isn't for settings.
@@ -1211,8 +1214,8 @@ words are meh's, so an author can't add to them or make them sound milder.
 | `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
 | `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
 | `"threads": true` | See the threads in a project | Their titles, what state they're in and which started which. Not what's said in them |
-| `"html": true` | Show its own HTML pages | For [HTML of your own](#html-of-your-own) |
-| `"thread_activity": true` | See what threads did | Only for its [HTML](#html-of-your-own). `main.ts` doesn't get it, nor does an agent |
+| `"html": true` | Show its own HTML pages | Experimental. For [HTML of your own](#html-of-your-own) |
+| `"thread_activity": true` | See what threads did | Experimental. Only for its [HTML](#html-of-your-own). `main.ts` doesn't get it, nor does an agent |
 | `"say": true` | Send messages and start threads | Only after a click |
 
 </div>
