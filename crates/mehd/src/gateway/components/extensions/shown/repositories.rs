@@ -4,9 +4,12 @@ use super::{
     asking::repository_url,
     button, in_one_line, says,
 };
-use meh_link::api::extensions::{
-    RemoveRepository,
-    shown::{Button, Does, Question, Repository, Row, Says, Tone},
+use meh_link::api::{
+    extensions::{
+        RemoveRepository,
+        shown::{Button, Does, Repository, Row, Says, Tone},
+    },
+    permissions::Question,
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, own_id},

@@ -8,9 +8,12 @@ use crate::gateway::{
         add_from_repository, get_extension, get_extensions, remove_repository,
     },
 };
-use meh_link::api::extensions::{
-    AddRepository, ExtensionOn, GetExtension, GetExtensions,
-    shown::{Another, Button, Does, Extensions, Page, Question, Repository, Row},
+use meh_link::api::{
+    extensions::{
+        AddRepository, ExtensionOn, GetExtension, GetExtensions,
+        shown::{Another, Button, Does, Extensions, Page, Repository, Row},
+    },
+    permissions::Question,
 };
 use meh_proto::{
     extension::{Origin, SERVERS},

@@ -1,11 +1,8 @@
-use super::{
-    lines::{side_by_side, source_link},
-    runs_on::ON_A_PAGE,
-    why_not,
-};
+use super::{runs_on::ON_A_PAGE, why_not};
 use crate::{
     emblem,
     look::look,
+    question::{side_by_side, source_link},
     rows::{Head, Row, group, needs_you, section_of},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
@@ -16,8 +13,9 @@ use meh_link::api::{
     exports::GoesTo,
     extensions::{
         TurnOption,
-        shown::{self, Button, Choice, Gets, Page, Tone},
+        shown::{Button, Choice, Gets, Page, Tone},
     },
+    permissions::Line,
     work::{self, Key},
 };
 use meh_proto::extension::ExtensionId;
@@ -199,7 +197,7 @@ impl Shell {
     }
 
     fn what_agents_get(&self, at: usize, it: &Gets, cx: &mut Context<Self>) -> Stateful<Div> {
-        let shown::Line {
+        let Line {
             icon, words, more, ..
         } = it.line.clone();
         let row = Row::new(words)

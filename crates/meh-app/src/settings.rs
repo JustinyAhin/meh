@@ -4,7 +4,7 @@ mod credits;
 mod devices;
 mod extensions;
 pub use devices::is_slow;
-pub use extensions::{Take, asked};
+pub use extensions::Take;
 pub use profiles::Unfolded;
 mod general;
 pub mod habitat;

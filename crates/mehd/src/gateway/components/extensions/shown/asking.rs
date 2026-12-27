@@ -5,8 +5,9 @@ use meh_link::{
         Scope,
         extensions::{
             AddExtension, AddFromRepository, ExtensionFrom, Yours,
-            shown::{Adds, Another, Asked, Button, Does, Question, Source},
+            shown::{Adds, Another, Button, Does},
         },
+        permissions::{Asked, Question, Source},
         threads::LetTrialRun,
         views::KeepTried,
     },
@@ -133,6 +134,7 @@ impl Shown {
             adds_an_agent: it.listed.kind == Kind::Agent,
             extensions: vec![it.asked(settings, false)?],
             source: it.offer.source.as_ref().map(source_of),
+            asker: None,
         };
         let does = it.adds_it(settings);
         Some(Button {

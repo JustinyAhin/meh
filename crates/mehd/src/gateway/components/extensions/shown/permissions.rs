@@ -3,7 +3,7 @@ mod gains;
 use gains::Gain;
 use meh_link::{
     agent_words::shown_with,
-    api::extensions::shown::{Asked, Line},
+    api::permissions::{Asked, Line},
     shared::State,
 };
 use meh_proto::{
@@ -329,7 +329,7 @@ fn marked<T: PartialEq>(all: &[T], had: Option<&[T]>, says: impl Fn(&T) -> Line)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::extensions::shown::ICONS;
+    use meh_link::api::permissions::ICONS;
     use meh_proto::extension::{API, Brings, Package, Tools};
     use serde_json::{Value, json};
     use std::collections::BTreeMap;

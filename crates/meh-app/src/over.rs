@@ -5,8 +5,9 @@ use crate::{
     names::{self, Named as _},
     notifications,
     picker::{self, Picking},
+    question::DrawnQuestion,
     rows::needs_you,
-    settings::{asked, habitat::HabitatOf, themes},
+    settings::{habitat::HabitatOf, themes},
     setup::Setup,
     shell::{At, Shell},
     skill_dialog::SkillDialog,
@@ -26,7 +27,7 @@ use meh_client::query::LiveQuery;
 use meh_client::skills::Usage;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
-use meh_link::{api::extensions::shown::Question, client::ClientError, find::score};
+use meh_link::{api::permissions::Question, client::ClientError, find::score};
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::drawn::Tone, profile::Harness, thread::State,
 };
@@ -371,7 +372,6 @@ pub struct Dialog {
     opened: usize,
     pub title: String,
     pub text: String,
-    is_experimental: bool,
     question: Option<Box<Question>>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
@@ -820,7 +820,6 @@ impl Shell {
             opened: self.next_opened(),
             title: title.into(),
             text: text.into(),
-            is_experimental: false,
             question: None,
             commands,
             scroll: ScrollHandle::new(),
@@ -880,7 +879,6 @@ impl Shell {
             cx,
         );
         if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.is_experimental = it.is_experimental;
             dialog.question = Some(Box::new(it));
             dialog.removes = removes;
         }
@@ -940,7 +938,6 @@ impl Shell {
             opened: self.next_opened(),
             title: title.into(),
             text: String::new(),
-            is_experimental: false,
             question: None,
             commands: vec![],
             scroll: ScrollHandle::new(),
@@ -1787,17 +1784,20 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
         let (width, around) = match dialog.question.is_none() {
             true => (px(400.), px(400.)),
             false => (px(480.), px(364.)),
         };
         let details_height = (window.viewport_size().height - around).clamp(px(140.), px(460.));
-        let details = dialog
-            .question
-            .as_deref()
-            .map(|it| asked(it, cx))
-            .unwrap_or_default();
+        let DrawnQuestion {
+            heading,
+            text,
+            details,
+            button,
+        } = match dialog.question.as_deref() {
+            Some(question) => DrawnQuestion::of(question, cx),
+            None => DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, cx),
+        };
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
             .key_context("List")
@@ -1805,27 +1805,8 @@ impl Shell {
             .w(width)
             .p(px(18.))
             .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().min_w_0().child(dialog.title.clone()))
-                    .children(dialog.is_experimental.then(|| {
-                        let mark = ui::experimental(cx);
-                        mark.font_weight(FontWeight::NORMAL)
-                    })),
-            )
-            .when(!dialog.text.is_empty(), |popup| {
-                popup.child(
-                    div()
-                        .text_color(look.quiet)
-                        .line_height(relative(1.5))
-                        .child(dialog.text.clone()),
-                )
-            })
+            .child(heading.gap(px(8.)))
+            .children(text)
             .when(
                 !dialog.commands.is_empty() || !details.is_empty(),
                 |popup| {
@@ -1879,7 +1860,7 @@ impl Shell {
                         ),
                     })
                     .child(
-                        ui::button("agree", dialog.button.clone(), Weight::Main, cx)
+                        ui::button("agree", button, Weight::Main, cx)
                             .when(!dialog.is_ready(), |button| button.opacity(0.5))
                             .children(names::off(!dialog.is_ready()))
                             .children(ui::working(dialog.waits, Weight::Main, cx))

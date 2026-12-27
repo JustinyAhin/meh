@@ -1,6 +1,10 @@
 use super::{AddExtension, AddFromRepository, CheckExtension, RemoveRepository};
 use crate::api::{
-    agents::InstallAgent, threads::LetTrialRun, updates::UpdateCommand, views::KeepTried,
+    agents::InstallAgent,
+    permissions::{Line, Question, Source},
+    threads::LetTrialRun,
+    updates::UpdateCommand,
+    views::KeepTried,
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -31,15 +35,6 @@ pub struct Repository {
     pub about: String,
     pub says: Option<Says>,
     pub remove: Option<Button>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Source {
-    pub repository: String,
-    pub detail: String,
-    pub words: String,
-    pub url: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,57 +150,6 @@ pub struct Adds {
     pub name: String,
     #[serde(flatten)]
     pub adds: AddExtension,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Question {
-    pub title: String,
-    pub text: String,
-    pub is_experimental: bool,
-    pub button: String,
-    pub adds_an_agent: bool,
-    pub extensions: Vec<Asked>,
-    pub source: Option<Source>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Asked {
-    pub name: String,
-    pub brings: Vec<Line>,
-    pub may: Vec<Line>,
-    pub runs: Option<String>,
-}
-
-pub const ICONS: [&str; 17] = [
-    "app-window",
-    "bot",
-    "code-xml",
-    "diff",
-    "file-text",
-    "key",
-    "layout-dashboard",
-    "log-in",
-    "message-square",
-    "network",
-    "panel-right",
-    "pencil",
-    "plug",
-    "send",
-    "square-terminal",
-    "terminal",
-    "wrench",
-];
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Line {
-    pub icon: String,
-    pub words: String,
-    pub more: Option<String>,
-    pub is_new: bool,
-    pub is_program: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

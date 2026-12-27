@@ -1,8 +1,9 @@
-use super::{lines::asked, runs_on::IN_A_DIALOG};
+use super::runs_on::IN_A_DIALOG;
 use crate::{
     look::look,
     names::{self, Named as _},
     over::{centred, scroll_bar},
+    question::{DrawnQuestion, heading},
     setup::{TO_ADD_A_PROFILE, top_of_a_setup},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
@@ -13,8 +14,9 @@ use meh_link::{
     api::{
         extensions::{
             SetUpExtension, SetupBegun,
-            shown::{Adds, Another, OnceAdded, Page, Question},
+            shown::{Adds, Another, OnceAdded, Page},
         },
+        permissions::Question,
         todos::What,
     },
     shared::Whose,
@@ -118,11 +120,6 @@ fn two_lines(
 fn quiet_icon(name: &str, cx: &App) -> AnyElement {
     let icon = ui::icon(name).text_color(look(cx).quiet);
     icon.into_any_element()
-}
-
-fn words(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let text = ui::quiet(text, cx).line_height(relative(1.5));
-    text.flex_none().pb(px(10.)).into_any_element()
 }
 
 impl Shell {
@@ -381,21 +378,23 @@ impl Shell {
                 format!("Set up {name}")
             }
         };
-        let is_experimental =
-            matches!(&dialog.step, Step::Add { asks, .. } if asks.is_experimental);
-        let body = match &dialog.step {
+        let (heading, body, agrees) = match &dialog.step {
             Step::Add { asks, .. } => {
-                let about = words(asks.text.clone(), cx);
-                let asked = asked(asks, cx).into_iter();
-                [about].into_iter().chain(asked).collect()
+                let DrawnQuestion {
+                    heading,
+                    text,
+                    details,
+                    button,
+                } = DrawnQuestion::of(asks, cx);
+                let text = text.map(|text| text.flex_none().pb(px(10.)).into_any_element());
+                (heading, text.into_iter().chain(details).collect(), button)
             }
-            Step::SetUp { .. } => self.render_set_up(dialog.id, cx),
+            Step::SetUp { .. } => {
+                let body: Vec<_> = self.render_set_up(dialog.id, cx);
+                (heading(&title), body, String::new())
+            }
         };
         let foot = self.foot_of(dialog);
-        let agrees = match &dialog.step {
-            Step::Add { asks, .. } => asks.button.clone(),
-            Step::SetUp { .. } => String::new(),
-        };
         let is_adding = matches!(foot, Foot::Add { is_adding: true });
         let cancel = matches!(foot, Foot::Add { .. }).then(|| {
             let words = if is_adding { "Close" } else { "Cancel" };
@@ -478,21 +477,7 @@ impl Shell {
             .h(height)
             .p(inset)
             .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .min_h(px(28.))
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().min_w_0().truncate().child(title))
-                    .children(is_experimental.then(|| {
-                        let mark = ui::experimental(cx);
-                        mark.font_weight(FontWeight::NORMAL)
-                    })),
-            )
+            .child(heading.flex_none().gap(px(6.)).min_h(px(28.)))
             .child(body)
             .children(
                 dialog

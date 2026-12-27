@@ -9,7 +9,8 @@ use crate::now_ms;
 use meh_link::{
     api::{
         Index,
-        extensions::shown::{Button, Choice, Does, Gets, Page, Question, Source},
+        extensions::shown::{Button, Choice, Does, Gets, Page},
+        permissions::{Question, Source},
         settings::Change,
         updates::UpdateCommand,
     },

@@ -4,9 +4,12 @@ use crate::gateway::{
     components::extensions::requests::{get_extension, get_extensions},
 };
 use meh_link::{
-    api::extensions::{
-        GetExtension, GetExtensions,
-        shown::{Another, Button, Extensions, Line, Page},
+    api::{
+        extensions::{
+            GetExtension, GetExtensions,
+            shown::{Another, Button, Extensions, Page},
+        },
+        permissions::Line,
     },
     pairing::DeviceKind,
 };

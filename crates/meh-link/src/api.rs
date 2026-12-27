@@ -23,6 +23,7 @@ pub mod moving;
 pub mod notifications;
 pub mod order;
 pub mod parcels;
+pub mod permissions;
 pub mod profiles;
 pub mod projects;
 pub mod provider_keys;

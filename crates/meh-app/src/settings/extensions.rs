@@ -1,12 +1,10 @@
 mod buttons;
 mod dialog;
-mod lines;
 mod page;
 mod repositories;
 mod runs_on;
 
 pub use buttons::{State as Shown, Take};
-pub use lines::asked;
 
 use crate::{
     look::{button_ground, look},

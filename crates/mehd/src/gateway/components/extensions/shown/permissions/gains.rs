@@ -1,5 +1,5 @@
 use super::{Works, and, line};
-use meh_link::{agent_words::shown_with, api::extensions::shown::Line, shared::State};
+use meh_link::{agent_words::shown_with, api::permissions::Line, shared::State};
 use meh_proto::{
     extension::{Brings, Needs, Tools},
     profile::{Harness, Site},
