@@ -1,7 +1,6 @@
 mod approval;
 mod edits;
 mod facts;
-mod for_nobody;
 mod goal;
 mod hold;
 mod interrupt;
@@ -10,6 +9,7 @@ mod letting_go;
 mod next;
 mod pull_request;
 mod question;
+mod quiet_turn;
 mod stays_open;
 mod steady;
 mod waits;
@@ -18,7 +18,6 @@ mod worktree;
 pub use approval::Approval;
 pub use edits::Edits;
 pub use facts::{Decided, Fact, Known, Seen as SeenPr, Told as ToldOfPr, decides};
-pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};
 pub use goal::{GoalTurns, goes_on_for_its_goal, is_after_its_goal};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use interrupt::Interrupt;
@@ -33,6 +32,7 @@ pub use pull_request::{
     has_to_be_looked_for, is_known, waits_for_its_pull_request, was_set_back,
 };
 pub use question::{Question, Withdraws};
+pub use quiet_turn::{WAKE_QUIET_HINT, can_stay_quiet, is_quiet_turn};
 pub use stays_open::{StaysOpen, stays_open};
 pub use steady::SteadyClock;
 pub use waits::{

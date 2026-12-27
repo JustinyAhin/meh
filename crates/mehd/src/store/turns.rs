@@ -1,11 +1,11 @@
 use super::{Failure, Reads, Result, Store, StoreError, read_summary};
 use meh_link::api::TurnPage;
 use meh_proto::{
-    event::{CheckedOut, Event, EventKind, SETUP_STEP, TurnEnd},
+    content::Block,
+    event::{CheckedOut, Event, EventKind, SETUP_STEP, TurnEnd, WaitEnd},
     id::ThreadId,
     outline::{Skipped, Turn, outline},
 };
-use meh_thread::had_nothing_for_you;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -188,7 +188,7 @@ pub fn mark_those_with_nothing_for_you(tx: &Transaction) -> std::result::Result<
             let end = TurnEnd::Finished;
             matches!(&event.kind, EventKind::TurnFinished { end: its, .. } if *its == end)
         });
-        if went_well && had_nothing_for_you(&turn) {
+        if went_well && legacy_had_nothing_for_you(&turn) {
             tx.execute(
                 "UPDATE events SET body = json_set(body, '$.nothing_for_you', json('true'))
                  WHERE thread = ?1 AND seq = ?2",
@@ -197,6 +197,44 @@ pub fn mark_those_with_nothing_for_you(tx: &Transaction) -> std::result::Result<
         }
     }
     Ok(())
+}
+
+fn legacy_had_nothing_for_you(turn: &[Event]) -> bool {
+    let mut answer = None;
+    let (mut has_begun, mut has_news) = (false, false);
+    for event in turn {
+        match &event.kind {
+            EventKind::UserMessage { queued: false, .. }
+            | EventKind::Delivered { .. }
+            | EventKind::Asked { .. }
+            | EventKind::Answered { queued: false, .. }
+            | EventKind::SecretAsked(_)
+            | EventKind::SecretGiven { .. }
+            | EventKind::SecretDeclined { .. }
+            | EventKind::GoalStuck { .. }
+            | EventKind::GoalOver { .. }
+            | EventKind::Replied { .. } => return false,
+            EventKind::AgentMessage { content, .. } => answer = Some(content),
+            EventKind::TurnStarted => has_begun = true,
+            kind => {
+                has_news |= !has_begun
+                    && match kind {
+                        EventKind::WaitOver { end, .. } => *end != WaitEnd::Cancelled,
+                        EventKind::PrChanged { note, .. } => !note.is_empty(),
+                        EventKind::SubthreadFinished { .. } => true,
+                        _ => false,
+                    };
+            }
+        }
+    }
+    let letters = |text: &str| {
+        text.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    answer.map_or(has_news, |content| match content.as_slice() {
+        [Block::Text { text }] => letters(text) == "nothing for you",
+        _ => false,
+    })
 }
 
 pub fn rebuild_outlines(tx: &Transaction) -> std::result::Result<(), Failure> {

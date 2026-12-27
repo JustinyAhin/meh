@@ -49,8 +49,8 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Arrival, Fact, HadSeen, Interrupt, Question, State, What, arrives, had_nothing_for_you,
-    look_again_at,
+    Arrival, Fact, HadSeen, Interrupt, Question, State, What, arrives, can_stay_quiet,
+    is_quiet_turn, look_again_at,
 };
 use process::{Next, Process};
 use session_probe::{SessionProbe, await_probe};
@@ -733,6 +733,30 @@ impl Actor {
                 };
                 self.commit(Change {
                     events,
+                    local: Some(local),
+                    tool_calls: tool_call.into_iter().collect(),
+                    ..Change::default()
+                })?;
+            }
+            Command::StayQuiet { tool_call } => {
+                self.write_unsaved()?;
+                if self.summary.parent.is_some() {
+                    return Err(WorkerError::SubthreadCannotStayQuiet);
+                }
+                if !self.is_running() {
+                    return Err(WorkerError::NotRunning);
+                }
+                let mut local = self.next_local();
+                if local.wakes == 0
+                    || local.goal_turns.is_for_the_goal()
+                    || local.asks.is_some()
+                    || local.needs_secret.is_some()
+                    || !self.can_stay_quiet()?
+                {
+                    return Err(WorkerError::TurnCannotStayQuiet);
+                }
+                local.stay_quiet = true;
+                self.commit(Change {
                     local: Some(local),
                     tool_calls: tool_call.into_iter().collect(),
                     ..Change::default()
@@ -1492,7 +1516,10 @@ impl Actor {
             local.wakes += 1;
         }
         match &kind {
-            EventKind::TurnStarted => self.did_something = false,
+            EventKind::TurnStarted => {
+                self.did_something = false;
+                local.stay_quiet = false;
+            }
             EventKind::Step(step) => self.did_something |= step.id != SETUP_STEP,
             _ => {}
         }
@@ -1515,8 +1542,9 @@ impl Actor {
                 local.goal_turns.finishes(self.did_something);
                 let question = local.asks.take().filter(|_| went_well);
                 let secret = local.needs_secret.take().filter(|_| went_well);
+                let stayed_quiet = std::mem::take(&mut local.stay_quiet);
                 let asks = question.is_some() || secret.is_some();
-                let nothing_for_you = went_well && !asks && self.had_nothing_for_you();
+                let nothing_for_you = went_well && !asks && self.is_quiet_turn(stayed_quiet);
                 let asked = self.shows_or_holds_back(&mut local, question, secret);
                 change
                     .events
@@ -1582,9 +1610,18 @@ impl Actor {
         !self.summary.waits_for_its_background() || planned.min().is_some_and(is_due)
     }
 
-    fn had_nothing_for_you(&self) -> bool {
+    fn can_stay_quiet(&self) -> Result<bool> {
+        let turn = self
+            .shared
+            .store
+            .with(|store| store.this_turn(self.thread))?;
+        Ok(can_stay_quiet(&turn))
+    }
+
+    fn is_quiet_turn(&self, stayed_quiet: bool) -> bool {
         let turn = self.shared.store.with(|store| store.this_turn(self.thread));
-        log_error("couldn't read a turn", turn).is_some_and(|turn| had_nothing_for_you(&turn))
+        log_error("couldn't read a turn", turn)
+            .is_some_and(|turn| is_quiet_turn(&turn, stayed_quiet))
     }
 
     fn finished_plan(&self) -> Option<EventKind> {

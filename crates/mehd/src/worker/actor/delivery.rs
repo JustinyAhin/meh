@@ -21,7 +21,7 @@ use meh_proto::{
     id::MessageId,
     thread::WaitsForYou,
 };
-use meh_thread::NOBODY_ASKED;
+use meh_thread::WAKE_QUIET_HINT;
 use std::time::Duration;
 use tokio::time::timeout;
 use tracing::Instrument;
@@ -566,7 +566,7 @@ impl Actor {
         if wakes == 0 || self.summary.parent.is_some() {
             return news;
         }
-        format!("{news}\n\n{NOBODY_ASKED}")
+        format!("{news}\n\n{WAKE_QUIET_HINT}")
     }
 
     pub(super) fn acquire_or_queue_slot(&mut self) {

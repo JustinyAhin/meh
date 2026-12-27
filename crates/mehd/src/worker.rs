@@ -106,6 +106,10 @@ pub enum WorkerError {
     ArchivedAgain,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
+    #[error("your parent thread reads your answer, so stay_quiet is only for top-level threads")]
+    SubthreadCannotStayQuiet,
+    #[error("this turn already involves the person, so it can't stay quiet")]
+    TurnCannotStayQuiet,
     #[error("the agent has already taken that message")]
     Taken,
     #[error("the person named that thread, so its title stays")]
@@ -329,6 +333,9 @@ enum Command {
         name: String,
         why: String,
         minutes: u32,
+        tool_call: Option<SavedToolCall>,
+    },
+    StayQuiet {
         tool_call: Option<SavedToolCall>,
     },
     EndSuggestion {
@@ -1809,6 +1816,14 @@ impl Worker {
     ) -> Result<()> {
         self.shared.media.describe(kind.content_mut()).await;
         self.ask(thread, Command::Record { kind, tool_call }).await
+    }
+
+    pub async fn stay_quiet(
+        &self,
+        thread: ThreadId,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
+        self.ask(thread, Command::StayQuiet { tool_call }).await
     }
 
     pub async fn forget_notes(&self, is_gone: impl Fn(&str) -> bool) -> Result<()> {

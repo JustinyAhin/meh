@@ -35,7 +35,7 @@ use meh_proto::{
     thread::{Doing, Mark},
 };
 use meh_testing::passes;
-use meh_thread::{NOBODY_ASKED, NOTHING_FOR_YOU};
+use meh_thread::WAKE_QUIET_HINT;
 use meh_thread::{Other, PrNews, StaysOpen, TooLate};
 use std::{
     collections::BTreeMap, fs::Permissions, os::unix::fs::PermissionsExt as _, path::Path,
@@ -4660,16 +4660,28 @@ async fn a_turn_nobody_asked_for_may_end_without_a_reply() {
             .await;
         had.unwrap()
     };
-    bench.fake.say(say(NOTHING_FOR_YOU));
+    assert!(matches!(
+        bench.worker.stay_quiet(thread, None).await,
+        Err(WorkerError::TurnCannotStayQuiet)
+    ));
+    runs_out(&bench, now_ms() + 10);
+    bench.fake.say(finished(TurnEnd::Interrupted));
+    bench.started().await;
+    assert!(matches!(
+        bench.worker.stay_quiet(thread, None).await,
+        Err(WorkerError::TurnCannotStayQuiet)
+    ));
+    bench.fake.say(say("Nothing for you."));
     assert!(!had_nothing(&mut bench).await, "you asked for this one");
     let unread = |bench: &Bench| bench.worker.summary(thread).unwrap().unread;
     let first = unread(&bench).unwrap();
     bench.worker.read(thread, first).await.unwrap();
 
-    for (said, is_nothing) in [
-        (None, true),
-        (Some("**Nothing for you**"), true),
-        (Some("It's merged."), false),
+    for (stay_quiet, said, is_nothing) in [
+        (false, None, true),
+        (true, Some("Checked CI, still running."), true),
+        (false, Some("Nothing for you."), false),
+        (false, Some("It's merged."), false),
     ] {
         let awaited = Wait {
             what: threads(&[ThreadId::made_at(1)]),
@@ -4679,13 +4691,100 @@ async fn a_turn_nobody_asked_for_may_end_without_a_reply() {
         bench.worker.know(thread, over(&[awaited])).await.unwrap();
         bench.started().await;
         let heard = bench.fake.heard().pop().unwrap();
-        assert!(heard.ends_with(&format!("\n\n{NOBODY_ASKED}")), "{heard}");
+        assert!(
+            heard.ends_with(&format!("\n\n{WAKE_QUIET_HINT}")),
+            "{heard}"
+        );
+        if stay_quiet {
+            bench.worker.stay_quiet(thread, None).await.unwrap();
+        }
         if let Some(said) = said {
             bench.fake.say(say(said));
         }
-        assert_eq!(had_nothing(&mut bench).await, is_nothing, "{said:?}");
-        assert_eq!(unread(&bench).is_none(), is_nothing, "{said:?}");
+        assert_eq!(
+            had_nothing(&mut bench).await,
+            is_nothing,
+            "stay_quiet={stay_quiet} said={said:?}"
+        );
+        assert_eq!(
+            unread(&bench).is_none(),
+            is_nothing,
+            "stay_quiet={stay_quiet} said={said:?}"
+        );
     }
+
+    assert!(matches!(
+        bench.worker.stay_quiet(thread, None).await,
+        Err(WorkerError::NotRunning)
+    ));
+
+    let awaited = Wait {
+        what: threads(&[ThreadId::made_at(2)]),
+        ..wait("b")
+    };
+    bench.worker.wait(thread, awaited.clone()).await.unwrap();
+    bench.worker.know(thread, over(&[awaited])).await.unwrap();
+    bench.started().await;
+    bench.worker.stay_quiet(thread, None).await.unwrap();
+    bench
+        .worker
+        .ask_user(thread, "Which?".into(), vec![], None)
+        .await
+        .unwrap();
+    assert!(
+        !had_nothing(&mut bench).await,
+        "asking overrides stay_quiet"
+    );
+
+    bench
+        .worker
+        .answer(
+            thread,
+            bench.worker.summary(thread).unwrap().question.unwrap(),
+            "A".into(),
+            DeviceId::made_at(1),
+            None,
+        )
+        .await
+        .unwrap();
+    bench.started().await;
+    assert!(matches!(
+        bench.worker.stay_quiet(thread, None).await,
+        Err(WorkerError::TurnCannotStayQuiet)
+    ));
+    assert!(!had_nothing(&mut bench).await);
+
+    let awaited = Wait {
+        what: threads(&[ThreadId::made_at(3)]),
+        ..wait("c")
+    };
+    bench.worker.wait(thread, awaited.clone()).await.unwrap();
+    bench.worker.know(thread, over(&[awaited])).await.unwrap();
+    bench.started().await;
+    bench.worker.stay_quiet(thread, None).await.unwrap();
+    bench.fake.say(finished(TurnEnd::Interrupted));
+    bench
+        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+        .await;
+    assert!(!bench.worker.local(thread).unwrap().stay_quiet);
+
+    let child = bench
+        .worker
+        .create(NewThread {
+            parent: Some(thread),
+            ..bench.new_thread("child")
+        })
+        .await
+        .unwrap();
+    bench.started().await;
+    assert!(matches!(
+        bench.worker.stay_quiet(child, None).await,
+        Err(WorkerError::SubthreadCannotStayQuiet)
+    ));
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench
+        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+        .await;
 }
 
 #[tokio::test]
@@ -4714,9 +4813,10 @@ async fn a_result_is_unread_until_you_read_that_far() {
         }
         bench.worker.wake(thread, "news".into()).await.unwrap();
         bench.started().await;
+        bench.worker.stay_quiet(thread, None).await.unwrap();
         bench.fake.say(EventKind::AgentMessage {
             id: MessageId::made_at(1),
-            content: vec![Block::text(NOTHING_FOR_YOU)],
+            content: vec![Block::text("Checked, all good.")],
         });
         bench.fake.say(finished(TurnEnd::Finished));
         bench.until(is_over).await;

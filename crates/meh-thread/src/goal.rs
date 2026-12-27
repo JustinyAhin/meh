@@ -22,6 +22,10 @@ impl GoalTurns {
         *self == Self::default()
     }
 
+    pub fn is_for_the_goal(&self) -> bool {
+        self.is_one
+    }
+
     pub fn starts(&mut self, for_its_goal: bool) {
         self.is_one = for_its_goal;
         self.alone = self.alone.saturating_add(u32::from(for_its_goal));
