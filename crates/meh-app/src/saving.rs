@@ -47,6 +47,7 @@ impl Shell {
         &mut self,
         thread: ThreadId,
         written: String,
+        in_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -56,7 +57,7 @@ impl Shell {
             thread,
             path: written.clone(),
         };
-        self.side.wants_file(written.clone());
+        self.side.wants_file(written.clone(), in_tab);
         let asked = link
             .clone()
             .run(async move { files::open(&link, linked).await });
@@ -68,8 +69,8 @@ impl Shell {
             if let Opened::Saves { path } = opened {
                 return shell.save_file(Linked { thread, path }, window, cx);
             }
-            if shell.side.still_wants(thread, &written) {
-                shell.show_file(opened, window, cx);
+            if let Some(in_tab) = shell.side.still_wants(thread, &written) {
+                shell.show_file(opened, in_tab, window, cx);
             }
         });
     }

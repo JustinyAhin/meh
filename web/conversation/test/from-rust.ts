@@ -258,6 +258,8 @@ export const tells: Tell[] = [
   {"tell":"names","names":{"devices":{"00000000000000000000000001":"desk"},"profiles":{"00000000000000000000000001":{"agent":"Claude","name":"Work","has_key":false}},"models":{"00000000000000000000000001":{"opus":"Opus"}}}},
   {"tell":"computer","name":"desk","isOffline":true},
   {"tell":"inset","bottom":8.0,"joined":true},
+  {"tell":"strip","on":true},
+  {"tell":"corners","bottom":false},
   {"tell":"screens","thread":"00000000000000000000000001","open":[{"by":"text","id":"text"}]},
   {"tell":"choose","number":1},
   {"tell":"answering","answer":{"question":"00000000000000000000000001","text":"text","waits":"text"}},

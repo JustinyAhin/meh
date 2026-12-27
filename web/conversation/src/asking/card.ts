@@ -1,5 +1,5 @@
 import { type Panel, nameOf, openingIcon } from "../cards/card.ts";
-import { el, icon, iconButton } from "../dom.ts";
+import { el, icon, iconButton, isNewTab } from "../dom.ts";
 import { standOut } from "../headline.ts";
 import type { ItemOf } from "../items.ts";
 import { MarkdownView, type Send, drawSaid } from "../markdown-view.ts";
@@ -48,7 +48,7 @@ export class QuestionCard {
         "div",
         { class: "asking" },
         el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el, this.#dismiss),
-        page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => panel.openWhole(page.ref) }, el("span", {}, nameOf(page.block)), icon(openingIcon(panel))),
+        page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: (event) => panel.openWhole(page.ref, panel.hasPanel && isNewTab(event)) }, el("span", {}, nameOf(page.block)), icon(openingIcon(panel))),
         this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
       ),
       this.#sent,

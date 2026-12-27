@@ -1,4 +1,4 @@
-import { el, icon, type IconName } from "./dom.ts";
+import { el, icon, isNewTab, type IconName } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { toned } from "./pr-view.ts";
@@ -50,7 +50,8 @@ export class SubthreadRow {
       const shown = this.#delivery;
       const at = shown ? parseAt(shown.at) : null;
       if (!shown || !at) return;
-      context.send({ call: "openSubthreadThing", subthread: this.#thread, at, title: shown.title, kind: shown.kind });
+      const inTab = context.hasPanel && isNewTab(event);
+      context.send({ call: "openSubthreadThing", subthread: this.#thread, at, title: shown.title, kind: shown.kind, ...(inTab && { inTab: true }) });
     };
     this.#title = el("button", { class: "title", title: "Open this subthread", onclick: open });
     this.#shown = el("button", { class: "file subthread-file", hidden: true, onclick: openShown });

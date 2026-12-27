@@ -17,6 +17,25 @@ struct Message {
     lifted: Lifted,
 }
 
+pub(crate) fn content_of<'a>(
+    thread: ThreadId,
+    id: MessageId,
+    outbox: &'a Outbox,
+    index: &'a Index,
+) -> Option<&'a [Block]> {
+    outbox
+        .get(id)
+        .map(|unsent| unsent.content.as_slice())
+        .or_else(|| {
+            index
+                .held_messages
+                .get(&thread)?
+                .iter()
+                .find(|msg| msg.id == id)
+                .map(|msg| msg.content.as_slice())
+        })
+}
+
 #[derive(Default)]
 pub struct Sending {
     thread: Option<ThreadId>,
@@ -40,17 +59,7 @@ impl Sending {
             let kept = before.remove(&row.id);
             let kept = kept.filter(|message| message.version == row.version);
             let message = kept.or_else(|| {
-                let content = outbox
-                    .get(row.id)
-                    .map(|unsent| &unsent.content)
-                    .or_else(|| {
-                        index
-                            .held_messages
-                            .get(&thread)?
-                            .iter()
-                            .find(|msg| msg.id == row.id)
-                            .map(|msg| &msg.content)
-                    })?;
+                let content = content_of(thread, row.id, outbox, index)?;
                 let (content, lifted) = lift(content, crate::now_ms());
                 Some(Message {
                     version: row.version,
@@ -123,7 +132,38 @@ fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::HeldMessage;
     use meh_proto::content::Looks;
+
+    #[test]
+    fn content_of_finds_gateway_held_messages_from_other_devices() {
+        let thread = ThreadId::made_at(1);
+        let id = MessageId::made_at(2);
+        let outbox = Outbox::memory();
+        let mut index = Index::default();
+        index.held_messages.insert(
+            thread,
+            vec![HeldMessage {
+                id,
+                thread,
+                at_ms: 10,
+                content: vec![Block::text("from phone")],
+                seen: None,
+                edits: Default::default(),
+                not_sent: None,
+                by: None,
+                from: None,
+                asked_by: None,
+                why: None,
+                saw: Default::default(),
+                paused_there: Default::default(),
+                is_reworded: false,
+                was_an_answer: false,
+            }],
+        );
+        let found = content_of(thread, id, &outbox, &index).unwrap();
+        assert_eq!(found, &[Block::text("from phone")]);
+    }
 
     #[test]
     fn a_picture_on_its_way_is_served_from_here() {

@@ -1,4 +1,7 @@
-use super::{added_and_removed, has_new_key, line, name, note, quietly, row, section};
+use super::{
+    OpenRow, added_and_removed, has_new_key, line, name, note, open_in_tab_button, quietly, row,
+    section,
+};
 use crate::{
     look::{MONO, look},
     over::then,
@@ -152,9 +155,19 @@ impl Shell {
                 let mut tab = tab.clone();
                 tab.name.clone_from(&up.name);
                 let is_new = has_new_key(new_items, &tab.key);
-                let stop = self.render_stop_running(at, up, cx);
-                let row = self.render_opens(("up", at), tab, up.about.clone(), since, is_new, cx);
-                return row.child(stop).into_any_element();
+                let stop = self.render_stop_running(at, up, cx).into_any_element();
+                let row = self.render_opens(
+                    ("up", at),
+                    OpenRow {
+                        tab,
+                        more: up.about.clone(),
+                        when: since,
+                        is_new,
+                        trailing: Some(stop),
+                    },
+                    cx,
+                );
+                return row.into_any_element();
             }
             self.render_task(at, up, since, cx)
         });
@@ -274,16 +287,44 @@ impl Shell {
         }
         let changed = changed.map(|plugin| {
             let id = plugin.id.clone();
+            let id_tab = id.clone();
             let glance = plugin.glance.clone().unwrap_or_default();
+            let group = SharedString::from("changes");
+            let to_tab = open_in_tab_button("changes-tab", group.clone(), &self.holes, cx)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    shell.open_tool_where(&id_tab, Value::Null, true, window, cx);
+                }));
+            let counts = glance.counts.map(|counts| {
+                added_and_removed(counts, &look).group_hover(group.clone(), |s| s.invisible())
+            });
             line("changes", plugin.name.clone(), cx)
+                .relative()
+                .group(group)
                 .items_center()
                 .h(px(36.))
                 .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
                 .child(name(plugin.name.clone()))
                 .child(quietly(glance.more, &look))
-                .children(glance.counts.map(|counts| added_and_removed(counts, &look)))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_tool(&id, Value::Null, window, cx);
+                .children(counts)
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(4.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(to_tab),
+                )
+                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                    shell.open_tool_where(
+                        &id,
+                        Value::Null,
+                        event.modifiers().secondary(cx),
+                        window,
+                        cx,
+                    );
                 }))
         });
         let next = next.filter(|_| prs.is_none());
@@ -334,10 +375,40 @@ impl Shell {
                 cx,
             ),
             _ => {
-                let row = render_pull_request_row(pr, &self.holes, cx);
+                let group = SharedString::from(format!("pr-row-{}", pr.url));
+                let url_tab = pr.url.clone();
+                let to_tab = open_in_tab_button(
+                    SharedString::from(format!("pr-tab-{}", pr.url)),
+                    group.clone(),
+                    &self.holes,
+                    cx,
+                )
+                .bg(look.raise_2)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    shell.open_pull_request_where(&url_tab, true, window, cx);
+                }));
+                let row = render_pull_request_row(pr, &self.holes, cx)
+                    .relative()
+                    .group(group)
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(4.))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(to_tab),
+                    );
                 let url = pr.url.clone();
-                let open = cx.listener(move |shell, _, window, cx| {
-                    shell.open_pull_request(&url, window, cx);
+                let open = cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                    shell.open_pull_request_where(
+                        &url,
+                        event.modifiers().secondary(cx),
+                        window,
+                        cx,
+                    );
                 });
                 row.on_click(open).into_any_element()
             }
@@ -354,7 +425,9 @@ impl Shell {
                         .size(px(12.))
                         .text_color(look.faint),
                 )
-                .on_click(cx.listener(|shell, _, window, cx| shell.open_pull_requests(window, cx)))
+                .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
+                    shell.open_pull_requests_where(event.modifiers().secondary(cx), window, cx);
+                }))
                 .into_any_element()
         }));
         rows
@@ -388,8 +461,16 @@ impl Shell {
             shell.open_link(&url, window, cx);
         }));
         let next = next.map(|next| div().flex().pt(px(8.)).child(self.render_next(next, cx)));
+        let url_tab = pr.url.clone();
+        let group = SharedString::from("pull-request-lead");
+        let to_tab = open_in_tab_button("pull-request-tab", group.clone(), &self.holes, cx)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.open_pull_request_where(&url_tab, true, window, cx);
+            }));
         let url = pr.url.clone();
         line("pull-request", format!("{}, {}", pr.title, pr.says), cx)
+            .group(group)
             .items_start()
             .py(px(7.))
             .child(
@@ -413,9 +494,17 @@ impl Shell {
                     .child(div().truncate().text_color(look.quiet).child(about))
                     .children(next),
             )
-            .child(on_github)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.open_pull_request(&url, window, cx);
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(to_tab)
+                    .child(on_github),
+            )
+            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                shell.open_pull_request_where(&url, event.modifiers().secondary(cx), window, cx);
             }))
             .into_any_element()
     }

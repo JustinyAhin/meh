@@ -1,4 +1,4 @@
-import { type IconName, el, icon, iconButton } from "../dom.ts";
+import { type IconName, el, icon, iconButton, isNewTab } from "../dom.ts";
 import { openLink } from "../links.ts";
 import { copyButton, type Send } from "../markdown-view.ts";
 import { target } from "../markdown.ts";
@@ -30,8 +30,8 @@ const COMPONENTS: Record<Kind, Component> = {
 
 export interface Panel {
   readonly hasPanel: boolean;
-  openWhole(ref: BlockRef): void;
-  openGallery(items: GalleryItem[], at: number): void;
+  openWhole(ref: BlockRef, inTab?: boolean): void;
+  openGallery(items: GalleryItem[], at: number, inTab?: boolean): void;
 }
 
 export interface CardContext extends Panel {
@@ -55,16 +55,21 @@ export function drawCard(
   const { send, frames } = context;
   const name = nameOf(block);
   const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
-  const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", ...openItself } : null) : canOpen(block, context) ? openingOf(block, ref, context) : null;
+  const opens: Opens | null = openItself
+    ? (context.hasPanel ? { icon: "opens", ...openItself } : null)
+    : canOpen(block, context)
+      ? openingOf(block, ref, context)
+      : null;
   const isLink = block.type === "resource_link";
   if (isGone(block)) return clearedCard(block);
-  if (isLink && opens) return cardThatOpens(opens, about);
+  if (isLink && opens) return cardThatOpens(opens, context.hasPanel, name, about);
   const { has, draws } = COMPONENTS[kindOf(block)];
   const [hasLine, hasMore] = [has?.(block) === "line", has?.(block) === "more"];
   const more = hasMore ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
   const line = hasLine ? el("span", { class: "media-line" }) : undefined;
   const path = shownPathOf(block);
   const preview = draws(block, { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: false, most: IN_THREAD, send, frames, line, more, cleared: () => card.replaceWith(clearedCard(block)) });
+  const openButtons = opens ? openActionButtons(opens, name, context.hasPanel) : [];
   const card = el(
     "figure",
     { class: "card", label: name },
@@ -78,7 +83,7 @@ export function drawCard(
         "span",
         { class: "actions" },
         more,
-        opens && iconButton(opens.icon, `Open ${name}`, opens.act),
+        ...openButtons,
         isCopied(block) && copyButton(() => send({ call: "copyBlock", block: ref }), `Copy ${name}`),
         isSaved(block) && iconButton("save", `Save ${name}`, () => send({ call: "saveBlock", block: ref })),
       ),
@@ -92,7 +97,7 @@ function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
   const { send, frames } = context;
   const name = nameOf(block);
   const from = `App from ${block.server}`;
-  const { icon, act } = openingOf(block, ref, context);
+  const opens = openingOf(block, ref, context);
   const card = el(
     "figure",
     { class: "app", label: from },
@@ -100,7 +105,7 @@ function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
       "figcaption",
       {},
       el("span", { class: "about" }, el("span", { class: "name" }, name), el("span", {}, from)),
-      el("span", { class: "actions" }, iconButton(icon, `Open ${name}`, act)),
+      el("span", { class: "actions" }, ...openActionButtons(opens, name, context.hasPanel)),
     ),
     app.draws(block, { ref, name, isWhole: false, most: IN_THREAD, send, frames, cleared: () => card.replaceWith(clearedCard(block)) }),
   );
@@ -136,10 +141,41 @@ function isGone(block: Block): boolean {
 
 const clearedCard = (block: Block) => drawCleared(nameOf(block), kindOf(block) === "picture" ? "noPicture" : "noFile");
 
-export type Opens = { icon: IconName; act: (event?: MouseEvent) => void; url?: string };
+export type Opens = { icon: IconName; act: (inTab?: boolean, event?: MouseEvent) => void; url?: string; canTab?: boolean };
 
-export function cardThatOpens({ icon: shows, act, url }: Opens, ...what: Node[]): HTMLButtonElement {
-  const card = el("button", { class: "card-button", onclick: act }, ...what, icon(shows));
+function openActionButtons(opens: Opens, name: string, hasPanel: boolean): HTMLButtonElement[] {
+  if (hasPanel && opens.canTab) {
+    return [
+      iconButton("panel", `Open ${name} in side panel`, (event) => opens.act(isNewTab(event), event)),
+      iconButton("tab", `Open ${name} in new tab`, () => opens.act(true)),
+    ];
+  }
+  return [iconButton(opens.icon, `Open ${name}`, (event) => opens.act(hasPanel && !!opens.canTab && isNewTab(event), event))];
+}
+
+export function cardThatOpens({ icon: shows, act, url, canTab }: Opens, hasPanel: boolean, label: string, ...what: Node[]): HTMLElement {
+  if (!hasPanel || !canTab) {
+    const card = el("button", { class: "card-button", onclick: (event) => act(hasPanel && !!canTab && isNewTab(event), event) }, ...what, icon(shows));
+    if (url) card.dataset.url = url;
+    return card;
+  }
+  const open = el("button", { class: "card-open", label });
+  const side = iconButton("panel", `Open ${label} in side panel`, (event) => act(isNewTab(event), event));
+  const tab = iconButton("tab", `Open ${label} in new tab`, () => act(true));
+  const card = el(
+    "div",
+    {
+      class: "card-button has-acts",
+      onclick: (event: MouseEvent) => {
+        if ((event.target as Element | null)?.closest(".card-acts")) return;
+        act(isNewTab(event), event);
+      },
+    },
+    open,
+    ...what,
+    el("span", { class: "card-tail" }, icon(shows)),
+    el("span", { class: "actions card-acts" }, side, tab),
+  );
   if (url) card.dataset.url = url;
   return card;
 }
@@ -155,9 +191,19 @@ export const openingIcon = ({ hasPanel }: Panel): IconName => (hasPanel ? "panel
 function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
   const { send, openWhole } = context;
   const to = leadsTo(block);
-  if (to && "url" in to) return { icon: "outside", act: (event) => openLink(to.url, send, event), url: to.url };
-  if (to) return { icon: "opens", act: () => send({ call: "openPanel", name: "file", detail: to.path }) };
-  return { icon: block.type === "resource_link" ? "opens" : openingIcon(context), act: () => openWhole(ref) };
+  if (to && "url" in to) return { icon: "outside", act: (_inTab, event) => openLink(to.url, send, event), url: to.url };
+  if (to) {
+    return {
+      icon: "opens",
+      canTab: true,
+      act: (inTab) => send({ call: "openPanel", name: "file", detail: to.path, ...(inTab && { inTab: true }) }),
+    };
+  }
+  return {
+    icon: block.type === "resource_link" ? "opens" : openingIcon(context),
+    canTab: true,
+    act: (inTab) => openWhole(ref, inTab),
+  };
 }
 
 export function nameOf(block: Block): string {

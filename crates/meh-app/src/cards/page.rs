@@ -184,6 +184,7 @@ impl PageView {
             .items_center()
             .gap(px(4.))
             .px(px(10.))
+            .pt(if ctx.in_tab { px(8.) } else { px(0.) })
             .pb(px(8.))
             .child(back)
             .child(reload)

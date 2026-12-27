@@ -119,16 +119,17 @@ impl Shell {
         let elsewhere = elsewhere.map(|(part, to)| go(part, to));
         let device = device.map(|(part, to)| go(part, to));
         let pr = pr.map(|(part, has_several)| {
-            self.lead(part, cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
+            self.lead(part, cx).on_click(cx.listener(
+                move |shell, event: &ClickEvent, window, cx| {
                     if has_several && !shell.has_each_pull_request(cx) {
                         let at = shell.spots.menu_from_the_left(PULL_REQUESTS);
                         let lines = shell.pull_request_lines(thread, cx);
                         shell.show_menu_of(PULL_REQUESTS, at, lines, window, cx);
                     } else {
-                        shell.open_pull_requests(window, cx);
+                        shell.open_pull_requests_where(event.modifiers().secondary(cx), window, cx);
                     }
-                }))
+                },
+            ))
         });
         let line = div()
             .flex()

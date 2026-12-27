@@ -1,9 +1,8 @@
 import type { Panel } from "./cards/card.ts";
-import { el, iconButton } from "./dom.ts";
-import { nameOf } from "./gallery.ts";
+import { el, iconButton, isNewTab } from "./dom.ts";
+import { galleryItems, nameOf } from "./gallery.ts";
 import type { Picture, Placed } from "./items.ts";
 import type { Send } from "./markdown-view.ts";
-import type { GalleryItem } from "./proto.ts";
 import { Stage, copyAndSave } from "./viewer/stage.ts";
 
 export class Viewer {
@@ -11,6 +10,7 @@ export class Viewer {
   #stage: Stage;
   #name = el("p", { class: "viewer-name" });
   #toPanel: HTMLButtonElement;
+  #toTab: HTMLButtonElement | null = null;
   #panel: Panel;
   #from: HTMLElement | null = null;
   #changed: () => void;
@@ -20,19 +20,13 @@ export class Viewer {
     this.#stage = new Stage(this.el, { shows: (picture) => this.#shows(picture), closes: () => this.close() });
     this.#changed = changed;
     this.el.tabIndex = -1;
-    this.#toPanel = iconButton("panel", "Move to the side panel", () => {
-      const items: GalleryItem[] = this.#stage.pictures.map((picture) => {
-        if (picture.path) {
-          const mime = picture.block.type === "resource_link" ? picture.block.mime : undefined;
-          const bytes = picture.block.type === "resource_link" ? picture.block.bytes : undefined;
-          return { is: "file", path: picture.path, ...(mime && { mime }), ...(bytes !== undefined && { bytes }) };
-        }
-        return { is: "block", seq: picture.ref.seq, index: picture.ref.index };
-      });
+    const openIn = (inTab: boolean) => {
+      const items = galleryItems(this.#stage.pictures);
       const at = this.#stage.at;
       this.close();
-      panel.openGallery(items, at);
-    });
+      panel.openGallery(items, at, inTab);
+    };
+    this.#toPanel = iconButton("panel", "Open in side panel", (event) => openIn(isNewTab(event)));
     const bar = el(
       "div",
       { class: "viewer-bar" },
@@ -57,6 +51,19 @@ export class Viewer {
   look(pictures: Picture[], at: number, from: HTMLElement) {
     this.#from = from;
     this.#toPanel.hidden = !this.#panel.hasPanel;
+    if (this.#panel.hasPanel) {
+      if (!this.#toTab) {
+        this.#toTab = iconButton("tab", "Open in new tab", () => {
+          const items = galleryItems(this.#stage.pictures);
+          const cur = this.#stage.at;
+          this.close();
+          this.#panel.openGallery(items, cur, true);
+        });
+      }
+      if (!this.#toTab.isConnected) this.#toPanel.after(this.#toTab);
+    } else if (this.#toTab?.isConnected) {
+      this.#toTab.remove();
+    }
     if (!this.el.isConnected) document.body.append(this.el);
     if (!this.open) this.el.showModal();
     this.#stage.show(pictures, at);

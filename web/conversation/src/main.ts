@@ -61,10 +61,20 @@ let held: { of: Id; now: Held | null } | null = null;
 let absent: { of: Id; now: Absent | null } | null = null;
 let hasLanded = false;
 let toldClosable = false;
+let inStrip = false;
+let askHost: HTMLElement | null = null;
+let savedScroll: { following: boolean; place: Place | null; top: number } | null = null;
+let reportedStripHeight = 0;
 
 const post = (message: Posted) => window.ipc?.postMessage(JSON.stringify(message));
 const send = (call: Call) => {
-  if (token && thread) post({ token, thread, ...call });
+  if (!token || !thread) return;
+  if (!panel.hasPanel && "inTab" in call) {
+    const { inTab: _, ...rest } = call;
+    post({ token, thread, ...rest });
+    return;
+  }
+  post({ token, thread, ...call });
 };
 
 const broke = (error: unknown) => {
@@ -112,12 +122,12 @@ const frames = new Frames({
   openWhole,
 });
 
-function openWhole({ seq, index }: BlockRef) {
-  send({ call: "openPanel", name: "attachment", detail: `${seq}/${index}` });
+function openWhole({ seq, index }: BlockRef, inTab = false) {
+  send({ call: "openPanel", name: "attachment", detail: `${seq}/${index}`, ...(inTab && { inTab: true }) });
 }
 
-function openGallery(items: GalleryItem[], at: number) {
-  send({ call: "openGallery", items, at });
+function openGallery(items: GalleryItem[], at: number, inTab = false) {
+  send({ call: "openGallery", items, at, ...(inTab && { inTab: true }) });
 }
 
 function asPicture({ at, block, path }: GalleryEntry, index: number): Picture {
@@ -146,7 +156,16 @@ const answer = (call: Call) => {
 };
 const asking = new Asking(answer, panel, () => bringQuestion(), () => {
   tellClosable();
-  if (asking.question?.isWarning) bringQuestion(asking.question.warning);
+  if (inStrip) {
+    syncStrip();
+    if (asking.question?.isWarning) {
+      const { warning } = asking.question;
+      warning.scrollIntoView({ block: "nearest" });
+      requestAnimationFrame(() => {
+        if (inStrip && asking.question?.isWarning) warning.scrollIntoView({ block: "nearest" });
+      });
+    }
+  } else if (asking.question?.isWarning) bringQuestion(asking.question.warning);
 });
 const context: ViewContext = {
   send,
@@ -183,7 +202,16 @@ const startingMark = el("span", { class: "mark" });
 setIcon(startingMark, "running");
 const startingLine = el("div", { class: "entry line starting", hidden: true }, startingMark, el("div", {}, "Starting."));
 const going = new GoingBox(context);
-const tray = new Tray(send, opensOrCloses, (on, goes) => send({ call: "queues", on, goes }), sendNow, () => host.platform !== "mobile");
+const tray = new Tray(
+  send,
+  opensOrCloses,
+  (on, goes) => {
+    send({ call: "queues", on, goes });
+    if (inStrip) syncStrip();
+  },
+  sendNow,
+  () => host.platform !== "mobile",
+);
 const silence = new Silence(draw);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
@@ -193,6 +221,8 @@ const latest = el("button", { class: "latest", hidden: true, onclick: () => scro
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
 box.tabIndex = -1;
+const stripInner = el("div", { class: "strip-inner" });
+const strip = el("div", { class: "strip", hidden: true }, stripInner);
 const root = document.documentElement;
 document.body.append(box, latest, tray.el, asking.line, menu.el, aloud.el);
 
@@ -215,9 +245,108 @@ function cover(change: () => void) {
   });
   showWays();
 }
-new ResizeObserver(() => cover(() => root.style.setProperty("--tray", `${tray.el.offsetHeight}px`))).observe(tray.el);
+new ResizeObserver(() => {
+  if (inStrip) return reportStripHeight();
+  cover(() => root.style.setProperty("--tray", `${tray.el.offsetHeight}px`));
+}).observe(tray.el);
+new ResizeObserver(() => {
+  if (inStrip) reportStripHeight();
+}).observe(strip);
+
+function reportStripHeight() {
+  if (!inStrip) return;
+  let height = 0;
+  if (!strip.hidden) {
+    if (window.innerWidth <= 1) height = 120;
+    else height = Math.ceil(Math.max(strip.getBoundingClientRect().height, strip.scrollHeight)) || 120;
+  }
+  if (height === reportedStripHeight) return;
+  reportedStripHeight = height;
+  send({ call: "strip", height });
+}
+
+function syncStrip() {
+  if (!inStrip) return;
+  const card = asking.card?.el ?? null;
+  for (const child of [...stripInner.children]) {
+    if (child !== tray.el && child !== card) child.remove();
+  }
+  if (card && card.parentElement !== stripInner) {
+    if (card.parentElement?.classList.contains("entry")) askHost = card.parentElement;
+    stripInner.prepend(card);
+  }
+  if (tray.el.parentElement !== stripInner) stripInner.append(tray.el);
+  strip.hidden = !card && tray.el.hidden;
+  reportStripHeight();
+}
+
+function setStrip(on: boolean) {
+  if (inStrip === on) return;
+  if (on) {
+    const place = scroll.place;
+    savedScroll = { following: scroll.following, place, top: box.scrollTop };
+    if (telling !== undefined) {
+      clearTimeout(telling);
+      telling = undefined;
+      tellPlace(place);
+    }
+    scroll.paused = true;
+    menu.close();
+    if (viewer.open) viewer.close();
+    inStrip = true;
+    reportedStripHeight = -1;
+    if (!strip.isConnected) latest.after(strip);
+    root.toggleAttribute("data-strip", true);
+    syncStrip();
+    return;
+  }
+  inStrip = false;
+  const hadPendingDraw = drawingHidden !== undefined;
+  if (drawingHidden !== undefined) {
+    clearTimeout(drawingHidden);
+    drawingHidden = undefined;
+  }
+  const card = asking.card?.el ?? null;
+  if (card && card.parentElement === stripInner) {
+    const asked = (turns.question ?? turns.secret)?.item;
+    const host = askHost?.isConnected ? askHost : (asked ? conversation.find(asked.key) : null);
+    if (host) host.append(card);
+    else card.remove();
+  }
+  askHost = null;
+  latest.after(tray.el);
+  strip.hidden = true;
+  strip.remove();
+  reportedStripHeight = 0;
+  root.toggleAttribute("data-strip", false);
+  root.style.setProperty("--tray", `${tray.el.offsetHeight}px`);
+  scroll.covered = inset + tray.el.offsetHeight;
+  scroll.paused = false;
+  const saved = savedScroll;
+  savedScroll = null;
+  if (saved) {
+    if (saved.following) {
+      scroll.toBottom();
+    } else {
+      const node = saved.place && conversation.find(saved.place.key);
+      if (node) scroll.goTo(node, saved.place!.offset);
+      else {
+        box.scrollTop = saved.top;
+        scroll.settle();
+      }
+    }
+  }
+  if (hadPendingDraw) {
+    drawNow();
+  } else {
+    fill();
+    showWays();
+    goToWanted();
+  }
+}
 
 function startAtQuestion() {
+  if (inStrip) return;
   const card = asking.card?.el;
   if (card && !scroll.wayTo(card)) scroll.startAt(card);
 }
@@ -245,6 +374,7 @@ function bringQuestion(part = asking.card?.el) {
 for (const face of document.fonts) face.load().then(() => conversation.fit());
 
 function fill() {
+  if (inStrip) return;
   if (conversation.fill(() => scroll.settle())) draw();
 }
 
@@ -253,6 +383,7 @@ let seen = 0;
 let drawnWay = "";
 
 function showWays() {
+  if (inStrip) return;
   const card = asking.card?.el;
   if (card) keepQuestion(card);
   const way = card ? scroll.wayTo(card) : null;
@@ -270,14 +401,26 @@ function showWays() {
 }
 
 let drawing = 0;
+let drawingHidden: ReturnType<typeof setTimeout> | undefined;
 let opening = false;
 function draw() {
+  if (inStrip && document.hidden) {
+    drawingHidden ??= setTimeout(() => {
+      drawingHidden = undefined;
+      drawNow();
+    }, 0);
+    return;
+  }
   drawing ||= requestAnimationFrame(drawNow);
 }
 
 function drawNow() {
   cancelAnimationFrame(drawing);
   drawing = 0;
+  if (drawingHidden !== undefined) {
+    clearTimeout(drawingHidden);
+    drawingHidden = undefined;
+  }
   if (!summary) return;
   if (mood.trouble || mood.isAway) turns.begin();
   const before = asking.card?.id;
@@ -289,12 +432,17 @@ function drawNow() {
     drawHeld();
   });
   const now = asking.card?.id;
-  if (before && before !== now && before === answered) scroll.toBottom();
+  if (!inStrip && before && before !== now && before === answered) scroll.toBottom();
   hasLanded = false;
   drawAside();
   going.showSteps((helper) => turns.latestOf(helper));
   if (document.title !== summary.title) document.title = summary.title;
   askForMissing();
+  if (inStrip) {
+    syncStrip();
+    keepTime();
+    return;
+  }
   scroll.settle();
   if (now && before !== now) startAtQuestion();
   fill();
@@ -405,6 +553,7 @@ function tellClosable() {
 function opensOrCloses() {
   box.inert = latest.inert = asking.line.inert = tray.hasSheetOpen;
   tellClosable();
+  if (inStrip) syncStrip();
 }
 
 let ticking: ReturnType<typeof setTimeout> | undefined;
@@ -422,7 +571,10 @@ function tick() {
   if (!summary) return;
   drawHeld();
   if (sending.length) draw();
-  else drawReason();
+  else {
+    drawReason();
+    if (inStrip) syncStrip();
+  }
   conversation.tick(clock());
   going.tick(clock());
 }
@@ -552,6 +704,10 @@ function drawNext() {
 }
 
 function openAt(place: Place | null | undefined) {
+  if (inStrip) {
+    savedScroll ??= { following: !place, place: place ?? null, top: 0 };
+    return;
+  }
   scroll.toBottom();
   startAtQuestion();
   fill();
@@ -581,6 +737,7 @@ function pointAtNothing() {
 }
 
 function goToWanted() {
+  if (inStrip) return;
   const event = wanted && log.at(wanted.seq);
   if (!wanted || !event) return;
   const { words } = wanted;
@@ -623,7 +780,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (id !== thread) {
       tray.clear();
       going.clear();
+      askHost = null;
+      savedScroll = null;
     }
+    reportedStripHeight = 0;
     menu.close();
     if (viewer.open) viewer.close();
     if (id !== thread) {
@@ -781,11 +941,23 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     draw();
   },
   inset({ bottom, joined }) {
+    if (inStrip) {
+      inset = Math.max(0, bottom);
+      root.toggleAttribute("data-joined", joined);
+      root.style.setProperty("--inset", `${inset}px`);
+      return;
+    }
     cover(() => {
       inset = Math.max(0, bottom);
       root.toggleAttribute("data-joined", joined);
       root.style.setProperty("--inset", `${inset}px`);
     });
+  },
+  strip({ on }) {
+    setStrip(on);
+  },
+  corners({ bottom }) {
+    root.toggleAttribute("data-flat-bottom", !bottom);
   },
   computer({ name, isOffline }) {
     setComputer(name, isOffline);
@@ -796,14 +968,16 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   answering({ answer }) {
     asking.sending(answer);
+    if (inStrip) reportStripHeight();
   },
   reply({ text }) {
-    scroll.toBottom();
+    if (!inStrip) scroll.toBottom();
     asking.answer(text);
+    if (inStrip) syncStrip();
   },
   choose({ number }) {
     const option = asking.choose(number);
-    if (option && scroll.wayTo(option)) bringQuestion(option);
+    if (!inStrip && option && scroll.wayTo(option)) bringQuestion(option);
   },
   settled(told) {
     if (told.about === "stop" && told.ended !== "done") {
@@ -832,6 +1006,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   dismiss,
   secretTold({ request, error }) {
     asking.secretTold(request, error);
+    if (inStrip) reportStripHeight();
   },
   frame({ id, address }) {
     addresses.get(id)?.(address);
@@ -908,17 +1083,22 @@ window.addEventListener("blur", () => {
 
 let told: string | null = null;
 let telling: ReturnType<typeof setTimeout> | undefined;
+function tellPlace(place: Place | null) {
+  const now = `${thread} ${JSON.stringify(place)}`;
+  if (now === told) return;
+  told = now;
+  send({ call: "place", place });
+}
 box.addEventListener(
   "scroll",
   () => {
+    if (inStrip) return;
     clearTimeout(telling);
     const from = thread;
     telling = setTimeout(() => {
-      const place = scroll.place;
-      const now = `${thread} ${JSON.stringify(place)}`;
-      if (thread !== from || now === told) return;
-      told = now;
-      send({ call: "place", place });
+      telling = undefined;
+      if (inStrip || thread !== from) return;
+      tellPlace(scroll.place);
     }, 250);
   },
   { passive: true },

@@ -1,8 +1,10 @@
+#[cfg(not(target_os = "macos"))]
+use crate::CloseWindow;
 use crate::{
-    ActualSize, ClearTerminal, CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen,
-    GoIn, GoOut, Jump, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick,
-    PreviousThread, Quit, ShowKeys, Talk, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal,
-    Up, ZoomIn, ZoomOut,
+    ActualSize, ClearTerminal, CloseTabOrWindow, Complete, Confirm, Dismiss, Down, FindFile,
+    FullScreen, GoIn, GoOut, Jump, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
+    OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys, Talk, ThreadAbove,
+    ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -49,6 +51,8 @@ const ALSO_ZOOM_IN: [&str; 4] = [
     pressed!(main "add"),
 ];
 const ALSO_ZOOM_OUT: &str = pressed!(main "subtract");
+const ALSO_PREVIOUS_TAB: [&str; 2] = [pressed!(main "{"), pressed!(main "shift-{")];
+const ALSO_NEXT_TAB: [&str; 2] = [pressed!(main "}"), pressed!(main "shift-}")];
 
 const BELOW_THE_FIRST: [&str; 8] = [
     pressed!(main "2"),
@@ -79,6 +83,15 @@ fn more_ways_to_zoom() -> Vec<KeyBinding> {
     for context in ["Shell", "Shell > Input"] {
         all.extend(ALSO_ZOOM_IN.map(|keys| KeyBinding::new(keys, ZoomIn, Some(context))));
         all.push(KeyBinding::new(ALSO_ZOOM_OUT, ZoomOut, Some(context)));
+    }
+    all
+}
+
+fn more_ways_to_switch_tabs() -> Vec<KeyBinding> {
+    let mut all = vec![];
+    for context in ["Shell", "Shell > Input"] {
+        all.extend(ALSO_PREVIOUS_TAB.map(|keys| KeyBinding::new(keys, PreviousTab, Some(context))));
+        all.extend(ALSO_NEXT_TAB.map(|keys| KeyBinding::new(keys, NextTab, Some(context))));
     }
     all
 }
@@ -137,6 +150,7 @@ macro_rules! shortcuts {
             )*
             all.extend(those_below_the_first());
             all.extend(more_ways_to_zoom());
+            all.extend(more_ways_to_switch_tabs());
             all.extend(what_the_system_has());
             for keys in ["tab", "shift-tab", "ctrl-c"] {
                 all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
@@ -173,6 +187,8 @@ shortcuts! {
     ctrl "shift-tab" => PreviousThread, "Previous thread";
     main "[" => ThreadAbove, "Thread above";
     main "]" => ThreadBelow, "Thread below";
+    anywhere "shift-[" => PreviousTab, "Previous tab";
+    anywhere "shift-]" => NextTab, "Next tab";
     main "1" => OpenNth(1), "First thread. 2 to 9 open those below it";
     alone "escape" => Dismiss, "Close whatever's open. Press twice to stop the agent";
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
@@ -183,7 +199,7 @@ shortcuts! {
     main "," => OpenSettings, "Settings";
     main "/" => ShowKeys, "Keyboard shortcuts";
     own FULL_SCREEN => FullScreen, "Full screen";
-    main "w" => CloseWindow, "Close window";
+    main "w" => CloseTabOrWindow, "Close tab or window";
     main "q" => Quit, "Quit";
 }
 
@@ -279,7 +295,7 @@ mod tests {
         } else {
             ("ctrl-w", "ctrl-k")
         };
-        assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseWindow"]);
+        assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseTabOrWindow"]);
         assert_eq!(runs(jump, &["Root", "Shell", "Input"])[0], "meh::Jump");
         assert_eq!(runs("escape", &["Root", "Shell"]), ["meh::Dismiss"]);
     }
@@ -447,6 +463,37 @@ mod tests {
         for shortcut in shortcuts() {
             let does = runs(shortcut.keys, &["Root", "Shell"]);
             assert_eq!(does, [shortcut.action.name()], "{}", shortcut.keys);
+        }
+    }
+
+    #[test]
+    fn tab_switching_works_from_shell_input_and_terminal() {
+        let places: [&[&str]; 3] = [
+            &["Root", "Shell"],
+            &["Root", "Shell", "Input"],
+            &["Root", "Shell", "Terminal"],
+        ];
+        for inside in places {
+            assert_eq!(
+                runs(pressed!(main "shift-["), inside)[0],
+                "meh::PreviousTab",
+                "{inside:?}"
+            );
+            assert_eq!(
+                runs(pressed!(main "shift-]"), inside)[0],
+                "meh::NextTab",
+                "{inside:?}"
+            );
+            for keys in ALSO_PREVIOUS_TAB {
+                assert_eq!(
+                    runs(keys, inside)[0],
+                    "meh::PreviousTab",
+                    "{keys} {inside:?}"
+                );
+            }
+            for keys in ALSO_NEXT_TAB {
+                assert_eq!(runs(keys, inside)[0], "meh::NextTab", "{keys} {inside:?}");
+            }
         }
     }
 

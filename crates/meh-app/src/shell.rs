@@ -4,10 +4,10 @@ mod place;
 mod top_row;
 
 use crate::{
-    CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen, GoIn, GoOut, Jump,
-    Minimize, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread,
-    ShowKeys, Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up,
-    ZoomWindow,
+    CloseTabOrWindow, CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen, GoIn,
+    GoOut, Jump, Minimize, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings,
+    Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove, ThreadBelow,
+    ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
     cards::OpenCard,
     composer::{Composer, PromptEnterGuard, is_plain_enter},
     door::LettingIn,
@@ -599,7 +599,7 @@ impl Shell {
         }
     }
 
-    fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.toasts.is_front = window.is_window_active();
         let id = window.window_handle().window_id();
         let on_screen = self.thread_on_screen(cx);
@@ -816,14 +816,17 @@ impl Shell {
         cx.notify();
     }
 
-    fn read_open(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn read_open(&mut self, window: &Window, cx: &mut Context<Self>) {
         if window.is_window_active() {
             self.read_shown(cx);
         }
     }
 
     pub fn thread_on_screen(&self, cx: &App) -> Option<ThreadId> {
-        let is_hidden = self.shows_trouble || self.is_covered(cx);
+        let is_hidden = self.shows_trouble
+            || self.is_covered(cx)
+            || self.has_active_tab()
+            || self.side.covers_main;
         self.at.thread().filter(|_| !is_hidden)
     }
 
@@ -878,12 +881,56 @@ impl Shell {
         self.moves_to(at, window, cx);
     }
 
+    pub(super) fn go_with_tab(
+        &mut self,
+        thread: ThreadId,
+        tab: meh_client::tabs::Tab,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
+        let at = At::Thread(thread);
+        self.chooses(at, cx);
+        if self.at == at {
+            self.open_tab_in(thread, tab, in_tab, window, cx);
+            return;
+        }
+        self.moves_to_with(at, Some((tab, in_tab)), window, cx);
+    }
+
     fn moves_to(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.moves_to_with(at, None, window, cx);
+    }
+
+    fn moves_to_with(
+        &mut self,
+        at: At,
+        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if std::mem::take(&mut self.shows_trouble) {
             cx.notify();
         }
         self.coming = None;
         if self.at == at {
+            if matches!(at, At::Thread(_)) {
+                if let Some((tab, in_tab)) = open_in_tab {
+                    if let At::Thread(thread) = at {
+                        self.open_tab_in(thread, tab, in_tab, window, cx);
+                    }
+                    return;
+                }
+                if self.has_active_tab() {
+                    self.select_tab(None, window, cx);
+                }
+                if self.is_side_alone(window) {
+                    self.close_side(window, cx);
+                }
+            }
             return self.focus_main(window, cx);
         }
         if let (At::New(_), At::New(Some(project))) = (self.at, at) {
@@ -895,12 +942,16 @@ impl Shell {
         if let At::Thread(thread) = at
             && !self.is_there(at, cx)
         {
-            return self.waits_for(thread, By::Someone, window, cx);
+            self.waits_for(thread, By::Someone, window, cx);
+            if let (Some(coming), Some((tab, in_tab))) = (&mut self.coming, open_in_tab) {
+                coming.set_opens(tab, in_tab);
+            }
+            return;
         }
         if self.at != At::Nothing {
             self.back.push(self.at);
         }
-        self.arrive(at, window, cx);
+        self.arrive_with(at, open_in_tab, window, cx);
     }
 
     pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -987,6 +1038,16 @@ impl Shell {
     }
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.arrive_with(at, None, window, cx);
+    }
+
+    fn arrive_with(
+        &mut self,
+        at: At,
+        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.stop_talking(cx);
         self.setup
             .take_if(|setup| matches!(setup.step, Step::Extensions { .. }));
@@ -1026,8 +1087,13 @@ impl Shell {
         self.fill_composer(window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
         self.arrive_at_settings(window, cx);
-        self.read_shown(cx);
         self.side_opened(window, cx);
+        if let (At::Thread(thread), Some((tab, in_tab))) = (at, open_in_tab) {
+            self.open_tab_in(thread, tab, in_tab, window, cx);
+        }
+        self.side.covers_main = self.is_side_alone(window);
+        self.see_if_its_front(window, cx);
+        self.read_shown(cx);
         self.tell_whats_open(window, cx);
         self.page_changed(window, cx);
         self.its_view_changed(window, cx);
@@ -1225,6 +1291,7 @@ impl Shell {
                 at,
                 title,
                 kind,
+                in_tab,
             } => {
                 let thing = meh_proto::thing::Thing {
                     at: meh_proto::thing::At {
@@ -1237,7 +1304,13 @@ impl Shell {
                     url: None,
                     used: None,
                 };
-                self.go_and_open(*thread, meh_client::tabs::Tab::thing(&thing), window, cx);
+                self.go_and_open(
+                    *thread,
+                    meh_client::tabs::Tab::thing(&thing),
+                    *in_tab,
+                    window,
+                    cx,
+                );
             }
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::LinkOutside(url) => {
@@ -1245,9 +1318,13 @@ impl Shell {
                     cx.open_url(url);
                 }
             }
-            Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),
-            Wants::Gallery { items, at } => self.open_gallery(items.clone(), *at, window, cx),
-            Wants::Screen(screen) => self.open_screen(screen, window, cx),
+            Wants::Panel(name, detail, in_tab) => {
+                self.open_from_page(*name, detail, *in_tab, window, cx);
+            }
+            Wants::Gallery { items, at, in_tab } => {
+                self.open_gallery(items.clone(), *at, *in_tab, window, cx);
+            }
+            Wants::Screen(screen, in_tab) => self.open_screen(screen, *in_tab, window, cx),
             Wants::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
@@ -1528,6 +1605,7 @@ impl Shell {
             return None;
         }
         let line = match self.at {
+            At::Thread(_) if self.has_active_tab() => None,
             At::Thread(thread) => self
                 .render_place(thread, cx)
                 .map(IntoElement::into_any_element),
@@ -1919,8 +1997,10 @@ impl Shell {
             self.hub.read(cx).status,
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
+        let on_tab = self.has_active_tab();
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
+            At::Thread(_) if on_tab => (self.render_main_tab(window, cx), true),
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
@@ -1937,6 +2017,12 @@ impl Shell {
         };
         let room = self.room.clone();
         let is_centred = composer && matches!(self.at, At::New(_));
+        let strip_height = (on_tab && self.is_page_shown(cx) && self.expired(cx).is_none())
+            .then(|| {
+                let max_strip = (f32::from(window.viewport_size().height) * 0.45).max(160.);
+                self.page.read(cx).strip_height().min(max_strip)
+            })
+            .filter(|height| *height > 1.);
         div()
             .flex_1()
             .min_w_0()
@@ -1966,8 +2052,20 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .child(div().flex_1().min_h_0().w_full().child(content))
+                    .when_some(strip_height, |main, height| {
+                        let region = self.region.clone();
+                        main.child(
+                            canvas(
+                                move |bounds, _, _| region.set(Some(bounds)),
+                                |_, (), _, _| {},
+                            )
+                            .flex_none()
+                            .w_full()
+                            .h(px(height)),
+                        )
+                    })
                     .when(composer, |main| {
-                        let floats = self.is_page_shown(cx);
+                        let floats = !on_tab && self.is_page_shown(cx);
                         let composer = self.render_composer(window, cx);
                         let under = self.under.clone();
                         main.child(
@@ -1981,11 +2079,11 @@ impl Shell {
                                 .child(
                                     canvas(
                                         move |bounds, _, _| {
-                                            under.set(if floats {
-                                                bounds.size.height
-                                            } else {
-                                                px(0.)
-                                            })
+                                            if floats {
+                                                under.set(bounds.size.height);
+                                            } else if !on_tab {
+                                                under.set(px(0.));
+                                            }
                                         },
                                         |_, (), _, _| {},
                                     )
@@ -2029,6 +2127,12 @@ impl Render for Shell {
         self.hide_sidebar_when_narrow_again(window);
         let hidden = self.is_sidebar_hidden(window);
         let alone = self.is_side_alone(window);
+        if std::mem::replace(&mut self.side.covers_main, alone) != alone {
+            self.see_if_its_front(window, cx);
+            if !alone {
+                self.read_open(window, cx);
+            }
+        }
         let is_first_run = self.page_of_setup().is_some_and(Setup::is_first_run);
         let is_in_a_dialog = self.setup.as_ref().is_some_and(Setup::is_dialog);
         let sky = self.sky_in_the_corner(window, cx);
@@ -2088,6 +2192,7 @@ impl Render for Shell {
                         shell.setup_next(window, cx);
                     }
                 }))
+                .on_action(cx.listener(|_, _: &CloseTabOrWindow, window, _| window.remove_window()))
                 .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
                 .on_action(cx.listener(|shell, _: &Minimize, window, cx| {
                     shell.is_minimized = true;
@@ -2145,6 +2250,7 @@ impl Render for Shell {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let can_join = self.can_join;
+            let strip_on = self.has_active_tab();
             let webs = self
                 .card_webs(cx)
                 .into_iter()
@@ -2156,9 +2262,17 @@ impl Render for Shell {
                     let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
                     page.update(cx, |page, _| {
                         page.set_inset(under.get().into(), can_join);
+                        if strip_on {
+                            page.set_strip(true);
+                        }
                     });
                     let web = page.read(cx).web();
                     web.place(region.get(), &holes, scale, zoom);
+                    if !strip_on {
+                        page.update(cx, |page, _| {
+                            page.set_strip(false);
+                        });
+                    }
                     for (web, bounds) in webs {
                         web.place(bounds.get(), &holes, scale, zoom);
                     }
@@ -2243,6 +2357,12 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ThreadBelow, window, cx| {
                 shell.next_thread(Way::Down, window, cx)
             }))
+            .on_action(
+                cx.listener(|shell, _: &PreviousTab, window, cx| shell.step_tab(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &NextTab, window, cx| shell.step_tab(true, window, cx)),
+            )
             .on_action(cx.listener(|shell, OpenNth(nth): &OpenNth, window, cx| {
                 shell.open_nth(*nth, window, cx)
             }))
@@ -2250,6 +2370,11 @@ impl Render for Shell {
                 shell.toggle_terminal(window, cx)
             }))
             .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
+            .on_action(cx.listener(|shell, _: &CloseTabOrWindow, window, cx| {
+                if !shell.close_active_tab(window, cx) {
+                    window.remove_window();
+                }
+            }))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
             .on_action(cx.listener(|shell, _: &Minimize, window, cx| {
                 shell.is_minimized = true;

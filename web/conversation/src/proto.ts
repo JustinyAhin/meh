@@ -45,10 +45,10 @@ export type Call =
   | { "call": "answer", question: Id, text: string, typed?: string }
   | { "call": "dismissQuestion", question: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
-  | { "call": "openPanel", name: Opens, detail: string }
-  | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind }
-  | { "call": "openGallery", items: Array<GalleryItem>, at: number }
-  | { "call": "openScreen", screen: ScreenRef }
+  | { "call": "openPanel", name: Opens, detail: string, inTab?: boolean }
+  | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind, inTab?: boolean }
+  | { "call": "openGallery", items: Array<GalleryItem>, at: number, inTab?: boolean }
+  | { "call": "openScreen", screen: ScreenRef, inTab?: boolean }
   | { "call": "openLink", url: string, outside?: boolean }
   | { "call": "dontResume" }
   | { "call": "resume" }
@@ -88,6 +88,7 @@ export type Call =
   | { "call": "released", key: string }
   | { "call": "closable", on: boolean }
   | { "call": "queues", on: boolean, goes: boolean }
+  | { "call": "strip", height: number }
   | { "call": "system", lessMotion: boolean }
   | { "call": "pressed" }
   | { "call": "entered" }
@@ -479,6 +480,8 @@ export type Tell =
   | { "tell": "names", names: Names }
   | { "tell": "computer", name: string | null, isOffline: boolean }
   | { "tell": "inset", bottom: number, joined: boolean }
+  | { "tell": "strip", on: boolean }
+  | { "tell": "corners", bottom: boolean }
   | { "tell": "choose", number: number | null }
   | { "tell": "answering", answer: Answering | null }
   | { "tell": "reply", text: string }

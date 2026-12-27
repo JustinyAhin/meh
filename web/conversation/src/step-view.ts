@@ -2,7 +2,7 @@ import { IN_THREAD } from "./cards/component.ts";
 import { drawValue } from "./cards/data.ts";
 import { cut } from "./cards/words.ts";
 import { clock } from "./clock.ts";
-import { el, icon, patch } from "./dom.ts";
+import { el, icon, isNewTab, patch } from "./dom.ts";
 import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type Picture, type PlacedStep, isRunning, withItsOwn } from "./items.ts";
@@ -223,7 +223,10 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value, IN_THREAD)] : []));
   const files = (step.files ?? []).map((file) => {
-    const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
+    const open = el("button", { class: "link", title: file.path, onclick: (event) => {
+      const inTab = context.hasPanel && isNewTab(event);
+      send({ call: "openPanel", name: "changes", detail: file.path, ...(inTab && { inTab: true }) });
+    } }, "Open changes");
     return el("p", { class: "edited" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
   });
   const command = `$ ${(whole ?? step).subject.trim()}${whole?.brief?.is_cut ? "…" : ""}`;

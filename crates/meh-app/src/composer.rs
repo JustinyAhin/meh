@@ -637,9 +637,14 @@ impl Shell {
     }
 
     pub fn say_to(&self, thread: ThreadId, written: impl Into<Written>, cx: &mut Context<Self>) {
+        let on_tab = self.has_active_tab();
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                conversation.write(board, thread, written);
+                if on_tab {
+                    conversation.write_without_scrolling(board, thread, written);
+                } else {
+                    conversation.write(board, thread, written);
+                }
             });
         });
     }
@@ -1035,6 +1040,11 @@ impl Shell {
                 .as_ref()
                 .and_then(|(name, room)| limits::thread_notice(name, room, now)),
         };
+        let on_tab = self.has_active_tab();
+        let column = self.column();
+        let bleed = px(column.bleed);
+        let margin = px(column.beside_ground());
+        let widest = px(column.widest_ground());
         self.can_join = notice.is_none();
         let joined = self.can_join && self.has_a_queue(cx);
         let number = self.number_typed(cx);
@@ -1112,10 +1122,6 @@ impl Shell {
             });
         };
         let place = self.chips.clone();
-        let column = self.column();
-        let bleed = px(column.bleed);
-        let margin = px(column.beside_ground());
-        let widest = px(column.widest_ground());
         let chips = div()
             .flex()
             .items_center()
@@ -1216,7 +1222,9 @@ impl Shell {
             .w_full()
             .px(margin)
             .pb(margin)
-            .when(is_new || !self.can_join, |area| area.pt(px(4.)))
+            .when(is_new || !self.can_join || (on_tab && !joined), |area| {
+                area.pt(px(8.))
+            })
             .map(|area| {
                 if is_new {
                     area.child(self.render_greeting(notice).max_w(widest).px(bleed))

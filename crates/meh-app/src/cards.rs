@@ -40,6 +40,7 @@ pub struct CardCtx<'w, 'a> {
 
 pub struct RenderCardCtx<'a> {
     pub width: f32,
+    pub in_tab: bool,
     pub holes: &'a ui::Holes,
     pub spots: &'a ui::Spots,
     pub title: &'a str,
@@ -84,7 +85,10 @@ pub struct PanelAction {
 }
 
 pub enum CardEvent {
-    OpenTab(Tab),
+    OpenTab {
+        tab: Tab,
+        in_tab: bool,
+    },
     OpenPage(String),
     OpenFile(String),
     OpenChanges(String),

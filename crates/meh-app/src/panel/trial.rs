@@ -30,8 +30,8 @@ impl Shell {
         self.trying(cx).map(|_| tried)
     }
 
-    fn trial_on_screen(&self, cx: &App) -> Option<&BeingTried> {
-        let is_shown = |its: &&BeingTried| self.side.tool().as_ref() == Some(&its.extension);
+    fn trial_for(&self, key: Option<&Key>, cx: &App) -> Option<&BeingTried> {
+        let is_shown = |its: &&BeingTried| key.and_then(Key::tool) == Some(its.extension.as_str());
         self.tried(cx).filter(is_shown)
     }
 
@@ -50,13 +50,17 @@ impl Shell {
         }
     }
 
-    pub(super) fn has_trial_trouble(&self, cx: &App) -> bool {
-        let tried = self.trial_on_screen(cx);
+    pub(super) fn has_trial_trouble(&self, key: &Key, cx: &App) -> bool {
+        let tried = self.trial_for(Some(key), cx);
         tried.is_some_and(|its| its.problem.is_some())
     }
 
-    pub(super) fn render_trial(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tried = self.trial_on_screen(cx)?;
+    pub(super) fn render_trial(
+        &self,
+        key: Option<&Key>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tried = self.trial_for(key, cx)?;
         let trouble = tried.problem.as_deref().map(|why| {
             mono(sentence(why))
                 .text_size(px(12.))

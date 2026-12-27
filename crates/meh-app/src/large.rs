@@ -123,6 +123,11 @@ impl Large {
         self.page.update(cx, |page, _| page.show_at(at));
     }
 
+    pub fn set_bottom_corners(&self, bottom: bool, cx: &mut Context<Self>) {
+        self.page
+            .update(cx, |page, _| page.set_bottom_corners(bottom));
+    }
+
     pub fn web(&self, cx: &App) -> Rc<Web> {
         self.page.read(cx).web().clone()
     }

@@ -1,10 +1,22 @@
 import { nameOf as nameOfCard } from "./cards/card.ts";
-import { el, icon, patch } from "./dom.ts";
+import { el, icon, isNewTab, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts, row } from "./item-view.ts";
 import type { Item, ItemOf, Picture } from "./items.ts";
 import { address, drawNotNow, redraw } from "./missing.ts";
 import { PictureView, type Trouble, apart, findsIfCleared, isPictureCleared } from "./picture.ts";
+import type { GalleryItem } from "./proto.ts";
 import * as words from "./words.ts";
+
+export function galleryItems(pictures: readonly Picture[]): GalleryItem[] {
+  return pictures.map((picture) => {
+    if (picture.path) {
+      const mime = picture.block.type === "resource_link" ? picture.block.mime : undefined;
+      const bytes = picture.block.type === "resource_link" ? picture.block.bytes : undefined;
+      return { is: "file", path: picture.path, ...(mime && { mime }), ...(bytes !== undefined && { bytes }) };
+    }
+    return { is: "block", seq: picture.ref.seq, index: picture.ref.index };
+  });
+}
 
 export const MOST_TILES = 4;
 const TALLEST_PX = 120;
@@ -141,9 +153,15 @@ export class Tiles {
 
   #clearedTile(hidesMore: boolean, from: string): Tile {
     if (!hidesMore) return { el: el("div", { class: "tile cleared" }, icon("noPicture")), view: null, from };
-    const tile = el("button", { class: "tile cleared", label: "Look at the others", onclick: () => {
+    const tile = el("button", { class: "tile cleared", label: "Look at the others", onclick: (event: MouseEvent) => {
       const first = this.#pictures.slice(MOST_TILES).find(({ block }) => !isPictureCleared(block));
-      if (first) this.#context.look(this.here, this.here.indexOf(first), tile);
+      if (!first) return;
+      const at = this.here.indexOf(first);
+      if (this.#context.hasPanel && isNewTab(event)) {
+        this.#context.openGallery(galleryItems(this.here), Math.max(at, 0), true);
+        return;
+      }
+      this.#context.look(this.here, at, tile);
     } });
     return { el: tile, view: null, from };
   }
@@ -157,9 +175,14 @@ export class Tiles {
     };
     const resized = () => redraw(() => this.update(this.#pictures));
     const view = new PictureView(picture.block, { alt: name, path: picture.path, waits: true, found, resized });
-    const tile = el("button", { class: "tile", label: name ? `Look at ${name}` : "Look at this image", onclick: () => {
+    const tile = el("button", { class: "tile", label: name ? `Look at ${name}` : "Look at this image", onclick: (event: MouseEvent) => {
       const pictures = this.here;
-      this.#context.look(pictures, pictures.findIndex((one) => one.key === picture.key), tile);
+      const at = pictures.findIndex((one) => one.key === picture.key);
+      if (this.#context.hasPanel && isNewTab(event)) {
+        this.#context.openGallery(galleryItems(pictures), Math.max(at, 0), true);
+        return;
+      }
+      this.#context.look(pictures, at, tile);
     } }, view.el);
     return { el: tile, view, from };
   }

@@ -106,7 +106,7 @@ pub struct Showing {
 }
 
 impl Showing {
-    fn state(&self, thread: ThreadId, listed: &Listed) -> State {
+    pub fn state(&self, thread: ThreadId, listed: &Listed) -> State {
         match listed.status.is {
             State::NeedsYou => State::NeedsYou,
             _ if self.unsent.contains(&thread) => State::Failed,

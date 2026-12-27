@@ -67,9 +67,19 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .fade-top { position: sticky; top: 0; z-index: 2; height: 20px; margin-bottom: -20px; pointer-events: none; background: linear-gradient(to top, transparent, var(--ink)); }
 .fade { position: sticky; bottom: 0; z-index: 2; height: calc(var(--inset) + var(--asking) + 20px); margin-top: calc(-20px - var(--inset) - var(--asking)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--ink) 20px); }
 :root:not([style*="--inset"]) .fade { display: none; }
-[data-platform="desktop"] body::before, [data-platform="desktop"] body::after { content: ""; position: fixed; z-index: 4; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
-[data-platform="desktop"] body::before { left: 0; background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--rail) 10px); }
-[data-platform="desktop"] body::after { right: 0; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--rail) 10px); }
+[data-platform="desktop"]:not([data-strip], [data-flat-bottom]) body::before, [data-platform="desktop"]:not([data-strip], [data-flat-bottom]) body::after { content: ""; position: fixed; z-index: 4; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
+[data-platform="desktop"]:not([data-strip], [data-flat-bottom]) body::before { left: 0; background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--rail) 10px); }
+[data-platform="desktop"]:not([data-strip], [data-flat-bottom]) body::after { right: 0; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--rail) 10px); }
+:root[data-strip] body { overflow-y: auto; }
+:root[data-strip] :is(.scroll, .latest, .asking-line) { display: none !important; }
+.strip { display: none; }
+:root[data-strip] .strip:not([hidden]) { display: block; padding: 8px calc(var(--margin) - var(--bleed)) 0; overflow: hidden; }
+.strip-inner { display: flex; flex-direction: column; gap: 8px; max-width: calc(var(--reading) + 2 * var(--bleed)); margin: 0 auto; }
+:root[data-strip] .strip .question { margin-inline: 0; }
+:root[data-strip] .strip .tray { position: static; inset: auto; width: 100%; max-width: none; max-height: none; margin: 0; }
+:root[data-strip] .strip .tray ul { max-height: 180px; }
+:root[data-strip] .strip .tray textarea { max-height: 120px; }
+:root[data-strip] .strip .tray-reason::before { display: none; }
 .aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .log { padding-top: 6px; --hang: calc(-1 * var(--bleed)); }
@@ -234,9 +244,15 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .subthread-file { grid-column: 2 / -1; justify-self: start; position: relative; z-index: 1; margin-top: 4px; }
 .subthread-file[hidden] { display: none; }
 .subthread .facts { text-align: right; }
-.card-button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% - var(--hang, 0px)); padding: 8px var(--bleed); border-radius: var(--corner-card); background: var(--raise); font-size: 12px; line-height: 18px; color: var(--quiet); text-align: left; }
+.card-button { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% - var(--hang, 0px)); padding: 8px var(--bleed); border-radius: var(--corner-card); background: var(--raise); font-size: 12px; line-height: 18px; color: var(--quiet); text-align: left; }
 .card-button:hover { background: var(--raise-2); }
 .card-button .name { color: var(--text); }
+.card-button .card-open { position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
+.card-button .card-open:focus-visible { outline: var(--outline); outline-offset: -2px; }
+.card-button .card-tail { flex: none; display: flex; align-items: center; }
+.card-button .card-acts { display: none; position: relative; z-index: 1; }
+.card-button.has-acts:is(:hover, :focus-within) .card-tail { display: none; }
+.card-button.has-acts:is(:hover, :focus-within) .card-acts { display: flex; }
 .screen .thumb { flex: none; display: grid; place-items: center; width: 48px; height: 48px; }
 .screen .pic { width: min(48px, 48px * var(--ratio, 1)); aspect-ratio: var(--ratio, 1); border-radius: 4px; }
 :is(.screen, .viewer) .how-big { display: none; }

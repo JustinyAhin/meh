@@ -103,6 +103,7 @@ const ICONS = {
   grip: ["M9 5v.01M9 12v.01M9 19v.01M15 5v.01M15 12v.01M15 19v.01", 3],
   expand: ["M15 3h6v6M21 3l-7 7M3 21l7-7M9 21H3v-6", 2],
   panel: ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 3v18", 2],
+  tab: ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 9h18", 2],
   outside: ["M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6", 2],
   file: ["M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5", 2],
   noPicture: ["M2 2l20 20M10.41 10.41a2 2 0 1 1-2.83-2.83M13.5 13.5L6 21M18 12l3 3M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.05-.22 1.41-.59M21 15V5a2 2 0 0 0-2-2H9", 2],
@@ -129,6 +130,10 @@ const ICON_ACROSS = 14;
 const asInSidebar = (length: number) => ((length * SIDEBAR_CIRCLE.across) / ICON_ACROSS).toFixed(2);
 const isOutline = (name: MarkName): name is keyof typeof OUTLINES => name in OUTLINES;
 
+export function isNewTab(event?: Event): boolean {
+  return !!event && ("metaKey" in event || "ctrlKey" in event) && ((event as MouseEvent).metaKey || (event as MouseEvent).ctrlKey);
+}
+
 export function setIcon(box: Element, name: MarkName | null) {
   if (box.firstElementChild?.classList.contains(`is-${name}`)) return;
   box.replaceChildren(...(name ? [icon(name)] : []));
@@ -152,10 +157,10 @@ export function icon(name: MarkName): SVGSVGElement {
   return svg;
 }
 
-export function iconButton(name: IconName, label: string, act: () => void): HTMLButtonElement {
-  const onclick = ({ detail }: MouseEvent) => {
-    const isTheRestOfADoubleClick = detail > 1;
-    if (!isTheRestOfADoubleClick) act();
+export function iconButton(name: IconName, label: string, act: (event: MouseEvent) => void): HTMLButtonElement {
+  const onclick = (event: MouseEvent) => {
+    const isTheRestOfADoubleClick = event.detail > 1;
+    if (!isTheRestOfADoubleClick) act(event);
   };
   return el("button", { class: "icon-button", title: label, label, onclick }, icon(name));
 }

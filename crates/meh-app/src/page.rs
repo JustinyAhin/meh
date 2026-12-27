@@ -199,12 +199,12 @@ impl Page {
     }
 
     fn post(&mut self, message: Value, cx: &mut Context<Self>) {
-        let (from, was_shown) = (self.thread(), self.is_shown());
+        let (from, was_shown, was_strip) = (self.thread(), self.is_shown(), self.strip_height());
         let wants = self.with_board(cx, |conversation, board| conversation.heard(message, board));
         if let Some((thread, wants)) = from.zip(wants) {
             cx.emit(PageEvent::Wants(thread, wants));
         }
-        if self.is_shown() != was_shown {
+        if self.is_shown() != was_shown || self.strip_height() != was_strip {
             cx.notify();
         }
     }

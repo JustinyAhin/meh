@@ -34,6 +34,7 @@ export class Scroll {
   #waiting: (() => void)[] = [];
   #resting = 0;
   #checking = 0;
+  #paused = false;
   covered = 0;
 
   constructor(box: HTMLElement, content: HTMLElement, above: HTMLElement, reader: Reader) {
@@ -43,11 +44,20 @@ export class Scroll {
     box.addEventListener("scroll", () => this.#scrolled(), { passive: true });
     box.addEventListener("touchstart", (touch) => this.#touched(touch.target!), { passive: true });
     const sizes = new ResizeObserver(() => {
+      if (this.#paused) return;
       this.settle();
       this.#reader.moved();
     });
     sizes.observe(content);
     sizes.observe(box);
+  }
+
+  get paused(): boolean {
+    return this.#paused;
+  }
+
+  set paused(on: boolean) {
+    this.#paused = on;
   }
 
   get following(): boolean {
@@ -74,6 +84,7 @@ export class Scroll {
   }
 
   settle() {
+    if (this.#paused) return;
     if (this.#following && this.#viewSize() === this.#settledSize && this.#youWentUp()) this.#follow(false);
     if (this.#following) {
       if (!this.#isGliding) this.#box.scrollTop = this.#box.scrollHeight;
@@ -89,6 +100,7 @@ export class Scroll {
   }
 
   resize(change: () => void) {
+    if (this.#paused) return change();
     this.settle();
     change();
     this.#lastTop = this.#box.scrollTop;
@@ -133,6 +145,7 @@ export class Scroll {
   }
 
   keep(node: Element, change: () => void, isGrowing = false) {
+    if (this.#paused) return change();
     if (isGrowing && this.#following) {
       this.resize(change);
       return this.#reader.moved();
@@ -227,6 +240,7 @@ export class Scroll {
   }
 
   #scrolled() {
+    if (this.#paused) return;
     this.#scrolledAt = performance.now();
     if (this.#isTouched) this.#isGliding = true;
     if (this.#viewSize() !== this.#settledSize) this.settle();

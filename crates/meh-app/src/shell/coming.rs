@@ -20,7 +20,13 @@ pub(super) struct Coming {
     thread: ThreadId,
     by: By,
     finds: Option<(u64, Vec<String>)>,
-    opens: Option<Tab>,
+    opens: Option<(Tab, bool)>,
+}
+
+impl Coming {
+    pub(super) fn set_opens(&mut self, tab: Tab, in_tab: bool) {
+        self.opens = Some((tab, in_tab));
+    }
 }
 
 pub(super) fn returning_to(prefs: &Prefs) -> Option<Returning> {
@@ -117,16 +123,25 @@ impl Shell {
         else {
             return;
         };
-        match by {
-            By::Someone => self.go(At::Thread(thread), window, cx),
-            By::Itself => self.moves_to(At::Thread(thread), window, cx),
+        match (by, opens) {
+            (By::Someone, Some((tab, in_tab))) => self.go_with_tab(thread, tab, in_tab, window, cx),
+            (By::Itself, Some((tab, in_tab))) => {
+                self.moves_to_with(At::Thread(thread), Some((tab, in_tab)), window, cx);
+            }
+            (By::Someone, None) => self.go(At::Thread(thread), window, cx),
+            (By::Itself, None) => self.moves_to(At::Thread(thread), window, cx),
         }
         if let Some((seq, words)) = finds {
+            if self.at == At::Thread(thread) {
+                if self.has_active_tab() {
+                    self.select_tab(None, window, cx);
+                }
+                if self.is_side_alone(window) {
+                    self.close_side(window, cx);
+                }
+            }
             self.page
                 .update(cx, |page, _| page.find(thread, seq, words));
-        }
-        if let Some(tab) = opens {
-            self.open_tab_in(thread, tab, window, cx);
         }
     }
 
@@ -134,14 +149,11 @@ impl Shell {
         &mut self,
         thread: ThreadId,
         tab: Tab,
+        in_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.go(At::Thread(thread), window, cx);
-        match &mut self.coming {
-            Some(coming) => coming.opens = Some(tab),
-            None => self.open_tab_in(thread, tab, window, cx),
-        }
+        self.go_with_tab(thread, tab, in_tab, window, cx);
     }
 
     pub fn go_and_find(
@@ -153,6 +165,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.go(At::Thread(thread), window, cx);
+        if self.at == At::Thread(thread) {
+            if self.has_active_tab() {
+                self.select_tab(None, window, cx);
+            }
+            if self.is_side_alone(window) {
+                self.close_side(window, cx);
+            }
+        }
         match &mut self.coming {
             Some(coming) => coming.finds = Some((seq, words)),
             None => self

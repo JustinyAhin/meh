@@ -242,6 +242,7 @@ impl MediaView {
                 .flex_none()
                 .items_center()
                 .px(px(16.))
+                .pt(if ctx.in_tab { px(6.) } else { px(0.) })
                 .pb(px(6.))
                 .child(div().flex_1())
                 .child(button)
@@ -316,6 +317,9 @@ impl OpenCard for MediaCard {
         _window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        if let Some(large) = self.entity.read(cx).large.clone() {
+            large.update(cx, |large, cx| large.set_bottom_corners(!ctx.in_tab, cx));
+        }
         self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
     }
 

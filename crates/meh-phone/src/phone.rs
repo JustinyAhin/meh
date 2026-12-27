@@ -2564,6 +2564,7 @@ impl Actor {
                 at,
                 title,
                 kind,
+                ..
             } => {
                 let at = At {
                     seq: at.seq,
@@ -2581,19 +2582,19 @@ impl Actor {
                 self.open_link(&url);
                 self.sees(thread, &Key::Page(url));
             }
-            Wants::Panel(Opens::Attachment, detail) => self.opens_shown(thread, &detail),
-            Wants::Panel(Opens::Changes, detail) => {
+            Wants::Panel(Opens::Attachment, detail, _) => self.opens_shown(thread, &detail),
+            Wants::Panel(Opens::Changes, detail, _) => {
                 let asked = (!detail.is_empty()).then(|| json!({CHANGE: detail}));
                 self.opens_panel(thread, CHANGE, None, asked.as_ref());
             }
-            Wants::Panel(Opens::File, detail) => {
+            Wants::Panel(Opens::File, detail, _) => {
                 if let Some(link) = &self.board.link {
                     let path = detail;
                     self.opens_file(link, Linked { thread, path });
                 }
             }
-            Wants::Gallery { items, at } => self.opens_gallery(thread, items, at),
-            Wants::Screen(ScreenRef { by, id }) => {
+            Wants::Gallery { items, at, .. } => self.opens_gallery(thread, items, at),
+            Wants::Screen(ScreenRef { by, id }, _) => {
                 self.tell(json!({
                     "heard": "open_panel",
                     "thread": thread,

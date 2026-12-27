@@ -198,6 +198,12 @@ pub enum Tells<'a> {
         bottom: f32,
         joined: bool,
     },
+    Strip {
+        on: bool,
+    },
+    Corners {
+        bottom: bool,
+    },
     Choose {
         number: Option<usize>,
     },

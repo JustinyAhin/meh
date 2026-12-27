@@ -114,19 +114,31 @@ pub enum Said {
     OpenPanel {
         name: Opens,
         detail: String,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        in_tab: Option<bool>,
     },
     OpenSubthreadThing {
         subthread: ThreadId,
         at: BlockRef,
         title: String,
         kind: meh_proto::thing::Kind,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        in_tab: Option<bool>,
     },
     OpenGallery {
         items: Vec<GalleryItem>,
         at: usize,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        in_tab: Option<bool>,
     },
     OpenScreen {
         screen: ScreenRef,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        in_tab: Option<bool>,
     },
     OpenLink {
         url: String,
@@ -254,6 +266,9 @@ pub enum Said {
         on: bool,
         goes: bool,
     },
+    Strip {
+        height: f32,
+    },
     System {
         less_motion: bool,
     },
@@ -368,6 +383,7 @@ impl Said {
             | Self::Released { .. }
             | Self::Closable { .. }
             | Self::Queues { .. }
+            | Self::Strip { .. }
             | Self::System { .. }
             | Self::Pressed
             | Self::Entered

@@ -15,13 +15,15 @@ use meh_proto::{
 use serde_json::{Value, json};
 
 impl Side {
-    pub fn wants_file(&mut self, written: String) {
-        self.clicked = Some(written);
+    pub fn wants_file(&mut self, written: String, in_tab: bool) {
+        self.clicked = Some((written, in_tab));
     }
 
-    pub fn still_wants(&mut self, thread: ThreadId, written: &str) -> bool {
-        let is_it = |clicked: &mut String| clicked == written;
-        self.thread == Some(thread) && self.clicked.take_if(is_it).is_some()
+    pub fn still_wants(&mut self, thread: ThreadId, written: &str) -> Option<bool> {
+        let is_it = |(clicked, _): &mut (String, bool)| clicked == written;
+        (self.thread == Some(thread))
+            .then(|| self.clicked.take_if(is_it).map(|(_, in_tab)| in_tab))
+            .flatten()
     }
 }
 
@@ -50,36 +52,55 @@ impl Shell {
         }
     }
 
-    fn open_with(&mut self, what: &str, at: Value, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_with(
+        &mut self,
+        what: &str,
+        at: Value,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = self.that_opens(what, cx) else {
             return self.cant_open(what, cx);
         };
-        self.open_tool(&id, at, window, cx);
+        self.open_tool_where(&id, at, in_tab, window, cx);
     }
 
-    pub(crate) fn open_changes(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_changes(
+        &mut self,
+        path: &str,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = match path {
             "" => Value::Null,
             path => json!({"change": path}),
         };
-        self.open_with(CHANGE, at, window, cx);
+        self.open_with(CHANGE, at, in_tab, window, cx);
     }
 
-    pub fn show_file(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_file(
+        &mut self,
+        opened: Opened,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match opened {
             Opened::Text { path, line } => {
                 let at = match line {
                     Some(line) => json!({"file": path, "line": line}),
                     None => json!({"file": path}),
                 };
-                self.open_with(FILE, at, window, cx);
+                self.open_with(FILE, at, in_tab, window, cx);
             }
             Opened::View {
                 path,
                 mime,
                 kind: Kind::Picture,
                 size,
-            } => {
+            } if !in_tab => {
                 self.page
                     .update(cx, |page, _| page.look_at_file(path, mime, size));
             }
@@ -92,7 +113,7 @@ impl Shell {
                 self.side
                     .file_meta
                     .insert(path.clone(), (mime.clone(), size));
-                self.open_tab(Tab::file(&path, kind, Some(mime)), window, cx);
+                self.open_tab_where(Tab::file(&path, kind, Some(mime)), in_tab, window, cx);
             }
             Opened::Saves { .. } => {}
         }
@@ -102,6 +123,7 @@ impl Shell {
         &mut self,
         items: Vec<GalleryItem>,
         at: usize,
+        in_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -110,7 +132,7 @@ impl Shell {
         }
         if items.len() == 1 {
             match items.into_iter().next().unwrap() {
-                GalleryItem::Block { at } => self.open_block(at, window, cx),
+                GalleryItem::Block { at } => self.open_block(at, in_tab, window, cx),
                 GalleryItem::File { path, mime, bytes } => {
                     let mime = mime
                         .or_else(|| cards::mime_of(&path).map(str::to_owned))
@@ -118,7 +140,12 @@ impl Shell {
                     self.side
                         .file_meta
                         .insert(path.clone(), (mime.clone(), bytes.unwrap_or(0)));
-                    self.open_tab(Tab::file(&path, Kind::Picture, Some(mime)), window, cx);
+                    self.open_tab_where(
+                        Tab::file(&path, Kind::Picture, Some(mime)),
+                        in_tab,
+                        window,
+                        cx,
+                    );
                 }
             }
             return;
@@ -132,13 +159,14 @@ impl Shell {
                 self.cards.put_saved(id, json!({ "at": at }));
             }
         }
-        self.open_tab(Tab::gallery(items), window, cx);
+        self.open_tab_where(Tab::gallery(items), in_tab, window, cx);
     }
 
     pub fn open_from_page(
         &mut self,
         name: Opens,
         detail: &str,
+        in_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -148,16 +176,16 @@ impl Shell {
                     self.go(At::Thread(thread), window, cx);
                 }
             }
-            Opens::Changes => self.open_changes(detail, window, cx),
-            Opens::Page => self.open_page(detail, window, cx),
+            Opens::Changes => self.open_changes(detail, in_tab, window, cx),
+            Opens::Page => self.open_page_where(detail, in_tab, window, cx),
             Opens::File => {
                 if let Some(thread) = self.side.thread {
-                    self.open_file(thread, detail.to_owned(), window, cx);
+                    self.open_file(thread, detail.to_owned(), in_tab, window, cx);
                 }
             }
             Opens::Attachment => {
                 if let Some(at) = BlockRef::read(detail) {
-                    self.open_block(at, window, cx);
+                    self.open_block(at, in_tab, window, cx);
                 }
             }
         }

@@ -1506,9 +1506,10 @@ test("a picture alone has no arrows and nothing below", async () => {
   assert.deepEqual(await tab.run("return ['.viewer-strip', '.viewer-stage > .icon-button'].map((one) => document.querySelector(one).checkVisibility())"), [false, false]);
 });
 
-const toPanel = '.viewer [aria-label="Move to the side panel"]';
+const toPanel = '.viewer [aria-label="Open in side panel"]';
+const toTab = '.viewer [aria-label="Open in new tab"]';
 
-test("a picture you look at moves its gallery to the side panel, and the conversation is back", async () => {
+test("a picture you look at moves its gallery to the side panel or a new tab, and the conversation is back", async () => {
   const tab = await looksAt(2);
   await tab.key("ArrowRight");
   await tab.mouse(".viewer [aria-label=Copy]");
@@ -1519,7 +1520,15 @@ test("a picture you look at moves its gallery to the side panel, and the convers
   const opened = all.flatMap((call) => (call.call === "openGallery" ? [call] : []));
   assert.equal(opened.length, 1);
   assert.equal(opened[0]!.items.length, 3);
+  assert.equal(opened[0]!.inTab, undefined);
   assert.deepEqual(opened[0]!.items[opened[0]!.at], { is: "block", seq: looked!.seq, index: looked!.index });
+
+  await tab.run("document.querySelector('.tile').click()");
+  await tab.run(atRest);
+  await tab.mouse(toTab);
+  assert.equal((await seen(tab)).open, false);
+  const inTab = (await calls(tab)).findLast((call) => call.call === "openGallery");
+  assert.equal(inTab?.call === "openGallery" && inTab.inTab, true);
 });
 
 test("image file chips open the lightbox with siblings, while other files open via the panel", async () => {

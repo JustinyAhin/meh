@@ -1422,3 +1422,35 @@ async fn linked_files_and_galleries_open_through_the_shared_viewer() {
     assert!(bench.page.copies_block(at).is_some());
     assert!(bench.page.saves_block(at).is_some());
 }
+
+#[tokio::test]
+async fn strip_mode_tracks_height_per_thread_and_toggles_bottom_corners() {
+    let mut threads = Threads::new();
+    let first = threads.thread("first", |_| {});
+    let second = threads.thread("second", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(first, vec![]);
+    bench.page.set_strip(true);
+    assert_eq!(bench.told("strip").last().unwrap()["on"], true);
+    assert_eq!(bench.page.strip_height(), 0.);
+
+    bench.says(json!({ "call": "strip", "height": 148.0 }));
+    assert_eq!(bench.page.strip_height(), 148.);
+
+    let token = bench.page.token.clone();
+    bench.page.heard(
+        json!({ "token": token, "thread": second, "call": "strip", "height": 99.0 }),
+        &mut bench.board,
+    );
+    assert_eq!(bench.page.strip_height(), 148.);
+
+    bench.page.set_strip(false);
+    assert_eq!(bench.told("strip").last().unwrap()["on"], false);
+    assert_eq!(bench.page.strip_height(), 0.);
+
+    bench.page.set_bottom_corners(false);
+    assert_eq!(bench.told("corners").last().unwrap()["bottom"], false);
+    bench.page.set_bottom_corners(true);
+    assert_eq!(bench.told("corners").last().unwrap()["bottom"], true);
+}

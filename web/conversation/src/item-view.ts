@@ -28,8 +28,8 @@ export interface ViewContext {
   opened: Set<string>;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;
-  openWhole(ref: BlockRef): void;
-  openGallery(items: GalleryItem[], at: number): void;
+  openWhole(ref: BlockRef, inTab?: boolean): void;
+  openGallery(items: GalleryItem[], at: number, inTab?: boolean): void;
   look(pictures: Picture[], at: number, from: HTMLElement): void;
 }
 
@@ -172,11 +172,11 @@ function pageCard(block: Extract<Block, { type: "resource_link" }>, ref: BlockRe
   const [name, at] = [block.name, block.uri].map(words.address) as [string, string];
   const to = target(block.uri);
   const url = to && "url" in to ? to.url : undefined;
-  const act = (event?: MouseEvent) => {
+  const act = (inTab?: boolean, event?: MouseEvent) => {
     if (url && goesOutside(url, event)) openLink(url, context.send, event);
-    else context.send({ call: "openPanel", name: "page", detail: block.uri });
+    else context.send({ call: "openPanel", name: "page", detail: block.uri, ...(inTab && { inTab: true }) });
   };
-  return drawCard({ ...block, name }, ref, name === at ? [] : [new Text(at)], context, { act, url });
+  return drawCard({ ...block, name }, ref, name === at ? [] : [new Text(at)], context, { act, url, canTab: true });
 }
 
 export class CardView implements ItemView {

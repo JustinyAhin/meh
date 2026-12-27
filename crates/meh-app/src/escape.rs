@@ -81,7 +81,7 @@ impl Shell {
         if self.over.is_none() && self.close_extension_dialog(window, cx) {
             return true;
         }
-        if self.over.is_some() || self.setup.is_some() || self.is_side_wide() {
+        if self.over.is_some() || self.setup.is_some() {
             self.dismiss(window, cx);
             return true;
         }
@@ -97,6 +97,14 @@ impl Shell {
         let page = self.page.read(cx);
         if page.has_something_open() && !self.is_side_alone(window) {
             page.dismiss();
+            return true;
+        }
+        if self.is_side_alone(window) {
+            self.close_side(window, cx);
+            return true;
+        }
+        if self.has_active_tab() {
+            self.select_tab(None, window, cx);
             return true;
         }
         if self.is_side_brief() {

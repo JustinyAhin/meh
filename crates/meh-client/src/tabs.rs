@@ -220,6 +220,10 @@ pub fn not_on<'a>(things: &'a [Thing], screens: &[OnScreen]) -> impl Iterator<It
 pub struct Tabs {
     pub open: Vec<Tab>,
     pub at: Option<Key>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub main: Vec<Tab>,
+    #[serde(skip)]
+    pub main_at: Option<Key>,
     looked: u64,
     tried: u64,
     met: Vec<Key>,
@@ -227,6 +231,52 @@ pub struct Tabs {
     pull_requests: Vec<KeptPullRequest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     kept_tabs: Vec<KeptTab>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabLayout {
+    pub visible: Vec<usize>,
+    pub overflow: Vec<usize>,
+}
+
+pub fn layout_tabs(
+    available: f32,
+    thread_width: f32,
+    tab_widths: &[f32],
+    active: Option<usize>,
+    gap: f32,
+    more_width: f32,
+    drag_reserve: f32,
+) -> TabLayout {
+    let budget = (available - drag_reserve).max(0.0);
+    let all_width = thread_width + tab_widths.iter().map(|w| gap + *w).sum::<f32>();
+    if all_width <= budget || tab_widths.is_empty() {
+        return TabLayout {
+            visible: (0..tab_widths.len()).collect(),
+            overflow: vec![],
+        };
+    }
+    let active = active.filter(|idx| *idx < tab_widths.len());
+    let mut used = thread_width + gap + more_width;
+    let mut visible = vec![];
+    if let Some(idx) = active {
+        used += gap + tab_widths[idx];
+        visible.push(idx);
+    }
+    let mut overflow = vec![];
+    for (idx, &width) in tab_widths.iter().enumerate() {
+        if active == Some(idx) {
+            continue;
+        }
+        if used + gap + width <= budget {
+            used += gap + width;
+            visible.push(idx);
+        } else {
+            overflow.push(idx);
+        }
+    }
+    visible.sort_unstable();
+    TabLayout { visible, overflow }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -250,9 +300,90 @@ impl Tabs {
         self.open.iter().find(|tab| tab.key == *at)
     }
 
+    pub fn main_current(&self) -> Option<&Tab> {
+        let at = self.main_at.as_ref()?;
+        self.main.iter().find(|tab| is_same_key(&tab.key, at))
+    }
+
+    pub fn has_main(&self, key: &Key) -> bool {
+        self.main.iter().any(|tab| is_same_key(&tab.key, key))
+    }
+
     pub fn open(&mut self, tab: Tab) {
+        if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
+            self.main_at = Some(existing.key.clone());
+            return;
+        }
         self.at = Some(tab.key.clone());
         self.open = vec![tab];
+    }
+
+    pub fn open_in_main(&mut self, tab: Tab) -> Key {
+        if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
+            self.go_home();
+        }
+        if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
+            let key = existing.key.clone();
+            self.main_at = Some(key.clone());
+            return key;
+        }
+        let key = tab.key.clone();
+        self.main.push(tab);
+        self.main_at = Some(key.clone());
+        key
+    }
+
+    pub fn move_side_to_main(&mut self) -> Option<Key> {
+        let tab = self.current()?.clone();
+        self.go_home();
+        Some(self.open_in_main(tab))
+    }
+
+    pub fn select_main(&mut self, key: Option<Key>) -> bool {
+        match key {
+            None => self.main_at.take().is_some(),
+            Some(key) => {
+                let Some(found) = self.main.iter().find(|t| is_same_key(&t.key, &key)) else {
+                    return false;
+                };
+                let next = Some(found.key.clone());
+                let changed = self.main_at != next;
+                self.main_at = next;
+                changed
+            }
+        }
+    }
+
+    pub fn close_main(&mut self, key: &Key) -> Option<Key> {
+        let pos = self.main.iter().position(|t| is_same_key(&t.key, key))?;
+        let removed = self.main.remove(pos);
+        if self
+            .main_at
+            .as_ref()
+            .is_some_and(|at| is_same_key(at, &removed.key))
+        {
+            self.main_at = pos.checked_sub(1).map(|prev| self.main[prev].key.clone());
+        }
+        Some(removed.key)
+    }
+
+    pub fn step_main(&mut self, forward: bool) -> bool {
+        if self.main.is_empty() {
+            return false;
+        }
+        let total = 1 + self.main.len();
+        let current = self
+            .main_at
+            .as_ref()
+            .and_then(|at| self.main.iter().position(|t| is_same_key(&t.key, at)))
+            .map_or(0, |idx| idx + 1);
+        let next = if forward {
+            (current + 1) % total
+        } else {
+            (current + total - 1) % total
+        };
+        self.main_at = next.checked_sub(1).map(|idx| self.main[idx].key.clone());
+        true
     }
 
     pub fn go_home(&mut self) {
@@ -262,7 +393,47 @@ impl Tabs {
 
     pub fn went(&mut self, from: &Key, to: Tab) {
         if self.at.as_ref().is_some_and(|at| is_same_key(at, from)) {
-            self.open(to);
+            if let Some(existing) = self
+                .main
+                .iter()
+                .find(|t| is_same_key(&t.key, &to.key))
+                .map(|t| t.key.clone())
+            {
+                self.go_home();
+                self.main_at = Some(existing);
+            } else {
+                self.at = Some(to.key.clone());
+                self.open = vec![to];
+            }
+            return;
+        }
+        let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, from)) else {
+            return;
+        };
+        if self.at.as_ref().is_some_and(|at| is_same_key(at, &to.key)) {
+            self.go_home();
+        }
+        let was_active = self
+            .main_at
+            .as_ref()
+            .is_some_and(|at| is_same_key(at, from));
+        if let Some(other) = self
+            .main
+            .iter()
+            .position(|t| is_same_key(&t.key, &to.key))
+            .filter(|other| *other != pos)
+        {
+            let keep = self.main[other].key.clone();
+            self.main.remove(pos);
+            if was_active {
+                self.main_at = Some(keep);
+            }
+        } else {
+            let new_key = to.key.clone();
+            self.main[pos] = to;
+            if was_active {
+                self.main_at = Some(new_key);
+            }
         }
     }
 
@@ -297,19 +468,37 @@ impl Tabs {
             .map_or(looked, |it| it.at.seq.max(looked));
         let mut again = vec![];
         for tab in new {
+            let mut matched = false;
             if let Some(current) = self.open.first_mut()
                 && self.at.as_ref() == Some(&current.key)
                 && current.is_an_earlier(&tab)
             {
                 let old = current.key.clone();
                 if matches!(current.key, Key::Page(_)) {
-                    (current.name, current.icon) = (tab.name, tab.icon);
+                    (current.name, current.icon) = (tab.name.clone(), tab.icon.clone());
                 } else {
                     self.at = Some(tab.key.clone());
-                    *current = tab;
+                    *current = tab.clone();
                 }
                 again.push(old);
-            } else if matches!(tab.key, Key::Page(_)) {
+                matched = true;
+            }
+            if !matched
+                && let Some(existing) = self.main.iter_mut().find(|open| open.is_an_earlier(&tab))
+            {
+                let old = existing.key.clone();
+                if matches!(existing.key, Key::Page(_)) {
+                    (existing.name, existing.icon) = (tab.name.clone(), tab.icon.clone());
+                } else {
+                    if self.main_at.as_ref() == Some(&old) {
+                        self.main_at = Some(tab.key.clone());
+                    }
+                    *existing = tab.clone();
+                }
+                again.push(old);
+                matched = true;
+            }
+            if !matched && matches!(tab.key, Key::Page(_)) {
                 again.push(tab.key);
             }
         }
@@ -321,6 +510,12 @@ impl Tabs {
             looked: self.looked,
             tried: self.tried,
             met: self.met.clone(),
+            main: self
+                .main
+                .iter()
+                .filter(|tab| tab.key != Key::Things)
+                .cloned()
+                .collect(),
             ..Self::default()
         };
         let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
@@ -387,6 +582,26 @@ impl Tabs {
             self.open = vec![];
             self.at = None;
         }
+        let mut main = vec![];
+        for mut tab in std::mem::take(&mut self.main) {
+            if let Key::Picture(path) = &tab.key {
+                tab.key = Key::File(path.clone());
+            }
+            if tab.key == Key::Things {
+                continue;
+            }
+            if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
+                continue;
+            }
+            if !main
+                .iter()
+                .any(|kept: &Tab| is_same_key(&kept.key, &tab.key))
+            {
+                main.push(tab);
+            }
+        }
+        self.main = main;
+        self.main_at = None;
         self
     }
 
@@ -394,27 +609,47 @@ impl Tabs {
         if let Some(open) = self.open.first_mut()
             && open.key == tab.key
         {
+            (open.name, open.icon) = (tab.name.clone(), tab.icon.clone());
+        }
+        if let Some(open) = self.main.iter_mut().find(|open| open.key == tab.key) {
             (open.name, open.icon) = (tab.name, tab.icon);
         }
         self.tried = self.tried.max(since);
     }
 
-    pub fn shows(&mut self, screens: &[OnScreen]) -> Option<Key> {
+    pub fn shows(&mut self, screens: &[OnScreen]) -> Vec<Key> {
         let screens: Vec<_> = screens.iter().map(Tab::screen).collect();
         self.met = screens.iter().map(|tab| tab.key.clone()).collect();
-        let at = self.at.clone()?;
-        if !matches!(at, Key::Screen { .. }) {
-            return None;
-        }
-        match screens.into_iter().find(|tab| tab.key == at) {
-            Some(tab) => {
-                if let Some(open) = self.open.first_mut() {
-                    (open.name, open.icon) = (tab.name, tab.icon);
+        let mut closed = vec![];
+        if let Some(at) = self.at.clone()
+            && matches!(at, Key::Screen { .. })
+        {
+            match screens.iter().find(|tab| tab.key == at) {
+                Some(tab) => {
+                    if let Some(open) = self.open.first_mut() {
+                        (open.name, open.icon) = (tab.name.clone(), tab.icon.clone());
+                    }
                 }
-                None
+                None => closed.push(at),
             }
-            None => Some(at),
         }
+        let mut closed_main = vec![];
+        for tab in &mut self.main {
+            if !matches!(tab.key, Key::Screen { .. }) {
+                continue;
+            }
+            match screens.iter().find(|live| live.key == tab.key) {
+                Some(live) => {
+                    (tab.name, tab.icon) = (live.name.clone(), live.icon.clone());
+                }
+                None => closed_main.push(tab.key.clone()),
+            }
+        }
+        for key in closed_main {
+            self.close_main(&key);
+            closed.push(key);
+        }
+        closed
     }
 }
 
@@ -698,13 +933,83 @@ mod tests {
         let key = |id: &str| Tab::screen(&on(id, "")).key;
         let mut tabs = Tabs::default();
         tabs.open(tool("changes"));
-        assert_eq!(tabs.shows(&[on("a", "To-dos")]), None);
+        assert_eq!(tabs.shows(&[on("a", "To-dos")]), vec![]);
         assert_eq!(names(&tabs), ["changes"]);
 
         tabs.open(Tab::screen(&on("a", "To-dos")));
-        assert_eq!(tabs.shows(&[on("a", "2 to-dos")]), None);
+        assert_eq!(tabs.shows(&[on("a", "2 to-dos")]), vec![]);
         assert_eq!(names(&tabs), ["2 to-dos"]);
-        assert_eq!(tabs.shows(&[]), Some(key("a")));
+        assert_eq!(tabs.shows(&[]), vec![key("a")]);
+    }
+
+    #[test]
+    fn main_tabs_enforce_single_location_cycle_close_and_persist() {
+        let mut tabs = Tabs::default();
+        let changes = tool("changes");
+        let files = tool("files");
+        let term = tool("terminal");
+
+        tabs.open(changes.clone());
+        assert_eq!(tabs.at, Some(changes.key.clone()));
+        assert!(tabs.main.is_empty());
+
+        let moved = tabs.move_side_to_main();
+        assert_eq!(moved, Some(changes.key.clone()));
+        assert_eq!(tabs.at, None, "side panel went back to overview");
+        assert_eq!(tabs.main_at, Some(changes.key.clone()));
+
+        tabs.open(changes.clone());
+        assert_eq!(
+            tabs.at, None,
+            "clicking an open main tab focuses it, never duplicates at side"
+        );
+        assert_eq!(tabs.main_at, Some(changes.key.clone()));
+
+        tabs.open(files.clone());
+        assert_eq!(tabs.at, Some(files.key.clone()));
+        tabs.open_in_main(term.clone());
+        assert_eq!(tabs.main.len(), 2);
+        assert_eq!(tabs.main_at, Some(term.key.clone()));
+
+        assert!(tabs.step_main(true));
+        assert_eq!(tabs.main_at, None, "wraps to conversation");
+        assert!(tabs.step_main(true));
+        assert_eq!(tabs.main_at, Some(changes.key.clone()));
+        assert!(tabs.step_main(false));
+        assert_eq!(tabs.main_at, None);
+
+        tabs.select_main(Some(term.key.clone()));
+        assert_eq!(tabs.close_main(&term.key), Some(term.key.clone()));
+        assert_eq!(tabs.main_at, Some(changes.key.clone()));
+        assert_eq!(tabs.close_main(&changes.key), Some(changes.key.clone()));
+        assert_eq!(tabs.main_at, None);
+
+        tabs.open_in_main(term.clone());
+        let saved = serde_json::to_value(tabs.kept()).unwrap();
+        let restored = serde_json::from_value::<Tabs>(saved).unwrap().restored();
+        assert_eq!(restored.main.len(), 1);
+        assert_eq!(restored.main[0].key, term.key);
+        assert_eq!(
+            restored.main_at, None,
+            "reopening a thread starts on conversation"
+        );
+        assert_eq!(restored.at, Some(files.key));
+    }
+
+    #[test]
+    fn layout_tabs_keeps_thread_active_and_drag_room() {
+        let widths = [120., 140., 160., 150.];
+        let fits = layout_tabs(900., 220., &widths, Some(1), 4., 72., 40.);
+        assert_eq!(fits.visible, vec![0, 1, 2, 3]);
+        assert!(fits.overflow.is_empty());
+
+        let tight = layout_tabs(520., 220., &widths, Some(2), 4., 72., 40.);
+        assert!(
+            tight.visible.contains(&2),
+            "active tab always stays visible"
+        );
+        assert!(!tight.overflow.is_empty(), "extra tabs move to N more");
+        assert_eq!(tight.visible.len() + tight.overflow.len(), widths.len());
     }
 
     #[test]
@@ -960,5 +1265,20 @@ mod tests {
         assert!(kept_migrated.open.is_empty());
         assert_eq!(kept_migrated.at, None);
         assert_eq!(kept_migrated.restored(), migrated);
+    }
+
+    #[test]
+    fn navigating_a_tab_to_an_existing_tab_focuses_the_destination_without_duplicating() {
+        let mut tabs = Tabs::default();
+        let a = Tab::page("http://localhost:5173/a");
+        let b = Tab::page("http://localhost:5173/b");
+        tabs.open_in_main(a.clone());
+        tabs.open_in_main(b.clone());
+        tabs.select_main(Some(a.key.clone()));
+
+        tabs.went(&a.key, b.clone());
+        assert_eq!(tabs.main.len(), 1);
+        assert_eq!(tabs.main[0].key, b.key);
+        assert_eq!(tabs.main_at, Some(b.key));
     }
 }

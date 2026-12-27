@@ -965,9 +965,6 @@ impl Shell {
             self.focus_opener(window, cx);
             self.leave_over(window, cx);
             cx.notify();
-        } else if self.is_side_wide() {
-            self.side.wide = false;
-            cx.notify();
         } else if self.setup.as_ref().is_some_and(Setup::closable) {
             self.close_setup(window, cx);
         }

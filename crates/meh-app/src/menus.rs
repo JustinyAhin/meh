@@ -1,8 +1,8 @@
 use crate::{
-    About, ActualSize, CloseAll, CloseWindow, FindFile, Hide, HideOthers, Jump, Minimize,
-    MinimizeAll, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, PreviousThread, Quit,
-    ShowAll, ShowKeys, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut,
-    ZoomWindow,
+    About, ActualSize, CloseAll, CloseTabOrWindow, FindFile, Hide, HideOthers, Jump, Minimize,
+    MinimizeAll, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings, PreviousTab,
+    PreviousThread, Quit, ShowAll, ShowKeys, ThreadAbove, ThreadBelow, ToggleSidebar,
+    ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
     shell::{At, come_back},
 };
 #[cfg(target_os = "macos")]
@@ -127,9 +127,11 @@ fn menus() -> Vec<Menu> {
             item("Previous thread", Box::new(PreviousThread)),
             item("Thread above", Box::new(ThreadAbove)),
             item("Thread below", Box::new(ThreadBelow)),
+            item("Previous tab", Box::new(PreviousTab)),
+            item("Next tab", Box::new(NextTab)),
             MenuItem::submenu(Menu::new("Open").items(nth)),
             MenuItem::Separator,
-            item("Close window", Box::new(CloseWindow)),
+            item("Close tab or window", Box::new(CloseTabOrWindow)),
         ]),
         Menu::new("Edit").items([
             edit("Undo", Box::new(Undo), OsAction::Undo),

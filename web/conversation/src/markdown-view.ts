@@ -1,5 +1,5 @@
 import type { Call } from "./proto.ts";
-import { type IconName, el, grows, icon, iconButton, name, patch, patchInto, setIcon } from "./dom.ts";
+import { type IconName, el, grows, icon, iconButton, isNewTab, name, patch, patchInto, setIcon } from "./dom.ts";
 import { type Way, wayOf } from "./direction.ts";
 import { disguised } from "./disguised.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
@@ -204,7 +204,12 @@ export function drawLink(title: string, label: Node[], open: (event: MouseEvent 
 }
 
 function link(to: Target, label: Node[], send: Send): HTMLElement {
-  if (!("url" in to)) return drawLink(to.path, label, () => send({ call: "openPanel", name: "file", detail: to.path }));
+  if (!("url" in to)) {
+    return drawLink(to.path, label, (event) => {
+      const inTab = isNewTab(event);
+      send({ call: "openPanel", name: "file", detail: to.path, ...(inTab && { inTab: true }) });
+    });
+  }
   const node = drawLink(to.url, label, (event) => openLink(to.url, send, event));
   node.dataset.url = to.url;
   const shown = node.textContent ?? "";

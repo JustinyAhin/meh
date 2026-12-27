@@ -114,7 +114,7 @@ export class MessageView implements ItemView {
         const inline = this.#rest?.here ?? [];
         this.#context.look([...inline, ...pics], inline.length + at, from);
       };
-      what.append(drawFiles(files, { send: this.#context.send, look }));
+      what.append(drawFiles(files, { send: this.#context.send, look, hasPanel: this.#context.hasPanel }));
     }
   }
 

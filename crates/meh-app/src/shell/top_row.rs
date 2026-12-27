@@ -3,13 +3,17 @@ use crate::{
     hub::Status,
     look::{button_ground, look},
     names::Named as _,
+    over::{Line as MenuLine, Sits},
     titlebar,
     ui::{self, Ring as _, Weight, shortcut},
     zoom,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::sidebar;
+use meh_client::{
+    sidebar,
+    tabs::{Key, Tab, is_same_key, layout_tabs},
+};
 use meh_proto::thread::State;
 
 const SIDEBAR_PAD: f32 = 14.;
@@ -21,6 +25,11 @@ const TAB_RADIUS: f32 = 8.;
 const THREAD_TAB_MAX: f32 = 260.;
 const PAGE_TAB_MAX: f32 = 180.;
 const TAB_MORE: f32 = 22.;
+const TAB_CLOSE: f32 = 20.;
+const TAB_GAP: f32 = 4.;
+const MORE_BUTTON_WIDTH: f32 = 76.;
+const DRAG_RESERVE: f32 = 48.;
+const CHAR_WIDTH: f32 = 7.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Layout {
@@ -70,6 +79,11 @@ impl Layout {
         }
     }
 
+    fn left_used(self) -> f32 {
+        self.left_width
+            .unwrap_or(self.left_pad + ICON_BUTTON + self.left_right_pad)
+    }
+
     #[cfg(test)]
     fn sidebar_toggle_x(self) -> f32 {
         self.left_pad
@@ -77,8 +91,7 @@ impl Layout {
 
     #[cfg(test)]
     fn tab_x(self) -> f32 {
-        self.left_width
-            .unwrap_or(self.left_pad + ICON_BUTTON + self.left_right_pad)
+        self.left_used()
     }
 
     #[cfg(test)]
@@ -87,17 +100,39 @@ impl Layout {
     }
 }
 
-fn open_tab(
-    icon: Option<&'static str>,
-    title: String,
+fn estimate_thread_tab_width(title: &str) -> f32 {
+    (18. + title.chars().count() as f32 * CHAR_WIDTH + 28.).clamp(80., THREAD_TAB_MAX)
+}
+
+fn estimate_item_tab_width(title: &str) -> f32 {
+    (18. + 14. + 6. + title.chars().count() as f32 * CHAR_WIDTH + 24.).clamp(72., PAGE_TAB_MAX)
+}
+
+struct TabShell {
+    active: bool,
     max_width: f32,
-    action: Option<AnyElement>,
+    leading: Option<AnyElement>,
+    title: String,
+    trailing: Option<AnyElement>,
+}
+
+fn tab_shell(
+    id: impl Into<ElementId>,
+    spec: TabShell,
     holes: &ui::Holes,
     cx: &App,
 ) -> Stateful<Div> {
+    let TabShell {
+        active,
+        max_width,
+        leading,
+        title,
+        trailing,
+    } = spec;
     let look = look(cx);
+    let hover_bg = button_ground(&look);
     div()
-        .id("open-tab")
+        .id(id.into())
         .flex()
         .flex_shrink(1.)
         .min_w_0()
@@ -107,18 +142,17 @@ fn open_tab(
         .gap(px(7.))
         .items_center()
         .rounded(px(TAB_RADIUS))
-        .bg(look.ink)
+        .when(active, |tab| tab.bg(look.ink).text_color(look.text))
+        .when(!active, |tab| {
+            tab.text_color(look.quiet)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+        })
         .text_size(px(13.))
-        .text_color(look.text)
         .tooltip(ui::tip(title.clone(), holes))
-        .children(icon.map(|name| {
-            ui::icon(name)
-                .size(px(14.))
-                .text_color(look.quiet)
-                .flex_none()
-        }))
+        .children(leading.map(|leading| div().flex().flex_none().items_center().child(leading)))
         .child(div().min_w_0().truncate().child(title))
-        .children(action.map(|action| div().flex_none().mr(px(-3.)).child(action)))
+        .children(trailing.map(|trailing| div().flex_none().mr(px(-3.)).child(trailing)))
 }
 
 impl Shell {
@@ -126,12 +160,13 @@ impl Shell {
         let look = look(cx);
         let widths = self.widths(window);
         let hidden = self.is_sidebar_hidden(window);
+        let window_width = f32::from(window.viewport_size().width);
         let layout = Layout::compute(LayoutInput {
             is_macos: cfg!(target_os = "macos"),
             is_fullscreen: window.is_fullscreen(),
             has_window_buttons: titlebar::is_ours(window),
             zoom: zoom::zoom(cx),
-            window_width: f32::from(window.viewport_size().width),
+            window_width,
             sidebar_width: widths.sidebar(),
             sidebar_hidden: hidden,
             is_narrow: widths.is_narrow(),
@@ -149,19 +184,25 @@ impl Shell {
         };
         let page = show_content.then(|| self.page_tab(cx)).flatten();
         let index = &hub.index;
-        let thread_title = thread
-            .and_then(|id| index.threads.get(&id))
-            .map(|listed| listed.summary.title.clone());
+        let listed = thread.and_then(|id| index.threads.get(&id));
+        let thread_title = listed.map(|listed| listed.summary.title.clone());
+        let thread_mark = thread.zip(listed).and_then(|(id, listed)| {
+            let state = self.showing.state(id, listed);
+            (state != State::Quiet).then_some((state, listed.status.moves()))
+        });
         let unread = || {
             let unread = sidebar::unread(index);
             let others = unread.iter().filter(|it| Some(**it) != thread).count();
             (others > 0).then(|| (State::Unread, format!("{others} unread")))
         };
-        let waits = sidebar::need_you(index, thread)
+        let waits_info = sidebar::need_you(index, thread)
             .map(|words| (State::NeedsYou, words))
             .or_else(unread)
             .filter(|_| hidden);
-        let waits = waits.map(|(state, words)| {
+        let waits_width = waits_info
+            .as_ref()
+            .map_or(0., |(_, words)| 28. + words.len() as f32 * 7. + TAB_GAP);
+        let waits = waits_info.map(|(state, words)| {
             ui::button("waiting", words, Weight::Quiet, cx)
                 .occlude()
                 .flex_row_reverse()
@@ -169,34 +210,55 @@ impl Shell {
                 .child(ui::mark(state, false, &look, cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
         });
-        let tab = if let (Some(thread), Some(title)) = (thread, thread_title) {
-            let more = ui::more("open-thread", &self.spots, &self.holes, cx)
-                .size(px(TAB_MORE))
-                .occlude()
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    let at = shell.spots.menu_from_the_left("open-thread");
-                    shell.show_thread_menu(thread, at, window, cx);
-                }))
-                .into_any_element();
-            Some(open_tab(
-                None,
-                title,
-                THREAD_TAB_MAX,
-                Some(more),
-                &self.holes,
-                cx,
-            ))
+        let trouble_status = hidden.then(|| self.connection_status(cx)).flatten();
+        let trouble_width = trouble_status.as_ref().map_or(0., |status| {
+            let text_w = if layout.compact_trouble {
+                status.unsent.as_ref().map_or(0., |u| u.len() as f32 * 7.)
+            } else {
+                status.words.len() as f32 * 7.5
+                    + status
+                        .unsent
+                        .as_ref()
+                        .or(status.since.as_ref())
+                        .map_or(0., |r| 10. + r.len() as f32 * 7.)
+            };
+            34. + text_w + TAB_GAP
+        });
+        let trouble = hidden
+            .then(|| self.render_top_trouble(layout.compact_trouble, cx))
+            .flatten();
+        let side_toggle = self.render_side_toggle(cx);
+        let side_toggle_width = if side_toggle.is_some() {
+            ICON_BUTTON + TAB_GAP
         } else {
-            page.as_ref().map(|(icon, name)| {
-                open_tab(
-                    Some(*icon),
-                    name.clone(),
-                    PAGE_TAB_MAX,
-                    None,
+            0.
+        };
+        let right_reserved = layout.right_pad + waits_width + trouble_width + side_toggle_width;
+        let tabs_available = (window_width - layout.left_used() - right_reserved).max(0.);
+        let tabs: Vec<AnyElement> = if let (Some(thread), Some(title)) = (thread, thread_title) {
+            self.render_thread_tabs(thread, title, thread_mark, tabs_available, cx)
+        } else if let Some((icon, name)) = page.as_ref() {
+            let leading = ui::icon(icon)
+                .size(px(14.))
+                .text_color(look.quiet)
+                .into_any_element();
+            vec![
+                tab_shell(
+                    "open-tab",
+                    TabShell {
+                        active: true,
+                        max_width: PAGE_TAB_MAX,
+                        leading: Some(leading),
+                        title: name.clone(),
+                        trailing: None,
+                    },
                     &self.holes,
                     cx,
                 )
-            })
+                .into_any_element(),
+            ]
+        } else {
+            vec![]
         };
         let why_old = page
             .as_ref()
@@ -212,10 +274,6 @@ impl Shell {
                 .text_color(look.quiet)
                 .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)))
         });
-        let trouble = hidden
-            .then(|| self.render_top_trouble(layout.compact_trouble, cx))
-            .flatten();
-        let side_toggle = self.render_side_toggle(cx);
         let jump = format!("Jump to anything, {}", shortcut("K"));
         let left = div()
             .flex()
@@ -236,19 +294,24 @@ impl Shell {
                         .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
                 )
             });
+        let min_drag = if self.side.tabs.main.is_empty() {
+            px(8.)
+        } else {
+            px(24.)
+        };
         let right = div()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(TAB_GAP))
             .pr(px(layout.right_pad))
             .children(back_to_threads)
-            .children(tab)
+            .children(tabs)
             .children(why_old)
             .children(picks)
-            .child(div().flex_1().min_w(px(8.)))
+            .child(div().flex_1().min_w(min_drag))
             .children(waits)
             .children(trouble)
             .children(side_toggle);
@@ -261,6 +324,221 @@ impl Shell {
             .h(px(titlebar::HEADER))
             .child(left)
             .child(right)
+            .into_any_element()
+    }
+
+    fn render_thread_tabs(
+        &self,
+        thread: meh_proto::id::ThreadId,
+        title: String,
+        thread_mark: Option<(State, bool)>,
+        available: f32,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let look = look(cx);
+        let thread_active = self.side.tabs.main_at.is_none();
+        let leading = (!thread_active)
+            .then_some(thread_mark)
+            .flatten()
+            .map(|(state, is_working)| ui::mark(state, is_working, &look, cx).into_any_element());
+        let more = thread_active.then(|| {
+            ui::more("open-thread", &self.spots, &self.holes, cx)
+                .size(px(TAB_MORE))
+                .occlude()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let at = shell.spots.menu_from_the_left("open-thread");
+                    shell.show_thread_menu(thread, at, window, cx);
+                }))
+                .into_any_element()
+        });
+        let mut thread_tab = tab_shell(
+            "open-tab",
+            TabShell {
+                active: thread_active,
+                max_width: THREAD_TAB_MAX,
+                leading,
+                title: title.clone(),
+                trailing: more,
+            },
+            &self.holes,
+            cx,
+        );
+        if !thread_active {
+            thread_tab = thread_tab
+                .role(Role::Button)
+                .named(title.clone())
+                .occlude()
+                .on_click(cx.listener(|shell, _, window, cx| shell.select_tab(None, window, cx)));
+        }
+        let main_tabs = &self.side.tabs.main;
+        if main_tabs.is_empty() {
+            return vec![thread_tab.into_any_element()];
+        }
+        let titles: Vec<String> = main_tabs.iter().map(|tab| self.tab_title(tab)).collect();
+        let tab_widths: Vec<f32> = titles
+            .iter()
+            .map(|title| estimate_item_tab_width(title))
+            .collect();
+        let active_idx = self
+            .side
+            .tabs
+            .main_at
+            .as_ref()
+            .and_then(|at| main_tabs.iter().position(|tab| is_same_key(&tab.key, at)));
+        let placed = layout_tabs(
+            available,
+            estimate_thread_tab_width(&title),
+            &tab_widths,
+            active_idx,
+            TAB_GAP,
+            MORE_BUTTON_WIDTH,
+            DRAG_RESERVE,
+        );
+        let mut elements =
+            Vec::with_capacity(1 + placed.visible.len() + usize::from(!placed.overflow.is_empty()));
+        elements.push(thread_tab.into_any_element());
+        for idx in placed.visible {
+            let tab = &main_tabs[idx];
+            let tab_title = titles[idx].clone();
+            let active = active_idx == Some(idx);
+            elements.push(self.render_item_tab(idx, tab, tab_title, active, cx));
+        }
+        if !placed.overflow.is_empty() {
+            elements.push(self.render_more_tabs(&placed.overflow, &titles, cx));
+        }
+        elements
+    }
+
+    fn render_item_tab(
+        &self,
+        idx: usize,
+        tab: &Tab,
+        title: String,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let icon = match self.pull_request_in(&tab.key, cx) {
+            Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)).into_any_element(),
+            None => ui::icon(&tab.icon)
+                .size(px(14.))
+                .text_color(look.quiet)
+                .into_any_element(),
+        };
+        let close_key = tab.key.clone();
+        let close = div()
+            .id(("close-tab", idx))
+            .role(Role::Button)
+            .named(format!("Close {title}"))
+            .occlude()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(TAB_CLOSE))
+            .rounded(px(5.))
+            .text_color(look.quiet)
+            .cursor_pointer()
+            .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
+            .tooltip(ui::tip("Close tab", &self.holes))
+            .child(ui::icon("x").size(px(12.)).text_color(look.quiet))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.close_tab(&close_key, window, cx);
+            }))
+            .into_any_element();
+        let select_key = tab.key.clone();
+        let mid_key = tab.key.clone();
+        tab_shell(
+            ("thread-tab", idx),
+            TabShell {
+                active,
+                max_width: PAGE_TAB_MAX,
+                leading: Some(icon),
+                title: title.clone(),
+                trailing: Some(close),
+            },
+            &self.holes,
+            cx,
+        )
+        .role(Role::Button)
+        .named(title)
+        .occlude()
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.select_tab(Some(select_key.clone()), window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.close_tab(&mid_key, window, cx);
+            }),
+        )
+        .into_any_element()
+    }
+
+    fn render_more_tabs(
+        &self,
+        overflow: &[usize],
+        titles: &[String],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let hover_bg = button_ground(&look);
+        let count = overflow.len();
+        let label = format!("{count} more");
+        let entries: Vec<(Key, String, String)> = overflow
+            .iter()
+            .filter_map(|&idx| {
+                let tab = self.side.tabs.main.get(idx)?;
+                Some((tab.key.clone(), titles[idx].clone(), tab.icon.clone()))
+            })
+            .collect();
+        div()
+            .id("more-tabs")
+            .role(Role::Button)
+            .named(label.clone())
+            .tab_index(0)
+            .occlude()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .h(px(TAB_HEIGHT))
+            .px(px(9.))
+            .rounded(px(TAB_RADIUS))
+            .text_size(px(13.))
+            .text_color(look.quiet)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg).text_color(look.text))
+            .ring(look.focus)
+            .child(self.spots.record("more-tabs".into()))
+            .child(label)
+            .child(
+                ui::icon("chevron-down")
+                    .size(px(13.))
+                    .text_color(look.quiet),
+            )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.menu_from_the_left("more-tabs");
+                let lines = entries
+                    .iter()
+                    .map(|(key, title, icon)| {
+                        let key_select = key.clone();
+                        let pr = shell.pull_request_in(key, cx);
+                        MenuLine {
+                            icon: pr.is_none().then(|| ui::known_icon(icon)),
+                            pr,
+                            sits: Sits::First,
+                            ..MenuLine::new(title.clone(), move |shell, window, cx| {
+                                shell.select_tab(Some(key_select.clone()), window, cx);
+                            })
+                        }
+                    })
+                    .collect();
+                shell.show_menu_of("more-tabs", at, lines, window, cx);
+            }))
             .into_any_element()
     }
 
@@ -462,5 +740,13 @@ mod tests {
         });
         assert!(!wide.compact_trouble);
         assert!(narrow.compact_trouble);
+    }
+
+    #[test]
+    fn tab_width_estimates_respect_max_caps() {
+        assert_eq!(estimate_thread_tab_width(&"a".repeat(200)), THREAD_TAB_MAX);
+        assert_eq!(estimate_item_tab_width(&"b".repeat(200)), PAGE_TAB_MAX);
+        assert!(estimate_thread_tab_width("Hi") >= 80.);
+        assert!(estimate_item_tab_width("Hi") >= 72.);
     }
 }

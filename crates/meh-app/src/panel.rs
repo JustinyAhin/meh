@@ -81,14 +81,14 @@ pub struct Side {
     thread: Option<ThreadId>,
     panels: LiveQueries<GetPanels>,
     there: Arc<Panels>,
-    tabs: Tabs,
+    pub(crate) tabs: Tabs,
     things: Arc<ThingPage>,
     newest: LiveQueries<ThingsIn>,
     used: LiveQueries<GetThreadUsage>,
     info_look: Option<LiveQuery<LookAtPanel>>,
     info_view: Option<Arc<Looked>>,
     subthreads: AllSubthreads,
-    clicked: Option<String>,
+    clicked: Option<(String, bool)>,
     is_there: Option<bool>,
     lost_gateway: bool,
     prints: BTreeSet<String>,
@@ -98,7 +98,7 @@ pub struct Side {
     following: Option<Task<()>>,
     file_meta: BTreeMap<String, (String, u64)>,
     tries: Option<u64>,
-    pub wide: bool,
+    pub(crate) covers_main: bool,
     is_brief: bool,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
@@ -173,7 +173,7 @@ impl Side {
         self.on_screen.clear();
         self.following = None;
         self.tries = None;
-        self.wide = false;
+        self.covers_main = false;
         self.is_brief = false;
         self.overview_scroll = restored.overview_scroll;
         self.details_scroll = restored.details_scroll;
@@ -222,12 +222,20 @@ impl Shell {
     }
 
     pub fn card_threads(&self, cx: &App) -> Vec<ThreadId> {
-        if let Some(id) = self.active_card_id()
+        let mut threads = vec![];
+        if let Some(id) = self.main_card_id()
             && let Some(card) = self.cards.get(&id)
         {
-            return card.shows_threads(cx);
+            threads.extend(card.shows_threads(cx));
         }
-        self.side.info_view().map(View::threads).unwrap_or_default()
+        if let Some(id) = self.side_card_id()
+            && let Some(card) = self.cards.get(&id)
+        {
+            threads.extend(card.shows_threads(cx));
+        } else if let Some(view) = self.side.info_view() {
+            threads.extend(view.threads());
+        }
+        threads
     }
 
     pub fn let_go_of_cards(&self, cx: &App) {
@@ -236,7 +244,7 @@ impl Shell {
         }
     }
 
-    fn active_card_id(&self) -> Option<CardId> {
+    fn side_card_id(&self) -> Option<CardId> {
         if self.side.subthreads.open {
             return None;
         }
@@ -245,16 +253,37 @@ impl Shell {
         Some(CardId::new(thread, key))
     }
 
+    pub(crate) fn main_card_id(&self) -> Option<CardId> {
+        let thread = self.side.thread?;
+        let key = self.side.tabs.main_at.clone()?;
+        Some(CardId::new(thread, key))
+    }
+
+    pub fn has_active_tab(&self) -> bool {
+        matches!(self.at, At::Thread(_)) && self.side.tabs.main_at.is_some()
+    }
+
     fn visible_card_ids(&self, window: &Window, cx: &App) -> Vec<CardId> {
         if !window.is_visible()
             || self.is_minimized
             || self.hub.read(cx).shut_out().is_some()
             || self.is_covered(cx)
-            || !self.is_side_open()
+            || self.shows_trouble
         {
             return vec![];
         }
-        self.active_card_id().into_iter().collect()
+        let mut visible = vec![];
+        if !self.is_side_alone(window)
+            && let Some(id) = self.main_card_id()
+        {
+            visible.push(id);
+        }
+        if self.is_side_open()
+            && let Some(id) = self.side_card_id()
+        {
+            visible.push(id);
+        }
+        visible
     }
 
     pub fn sync_visible_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,6 +334,7 @@ impl Shell {
             .tabs
             .open
             .iter()
+            .chain(self.side.tabs.main.iter())
             .find(|tab| is_same_key(&tab.key, &id.key))
             .cloned();
         let args = OpenCardArgs {
@@ -337,14 +367,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            CardEvent::OpenTab(tab) => self.open_tab(tab.clone(), window, cx),
+            CardEvent::OpenTab { tab, in_tab } => {
+                self.open_tab_where(tab.clone(), *in_tab, window, cx)
+            }
             CardEvent::OpenPage(url) => self.open_page(url, window, cx),
             CardEvent::OpenFile(path) => {
                 if let Some(thread) = self.side.thread {
-                    self.open_file(thread, path.clone(), window, cx);
+                    self.open_file(thread, path.clone(), false, window, cx);
                 }
             }
-            CardEvent::OpenChanges(path) => self.open_changes(path, window, cx),
+            CardEvent::OpenChanges(path) => self.open_changes(path, false, window, cx),
             CardEvent::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
             CardEvent::OpenLink(url) => self.open_link(url, window, cx),
             CardEvent::OpenExtensionSettings(id) => {
@@ -359,7 +391,6 @@ impl Shell {
             }
             CardEvent::PageNavigated { from, to } => self.go_to_page_from(from, to, window, cx),
             CardEvent::AttachPicture(picture) => {
-                self.side.wide = false;
                 self.attach_picture(picture, window, cx);
             }
             CardEvent::SayFromScreen {
@@ -376,7 +407,6 @@ impl Shell {
                 }
             }
             CardEvent::SayBelow(say) => {
-                self.side.wide = false;
                 self.say_below(say, window, cx);
             }
             CardEvent::DraftNote { thread, text } => {
@@ -599,7 +629,10 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let has_started = self.has_started(cx) && !needs_a_newer_gateway(index);
         let thread = self.side.thread.filter(|_| has_started)?;
-        let only = match self.is_side_open() || self.trying(cx).is_some() {
+        let only = match self.is_side_open()
+            || !self.side.tabs.main.is_empty()
+            || self.trying(cx).is_some()
+        {
             true => None,
             false => Some(what_opens(index, CHANGE)?.to_owned()),
         };
@@ -680,7 +713,7 @@ impl Shell {
     }
 
     pub(super) fn side_why_old(&self, cx: &App) -> Option<String> {
-        if let Some(id) = self.active_card_id()
+        if let Some(id) = self.side_card_id()
             && let Some(card) = self.cards.get(&id)
         {
             return card.why_old(cx);
@@ -741,7 +774,7 @@ impl Shell {
         if let Some(thread) = self.side.thread {
             let open = self.side.on_screen.iter().map(OnScreen::which).collect();
             self.page.update(cx, |page, _| page.has_open(thread, open));
-            if let Some(closed) = self.side.tabs.shows(&self.side.on_screen) {
+            for closed in self.side.tabs.shows(&self.side.on_screen) {
                 self.leave_closed(&closed, window, cx);
             }
             let closed_screens: Vec<CardId> = self
@@ -772,12 +805,14 @@ impl Shell {
     pub fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
-        self.side.wide = false;
+        self.side.covers_main = false;
         self.side.is_brief = false;
         self.keep(cx, |kept| kept.panel_open = false);
         self.sync_visible_cards(window, cx);
         self.follow_usage(cx);
         self.follow_panels(window, cx);
+        self.see_if_its_front(window, cx);
+        self.read_open(window, cx);
         self.focus_main(window, cx);
     }
 
@@ -805,7 +840,11 @@ impl Shell {
             return;
         }
         let terminal = Key::Tool(TERMINAL.to_owned());
-        if self.kept.panel_open && self.side.tabs.at == Some(terminal) {
+        if self.side.tabs.main_at.as_ref() == Some(&terminal) {
+            self.select_tab(None, window, cx);
+        } else if self.side.tabs.has_main(&terminal) {
+            self.select_tab(Some(terminal), window, cx);
+        } else if self.kept.panel_open && self.side.tabs.at == Some(terminal) {
             self.close_side(window, cx);
         } else {
             self.open_tool(TERMINAL, Value::Null, window, cx);
@@ -814,10 +853,6 @@ impl Shell {
 
     pub fn is_side_open(&self) -> bool {
         self.kept.panel_open && self.side.thread.is_some()
-    }
-
-    pub fn is_side_wide(&self) -> bool {
-        self.is_side_open() && self.side.wide
     }
 
     pub fn is_side_brief(&self) -> bool {
@@ -840,7 +875,11 @@ impl Shell {
         }
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
-        let news = self.side_news(cx).pop();
+        let main_open = self.side.tabs.main_at.as_ref();
+        let news = self
+            .side_news(cx)
+            .into_iter()
+            .rfind(|tab| !main_open.is_some_and(|at| is_same_key(at, &tab.key)));
         let label = match &news {
             Some(tab) => format!("Open {}", tab.name),
             None => "Show the side panel".to_owned(),
@@ -863,6 +902,9 @@ impl Shell {
                     Key::Tool(id) => shell.open_tool(id, Value::Null, window, cx),
                     _ => shell.open_tab(tab.clone(), window, cx),
                 },
+                None if !shell.widths(window).has_room_for_both() => {
+                    shell.open_overview(window, cx);
+                }
                 None => shell.show_side(window, cx),
             }));
         Some(open.into_any_element())
@@ -881,8 +923,90 @@ impl Shell {
     }
 
     pub fn is_side_alone(&self, window: &Window) -> bool {
-        let is_tight = !self.widths(window).has_room_for_both();
-        self.is_side_open() && (self.side.wide || is_tight)
+        self.is_side_open() && !self.widths(window).has_room_for_both()
+    }
+
+    pub(crate) fn render_main_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.side.newest.are_drawn();
+        self.side.panels.are_drawn();
+        let Some(id) = self.main_card_id() else {
+            return div().into_any_element();
+        };
+        let title = self
+            .side
+            .tabs
+            .main_current()
+            .map(|tab| tab.name.clone())
+            .unwrap_or_default();
+        let across = f32::from(self.room.get()).max(320.);
+        let trial = self.render_trial(Some(&id.key), cx);
+        let card = self.render_card(&id, title, across, true, window, cx);
+        let needs_top_pad = matches!(id.key, Key::Tool(_) | Key::PullRequest(_) | Key::Things);
+        match trial {
+            Some(trial) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().pt(px(12.)).child(trial))
+                .child(div().flex_1().min_h_0().child(card))
+                .into_any_element(),
+            None if needs_top_pad => div().size_full().pt(px(12.)).child(card).into_any_element(),
+            None => card,
+        }
+    }
+
+    fn render_card(
+        &mut self,
+        id: &CardId,
+        title: String,
+        width: f32,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has_trial_trouble = self.has_trial_trouble(&id.key, cx);
+        let gateway_trouble = self.side_trouble(cx);
+        let news = self.side_news(cx);
+        let on_screen = self.side.on_screen.clone();
+        let holes = self.holes.clone();
+        let spots = self.spots.clone();
+        let tried_icon = self
+            .tried(cx)
+            .map(|tried| (tried.extension.clone(), tried.icon_of_screens.clone()));
+        let hub = self.hub.clone();
+        let icon_of_screens = |by: &str, cx: &App| {
+            if let Some((ext, icon)) = &tried_icon
+                && ext == by
+            {
+                return if icon.is_empty() {
+                    ICON_OF_SCREENS.to_owned()
+                } else {
+                    icon.clone()
+                };
+            }
+            hub.read(cx).index.state.icon_of_screens(by)
+        };
+        let ctx = RenderCardCtx {
+            width,
+            in_tab,
+            holes: &holes,
+            spots: &spots,
+            title: &title,
+            has_trial_trouble,
+            gateway_trouble: gateway_trouble.as_deref(),
+            news: &news,
+            on_screen: &on_screen,
+            total_things: self.side.things.total,
+            icon_of_screens: &icon_of_screens,
+        };
+        self.cards.get_mut(id).map_or_else(
+            || div().into_any_element(),
+            |card| card.render(&ctx, window, cx),
+        )
     }
 
     fn render_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -909,56 +1033,19 @@ impl Shell {
             .pl(start)
             .pr(px(10.))
             .child(self.render_panel_header(cx));
-        let trial = self.render_trial(cx);
+        let trial = self.render_trial(self.side.tabs.at.as_ref(), cx);
         let body = if at_home {
             self.render_overview(window, cx)
         } else if self.side.subthreads.open {
             self.render_all_subthreads(window, cx)
-        } else if let Some(id) = self.active_card_id() {
+        } else if let Some(id) = self.side_card_id() {
             let title = self
                 .side
                 .tabs
                 .current()
                 .map(|tab| tab.name.clone())
                 .unwrap_or_default();
-            let has_trial_trouble = self.has_trial_trouble(cx);
-            let gateway_trouble = self.side_trouble(cx);
-            let news = self.side_news(cx);
-            let on_screen = self.side.on_screen.clone();
-            let holes = self.holes.clone();
-            let spots = self.spots.clone();
-            let tried_icon = self
-                .tried(cx)
-                .map(|tried| (tried.extension.clone(), tried.icon_of_screens.clone()));
-            let hub = self.hub.clone();
-            let icon_of_screens = |by: &str, cx: &App| {
-                if let Some((ext, icon)) = &tried_icon
-                    && ext == by
-                {
-                    return if icon.is_empty() {
-                        ICON_OF_SCREENS.to_owned()
-                    } else {
-                        icon.clone()
-                    };
-                }
-                hub.read(cx).index.state.icon_of_screens(by)
-            };
-            let ctx = RenderCardCtx {
-                width: across,
-                holes: &holes,
-                spots: &spots,
-                title: &title,
-                has_trial_trouble,
-                gateway_trouble: gateway_trouble.as_deref(),
-                news: &news,
-                on_screen: &on_screen,
-                total_things: self.side.things.total,
-                icon_of_screens: &icon_of_screens,
-            };
-            self.cards.get_mut(&id).map_or_else(
-                || div().into_any_element(),
-                |card| card.render(&ctx, window, cx),
-            )
+            self.render_card(&id, title, across, false, window, cx)
         } else {
             div().into_any_element()
         };

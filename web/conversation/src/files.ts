@@ -1,5 +1,5 @@
 import { kindOfFile, mimeOf } from "./cards/kinds.ts";
-import { el, icon } from "./dom.ts";
+import { el, icon, isNewTab } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import type { FileLink, Picture } from "./items.ts";
 import { target } from "./markdown.ts";
@@ -22,7 +22,7 @@ export function filePictures(files: FileLink[]): Picture[] {
   });
 }
 
-export function drawFiles(files: FileLink[], { send, look }: Pick<ViewContext, "send" | "look">): HTMLElement {
+export function drawFiles(files: FileLink[], { send, look, hasPanel }: Pick<ViewContext, "send" | "look" | "hasPanel">): HTMLElement {
   const entries = files.map((file) => {
     const to = wentWithThread(file) ? null : target(file.uri);
     const path = to && "path" in to ? to.path : null;
@@ -44,12 +44,13 @@ export function drawFiles(files: FileLink[], { send, look }: Pick<ViewContext, "
         class: "file",
         title: path,
         label: [file.name, size].filter(Boolean).join(", "),
-        onclick: () => {
-          if (picture) {
+        onclick: (event) => {
+          if (picture && !(hasPanel && isNewTab(event))) {
             const at = pictures.indexOf(picture);
             if (at >= 0) return look(pictures, at, button);
           }
-          send({ call: "openPanel", name: "file", detail: path });
+          const inTab = hasPanel && isNewTab(event);
+          send({ call: "openPanel", name: "file", detail: path, ...(inTab && { inTab: true }) });
         },
       },
       ...about,

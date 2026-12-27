@@ -30,6 +30,14 @@ use std::fmt::Display;
 pub(crate) const BESIDE_A_ROW: f32 = 8.;
 const ALL_PANELS: &str = "all-panels";
 
+pub(super) struct OpenRow {
+    pub tab: Tab,
+    pub more: String,
+    pub when: String,
+    pub is_new: bool,
+    pub trailing: Option<AnyElement>,
+}
+
 impl Shell {
     pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let new_items = self.side_news(cx);
@@ -41,7 +49,7 @@ impl Shell {
             .into_iter()
             .map(|it| {
                 let is_new = has_new_key(&new_items, &Key::Tool(it.id.clone()));
-                render_glance(it, is_new, cx)
+                self.render_glance(it, is_new, cx)
             })
             .collect();
         let work = self.render_work(changes.as_deref(), cx);
@@ -120,7 +128,7 @@ impl Shell {
             .into_iter()
             .map(|it| {
                 let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
-                render_tool(it, is_new, cx)
+                self.render_tool_button(it, is_new, cx)
             })
             .collect();
         its.extend(all.map(|says| {
@@ -212,8 +220,18 @@ impl Shell {
     ) -> AnyElement {
         let when = row.when(words::ago);
         let Row { tab, about, .. } = row;
-        self.render_opens(id, tab, about, when, is_new, cx)
-            .into_any_element()
+        self.render_opens(
+            id,
+            OpenRow {
+                tab,
+                more: about,
+                when,
+                is_new,
+                trailing: None,
+            },
+            cx,
+        )
+        .into_any_element()
     }
 
     fn render_all(&self, says: String, is_new: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -225,7 +243,9 @@ impl Shell {
             .child(quietly(says, &look))
             .when(is_new, |row| row.child(ui::dot(look.news).size(px(7.))))
             .child(ui::icon("chevron-right").text_color(look.faint))
-            .on_click(cx.listener(|shell, _, window, cx| shell.open_all_things(window, cx)))
+            .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
+                shell.open_all_things(event.modifiers().secondary(cx), window, cx);
+            }))
             .into_any_element()
     }
 
@@ -235,48 +255,202 @@ impl Shell {
         overview::shown_by(profile)
     }
 
-    fn render_opens(
+    pub(super) fn render_opens(
         &self,
         id: impl Into<ElementId>,
-        tab: Tab,
-        more: String,
-        when: String,
-        is_new: bool,
+        open: OpenRow,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let OpenRow {
+            tab,
+            more,
+            when,
+            is_new,
+            trailing,
+        } = open;
         let look = look(cx);
+        let id = id.into();
+        let group = SharedString::from(format!("open-{id:?}"));
+        let tab_new = tab.clone();
+        let to_tab = open_in_tab_button(
+            SharedString::from(format!("tab-{id:?}")),
+            group.clone(),
+            &self.holes,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.open_tab_where(tab_new.clone(), true, window, cx);
+        }));
+        let has_trailing = trailing.is_some();
+        let mut meta = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .when(is_new, |meta| meta.child(ui::dot(look.news).size(px(7.))))
+            .child(note(when, &look));
+        if !has_trailing {
+            meta = meta.group_hover(group.clone(), |style| style.invisible());
+        }
         line(id, tab.name.clone(), cx)
+            .relative()
+            .group(group)
             .items_center()
             .h(px(32.))
             .child(ui::icon(&tab.icon).text_color(look.quiet))
             .child(name(tab.name.clone()))
             .child(quietly(more, &look))
-            .when(is_new, |row| row.child(ui::dot(look.news).size(px(7.))))
-            .child(note(when, &look))
-            .on_click(
-                cx.listener(move |shell, _, window, cx| shell.open_tab(tab.clone(), window, cx)),
-            )
+            .child(meta)
+            .map(|row| match trailing {
+                Some(trailing) => row.child(to_tab.mr(px(-6.))).child(trailing),
+                None => row.child(
+                    div()
+                        .absolute()
+                        .right(px(4.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(to_tab),
+                ),
+            })
+            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                shell.open_tab_where(tab.clone(), event.modifiers().secondary(cx), window, cx);
+            }))
     }
+
+    fn render_tool_button(
+        &self,
+        plugin: &Plugin,
+        is_new: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = plugin.id.clone();
+        let id_tab = id.clone();
+        let key = SharedString::from(format!("tool-{id}"));
+        let group = SharedString::from(format!("tool-group-{id}"));
+        let to_tab = open_in_tab_button(
+            SharedString::from(format!("tool-tab-{id}")),
+            group.clone(),
+            &self.holes,
+            cx,
+        )
+        .bg(look(cx).raise_2)
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.open_tool_where(&id_tab, Value::Null, true, window, cx);
+        }));
+        button(
+            key,
+            icon_or_puzzle(&plugin.icon),
+            plugin.name.clone(),
+            is_new,
+            cx,
+        )
+        .relative()
+        .group(group)
+        .child(
+            div()
+                .absolute()
+                .right(px(4.))
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .child(to_tab),
+        )
+        .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+            shell.open_tool_where(
+                &id,
+                Value::Null,
+                event.modifiers().secondary(cx),
+                window,
+                cx,
+            );
+        }))
+        .into_any_element()
+    }
+
+    fn render_glance(&self, plugin: &Plugin, is_new: bool, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let Glance {
+            says,
+            counts,
+            more,
+            failed,
+        } = plugin.glance.clone().unwrap_or_default();
+        let id = plugin.id.clone();
+        let id_tab = id.clone();
+        let group = SharedString::from(format!("plugin-{id}"));
+        let to_tab = open_in_tab_button(
+            SharedString::from(format!("plugin-tab-{id}")),
+            group.clone(),
+            &self.holes,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.open_tool_where(&id_tab, Value::Null, true, window, cx);
+        }));
+        let meta = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .when(failed, |meta| meta.child(ui::dot(look.failed)))
+            .when(!failed && is_new, |meta| {
+                meta.child(ui::dot(look.news).size(px(7.)))
+            })
+            .child(note(says, &look))
+            .children(counts.map(|counts| added_and_removed(counts, &look)))
+            .group_hover(group.clone(), |style| style.invisible());
+        line(group.clone(), plugin.name.clone(), cx)
+            .relative()
+            .group(group)
+            .items_center()
+            .min_h(px(32.))
+            .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
+            .child(name(plugin.name.clone()))
+            .child(quietly(more, &look))
+            .child(meta)
+            .child(
+                div()
+                    .absolute()
+                    .right(px(4.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(to_tab),
+            )
+            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                shell.open_tool_where(
+                    &id,
+                    Value::Null,
+                    event.modifiers().secondary(cx),
+                    window,
+                    cx,
+                );
+            }))
+            .into_any_element()
+    }
+}
+
+pub(crate) fn open_in_tab_button(
+    id: impl Into<ElementId>,
+    group: SharedString,
+    holes: &ui::Holes,
+    cx: &App,
+) -> Stateful<Div> {
+    ui::icon_button(id, "panel-top", "Open in new tab", holes, cx)
+        .size(px(22.))
+        .hide_until_focused(look(cx).focus)
+        .group_hover(group, |style| style.opacity(1.))
 }
 
 pub(crate) fn has_new_key(new_items: &[Tab], key: &Key) -> bool {
     new_items.iter().any(|item| is_same_key(&item.key, key))
-}
-
-fn render_tool(plugin: &Plugin, is_new: bool, cx: &mut Context<Shell>) -> AnyElement {
-    let id = plugin.id.clone();
-    let key = SharedString::from(format!("tool-{id}"));
-    button(
-        key,
-        icon_or_puzzle(&plugin.icon),
-        plugin.name.clone(),
-        is_new,
-        cx,
-    )
-    .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.open_tool(&id, Value::Null, window, cx);
-    }))
-    .into_any_element()
 }
 
 fn button(
@@ -311,37 +485,6 @@ fn button(
         .when(is_new, |button| {
             button.child(ui::dot(look.news).size(px(7.)))
         })
-}
-
-fn render_glance(plugin: &Plugin, is_new: bool, cx: &mut Context<Shell>) -> AnyElement {
-    let look = look(cx);
-    let Glance {
-        says,
-        counts,
-        more,
-        failed,
-    } = plugin.glance.clone().unwrap_or_default();
-    let id = plugin.id.clone();
-    line(
-        SharedString::from(format!("plugin-{id}")),
-        plugin.name.clone(),
-        cx,
-    )
-    .items_center()
-    .min_h(px(32.))
-    .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
-    .child(name(plugin.name.clone()))
-    .child(quietly(more, &look))
-    .when(failed, |row| row.child(ui::dot(look.failed)))
-    .when(!failed && is_new, |row| {
-        row.child(ui::dot(look.news).size(px(7.)))
-    })
-    .child(note(says, &look))
-    .children(counts.map(|counts| added_and_removed(counts, &look)))
-    .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.open_tool(&id, Value::Null, window, cx);
-    }))
-    .into_any_element()
 }
 
 pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> AnyElement {

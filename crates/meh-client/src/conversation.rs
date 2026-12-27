@@ -152,15 +152,17 @@ pub enum Wants {
         at: BlockRef,
         title: String,
         kind: meh_proto::thing::Kind,
+        in_tab: bool,
     },
     Link(String),
     LinkOutside(String),
-    Panel(Opens, String),
+    Panel(Opens, String, bool),
     Gallery {
         items: Vec<GalleryItem>,
         at: usize,
+        in_tab: bool,
     },
-    Screen(ScreenRef),
+    Screen(ScreenRef, bool),
     SignIn,
     TurnOn,
     ChangeLimit,
@@ -506,6 +508,9 @@ pub struct Conversation<V> {
     setup: Option<Setup>,
     workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
+    strip: bool,
+    strip_height: f32,
+    bottom_corners: bool,
     number: Option<usize>,
     closable: bool,
     queues: bool,
@@ -612,6 +617,9 @@ impl<V: View> Conversation<V> {
             setup: None,
             workers_here: BTreeSet::new(),
             inset: (0., false),
+            strip: false,
+            strip_height: 0.,
+            bottom_corners: true,
             number: None,
             closable: false,
             queues: false,
@@ -701,6 +709,31 @@ impl<V: View> Conversation<V> {
         self.is_shown() && self.sends_when_stopped
     }
 
+    pub fn strip_height(&self) -> f32 {
+        if self.is_shown() && self.strip {
+            self.strip_height
+        } else {
+            0.
+        }
+    }
+
+    pub fn set_strip(&mut self, on: bool) {
+        if self.strip != on {
+            self.strip = on;
+            if !on {
+                self.strip_height = 0.;
+            }
+            self.tell_strip();
+        }
+    }
+
+    pub fn set_bottom_corners(&mut self, bottom: bool) {
+        if self.bottom_corners != bottom {
+            self.bottom_corners = bottom;
+            self.tell_bottom_corners();
+        }
+    }
+
     pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
         if self.sends_when_stopped() && self.thread() == Some(thread) {
             self.tell(&Tells::SendNow);
@@ -762,6 +795,12 @@ impl<V: View> Conversation<V> {
             names,
         });
         self.tell_inset();
+        if self.strip {
+            self.tell_strip();
+        }
+        if !self.bottom_corners {
+            self.tell_bottom_corners();
+        }
         self.tell_computer();
         self.tell_number();
         self.tell_made();
@@ -783,6 +822,16 @@ impl<V: View> Conversation<V> {
     fn tell_inset(&self) {
         let (bottom, joined) = self.inset;
         self.tell(&Tells::Inset { bottom, joined });
+    }
+
+    fn tell_strip(&self) {
+        self.tell(&Tells::Strip { on: self.strip });
+    }
+
+    fn tell_bottom_corners(&self) {
+        self.tell(&Tells::Corners {
+            bottom: self.bottom_corners,
+        });
     }
 
     fn names_the_computer(&mut self, board: &Board) {
@@ -1439,6 +1488,7 @@ impl<V: View> Conversation<V> {
         self.live_status = None;
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.sends_when_stopped = false;
+        self.strip_height = 0.;
         let copy = {
             let mut open = self.lock();
             open.addresses.clear();
@@ -1861,6 +1911,7 @@ impl<V: View> Conversation<V> {
         self.lock().addresses.clear();
         (self.closable, self.queues) = (false, false);
         self.sends_when_stopped = false;
+        self.strip_height = 0.;
     }
 
     fn said(&mut self, thread: ThreadId, said: Said, board: &mut Board) -> Option<Wants> {
@@ -2029,28 +2080,48 @@ impl<V: View> Conversation<V> {
                 (self.queues, self.sends_when_stopped) = (on, goes);
                 Wants::Queues { goes }
             }
+            Said::Strip { height } => {
+                if self.thread() == Some(thread) {
+                    self.strip_height = if height.is_finite() {
+                        height.max(0.)
+                    } else {
+                        0.
+                    };
+                }
+                return None;
+            }
             Said::OpenLink { url, outside: true } => Wants::LinkOutside(url),
             Said::OpenLink { url, .. } => match read_link(&url) {
                 Some(thread) => Wants::Thread(thread),
                 None => Wants::Link(url),
             },
-            Said::OpenPanel { name, detail } => match name {
+            Said::OpenPanel {
+                name,
+                detail,
+                in_tab,
+            } => match name {
                 Opens::Thread => Wants::Thread(detail.parse().ok()?),
-                name => Wants::Panel(name, detail),
+                name => Wants::Panel(name, detail, in_tab.unwrap_or(false)),
             },
             Said::OpenSubthreadThing {
                 subthread,
                 at,
                 title,
                 kind,
+                in_tab,
             } => Wants::ThreadThing {
                 thread: subthread,
                 at,
                 title,
                 kind,
+                in_tab: in_tab.unwrap_or(false),
             },
-            Said::OpenGallery { items, at } => Wants::Gallery { items, at },
-            Said::OpenScreen { screen } => Wants::Screen(screen),
+            Said::OpenGallery { items, at, in_tab } => Wants::Gallery {
+                items,
+                at,
+                in_tab: in_tab.unwrap_or(false),
+            },
+            Said::OpenScreen { screen, in_tab } => Wants::Screen(screen, in_tab.unwrap_or(false)),
             Said::SignIn => Wants::SignIn,
             Said::TurnOn => Wants::TurnOn,
             Said::ChangeLimit => Wants::ChangeLimit,
@@ -2227,11 +2298,32 @@ impl<V: View> Conversation<V> {
         thread: ThreadId,
         written: impl Into<Written>,
     ) -> Option<MessageId> {
+        self.write_with_scroll(board, thread, written, true)
+    }
+
+    pub fn write_without_scrolling(
+        &mut self,
+        board: &mut Board,
+        thread: ThreadId,
+        written: impl Into<Written>,
+    ) -> Option<MessageId> {
+        self.write_with_scroll(board, thread, written, false)
+    }
+
+    fn write_with_scroll(
+        &mut self,
+        board: &mut Board,
+        thread: ThreadId,
+        written: impl Into<Written>,
+        scroll: bool,
+    ) -> Option<MessageId> {
         let id = board.write(thread, written)?;
         self.sends(board, id, || Asking::message(thread, id));
         if self.thread() == Some(thread) {
             self.shows(board);
-            self.latest();
+            if scroll {
+                self.latest();
+            }
         }
         Some(id)
     }

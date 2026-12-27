@@ -1,4 +1,4 @@
-import { el, icon, inUse, patch, setIcon } from "./dom.ts";
+import { el, icon, inUse, isNewTab, patch, setIcon } from "./dom.ts";
 import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
@@ -267,7 +267,10 @@ export class TurnView {
     const buttons = all.map((one) => {
       const button = el("button", { title: one.about }, el("span", {}, one.opens === "pr" && prIcon(turn.pr!), ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb));
       if (one.opens === "pr") return linked(button, turn.pr!.url, send);
-      button.addEventListener("click", () => send({ call: "openPanel", name: "changes", detail: "" }));
+      button.addEventListener("click", (event) => {
+        const inTab = this.#context.hasPanel && isNewTab(event);
+        send({ call: "openPanel", name: "changes", detail: "", ...(inTab && { inTab: true }) });
+      });
       return button;
     });
     this.#made!.replaceChildren(...buttons, ...(card ? [drawMade(card, send)] : []));

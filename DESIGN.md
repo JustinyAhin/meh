@@ -147,7 +147,7 @@ the same screen size.
   further in. A card starts on it too, and ends where your messages do. Only the message box, and a question or queue on
   it, hangs outside it. On mobile, what you type is 8 further in, clear of the round corner.
 - **What shows when you point has room kept for it.** Nothing moves or gets covered.
-- **The top row is the title bar.** It sits above the panes, holds the open tab and the window's controls, and is what you drag.
+- **The top row is the title bar.** It sits above the panes, holds the tabs and the window's controls, and is what you drag.
 - **A page in settings goes from urgent to rarely read:** what needs you, how it's doing, what you can change, details.
   Versions, commands and addresses are in the details, never in a list. There are two exceptions: an update's row names the
   version, since that's what's new, and a connector's its host, since a name alone could pass for another.
