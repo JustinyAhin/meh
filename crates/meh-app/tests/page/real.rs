@@ -30,7 +30,7 @@ use std::{
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
-use window::{NeverShown, crashes_now, never_shown, turns};
+use window::{NeverShown, close, crashes_now, never_shown, turns};
 use wry::{WebView, http::Response};
 
 const NAMED_HOSTS: &str = "a_page_only_gets_to_a_host_its_connector_named";
@@ -300,6 +300,7 @@ fn a_page_that_crashed_says_so_and_loads_again() {
     hears(&["ready", "crashed"]);
     view.load_url(ADDRESS).unwrap();
     hears(&["ready", "crashed", "ready"]);
+    close(view);
 }
 
 #[cfg(target_os = "macos")]
@@ -327,7 +328,7 @@ fn a_page_only_gets_to_a_host_its_connector_named() {
     let shown_in = |fence: Reaches, asks: &[&str], page: &str| {
         let shown = shows(fence, asks, &parent, page);
         assert_eq!(reached(&near, &udp), [""; 0]);
-        drop(shown);
+        close(shown);
         site.try_iter().count() > 0
     };
     let reaches = |asks: &[&str]| shown_in(Reaches::WhatACardNames, asks, &page);

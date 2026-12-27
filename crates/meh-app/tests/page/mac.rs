@@ -55,6 +55,10 @@ pub fn crashes_now(view: &WebView) {
     assert!(killed.unwrap().success());
 }
 
+pub fn close(view: WebView) {
+    drop(view);
+}
+
 pub const BUTTON: NodeId = NodeId(1);
 
 struct OneButton;

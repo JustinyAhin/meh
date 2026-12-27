@@ -88,3 +88,15 @@ unsafe extern "C" {
 pub fn crashes_now(view: &WebView) {
     unsafe { webkit_web_view_terminate_web_process(view.webview().as_ptr().cast()) };
 }
+
+pub fn close(view: WebView) {
+    crashes_now(&view);
+    drop(view);
+    for _ in 0..50 {
+        if !gtk::events_pending() {
+            break;
+        }
+        gtk::main_iteration_do(false);
+    }
+    gtk::gdk::Display::default().inspect(gtk::gdk::Display::sync);
+}
