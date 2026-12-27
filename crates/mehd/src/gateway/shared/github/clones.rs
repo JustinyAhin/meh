@@ -147,7 +147,9 @@ impl Remote {
             git.env(format!("GIT_CONFIG_KEY_{at}"), name);
             git.env(format!("GIT_CONFIG_VALUE_{at}"), value);
         }
-        git.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+        git.env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_ASKPASS", "")
+            .env("LC_ALL", "C");
         git.arg("-C").arg(folder);
         git
     }

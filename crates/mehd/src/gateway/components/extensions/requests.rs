@@ -14,6 +14,7 @@ use crate::gateway::{
         access::{Caller, WorkerCaller},
         account,
         api::{DeviceRelay, Routes},
+        repositories as shared_repositories,
         settings::set,
     },
 };
@@ -164,7 +165,7 @@ pub async fn add_repository(gateway: Gateway, caller: Caller, asked: AddReposito
             repositories::add_listed(step, &asked)
         })?;
         if is_accepted {
-            repositories::look_again_at(&mut core.view(), &asked.repository);
+            shared_repositories::look_again(&mut core.view(), &asked.repository);
         }
         Ok(())
     })

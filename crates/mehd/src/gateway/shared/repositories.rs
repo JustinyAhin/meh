@@ -22,6 +22,12 @@ use std::{
 };
 use tokio::sync::Mutex as AsyncMutex;
 
+pub const READ_WITH_THE_SIGN_IN: &str = "INSERT OR IGNORE INTO kept (kind, id, held)
+    SELECT 'repository', id, json_object(
+        'id', held ->> '$.at.id', 'github_id', held ->> '$.at.id', 'name', held ->> '$.at.name',
+        'commit', held ->> '$.at.commit', 'source', 'sign_in')
+    FROM kept WHERE kind = 'skill source'
+        AND CASE WHEN json_valid(held) THEN held ->> '$.at.is_private' END;";
 const SHARED_FOR_MS: u64 = 2 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +122,7 @@ pub fn all_listed(settings: &shared::State) -> BTreeSet<&String> {
     all.chain(settings.skills.keys()).collect()
 }
 
-fn known(db: &Connection, listed: &str) -> Stored<Option<KnownRepository>> {
+fn stored(db: &Connection, listed: &str) -> Stored<Option<KnownRepository>> {
     let one = "SELECT held FROM kept WHERE kind = ?1 AND id = ?2";
     let kind = KeptKind::Repository.name();
     let held = db.query_row(one, [kind, listed], |row| text(row, 0));
@@ -143,12 +149,12 @@ pub fn fit(step: &Step) -> Result<()> {
 }
 
 pub fn source_of(view: &View, listed: &str) -> Result<Option<CredentialSource>> {
-    let known = view.read(|db| known(db, listed))?;
+    let known = view.read(|db| stored(db, listed))?;
     Ok(known.and_then(|known| known.source))
 }
 
 pub fn accept_unproven(step: &Step, listed: &str) -> Result<bool> {
-    let Some(known) = known(step.tx(), listed)? else {
+    let Some(known) = stored(step.tx(), listed)? else {
         return Ok(false);
     };
     let Some(commit) = known.unproven_commit else {
@@ -156,7 +162,7 @@ pub fn accept_unproven(step: &Step, listed: &str) -> Result<bool> {
     };
     let accepted = KnownRepository {
         commit,
-        source: None,
+        source: Some(CredentialSource::Anonymous),
         unproven_commit: None,
         ..known
     };
@@ -164,8 +170,10 @@ pub fn accept_unproven(step: &Step, listed: &str) -> Result<bool> {
     Ok(true)
 }
 
-pub fn forget_last_look(view: &View, listed: &str) {
+pub fn look_again(view: &mut View, listed: &str) {
     view.github().looks().forget(listed);
+    let both = [Reader::Skills, Reader::Extensions];
+    view.work(|work| both.iter().for_each(|its| work.again(&its.key(listed))));
 }
 
 pub fn github_changed(view: &View) {
@@ -199,7 +207,10 @@ fn as_last_read(last_read: LastRead) -> KnownRepository {
         github_id: github_id(id),
         name,
         commit,
-        source: needed_sign_in.then_some(CredentialSource::SignIn),
+        source: github_id(id).map(|_| match needed_sign_in {
+            true => CredentialSource::SignIn,
+            false => CredentialSource::Anonymous,
+        }),
         unproven_commit: None,
     }
 }
@@ -212,7 +223,7 @@ async fn look_now(
 ) -> Result<std::result::Result<KnownRepository, LookError>> {
     let (github, before) = gateway.with(|core| {
         let view = core.view();
-        let known = view.read(|db| known(db, listed))?;
+        let known = view.read(|db| stored(db, listed))?;
         Ok::<_, GatewayError>((view.github().clone(), known))
     })?;
     let mut known = before
@@ -231,7 +242,10 @@ async fn look_now(
     if let Some(now) = now.filter(|now| before.as_ref() != Some(now)) {
         gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                keep(step, listed, &now)
+                match stored(step.tx(), listed)? == before {
+                    true => keep(step, listed, &now),
+                    false => Ok(()),
+                }
             })
         })?;
     }

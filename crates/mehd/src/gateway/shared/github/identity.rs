@@ -67,6 +67,12 @@ enum Proof {
     IsCalled(String),
 }
 
+impl KnownRepository {
+    fn may_have_become_public(&self) -> bool {
+        self.github_id.is_none() && self.source.is_some_and(|source| source != Anonymous)
+    }
+}
+
 pub fn github_id(id: u64) -> Option<u64> {
     (1..FIRST_LOCAL_ID).contains(&id).then_some(id)
 }
@@ -145,14 +151,8 @@ impl GitHub {
     }
 
     async fn identify(&self, head: RemoteHead, may_sign_in: bool) -> KnownRepository {
-        let is_worth_asking = head.source != CredentialHelper || self.is_signed_in();
-        let about = match is_worth_asking {
-            true => {
-                let path = format!("/repos/{}", head.name);
-                self.about(&path, &head, may_sign_in).await.ok()
-            }
-            false => None,
-        };
+        let path = format!("/repos/{}", head.name);
+        let about = self.about(&path, &head, may_sign_in).await.ok();
         head.proves(&KnownRepository::default(), about)
     }
 
@@ -179,6 +179,7 @@ impl GitHub {
         };
         match about {
             Ok(about) if !head.is_called(&about.name) => Ok(Proof::IsCalled(about.name)),
+            Ok(about) if !about.is_private && known.may_have_become_public() => Err(unproven()),
             Ok(about) => {
                 let is_proven = known.github_id.is_some()
                     || known.commit == head.commit
@@ -188,12 +189,19 @@ impl GitHub {
                     false => Err(unproven()),
                 }
             }
-            Err(Trouble::NotFound(_)) if head.source == CredentialHelper => {
-                let became_public = self.remote_head(&head.name, &[Anonymous], None, false);
-                let became_public = became_public.await.is_ok();
+            Err(why @ (Trouble::NotFound(_) | Trouble::SignedOut(_) | Trouble::Refused(_)))
+                if head.source == CredentialHelper =>
+            {
+                let is_gone = matches!(why, Trouble::NotFound(_));
+                let anonymous = self.remote_head(&head.name, &[Anonymous], None, false);
+                let became_public = match anonymous.await {
+                    Ok(_) => true,
+                    Err(Trouble::NotFound(_)) => false,
+                    Err(why) => return Err(why.into()),
+                };
                 match !became_public && self.descends(known, &head).await? {
                     true => Ok(Proof::Same(head.proves(known, None))),
-                    false if known.github_id.is_some() && became_public => {
+                    false if is_gone && known.github_id.is_some() && became_public => {
                         Err(LookError::AnotherRepository(head.name))
                     }
                     false => Err(unproven()),
@@ -227,13 +235,26 @@ impl GitHub {
             }
             let is_unchanged = head.commit == known.commit;
             let can_learn_id = known.github_id.is_none() && head.source != CredentialHelper;
+            let is_public_now = head.source == Anonymous && known.may_have_become_public();
             let unchanged = KnownRepository {
-                source: Some(head.source),
+                source: match is_public_now {
+                    true => known.source,
+                    false => Some(head.source),
+                },
                 unproven_commit: None,
                 ..known.clone()
             };
             if is_unchanged && head.is_called(&known.name) && !can_learn_id {
                 return Ok(unchanged);
+            }
+            let is_still_unproven = known.unproven_commit.as_ref() == Some(&head.commit)
+                && head.source == CredentialHelper
+                && !self.is_signed_in();
+            if is_still_unproven && !retries_now {
+                return Err(LookError::Unproven {
+                    name: head.name,
+                    commit: head.commit,
+                });
             }
             match self.prove(known, head, may_sign_in).await {
                 Ok(Proof::Same(now)) => return Ok(now),

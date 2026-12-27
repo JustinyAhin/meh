@@ -60,6 +60,9 @@ async fn one_that_gives_nothing_rests_until_somebody_asks() {
         assert!(helper.credential(&url(), retries_now).await.is_none());
         assert_eq!(home.asked(), asked);
     }
+    let another = "https://code.example/acme/another.git".parse().unwrap();
+    assert!(helper.credential(&another, false).await.is_none());
+    assert_eq!(home.asked(), 3, "it may know another repository");
 }
 
 #[tokio::test]
@@ -70,7 +73,7 @@ async fn one_that_hangs_is_stopped() {
         ..home.config(&home.counting("sleep 600 & sleep 600"))
     };
     assert!(helper.credential(&url(), false).await.is_none());
-    assert!(helper.rests("https://code.example"));
+    assert!(helper.rests("https://code.example", &url()));
 }
 
 #[tokio::test]
@@ -151,5 +154,11 @@ async fn each_source_is_tried_in_order_and_the_one_that_worked_first_next_time()
     assert_eq!(
         tries(all, None, SignIn, || Denied::Throttled("slow")).await,
         (Ok(SignIn), all.to_vec())
+    );
+    let slow = || Denied::Throttled("slow");
+    assert_eq!(
+        tries(all, Some(Anonymous), SignIn, slow).await,
+        (Err(slow()), vec![Anonymous]),
+        "what's read differently once isn't remembered"
     );
 }

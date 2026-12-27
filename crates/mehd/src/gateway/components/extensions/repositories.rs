@@ -373,11 +373,6 @@ pub fn add_listed(step: &mut Step, asked: &AddRepository) -> Result<bool> {
     Ok(is_accepted)
 }
 
-pub fn look_again_at(view: &mut View, repository: &str) {
-    shared_repositories::forget_last_look(view, repository);
-    view.work(|work| work.again(&key(repository)));
-}
-
 pub fn package(step: &Step, offer: &Offer) -> Result<Package> {
     let package = store::package(step.tx(), &offer.mark)?;
     package.ok_or_else(|| refused(ISNT_THERE))

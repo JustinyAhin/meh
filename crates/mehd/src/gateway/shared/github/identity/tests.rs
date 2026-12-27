@@ -125,6 +125,7 @@ async fn a_private_one_is_read_as_git_would_and_goes_on_without_the_api() {
     let known = home.looks(&KnownRepository::default()).await.unwrap();
     assert_eq!(known.source, Some(CredentialHelper));
     assert_eq!((known.github_id, github_id(known.id)), (None, None));
+    assert_eq!(home.repository.requests().0, 1, "it may be public");
     assert_eq!(home.looks(&known).await.as_ref(), Ok(&known));
     home.repository.pushes(&[SECOND]);
     let now = home.looks(&known).await.unwrap();
@@ -200,6 +201,42 @@ async fn whoever_takes_the_name_of_a_private_one_changes_nothing() {
     assert!(unproven(home.looks(&known).await));
     home.repository.taker_forks_and_commits(&[FIRST]);
     assert!(unproven(home.looks(&known).await), "somebody had a copy");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_fork_isnt_the_private_one_its_from() {
+    let home = Home::with_helper(GIVES).await;
+    home.repository.is_only_readable_with(&[DANA]);
+    let known = home.first().await;
+    assert_eq!(
+        (known.github_id, known.source),
+        (None, Some(CredentialHelper))
+    );
+    home.repository.there().readable_with = None;
+    let anonymously = [Anonymous];
+    let same = home.looks_with(&known, &anonymously).await.unwrap();
+    assert_eq!(same, known, "the same commit doesn't say whose it is");
+    home.repository.pushes(&[SECOND]);
+    assert!(unproven(home.looks_with(&same, &anonymously).await));
+    assert!(unproven(home.looks(&same).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_thats_refused_doesnt_hold_up_what_git_can_read() {
+    let home = Home::with_helper(GIVES).await;
+    home.repository.is_only_readable_with(&[DANA]);
+    let known = KnownRepository {
+        github_id: Some(7),
+        ..home.first().await
+    };
+    home.signs_in();
+    home.repository.refuses(TOKEN.0, TOKEN.1);
+    home.repository.pushes(&[SECOND]);
+    assert_eq!(home.looks(&known).await.unwrap().commit, home.commit());
+    home.repository.there().readable_with = None;
+    home.repository.pushes(&[FIRST]);
+    let looked = home.looks(&known).await;
+    assert!(unproven(looked), "nobody said that it's another one");
 }
 
 #[tokio::test(flavor = "multi_thread")]

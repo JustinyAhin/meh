@@ -172,6 +172,8 @@ fn the_token_is_only_sent_to_github_and_never_in_an_argument() {
     let holds = |text: &std::ffi::OsStr| text.to_string_lossy().contains(&secret);
     assert!(!command.get_args().any(holds));
     let settings = remote.settings();
+    let askpass = command.get_envs().find(|(name, _)| *name == "GIT_ASKPASS");
+    assert_eq!(askpass, Some(("GIT_ASKPASS".as_ref(), Some("".as_ref()))));
     let with_it = settings.iter().filter(|(_, value)| value.contains(&secret));
     let names: Vec<_> = with_it.map(|(name, _)| &**name).collect();
     assert_eq!(names, ["http.https://github.com/.extraHeader"]);

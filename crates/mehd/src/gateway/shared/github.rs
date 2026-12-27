@@ -352,9 +352,9 @@ impl GitHub {
 
     fn limited(&self, is_signed_in: bool) -> Trouble {
         match (is_signed_in, self.limited_until(is_signed_in)) {
-            (true, None) => Trouble::Limited(NAME),
-            (true, Some(until_ms)) => Trouble::LimitedUntil(NAME, until_ms),
-            (false, until_ms) => Trouble::LimitedAnonymously(until_ms),
+            (false, until_ms) if !self.is_signed_in() => Trouble::LimitedAnonymously(until_ms),
+            (_, None) => Trouble::Limited(NAME),
+            (_, Some(until_ms)) => Trouble::LimitedUntil(NAME, until_ms),
         }
     }
 
@@ -369,6 +369,8 @@ impl GitHub {
         let ask = self.rest_anonymously(&format!("/repos/{repository}/releases?per_page=30"));
         let mut reply = self.answered(ask).await.map_err(|why| match why {
             Trouble::NotFound(_) => refused(format!("GitHub can't find {repository}")),
+            Trouble::LimitedAnonymously(Some(until_ms)) => Trouble::LimitedUntil(NAME, until_ms),
+            Trouble::LimitedAnonymously(None) => Trouble::Limited(NAME),
             why => why,
         })?;
         let mut all = vec![];

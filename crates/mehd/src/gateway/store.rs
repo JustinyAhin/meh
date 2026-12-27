@@ -17,6 +17,7 @@ use super::{
         agents, connectors, devices, exports, extensions, members, skills, threads, usage,
     },
     shared::{
+        repositories,
         settings::{self, Settings, StagedSettings},
         sign_ins,
     },
@@ -42,7 +43,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 53] = [
+pub const STEPS: [Step; 54] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -158,6 +159,7 @@ pub const STEPS: [Step; 53] = [
         "ThreadCommand: resume_goal",
     ]),
     Step::Saves(&["ThreadCommand: set_parent"]),
+    Step::Sql(repositories::READ_WITH_THE_SIGN_IN),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -351,8 +353,9 @@ mod tests {
     use crate::{
         gateway::{
             base::{db::json, kept::KeptKind},
-            shared,
+            shared::{self, github::KnownRepository},
         },
+        git_credentials::CredentialSource,
         migrate::MigrateError,
     };
     use meh_link::{
@@ -734,6 +737,27 @@ mod tests {
             let for_older_devices = r#"{"picked":{"only":[]}}"#.to_owned();
             assert_eq!(left, ("skills".to_owned(), for_older_devices));
         }
+    }
+
+    #[test]
+    fn a_gateway_from_before_git_read_repositories_goes_on_with_the_sign_in_for_private_ones() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..53]).unwrap();
+        let its = r#"INSERT INTO kept VALUES
+             ('skill source', 'acme/private',
+                 '{"at": {"id": 7, "name": "Acme/private", "commit": "c", "is_private": true}}'),
+             ('skill source', 'acme/public',
+                 '{"at": {"id": 8, "name": "Acme/public", "commit": "c", "is_private": false}}'),
+             ('skill source', 'acme/new', '{}'), ('skill source', 'acme/odd', '{');"#;
+        db.execute_batch(its).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let known = "SELECT id, held FROM kept WHERE kind = 'repository'";
+        let known: (String, String) = db.query_row(known, [], |row| row.try_into()).unwrap();
+        assert_eq!(known.0, "acme/private");
+        let known: KnownRepository = serde_json::from_str(&known.1).unwrap();
+        assert_eq!((known.id, known.github_id), (7, Some(7)));
+        assert_eq!((&*known.name, &*known.commit), ("Acme/private", "c"));
+        assert_eq!(known.source, Some(CredentialSource::SignIn));
     }
 
     #[test]

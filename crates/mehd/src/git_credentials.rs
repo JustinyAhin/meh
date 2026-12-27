@@ -51,8 +51,8 @@ pub async fn first_with_access<T, E, F: Future<Output = Result<T, Denied<E>>>>(
         match attempt(source).await {
             Ok(done) => return Ok((source, done)),
             Err(Denied::NoAccess) => {}
-            Err(Denied::Throttled(why)) => throttled = Some(why),
-            Err(Denied::Failed(why)) => return Err(Denied::Failed(why)),
+            Err(Denied::Throttled(why)) if Some(source) != remembered => throttled = Some(why),
+            Err(why) => return Err(why),
         }
     }
     Err(throttled.map_or(Denied::NoAccess, Denied::Throttled))
@@ -115,10 +115,13 @@ impl CredentialHelper {
         git
     }
 
-    fn rests(&self, site: &str) -> bool {
+    fn rests(&self, site: &str, url: &Url) -> bool {
         let rests_until = self.rests_until.lock().unwrap();
-        let until = rests_until.get(site);
-        until.is_some_and(|until| *until > Instant::now())
+        let mut both = [site, url.as_str()].into_iter();
+        both.any(|its| {
+            let until = rests_until.get(its);
+            until.is_some_and(|until| *until > Instant::now())
+        })
     }
 
     pub async fn credential(&self, url: &Url, retries_now: bool) -> Option<Credential> {
@@ -128,7 +131,7 @@ impl CredentialHelper {
             None => host.to_owned(),
         };
         let site = format!("{}://{host}", url.scheme());
-        if self.rests(&site) && !retries_now {
+        if self.rests(&site, url) && !retries_now {
             return None;
         }
         let path = url.path().trim_start_matches('/');
@@ -145,12 +148,17 @@ impl CredentialHelper {
         let credential = answer.ok().and_then(|answer| Credential::parse(&answer));
         let mut rests_until = self.rests_until.lock().unwrap();
         match (&credential, hung) {
-            (Some(_), _) => drop(rests_until.remove(&site)),
+            (Some(_), _) => {
+                rests_until.remove(&site);
+                rests_until.remove(url.as_str());
+            }
             (None, true) => {
                 tracing::warn!(site, "git's credential helper didn't answer");
                 rests_until.insert(site, Instant::now() + RETRIED_AFTER_HANGING);
             }
-            (None, false) => drop(rests_until.insert(site, Instant::now() + RETRIED_AFTER)),
+            (None, false) => {
+                rests_until.insert(url.to_string(), Instant::now() + RETRIED_AFTER);
+            }
         }
         credential
     }
