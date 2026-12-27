@@ -11,6 +11,7 @@ static FILE: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
 
 pub const PAGE: &str = r#"
 if (window === top) {
+  const key = location.hash.slice(1);
   let said = "";
   setInterval(() => {
     const names = [];
@@ -22,7 +23,7 @@ if (window === top) {
       const beyond = isSeen ? {} : { beyond: [0, 0, innerWidth, innerHeight] };
       names.push({ name: words.replace(/\s+/g, " ").trim(), at: [x, y, width, height], ...beyond });
     }
-    const say = JSON.stringify({ look: names });
+    const say = JSON.stringify({ look: names, key });
     if (say !== said) window.ipc.postMessage((said = say));
   }, 100);
 }

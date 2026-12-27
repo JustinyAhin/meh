@@ -257,7 +257,7 @@ impl Closed {
             .with_download_started_handler(|_, _| false)
             .with_url(address);
         let builder = if crate::names::wanted() {
-            builder.with_initialization_script(crate::names::PAGE)
+            builder.with_initialization_script_for_main_only(crate::names::PAGE, true)
         } else {
             builder
         };
@@ -292,8 +292,9 @@ fn is_the_page(uri: &str) -> bool {
     uri == format!("{}/", origin("meh", "page"))
 }
 
-fn is_ready(message: &Value) -> bool {
-    [&message["call"], &message["type"]].map(|its| its == "ready") != [false; 2]
+fn needs_key(message: &Value) -> bool {
+    let is_ready = message["call"] == "ready" || message["type"] == "ready";
+    is_ready || message.get("look").is_some() || message.get("token").is_none()
 }
 
 fn listen(
@@ -304,7 +305,7 @@ fn listen(
     move |request| {
         if is_the_page(&request.uri().to_string())
             && let Ok(message) = serde_json::from_str::<Value>(request.body())
-            && (!is_ready(&message) || message["key"] == *key)
+            && (!needs_key(&message) || message["key"] == *key)
             && !names.heard(&message)
         {
             let _ = post.send(WebMessage::Posted(message));
@@ -401,6 +402,38 @@ mod tests {
             says(ready.clone());
             assert_eq!(posts.try_recv().unwrap(), WebMessage::Posted(ready));
         }
+    }
+
+    #[test]
+    fn a_frame_that_passes_for_the_page_is_refused_without_the_key_or_the_token() {
+        let (post, mut posts) = unbounded_channel();
+        let hears = listen(post, InPage::default(), "the-key".into());
+        let says = |said: &Value| {
+            let page = format!("{}/", origin("meh", "page"));
+            let request = wry::http::Request::builder().uri(page);
+            hears(request.body(said.to_string()).unwrap());
+        };
+        let resumes = json!({"call": "resume"});
+        let presses = json!({"type": "message", "document": 1, "message": "{}"});
+        let looks = json!({"look": []});
+        let looks_with_a_token = json!({"look": [], "token": "a guess"});
+        let is_ready = json!({"call": "ready", "token": "a guess"});
+        for said in [&resumes, &presses, &looks, &looks_with_a_token, &is_ready] {
+            says(said);
+            let mut guesses = said.clone();
+            guesses["key"] = "a guess".into();
+            says(&guesses);
+            assert!(posts.try_recv().is_err(), "{said}");
+        }
+        let guesses = json!({"call": "resume", "token": "a guess"});
+        says(&guesses);
+        let WebMessage::Posted(passed) = posts.try_recv().unwrap() else {
+            panic!("it's checked where the token is known");
+        };
+        let open = Some(ThreadId::made_at(1));
+        assert_eq!(meh_client::said::hear(passed, "the-token", open), None);
+        let own = json!({"call": "resume", "token": "the-token"});
+        assert!(meh_client::said::hear(own, "the-token", open).is_some());
     }
 
     #[test]
