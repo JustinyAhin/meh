@@ -2,11 +2,11 @@ use super::offers::MayOffer;
 use super::{
     actor::{
         WRITE_AGAIN,
-        asking::SHOULD_HAVE_READ_IT_WITHIN,
-        cut_off::MOST_CUT_OFFS,
         delivery::MAX_NOTES_CHARS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
         process::STARTS_WITHIN,
+        recovery::MAX_INTERRUPTION_RETRIES,
+        session_probe::READ_ACK_TIMEOUT,
         starting_over::{MOST_DONE, MOST_SAID},
     },
     *,
@@ -1086,7 +1086,7 @@ async fn background_work_that_keeps_taking_mehd_down_isnt_started_again_by_itsel
     let mut bench = Bench::new();
     let thread = leaves_tests_running(&mut bench).await;
     let tests = bench.worker.summary(thread).unwrap().background;
-    for _ in 0..MOST_CUT_OFFS {
+    for _ in 0..MAX_INTERRUPTION_RETRIES {
         bench.restart();
         bench.started().await;
         let tasks = tests.clone();
@@ -1095,7 +1095,7 @@ async fn background_work_that_keeps_taking_mehd_down_isnt_started_again_by_itsel
     }
     bench.restart();
     bench.is_settled().await;
-    assert_eq!(bench.fake.heard().len(), MOST_CUT_OFFS + 1);
+    assert_eq!(bench.fake.heard().len(), MAX_INTERRUPTION_RETRIES + 1);
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
@@ -2589,7 +2589,7 @@ async fn a_thread_that_keeps_being_cut_off_waits_for_you() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    for _ in 0..MOST_CUT_OFFS {
+    for _ in 0..MAX_INTERRUPTION_RETRIES {
         bench.runs("make").await;
         bench.restart();
         bench.started().await;
@@ -2604,7 +2604,7 @@ async fn a_thread_that_keeps_being_cut_off_waits_for_you() {
         said,
         "This was running when meh restarted. It keeps being cut off, so now it waits for you."
     );
-    assert_eq!(bench.fake.heard().len(), MOST_CUT_OFFS + 1);
+    assert_eq!(bench.fake.heard().len(), MAX_INTERRUPTION_RETRIES + 1);
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
@@ -2618,13 +2618,16 @@ async fn restarts_on_purpose_never_make_it_give_up() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    for _ in 0..MOST_CUT_OFFS * 2 {
+    for _ in 0..MAX_INTERRUPTION_RETRIES * 2 {
         bench.runs("make").await;
         bench.worker.stop().await;
         bench.restart();
         bench.started().await;
     }
-    assert_eq!(bench.times(thread, is_cut_off), MOST_CUT_OFFS * 2);
+    assert_eq!(
+        bench.times(thread, is_cut_off),
+        MAX_INTERRUPTION_RETRIES * 2
+    );
     assert_eq!(bench.times(thread, is_over), 0);
 }
 

@@ -30,7 +30,7 @@ impl Actor {
             || self.setup.is_some()
             || self.unpacking.is_some()
             || self.cleaning.is_some()
-            || self.asking.is_some();
+            || self.session_probe.is_some();
         let has_more_to_save = self.is_behind()
             || self.out_of_room
             || !self.facts.is_empty()
@@ -75,7 +75,7 @@ impl Actor {
         }
         self.catch_up().await;
         if self.process.is_running() {
-            self.agent_was_cut_off(None);
+            self.handle_agent_crash(None);
             self.look_soon(false);
         }
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");

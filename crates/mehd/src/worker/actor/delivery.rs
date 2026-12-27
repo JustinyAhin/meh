@@ -173,7 +173,7 @@ impl Actor {
                 CloseOutcome::Closed | CloseOutcome::NotFound => {
                     self.catch_up().await;
                     if !self.summary.as_stored().running && self.unsaved.is_none() {
-                        self.leave_agent(Change::default());
+                        self.detach_agent(Change::default());
                     }
                     return self.look_soon(false);
                 }
@@ -360,13 +360,13 @@ impl Actor {
         );
         if error == NotSent::Unsure {
             self.look_soon(false);
-            return self.agent_was_cut_off(None);
+            return self.handle_agent_crash(None);
         }
         if error == NotSent::NotSignedIn {
             let mut change = requeue_undelivered(&handover);
             change.local = Some(before);
             self.happened(change);
-            self.leave_agent(Change::default());
+            self.detach_agent(Change::default());
             if !self.has_a_newer_sign_in() {
                 self.start_unheard();
             }
@@ -377,7 +377,7 @@ impl Actor {
             change.local = Some(before);
             self.happened(change);
             self.look_soon(false);
-            return self.leave_agent(Change::default());
+            return self.detach_agent(Change::default());
         }
         if is_new {
             self.leave_the_new_one();

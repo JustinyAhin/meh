@@ -14,7 +14,7 @@ impl Actor {
         }
         let has_no_folder = self.has_no_folder().await;
         self.halt().await;
-        self.happened(self.what_it_leaves(None));
+        self.happened(self.clear_background_work(None));
         self.write_unsaved()?;
         let mut local = self.next_local();
         local.leave_session();

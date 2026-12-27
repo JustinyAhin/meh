@@ -219,7 +219,7 @@ impl Actor {
         );
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::NoRoom);
-        let mut change = self.what_it_leaves(None);
+        let mut change = self.clear_background_work(None);
         change.events.push(failed(&error));
         change.local = Some(local);
         self.happened(change);

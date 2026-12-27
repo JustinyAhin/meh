@@ -21,7 +21,7 @@ use meh_thread::{Hold, StaysOpen, now_waits_for_you, stays_open};
 
 impl Actor {
     pub(super) async fn stop(&mut self, why: WaitsForYou) -> Result<()> {
-        if self.is_running() && self.unread().is_some() {
+        if self.is_running() && self.first_unread_handover().is_some() {
             self.catch_up().await;
         }
         let is_by_you = why == WaitsForYou::YouStoppedIt;
@@ -53,7 +53,11 @@ impl Actor {
             self.keep(local);
         }
         if is_running && is_in_use {
-            match self.process.interrupt(self.unread().is_some()).await {
+            match self
+                .process
+                .interrupt(self.first_unread_handover().is_some())
+                .await
+            {
                 InterruptOutcome::Interrupted => {
                     self.happened(Change {
                         items: read,
@@ -83,7 +87,7 @@ impl Actor {
         let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
         self.end(!is_in_use || runs_beside).await;
         let mut local = self.next_local();
-        let mut change = self.what_it_leaves(Some("Stopped this in the background"));
+        let mut change = self.clear_background_work(Some("Stopped this in the background"));
         if !is_running {
             read = self.stops_for(why, self.was_told(), &mut local);
         }
@@ -149,7 +153,7 @@ impl Actor {
             self.close_agent(CloseWhen::Always).await;
             self.catch_up().await;
             self.end(false).await;
-            self.happened(self.what_it_leaves(Some("Stopped this in the background")));
+            self.happened(self.clear_background_work(Some("Stopped this in the background")));
         }
         let _ = self.stop_what_it_left(None).await;
     }
@@ -255,7 +259,7 @@ impl Actor {
             })?;
         }
         self.halt().await;
-        let mut change = self.what_it_leaves(None);
+        let mut change = self.clear_background_work(None);
         change.and(self.ends_with(&local.hold, by));
         change.local = Some(local);
         if !was_running {
@@ -270,7 +274,7 @@ impl Actor {
     }
 
     pub(super) async fn end(&mut self, all: bool) {
-        let has_unread = self.unread().is_some();
+        let has_unread = self.first_unread_handover().is_some();
         let interrupt_if_read = self.summary.as_stored().running;
         self.setup = None;
         self.native = None;
@@ -298,7 +302,7 @@ impl Actor {
             if matches!(item, ItemChange::ComeBack { .. }) {
                 let told = self.told_in(handover);
                 let began_it = local.began_with.as_ref() == Some(handover);
-                if began_it || self.unread() != Some(handover) {
+                if began_it || self.first_unread_handover() != Some(handover) {
                     local.hold.stays(told.iter().map(|item| item.id.clone()));
                 }
                 waiting.extend(told);
@@ -342,7 +346,7 @@ impl Actor {
             return;
         }
         self.end(false).await;
-        self.happened(self.what_it_leaves(Some("Stopped this in the background")));
+        self.happened(self.clear_background_work(Some("Stopped this in the background")));
     }
 
     pub(super) fn says_it_waits(&self, change: &Change, hold: &Hold) -> Option<[EventKind; 2]> {

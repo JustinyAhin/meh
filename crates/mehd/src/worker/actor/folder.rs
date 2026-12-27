@@ -119,7 +119,7 @@ impl Actor {
             Err(error) => return drop(done.send(Err(error))),
         }
         self.halt().await;
-        self.happened(self.what_it_leaves(None));
+        self.happened(self.clear_background_work(None));
         let habitat = self.habitat();
         let Some(script) = cleanup.filter(|_| habitat.exists()) else {
             return self.remove_folder(on_unsaved, Some(done)).await;

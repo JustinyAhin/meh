@@ -7,7 +7,7 @@ mod slots;
 mod trails;
 
 pub use crate::habitat::OnUnsaved;
-pub use actor::cut_off::was_at_work;
+pub use actor::recovery::had_active_work;
 
 use crate::{
     adapter::Catalog,
@@ -559,7 +559,7 @@ impl Shared {
     async fn comes_back(self: Arc<Self>, thread: ThreadId, commands: mpsc::UnboundedReceiver<Ask>) {
         match self.actor(thread) {
             Ok(mut actor) => {
-                actor.was_cut_off(CutOff::Meh, None);
+                actor.handle_interruption(CutOff::Meh, None);
                 self.run(actor, commands).await;
             }
             Err(error) => {
@@ -754,7 +754,7 @@ impl Worker {
                 }
             }
             if !handled {
-                actor.was_cut_off(CutOff::Meh, None);
+                actor.handle_interruption(CutOff::Meh, None);
             }
             actors.push((thread, actor));
         }

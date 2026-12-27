@@ -477,13 +477,13 @@ async fn a_turn_a_stopped_thread_began_by_itself_gives_up_after_too_many_cut_off
     let thread = bench.stopped().await;
     bench.begins_by_itself().await;
     bench.started().await;
-    for _ in 0..MOST_CUT_OFFS {
+    for _ in 0..MAX_INTERRUPTION_RETRIES {
         bench.fake.0.lock().unwrap().say = None;
         bench.started().await;
     }
     bench.fake.0.lock().unwrap().say = None;
     bench.is_settled().await;
-    assert_eq!(bench.fake.heard().len(), 1 + MOST_CUT_OFFS);
+    assert_eq!(bench.fake.heard().len(), 1 + MAX_INTERRUPTION_RETRIES);
     let summary = bench.worker.summary(thread).unwrap();
     assert!(!summary.as_stored().running && !summary.as_stored().due);
 }

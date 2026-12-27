@@ -16,10 +16,10 @@ use meh_proto::{
 };
 use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
 
-pub(in crate::worker) const MOST_CUT_OFFS: usize = 3;
-const WITHIN_MS: u64 = 60 * 60 * 1000;
-const WAITS: [Duration; MOST_CUT_OFFS] = if cfg!(test) {
-    [Duration::ZERO; MOST_CUT_OFFS]
+pub(in crate::worker) const MAX_INTERRUPTION_RETRIES: usize = 3;
+const RETRY_WINDOW_MS: u64 = 60 * 60 * 1000;
+const RETRY_DELAYS: [Duration; MAX_INTERRUPTION_RETRIES] = if cfg!(test) {
+    [Duration::ZERO; MAX_INTERRUPTION_RETRIES]
 } else {
     [
         Duration::ZERO,
@@ -27,14 +27,14 @@ const WAITS: [Duration; MOST_CUT_OFFS] = if cfg!(test) {
         Duration::from_secs(60),
     ]
 };
-const LONGEST_STEP: usize = 200;
-const MOST_STEPS: usize = 5;
+const MAX_STEP_PREVIEW_CHARS: usize = 200;
+const MAX_UNFINISHED_STEPS: usize = 5;
 
-pub fn was_at_work(summary: &Summary, handed: &[String]) -> bool {
-    summary.as_stored().running || has_left_something(summary) || !handed.is_empty()
+pub fn had_active_work(summary: &Summary, handed: &[String]) -> bool {
+    summary.as_stored().running || has_background_work(summary) || !handed.is_empty()
 }
 
-fn has_left_something(summary: &Summary) -> bool {
+fn has_background_work(summary: &Summary) -> bool {
     !summary.background.is_empty() || !summary.wake_ups.is_empty()
 }
 
@@ -72,7 +72,7 @@ impl Actor {
         self.wake_all_waiting_saved();
     }
 
-    pub(super) async fn stop_for_now(&mut self) {
+    pub(super) async fn stop_for_shutdown(&mut self) {
         self.is_quitting = true;
         self.finish_unpacking().await;
         if let Err(error) = self.write_unsaved() {
@@ -81,7 +81,7 @@ impl Actor {
         self.catch_up().await;
         if self.was_working() {
             let mut local = self.next_local();
-            let mut change = self.pause_or_stop(&mut local, CutOff::Meh, Duration::ZERO);
+            let mut change = self.pause_or_finish_stop(&mut local, CutOff::Meh, Duration::ZERO);
             change.local = Some(local);
             self.happened(change);
             self.halt().await;
@@ -90,7 +90,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn agent_was_cut_off(&mut self, error: Option<String>) {
+    pub(super) fn handle_agent_crash(&mut self, error: Option<String>) {
         if self.was_working() {
             self.traced.span().in_scope(|| {
                 tracing::error!(
@@ -99,10 +99,10 @@ impl Actor {
                 );
             });
         }
-        self.was_cut_off(CutOff::Agent, error);
+        self.handle_interruption(CutOff::Agent, error);
     }
 
-    fn forget_agent(&mut self, local: &mut Local) {
+    fn clear_agent_state(&mut self, local: &mut Local) {
         self.native = None;
         self.drops_its_interrupt(local);
         if let Some(counted) = self.process.leave() {
@@ -111,22 +111,22 @@ impl Actor {
         self.wake_waiting_saved();
     }
 
-    pub(super) fn leave_agent(&mut self, mut change: Change) {
+    pub(super) fn detach_agent(&mut self, mut change: Change) {
         let mut local = self.next_local();
-        self.forget_agent(&mut local);
-        change.and(self.lose(CutOff::Agent, false));
+        self.clear_agent_state(&mut local);
+        change.and(self.record_lost_background_work(CutOff::Agent, false));
         change.local = Some(local);
         self.happened(change);
     }
 
-    pub(in crate::worker) fn was_cut_off(&mut self, by: CutOff, error: Option<String>) {
+    pub(in crate::worker) fn handle_interruption(&mut self, by: CutOff, error: Option<String>) {
         let mut local = self.next_local();
-        self.forget_agent(&mut local);
+        self.clear_agent_state(&mut local);
         let was_working = self.was_working();
-        if !was_working && !has_left_something(&self.summary) {
+        if !was_working && !has_background_work(&self.summary) {
             return self.keep(local);
         }
-        let Some(wait) = wait_after_another(&mut local) else {
+        let Some(wait) = next_retry_delay(&mut local) else {
             let error = error.unwrap_or_else(|| {
                 let what = match by {
                     CutOff::Agent => "The agent stopped unexpectedly",
@@ -134,20 +134,20 @@ impl Actor {
                 };
                 what.to_owned()
             });
-            return self.give_up(local, by, &error);
+            return self.halt_after_repeated_interruptions(local, by, &error);
         };
         let goes_on = !local.hold.is_stopping() && self.summary.archived.is_none();
-        let mut change = self.lose(by, goes_on);
+        let mut change = self.record_lost_background_work(by, goes_on);
         let is_held = local.hold.why().is_some();
         local.hold.next_turn_is_free |= goes_on && !is_held && !change.items.is_empty();
         if was_working {
-            change.and(self.pause_or_stop(&mut local, by, wait));
+            change.and(self.pause_or_finish_stop(&mut local, by, wait));
         }
         change.local = Some(local);
         self.happened(change);
     }
 
-    fn pause_or_stop(&mut self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
+    fn pause_or_finish_stop(&mut self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
         if local.hold.is_stopping() {
             return self.ends_with(&local.hold, None);
         }
@@ -155,20 +155,24 @@ impl Actor {
         let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         Change {
             events: vec![cut_off_by(by, now_ms() + wait)],
-            items: self.what_to_say_again(local, by),
+            items: self.resume_items_for_session(local, by),
             ..Change::default()
         }
     }
 
-    fn what_to_say_again(&self, local: &Local, by: CutOff) -> Vec<ItemChange> {
+    fn resume_items_for_session(&self, local: &Local, by: CutOff) -> Vec<ItemChange> {
         let why = match by {
             CutOff::Agent => GoesOn::AgentStopped,
             CutOff::Meh | CutOff::Unknown => GoesOn::MehRestarted,
         };
-        local.session.iter().map(|_| self.go_on(why)).collect()
+        local
+            .session
+            .iter()
+            .map(|_| self.queue_resume_item(why))
+            .collect()
     }
 
-    pub(super) fn go_on(&self, why: GoesOn) -> ItemChange {
+    pub(super) fn queue_resume_item(&self, why: GoesOn) -> ItemChange {
         let steps = match why {
             GoesOn::MehRestarted | GoesOn::AgentStopped => self.unfinished_steps(),
             GoesOn::LimitIsOver | GoesOn::LimitMayBeOver | GoesOn::SignedIn => vec![],
@@ -186,19 +190,29 @@ impl Actor {
     fn unfinished_steps(&self) -> Vec<String> {
         let store = &self.shared.store;
         let steps = store.with(|store| store.unfinished_steps(self.thread).unwrap_or_default());
-        let steps: BTreeSet<_> = steps.iter().map(|step| shortened(step)).collect();
-        steps.into_iter().take(MOST_STEPS).collect()
+        let steps: BTreeSet<_> = steps
+            .iter()
+            .map(|step| truncate_step_preview(step))
+            .collect();
+        steps.into_iter().take(MAX_UNFINISHED_STEPS).collect()
     }
 
-    pub(super) fn give_up(&mut self, mut local: Local, by: CutOff, error: &str) {
+    pub(super) fn halt_after_repeated_interruptions(
+        &mut self,
+        mut local: Local,
+        by: CutOff,
+        error: &str,
+    ) {
         let was_working = self.was_working();
-        let mut change = self.lose(by, false);
+        let mut change = self.record_lost_background_work(by, false);
         if was_working && local.hold.is_stopping() {
-            change.and(self.pause_or_stop(&mut local, by, Duration::ZERO));
+            change.and(self.pause_or_finish_stop(&mut local, by, Duration::ZERO));
         } else if was_working {
             let error = error.trim_end_matches('.');
             let error = format!("{error}. It keeps being cut off, so now it waits for you.");
-            change.items.extend(self.what_to_say_again(&local, by));
+            change
+                .items
+                .extend(self.resume_items_for_session(&local, by));
             change.events.push(failed(&error));
             local.hold.set(WaitsForYou::CutOff);
         }
@@ -206,19 +220,19 @@ impl Actor {
         self.happened(change);
     }
 
-    fn lose(&self, by: CutOff, starts: bool) -> Change {
+    fn record_lost_background_work(&self, by: CutOff, starts: bool) -> Change {
         let says = match by {
             CutOff::Agent => "The agent stopped while this ran in the background",
             CutOff::Meh | CutOff::Unknown => "meh restarted while this ran in the background",
         };
-        self.leave_behind(by, Some(says), true, starts)
+        self.clear_background_work_with_reason(by, Some(says), true, starts)
     }
 
-    pub(super) fn what_it_leaves(&self, says: Option<&str>) -> Change {
-        self.leave_behind(CutOff::Unknown, says, false, false)
+    pub(super) fn clear_background_work(&self, says: Option<&str>) -> Change {
+        self.clear_background_work_with_reason(CutOff::Unknown, says, false, false)
     }
 
-    fn leave_behind(
+    fn clear_background_work_with_reason(
         &self,
         by: CutOff,
         says: Option<&str>,
@@ -263,20 +277,20 @@ impl Actor {
     }
 }
 
-fn wait_after_another(local: &mut Local) -> Option<Duration> {
+fn next_retry_delay(local: &mut Local) -> Option<Duration> {
     let now = now_ms();
     let cut_offs = &mut local.cut_offs;
-    cut_offs.retain(|at_ms| now.saturating_sub(*at_ms) < WITHIN_MS);
-    let wait = WAITS.get(cut_offs.len()).copied();
+    cut_offs.retain(|at_ms| now.saturating_sub(*at_ms) < RETRY_WINDOW_MS);
+    let wait = RETRY_DELAYS.get(cut_offs.len()).copied();
     if wait.is_some() {
         cut_offs.push(now);
     }
     wait
 }
 
-fn shortened(step: &str) -> String {
+fn truncate_step_preview(step: &str) -> String {
     let line = step.lines().next().unwrap_or_default();
-    let mut short: String = line.chars().take(LONGEST_STEP).collect();
+    let mut short: String = line.chars().take(MAX_STEP_PREVIEW_CHARS).collect();
     if short.len() < step.len() {
         short.push('…');
     }

@@ -1,5 +1,3 @@
-pub(super) mod asking;
-pub(super) mod cut_off;
 pub(super) mod delivery;
 mod expiring;
 pub(super) mod folder;
@@ -10,7 +8,9 @@ pub(super) mod interrupting;
 mod next_step;
 pub(super) mod process;
 mod question;
+pub(super) mod recovery;
 mod said;
+pub(super) mod session_probe;
 mod signing_in;
 pub(super) mod starting_over;
 mod stopping;
@@ -33,7 +33,6 @@ use crate::{
     thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
     traced::Traced,
 };
-use asking::{Asking, its_answer};
 use delivery::requeue_undelivered;
 use folder::{Cleaning, SettingUp, Unpacking, finished};
 use meh_link::api::{Hidden, ThreadCommand};
@@ -52,6 +51,7 @@ use meh_thread::{
     look_again_at,
 };
 use process::{Next, Process};
+use session_probe::{SessionProbe, await_probe};
 use std::{
     collections::{BTreeMap, VecDeque},
     future::Future,
@@ -118,8 +118,8 @@ impl Shared {
             unsaved: None,
             looks: None,
             handed,
-            asking: None,
-            should_have_read_it_at: None,
+            session_probe: None,
+            read_ack_deadline_at: None,
             has_missed_news: false,
             has_to_save_first: false,
             facts: VecDeque::new(),
@@ -144,9 +144,9 @@ impl Shared {
         self.trace(thread, None);
         let mut actor = self.actor(thread)?;
         if goes_on {
-            actor.was_cut_off(CutOff::Meh, None);
+            actor.handle_interruption(CutOff::Meh, None);
         } else {
-            actor.give_up(
+            actor.halt_after_repeated_interruptions(
                 actor.next_local(),
                 CutOff::Meh,
                 "Something went wrong in meh while this was running",
@@ -229,8 +229,8 @@ pub(super) struct Actor {
     unsaved: Option<Unsaved>,
     looks: Option<bool>,
     handed: Vec<String>,
-    asking: Option<Asking>,
-    should_have_read_it_at: Option<Instant>,
+    session_probe: Option<SessionProbe>,
+    read_ack_deadline_at: Option<Instant>,
     has_missed_news: bool,
     has_to_save_first: bool,
     facts: VecDeque<Fact>,
@@ -378,7 +378,7 @@ impl Actor {
         loop {
             let idle_close_at = self.idle_close_deadline();
             let writes_at = self.when_to_write_again();
-            let should_have_read_it_at = self.when_it_should_have_read_it();
+            let read_ack_deadline_at = self.read_ack_deadline();
             if commands.is_empty() && !self.has_more_to_do() {
                 for reply in self.settling.drain(..) {
                     let _ = reply.send(Ok(()));
@@ -434,7 +434,7 @@ impl Actor {
                         continue;
                     }
                     if matches!(command, Command::Quit) {
-                        self.stop_for_now().await;
+                        self.stop_for_shutdown().await;
                         let _ = reply.send(Ok(()));
                         return;
                     }
@@ -455,8 +455,8 @@ impl Actor {
                 () = is_left, if may_leave_then => {}
                 () = comes(idle_close_at) => self.close_if_idle_deadline().await,
                 () = comes(self.gives_way_by) => self.ends_to_go_on().await,
-                () = comes(should_have_read_it_at) => self.leave_what_reads_nothing(),
-                answer = its_answer(&mut self.asking) => self.answered(&answer),
+                () = comes(read_ack_deadline_at) => self.abort_unacknowledged_agent(),
+                result = await_probe(&mut self.session_probe) => self.handle_probe_result(&result),
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()),
                 () = sleep(a_wait_ends), if a_wait_ends.is_some() => self.look_soon(false),
                 () = comes(writes_at) => {
@@ -524,7 +524,7 @@ impl Actor {
         let times = [
             self.idle_close_at,
             self.writes_at,
-            self.should_have_read_it_at,
+            self.read_ack_deadline_at,
             self.gives_way_by,
         ];
         let has_time_come = comes_now || times.into_iter().any(is_due);
@@ -532,7 +532,7 @@ impl Actor {
         let runs_beside = self.setup.is_some()
             || self.unpacking.is_some()
             || self.cleaning.is_some()
-            || self.asking.is_some()
+            || self.session_probe.is_some()
             || self.process.is_starting();
         may_read || may_start || has_time_come || runs_beside
     }
@@ -1195,7 +1195,7 @@ impl Actor {
     async fn delete(&mut self) -> Result<()> {
         self.finish_unpacking().await;
         self.halt().await;
-        let mut ends = self.what_it_leaves(None);
+        let mut ends = self.clear_background_work(None);
         ends.events
             .extend(self.summary.as_stored().running.then(stopped));
         self.happened(ends);
@@ -1300,8 +1300,10 @@ impl Actor {
                         let signed_out = self.signed_out();
                         self.record(signed_out);
                     }
-                    DurableOutput::Heard { handover, is_saved } => self.heard(handover, is_saved),
-                    DurableOutput::Dropped(handover) => self.dropped(handover),
+                    DurableOutput::Heard { handover, is_saved } => {
+                        self.mark_handover_heard(handover, is_saved)
+                    }
+                    DurableOutput::Dropped(handover) => self.handle_handover_dropped(handover),
                     DurableOutput::Ended { error } => {
                         self.process.has_ended();
                         self.agent_died(error);
@@ -1383,13 +1385,13 @@ impl Actor {
         }
         if error == NotSent::Unsure {
             self.look_soon(false);
-            return self.agent_was_cut_off(None);
+            return self.handle_agent_crash(None);
         }
         if error == NotSent::Stopped {
             let change = requeue_undelivered(&handover);
             self.happened(change);
             self.look_soon(false);
-            return self.leave_agent(Change::default());
+            return self.detach_agent(Change::default());
         }
         let mut local = self.next_local();
         local.hold.set(WaitsForYou::Failed);
@@ -1403,7 +1405,7 @@ impl Actor {
         if self.process.fresh().is_some() {
             return self.handle_startup_exit(error);
         }
-        self.agent_was_cut_off(error);
+        self.handle_agent_crash(error);
         self.look_soon(false);
     }
 
@@ -1446,14 +1448,14 @@ impl Actor {
                 change.events = vec![kind, self.why_it_started_over()];
             }
             EventKind::Compacted => {
-                change.and(self.is_sure(&mut local));
+                change.and(self.confirm_heard_handovers(&mut local));
                 change.events.push(kind);
             }
             EventKind::TurnFinished { end, usage, .. } => {
                 let goes_on = self.goes_on_after(end, &mut local, &mut change);
-                change.and(self.is_sure(&mut local));
-                change.and(self.its_answers_are_heard());
-                change.and(self.leaves_a_session_that_heard_nothing(&mut local));
+                change.and(self.confirm_heard_handovers(&mut local));
+                change.and(self.mark_answers_heard());
+                change.and(self.discard_empty_new_session(&mut local));
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;
                 local.goal_turns.finishes(self.did_something);
@@ -1476,7 +1478,7 @@ impl Actor {
                     goes_on,
                 });
                 if self.summary.sign_in.is_some() {
-                    change.and(self.what_it_leaves(None));
+                    change.and(self.clear_background_work(None));
                     self.process.leave();
                 }
             }
@@ -1583,7 +1585,7 @@ impl Actor {
         let has_news = !is_held && self.waiting_items().iter().any(|item| item.starts);
         let was_cut_off = self.summary.as_stored().cut_off.is_some();
         let says_so = local.hold.next_turn_is_free && !was_cut_off && !has_news;
-        let goes_on = says_so.then(|| self.go_on(why));
+        let goes_on = says_so.then(|| self.queue_resume_item(why));
         self.happened(Change {
             events: vec![EventKind::Resumed],
             items: goes_on.into_iter().collect(),

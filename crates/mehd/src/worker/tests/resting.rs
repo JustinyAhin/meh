@@ -190,7 +190,7 @@ async fn an_agent_that_has_a_message_but_no_turn_yet_isnt_waited_for_forever() {
     bench.fake.0.lock().unwrap().is_slow = true;
     bench.say_as_a_person(thread, "two").await;
     bench.is_settled().await;
-    passes(SHOULD_HAVE_READ_IT_WITHIN / 2).await;
+    passes(READ_ACK_TIMEOUT / 2).await;
     bench.is_settled().await;
     assert_eq!(bench.launches().len(), 1, "it has just got a message");
     {
@@ -200,7 +200,7 @@ async fn an_agent_that_has_a_message_but_no_turn_yet_isnt_waited_for_forever() {
             session.saved.clear();
         });
     }
-    passes(SHOULD_HAVE_READ_IT_WITHIN).await;
+    passes(READ_ACK_TIMEOUT).await;
     bench.started().await;
     let heard = bench.fake.heard();
     assert_eq!(

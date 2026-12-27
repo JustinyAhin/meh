@@ -29,7 +29,7 @@ use crate::{
         Updater, pass_on_each,
         rollback::{self, Trial},
     },
-    worker::{Worker, was_at_work},
+    worker::{Worker, had_active_work},
 };
 use meh_link::{
     client::{Client, Paired},
@@ -139,7 +139,7 @@ impl Daemon {
             }
             let goes_on =
                 attached.sessions.contains_key(&thread) || attached.scripts.contains_key(&thread);
-            if !goes_on && was_at_work(&summary, &store.handed(thread)?) {
+            if !goes_on && had_active_work(&summary, &store.handed(thread)?) {
                 cut_off.push(thread);
             }
         }

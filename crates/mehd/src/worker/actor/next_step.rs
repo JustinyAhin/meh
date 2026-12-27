@@ -28,7 +28,7 @@ impl Actor {
         match next(&thread) {
             Next::Wait => {}
             Next::Rest => self.release_slot().await,
-            Next::AskItsSession => self.ask_its_session(),
+            Next::AskItsSession => self.probe_session(),
             Next::AskToSignIn => {
                 self.tried_sign_in = sign_in;
                 self.start_unheard();
@@ -151,14 +151,14 @@ impl Actor {
     }
 
     fn delivery_status(&self) -> Told {
-        if !self.is_in_doubt() {
-            return if self.unread().is_some() {
+        if !self.has_unconfirmed_handovers() {
+            return if self.first_unread_handover().is_some() {
                 Told::Unread
             } else {
                 Told::Heard
             };
         }
-        if self.asking.is_some() {
+        if self.session_probe.is_some() {
             return Told::Asked;
         }
         let mut told = self.handed.iter().chain(&self.local.just_heard);
@@ -187,7 +187,7 @@ impl Actor {
             return self.handle_startup_exit(None);
         }
         if !self.summary.as_stored().running && !self.process.has_said_more() {
-            self.leave_agent(Change::default());
+            self.detach_agent(Change::default());
         }
     }
 

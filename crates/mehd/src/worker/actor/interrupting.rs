@@ -125,7 +125,7 @@ impl Actor {
 
     pub(super) fn forget_an_interrupt_thats_over(&mut self) {
         let mut local = self.next_local();
-        let is_under_way = self.gives_way_by.is_some() || self.is_in_doubt();
+        let is_under_way = self.gives_way_by.is_some() || self.has_unconfirmed_handovers();
         if local.interrupt.is_none() || is_under_way || !self.unread_since_it_began().is_empty() {
             return;
         }
@@ -191,7 +191,7 @@ impl Actor {
         local.interrupt.get_or_insert_default().asks();
         self.keep(local);
         self.gives_way_by = Some(Instant::now() + GIVES_WAY_WITHIN);
-        let has_unread = self.unread().is_some();
+        let has_unread = self.first_unread_handover().is_some();
         if self.process.interrupt(has_unread).await != InterruptOutcome::Interrupted {
             self.ends_to_go_on().await;
         }
@@ -206,7 +206,7 @@ impl Actor {
         let place = self.slot.take();
         self.end(false).await;
         self.slot = place;
-        let mut change = self.what_it_leaves(Some("Stopped this in the background"));
+        let mut change = self.clear_background_work(Some("Stopped this in the background"));
         change.events.push(EventKind::TurnFinished {
             end: TurnEnd::Interrupted,
             usage: Default::default(),

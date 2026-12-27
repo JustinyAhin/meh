@@ -10,84 +10,84 @@ use meh_proto::{event::CutOff, thread::WaitsForYou};
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio::time::Instant;
 
-pub(in crate::worker) const SHOULD_HAVE_READ_IT_WITHIN: Duration = Duration::from_secs(30);
+pub(in crate::worker) const READ_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 
 const NEVER_READ_IT: &str = "The agent never read what it was told";
 
-pub(super) type Answer = Result<Known, String>;
+pub(super) type ProbeResult = Result<Known, String>;
 
-pub(super) struct Asking {
+pub(super) struct SessionProbe {
     handovers: Vec<String>,
-    answer: Pin<Box<dyn Future<Output = Answer> + Send>>,
+    result: Pin<Box<dyn Future<Output = ProbeResult> + Send>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Verdict {
-    HasIt,
-    HasntGotIt,
-    CantSay,
+enum DeliveryVerdict {
+    Received,
+    NotReceived,
+    Unknown,
 }
 
-fn verdict(handover: &str, answer: &Answer, is_new_session: bool) -> Verdict {
-    match answer {
-        _ if !may_be_in_a_session(handover) => Verdict::CantSay,
-        Err(_) => Verdict::CantSay,
-        Ok(Known::NoSession) if is_new_session => Verdict::HasntGotIt,
-        Ok(Known::NoSession) => Verdict::CantSay,
+fn delivery_verdict(handover: &str, result: &ProbeResult, is_new_session: bool) -> DeliveryVerdict {
+    match result {
+        _ if !may_be_in_a_session(handover) => DeliveryVerdict::Unknown,
+        Err(_) => DeliveryVerdict::Unknown,
+        Ok(Known::NoSession) if is_new_session => DeliveryVerdict::NotReceived,
+        Ok(Known::NoSession) => DeliveryVerdict::Unknown,
         Ok(Known::Has { handovers, .. }) if handovers.iter().any(|it| it == handover) => {
-            Verdict::HasIt
+            DeliveryVerdict::Received
         }
         Ok(Known::Has {
             would_show_the_rest: true,
             ..
-        }) => Verdict::HasntGotIt,
-        Ok(Known::Has { .. }) => Verdict::CantSay,
+        }) => DeliveryVerdict::NotReceived,
+        Ok(Known::Has { .. }) => DeliveryVerdict::Unknown,
     }
 }
 
-struct Doubt {
+struct HandoverCheck {
     handover: String,
     items: Vec<Item>,
-    verdict: Verdict,
+    verdict: DeliveryVerdict,
 }
 
-impl Doubt {
-    fn is_back(&self) -> bool {
-        self.verdict != Verdict::HasIt
+impl HandoverCheck {
+    fn needs_requeue(&self) -> bool {
+        self.verdict != DeliveryVerdict::Received
     }
 }
 
 impl Actor {
-    pub(super) fn is_in_doubt(&self) -> bool {
+    pub(super) fn has_unconfirmed_handovers(&self) -> bool {
         self.process.is_gone() && self.was_told()
     }
 
-    pub(super) fn unread(&self) -> Option<&String> {
+    pub(super) fn first_unread_handover(&self) -> Option<&String> {
         self.handed
             .iter()
             .find(|handover| may_be_in_a_session(handover))
     }
 
-    pub(super) fn when_it_should_have_read_it(&mut self) -> Option<Instant> {
+    pub(super) fn read_ack_deadline(&mut self) -> Option<Instant> {
         let is_idle = self.process.is_running() && !self.summary.as_stored().running;
-        let is_unread = is_idle && self.unread().is_some();
-        let from_now = || Instant::now() + SHOULD_HAVE_READ_IT_WITHIN;
-        let at = self.should_have_read_it_at.unwrap_or_else(from_now);
-        self.should_have_read_it_at = is_unread.then_some(at);
-        self.should_have_read_it_at
+        let is_unread = is_idle && self.first_unread_handover().is_some();
+        let from_now = || Instant::now() + READ_ACK_TIMEOUT;
+        let at = self.read_ack_deadline_at.unwrap_or_else(from_now);
+        self.read_ack_deadline_at = is_unread.then_some(at);
+        self.read_ack_deadline_at
     }
 
-    pub(super) fn leave_what_reads_nothing(&mut self) {
-        self.should_have_read_it_at = None;
+    pub(super) fn abort_unacknowledged_agent(&mut self) {
+        self.read_ack_deadline_at = None;
         tracing::warn!(
             "gen_ai.conversation.id" = %self.thread,
             "an agent never said that it read what it was told, so its session is asked"
         );
-        self.was_cut_off(CutOff::Agent, Some(NEVER_READ_IT.to_owned()));
+        self.handle_interruption(CutOff::Agent, Some(NEVER_READ_IT.to_owned()));
         self.look_soon(false);
     }
 
-    pub(super) fn ask_its_session(&mut self) {
+    pub(super) fn probe_session(&mut self) {
         let mut handovers = self.handed.clone();
         handovers.extend(self.local.just_heard.clone());
         let mut asked = handovers.clone();
@@ -95,7 +95,7 @@ impl Actor {
         let session = self.local.session.clone().filter(|_| !asked.is_empty());
         let Some(session) = session else {
             let nothing_to_ask = Err("it has no session".to_owned());
-            return self.its_session_said(handovers, &nothing_to_ask);
+            return self.apply_probe_result(handovers, &nothing_to_ask);
         };
         let catalog = self.shared.catalog.clone();
         let store = &self.shared.store;
@@ -108,18 +108,18 @@ impl Actor {
             last_known: last_known.unwrap_or_default(),
         };
         let is_left = self.process.is_left();
-        let answer = Box::pin(async move {
+        let result = Box::pin(async move {
             is_left.await;
             catalog.ask(&asks).await
         });
-        self.asking = Some(Asking { handovers, answer });
+        self.session_probe = Some(SessionProbe { handovers, result });
     }
 
-    pub(super) fn answered(&mut self, answer: &Answer) {
-        let Some(asking) = self.asking.take() else {
+    pub(super) fn handle_probe_result(&mut self, result: &ProbeResult) {
+        let Some(probe) = self.session_probe.take() else {
             return;
         };
-        match answer {
+        match result {
             Ok(known) => tracing::info!(
                 "gen_ai.conversation.id" = %self.thread,
                 known = ?known,
@@ -131,67 +131,67 @@ impl Actor {
                 "a session can't say what it heard"
             ),
         }
-        self.its_session_said(asking.handovers, answer);
+        self.apply_probe_result(probe.handovers, result);
     }
 
-    fn its_session_said(&mut self, handovers: Vec<String>, answer: &Answer) {
+    fn apply_probe_result(&mut self, handovers: Vec<String>, result: &ProbeResult) {
         let mut local = self.next_local();
-        let doubts = handovers.into_iter().map(|handover| Doubt {
+        let checks = handovers.into_iter().map(|handover| HandoverCheck {
             items: self.told_in(&handover),
-            verdict: verdict(&handover, answer, local.is_new_session),
+            verdict: delivery_verdict(&handover, result, local.is_new_session),
             handover,
         });
-        let doubts: Vec<_> = doubts.collect();
+        let checks: Vec<_> = checks.collect();
         let mut change = Change::default();
-        for doubt in &doubts {
-            let handover = doubt.handover.clone();
-            match doubt.verdict {
-                Verdict::HasIt if self.cut_it_off(&local, &handover) => {
+        for check in &checks {
+            let handover = check.handover.clone();
+            match check.verdict {
+                DeliveryVerdict::Received if self.cut_it_off(&local, &handover) => {
                     change.items.push(ItemChange::ComeBack {
                         handover,
                         is_doubtful: true,
                     });
                     local.is_new_session = false;
                 }
-                Verdict::HasIt => {
+                DeliveryVerdict::Received => {
                     if self.handed.contains(&handover) {
-                        let withdrawn = self.withdrawn(&mut local, &handover, &doubt.items);
+                        let withdrawn = self.withdrawn(&mut local, &handover, &check.items);
                         change.events.extend(withdrawn);
-                        change.events.extend(delivered_event(&doubt.items));
+                        change.events.extend(delivered_event(&check.items));
                         change
                             .events
-                            .extend(self.sets_or_resumes_goals(&doubt.items));
+                            .extend(self.sets_or_resumes_goals(&check.items));
                         change.items.push(ItemChange::Heard(handover.clone()));
                     }
                     change.items.push(ItemChange::Sure(handover));
                     local.is_new_session = false;
                 }
-                Verdict::HasntGotIt | Verdict::CantSay => {
+                DeliveryVerdict::NotReceived | DeliveryVerdict::Unknown => {
                     change.items.push(ItemChange::ComeBack {
                         handover,
-                        is_doubtful: doubt.verdict == Verdict::CantSay,
+                        is_doubtful: check.verdict == DeliveryVerdict::Unknown,
                     });
                 }
             }
         }
         local.just_heard.clear();
-        let begins_again = self.leaves_or_begins_again(&mut local, &doubts, &mut change);
+        let begins_again = self.resets_or_restarts_turn(&mut local, &checks, &mut change);
         if local.hold.is_stopping() {
             change.items.push(ItemChange::WithdrawAll(GO_ON));
         } else {
-            self.keep_one_go_on(&doubts, begins_again, &mut change);
+            self.deduplicate_resume_items(&checks, begins_again, &mut change);
         }
         change.local = Some(local);
         self.happened(change);
-        if !self.is_in_doubt() {
+        if !self.has_unconfirmed_handovers() {
             self.look_soon(false);
         }
     }
 
-    fn leaves_or_begins_again(
+    fn resets_or_restarts_turn(
         &self,
         local: &mut Local,
-        doubts: &[Doubt],
+        checks: &[HandoverCheck],
         change: &mut Change,
     ) -> bool {
         if local.is_new_session {
@@ -199,20 +199,25 @@ impl Actor {
             change.items.push(ItemChange::WithdrawAll(PAST));
             return true;
         }
-        let began = doubts
+        let began = checks
             .iter()
-            .find(|doubt| local.began_with.as_ref() == Some(&doubt.handover));
-        began.is_some_and(|doubt| doubt.verdict == Verdict::HasntGotIt)
+            .find(|check| local.began_with.as_ref() == Some(&check.handover));
+        began.is_some_and(|check| check.verdict == DeliveryVerdict::NotReceived)
     }
 
-    fn keep_one_go_on(&self, doubts: &[Doubt], begins_again: bool, change: &mut Change) {
+    fn deduplicate_resume_items(
+        &self,
+        checks: &[HandoverCheck],
+        begins_again: bool,
+        change: &mut Change,
+    ) {
         let go_ons = |items: Vec<Item>| {
             let its = items.into_iter().filter(Item::goes_on);
             its.map(|item| item.id).collect::<Vec<_>>()
         };
         let newer = go_ons(self.waiting_items());
-        let back = doubts.iter().filter(|doubt| doubt.is_back());
-        let back = go_ons(back.flat_map(|doubt| doubt.items.clone()).collect());
+        let back = checks.iter().filter(|check| check.needs_requeue());
+        let back = go_ons(back.flat_map(|check| check.items.clone()).collect());
         if begins_again {
             change.items.push(ItemChange::Withdraw(newer));
         } else if !newer.is_empty() {
@@ -220,7 +225,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn heard(&mut self, handover: String, is_saved: bool) {
+    pub(super) fn mark_handover_heard(&mut self, handover: String, is_saved: bool) {
         if !self.handed.contains(&handover) {
             return;
         }
@@ -251,7 +256,7 @@ impl Actor {
         self.look_soon(false);
     }
 
-    pub(super) fn dropped(&mut self, handover: String) {
+    pub(super) fn handle_handover_dropped(&mut self, handover: String) {
         if !self.handed.contains(&handover) {
             return;
         }
@@ -276,7 +281,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn is_sure(&self, local: &mut Local) -> Change {
+    pub(super) fn confirm_heard_handovers(&self, local: &mut Local) -> Change {
         let heard = std::mem::take(&mut local.just_heard);
         local.is_new_session &= heard.is_empty();
         let interrupt = local.interrupt.as_ref();
@@ -288,7 +293,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn its_answers_are_heard(&self) -> Change {
+    pub(super) fn mark_answers_heard(&self) -> Change {
         let handed = self.handed.iter();
         let answers = handed.filter(|handover| !may_be_in_a_session(handover));
         Change {
@@ -297,21 +302,24 @@ impl Actor {
         }
     }
 
-    pub(super) fn leaves_a_session_that_heard_nothing(&mut self, local: &mut Local) -> Change {
-        if !local.is_new_session || !local.just_heard.is_empty() || self.unread().is_some() {
+    pub(super) fn discard_empty_new_session(&mut self, local: &mut Local) -> Change {
+        if !local.is_new_session
+            || !local.just_heard.is_empty()
+            || self.first_unread_handover().is_some()
+        {
             return Change::default();
         }
         local.leave_session();
         self.process.leave();
-        let mut change = self.what_it_leaves(None);
+        let mut change = self.clear_background_work(None);
         change.items.push(ItemChange::WithdrawAll(PAST));
         change
     }
 }
 
-pub(super) async fn its_answer(asking: &mut Option<Asking>) -> Answer {
-    match asking {
-        Some(asking) => (&mut asking.answer).await,
+pub(super) async fn await_probe(probe: &mut Option<SessionProbe>) -> ProbeResult {
+    match probe {
+        Some(probe) => (&mut probe.result).await,
         None => std::future::pending().await,
     }
 }
@@ -321,7 +329,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whether_its_told_again_depends_on_what_its_session_says() {
+    fn delivery_verdict_depends_on_session_probe_result() {
         let has = |handovers: &[&str], would_show_the_rest| {
             Ok(Known::Has {
                 handovers: handovers.iter().map(|it| (*it).to_owned()).collect(),
@@ -329,18 +337,50 @@ mod tests {
             })
         };
         let no_answer = Err("it hangs".to_owned());
-        for (answer, in_a_new_one, in_an_old_one) in [
-            (has(&["a-1"], true), Verdict::HasIt, Verdict::HasIt),
-            (has(&["a-1"], false), Verdict::HasIt, Verdict::HasIt),
-            (has(&[], true), Verdict::HasntGotIt, Verdict::HasntGotIt),
-            (has(&[], false), Verdict::CantSay, Verdict::CantSay),
-            (Ok(Known::NoSession), Verdict::HasntGotIt, Verdict::CantSay),
-            (no_answer, Verdict::CantSay, Verdict::CantSay),
+        for (result, in_a_new_one, in_an_old_one) in [
+            (
+                has(&["a-1"], true),
+                DeliveryVerdict::Received,
+                DeliveryVerdict::Received,
+            ),
+            (
+                has(&["a-1"], false),
+                DeliveryVerdict::Received,
+                DeliveryVerdict::Received,
+            ),
+            (
+                has(&[], true),
+                DeliveryVerdict::NotReceived,
+                DeliveryVerdict::NotReceived,
+            ),
+            (
+                has(&[], false),
+                DeliveryVerdict::Unknown,
+                DeliveryVerdict::Unknown,
+            ),
+            (
+                Ok(Known::NoSession),
+                DeliveryVerdict::NotReceived,
+                DeliveryVerdict::Unknown,
+            ),
+            (
+                no_answer,
+                DeliveryVerdict::Unknown,
+                DeliveryVerdict::Unknown,
+            ),
         ] {
-            assert_eq!(verdict("a-1", &answer, true), in_a_new_one, "{answer:?}");
-            assert_eq!(verdict("a-1", &answer, false), in_an_old_one, "{answer:?}");
+            assert_eq!(
+                delivery_verdict("a-1", &result, true),
+                in_a_new_one,
+                "{result:?}"
+            );
+            assert_eq!(
+                delivery_verdict("a-1", &result, false),
+                in_an_old_one,
+                "{result:?}"
+            );
         }
-        let of_an_older_meh = verdict("01j", &has(&[], true), false);
-        assert_eq!(of_an_older_meh, Verdict::CantSay);
+        let of_an_older_meh = delivery_verdict("01j", &has(&[], true), false);
+        assert_eq!(of_an_older_meh, DeliveryVerdict::Unknown);
     }
 }
