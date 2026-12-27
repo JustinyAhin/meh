@@ -32,11 +32,10 @@ impl Shell {
                 .into_any_element();
         }
         let open = self.side.tabs.at.as_ref();
-        let main_open = self.side.tabs.main_at.as_ref();
-        let has_news = self.side_news(cx).iter().any(|tab| {
-            !open.is_some_and(|at| is_same_key(at, &tab.key))
-                && !main_open.is_some_and(|at| is_same_key(at, &tab.key))
-        });
+        let has_news = self
+            .side_news(cx)
+            .iter()
+            .any(|tab| !open.is_some_and(|at| is_same_key(at, &tab.key)));
         let back = ui::icon_button("overview", "chevron-left", "Overview", &self.holes, cx)
             .occlude()
             .relative()

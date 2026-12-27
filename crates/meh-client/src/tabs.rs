@@ -318,6 +318,10 @@ impl Tabs {
         self.open = vec![tab];
     }
 
+    pub fn opens_in_main(&self, in_tab: bool, has_room_for_both: bool) -> bool {
+        in_tab || !has_room_for_both || self.main_at.is_some()
+    }
+
     pub fn open_in_main(&mut self, tab: Tab) -> Key {
         if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
             self.go_home();
@@ -940,6 +944,19 @@ mod tests {
         assert_eq!(tabs.shows(&[on("a", "2 to-dos")]), vec![]);
         assert_eq!(names(&tabs), ["2 to-dos"]);
         assert_eq!(tabs.shows(&[]), vec![key("a")]);
+    }
+
+    #[test]
+    fn a_thing_opens_at_the_side_only_from_the_conversation() {
+        let mut tabs = Tabs::default();
+        assert!(!tabs.opens_in_main(false, true));
+        assert!(tabs.opens_in_main(true, true), "a new tab was asked for");
+        assert!(tabs.opens_in_main(false, false), "no room for a side panel");
+
+        tabs.open_in_main(tool("changes"));
+        assert!(tabs.opens_in_main(false, true), "a tab has no side panel");
+        tabs.select_main(None);
+        assert!(!tabs.opens_in_main(false, true));
     }
 
     #[test]

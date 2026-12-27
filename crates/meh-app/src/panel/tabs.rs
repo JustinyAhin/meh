@@ -61,8 +61,7 @@ impl Shell {
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
         let narrow = !self.widths(window).has_room_for_both();
-        let open_in_main = in_tab || narrow;
-        if open_in_main {
+        if self.side.tabs.opens_in_main(in_tab, !narrow) {
             let key = self.side.tabs.open_in_main(tab);
             if narrow && self.kept.panel_open {
                 self.side.covers_main = false;
@@ -236,7 +235,7 @@ impl Shell {
         let narrow = !self.widths(window).has_room_for_both();
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
-        if in_tab || narrow {
+        if self.side.tabs.opens_in_main(in_tab, !narrow) {
             let key = self.side.tabs.open_in_main(tab);
             if narrow && self.kept.panel_open {
                 self.side.covers_main = false;
@@ -498,13 +497,13 @@ impl Shell {
     pub(super) fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep(cx, |kept| kept.panel_open = true);
         self.keep_tabs(cx);
-        self.follow_usage(cx);
         self.follow_panels(window, cx);
         self.show_tab(window, cx);
     }
 
     pub(super) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_visible_cards(window, cx);
+        self.follow_usage(cx);
         self.follow_info(cx);
         self.see_panel(window, cx);
         cx.notify();
@@ -538,8 +537,7 @@ impl Shell {
             }
         }
         self.keep_tabs(cx);
-        self.sync_visible_cards(window, cx);
-        cx.notify();
+        self.show_tab(window, cx);
     }
 
     pub(super) fn newest_things(&self) -> Shows<ThingPage> {

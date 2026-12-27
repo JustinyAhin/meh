@@ -844,7 +844,7 @@ impl Shell {
             self.select_tab(None, window, cx);
         } else if self.side.tabs.has_main(&terminal) {
             self.select_tab(Some(terminal), window, cx);
-        } else if self.kept.panel_open && self.side.tabs.at == Some(terminal) {
+        } else if self.is_side_open() && self.side.tabs.at == Some(terminal) {
             self.close_side(window, cx);
         } else {
             self.open_tool(TERMINAL, Value::Null, window, cx);
@@ -852,7 +852,7 @@ impl Shell {
     }
 
     pub fn is_side_open(&self) -> bool {
-        self.kept.panel_open && self.side.thread.is_some()
+        self.kept.panel_open && self.side.thread.is_some() && self.side.tabs.main_at.is_none()
     }
 
     pub fn is_side_brief(&self) -> bool {
@@ -861,6 +861,9 @@ impl Shell {
 
     pub fn render_side_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.side.thread?;
+        if self.has_active_tab() {
+            return None;
+        }
         if self.is_side_open() {
             let hide = ui::icon_button(
                 "side",
@@ -875,11 +878,7 @@ impl Shell {
         }
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
-        let main_open = self.side.tabs.main_at.as_ref();
-        let news = self
-            .side_news(cx)
-            .into_iter()
-            .rfind(|tab| !main_open.is_some_and(|at| is_same_key(at, &tab.key)));
+        let news = self.side_news(cx).pop();
         let label = match &news {
             Some(tab) => format!("Open {}", tab.name),
             None => "Show the side panel".to_owned(),
