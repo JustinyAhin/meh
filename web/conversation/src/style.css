@@ -203,7 +203,7 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .in-columns .now { color: var(--text); }
 .rest { grid-template-columns: var(--mark) minmax(0, 1fr); }
 .now-line { display: flex; flex-direction: column; gap: 6px; font-variant-numeric: tabular-nums; }
-.now-thought { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 21px; color: var(--faint); }
+.now-thought { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; height: 3lh; line-height: 21px; color: var(--faint); }
 .now-status { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto; gap: calc(var(--indent) - var(--mark)); }
 .now-status .mark { display: flex; padding-top: 3px; }
 .now-line.inside .now-status { display: flex; gap: 8px; }

@@ -2531,6 +2531,18 @@ test("live thoughts stay across tool gaps above the active status line and clear
   await tell({ kind: "step", id: "e1", action: "edit", subject: "web/detail-v4.html", status: "running" });
   assert.equal(await thoughtText(), "Comparing the two layouts");
   assert.equal(await statusText(), "Editing detail-v4.html.");
+  const thoughtBox = () => tab.run<{ height: number; statusTop: number }>(
+    "const thought = document.querySelector('.now-thought'); const status = document.querySelector('.now-status'); return { height: Math.round(thought.getBoundingClientRect().height), statusTop: Math.round(status.getBoundingClientRect().top) };",
+  );
+  const shortBox = await thoughtBox();
+  assert.equal(shortBox.height, 63);
+  const longThought = "Axis tick formatting needs contextual adaptation where short durations display timestamps while extended periods switch to dates, and hover tooltips require combined date-time formatting for intermediate bucket resolutions. Chart rendering requires replacing text-stamped release markers with crisp symbols across every series.";
+  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: ${JSON.stringify(longThought)} } }); ${frame}`);
+  const longBox = await thoughtBox();
+  assert.equal(longBox.height, 63);
+  assert.equal(longBox.statusTop, shortBox.statusTop);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Comparing the two layouts" } }); ${frame}`);
+  assert.deepEqual(await thoughtBox(), shortBox);
   await tell({ kind: "step", id: "e2", action: "edit", subject: "web/style.css", status: "running" });
   assert.equal(await thoughtText(), "Comparing the two layouts");
   assert.equal(await statusText(), "Editing a file.");
