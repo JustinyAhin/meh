@@ -1,6 +1,6 @@
 use super::{
     Actor,
-    words::MAY_BE_KNOWN,
+    item_text::MAY_ALREADY_BE_KNOWN,
     writing::{didnt_get, failed},
 };
 use crate::{
@@ -546,7 +546,7 @@ impl Actor {
     fn format_items(&self, items: &[Item], batch: &DeliveryBatch) -> Vec<String> {
         let harness = self.shared.catalog.harness(self.summary.profile);
         let words = items.iter().map(|item| {
-            let mut words = item.words(harness);
+            let mut words = item.format_prompt(harness);
             if item.goes_on() {
                 if batch.items().any(|item| item.is_doubtful) {
                     words.push_str(" You may already have had what comes with this.");
@@ -555,7 +555,7 @@ impl Actor {
                 words.extend(open.map(|open| format!(" {open}")));
             }
             if self.item_may_already_be_known(item, batch) {
-                words.push_str(&format!("\n{MAY_BE_KNOWN}"));
+                words.push_str(&format!("\n{MAY_ALREADY_BE_KNOWN}"));
             }
             words
         });

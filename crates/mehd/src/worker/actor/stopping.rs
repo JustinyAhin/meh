@@ -315,7 +315,7 @@ impl Actor {
 
     pub(super) fn hold(&mut self, why: WaitsForYou, items: &[Item]) {
         let news = items.iter().filter(|item| item.starts);
-        let news = news.filter_map(|item| item.body.for_the_person());
+        let news = news.filter_map(|item| item.body.user_summary());
         let senders = items.iter().filter_map(|item| item.body.sender());
         let says_it_waits = now_waits_for_you(why, news, senders);
         let mut local = self.next_local();
@@ -351,7 +351,7 @@ impl Actor {
 
     pub(super) fn says_it_waits(&self, change: &Change, hold: &Hold) -> Option<[EventKind; 2]> {
         let news = change.items.iter().filter_map(|item| match item {
-            ItemChange::Put { item, .. } if item.starts => item.body.for_the_person(),
+            ItemChange::Put { item, .. } if item.starts => item.body.user_summary(),
             _ => None,
         });
         let messages = change.events.iter().filter_map(|kind| match kind {

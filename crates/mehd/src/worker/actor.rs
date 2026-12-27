@@ -1,3 +1,4 @@
+mod agent_events;
 pub(super) mod delivery;
 mod expiring;
 pub(super) mod folder;
@@ -5,16 +6,15 @@ mod goal;
 mod idle;
 pub(super) mod inbox;
 pub(super) mod interrupting;
+mod item_text;
 mod next_step;
 pub(super) mod process;
 mod question;
 pub(super) mod recovery;
-mod said;
 pub(super) mod session_probe;
 mod signing_in;
 pub(super) mod starting_over;
 mod stopping;
-mod words;
 mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
@@ -971,7 +971,7 @@ impl Actor {
                 question,
                 dismissed: true,
                 ..
-            } => Some(words::dismissed(&question, None)),
+            } => Some(item_text::format_dismissed(&question, None)),
             _ => None,
         }
     }
@@ -1410,7 +1410,7 @@ impl Actor {
     }
 
     fn agent_did(&mut self, kind: EventKind) {
-        if !said::is_for_an_agent_to_say(&kind) {
+        if !agent_events::is_agent_event(&kind) {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent said what only meh says");
             return;
         }

@@ -19,15 +19,19 @@ use meh_proto::{
 
 const EMPTIED: &str = "This chat was archived so long ago that meh deleted what was in \
 its folder. The folder is there again, but it's empty.";
-pub(super) const MAY_BE_KNOWN: &str =
+pub(super) const MAY_ALREADY_BE_KNOWN: &str =
     "(You may already have heard this. Look before you do it again.)";
 
 impl Item {
-    pub(super) fn words(&self, harness: Option<Harness>) -> String {
+    pub(super) fn format_prompt(&self, harness: Option<Harness>) -> String {
         match &self.body {
             Body::Over { finished, work } => {
                 let work = work.iter().map(|work| format!("\n{work}"));
-                format!("{}{}", news_of(finished), work.collect::<String>())
+                format!(
+                    "{}{}",
+                    format_subthread_update(finished),
+                    work.collect::<String>()
+                )
             }
             Body::WaitOver { detail, .. } => detail.clone(),
             Body::WaitCancelled { text } => {
@@ -74,16 +78,17 @@ impl Item {
                  you can't do."
             ),
             Body::PullRequest(news) => news.words(),
-            Body::GoOn { why, steps } => how_to_go_on(*why, steps),
+            Body::GoOn { why, steps } => format_resume_prompt(*why, steps),
             Body::Lost {
                 by,
                 background,
                 plans,
             } => {
-                let ran = (!background.is_empty()).then(|| what_ran(*by, background));
+                let ran =
+                    (!background.is_empty()).then(|| format_lost_background_tasks(*by, background));
                 let planned = plans
                     .as_deref()
-                    .map(|plans| no_longer_planned(plans, harness));
+                    .map(|plans| format_lost_wake_ups(plans, harness));
                 let all: Vec<_> = ran.into_iter().chain(planned).collect();
                 all.join("\n\n")
             }
@@ -98,7 +103,7 @@ impl Item {
 }
 
 impl Body {
-    pub(super) fn for_the_person(&self) -> Option<&str> {
+    pub(super) fn user_summary(&self) -> Option<&str> {
         match self {
             Self::WaitOver { note, .. } => Some(note),
             Self::PullRequest(news) => Some(&news.news),
@@ -138,7 +143,7 @@ impl Body {
     }
 }
 
-pub(super) fn withdrawn(its: &Unanswered) -> String {
+pub(super) fn format_withdrawn(its: &Unanswered) -> String {
     let why = match its.was_shown {
         true => "This message came without an answer to it",
         false => "The person wrote this message before they could see it",
@@ -162,7 +167,7 @@ pub(super) fn withdrawn(its: &Unanswered) -> String {
     }
 }
 
-pub(super) fn dismissed(asked: &str, offer: Option<&Offer>) -> String {
+pub(super) fn format_dismissed(asked: &str, offer: Option<&Offer>) -> String {
     match offer {
         Some(Offer { title, .. }) => format!(
             "The person dismissed your offer to start \"{title}\" in its own thread. That's \
@@ -175,11 +180,11 @@ pub(super) fn dismissed(asked: &str, offer: Option<&Offer>) -> String {
     }
 }
 
-fn how_to_go_on(why: GoesOn, steps: &[String]) -> String {
+fn format_resume_prompt(why: GoesOn, steps: &[String]) -> String {
     let (what_happened, what_ran) = match why {
-        GoesOn::LimitIsOver => return go_on_after("Your usage limit has reset."),
-        GoesOn::LimitMayBeOver => return go_on_after("Your usage limit may have reset."),
-        GoesOn::SignedIn => return go_on_after("You're signed in again."),
+        GoesOn::LimitIsOver => return resume_after("Your usage limit has reset."),
+        GoesOn::LimitMayBeOver => return resume_after("Your usage limit may have reset."),
+        GoesOn::SignedIn => return resume_after("You're signed in again."),
         GoesOn::AgentStopped => (
             "You stopped unexpectedly while you were working.",
             "What you were running may have stopped too.",
@@ -203,11 +208,11 @@ fn how_to_go_on(why: GoesOn, steps: &[String]) -> String {
     words
 }
 
-fn go_on_after(what: &str) -> String {
+fn resume_after(what: &str) -> String {
     format!("{what} Carry on where you left off.")
 }
 
-fn what_ran(by: CutOff, tasks: &[String]) -> String {
+fn format_lost_background_tasks(by: CutOff, tasks: &[String]) -> String {
     let when = match by {
         CutOff::Agent => "you stopped unexpectedly",
         CutOff::Meh | CutOff::Unknown => "meh restarted",
@@ -219,7 +224,7 @@ fn what_ran(by: CutOff, tasks: &[String]) -> String {
     )
 }
 
-fn no_longer_planned(plans: &[String], harness: Option<Harness>) -> String {
+fn format_lost_wake_ups(plans: &[String], harness: Option<Harness>) -> String {
     let texts: Vec<_> = plans.iter().map(|text| format!("\"{text}\"")).collect();
     let what = if texts.is_empty() {
         String::new()
@@ -234,7 +239,7 @@ fn no_longer_planned(plans: &[String], harness: Option<Harness>) -> String {
     )
 }
 
-pub(super) fn news_of(finished: &Finished) -> String {
+pub(super) fn format_subthread_update(finished: &Finished) -> String {
     let Finished {
         title,
         summary,
@@ -246,7 +251,7 @@ pub(super) fn news_of(finished: &Finished) -> String {
         ..
     } = finished;
     if let Some(asks) = question {
-        return asked_by_a_subthread(title, *thread, asks);
+        return format_subthread_question(title, *thread, asks);
     }
     match end {
         _ if *waits_for_you => format!("Your subthread \"{title}\" needs the person. {summary}"),
@@ -264,7 +269,7 @@ pub(super) fn news_of(finished: &Finished) -> String {
     }
 }
 
-fn asked_by_a_subthread(title: &str, thread: ThreadId, asks: &Asks) -> String {
+fn format_subthread_question(title: &str, thread: ThreadId, asks: &Asks) -> String {
     let asked = format_question(asks);
     let who_answers = match asks.only_the_person {
         true => "Only the person can answer it.".to_owned(),
@@ -283,7 +288,7 @@ mod tests {
 
     #[test]
     fn only_an_agent_that_has_a_tool_for_its_plans_is_told_to_use_it() {
-        let told = |harness| no_longer_planned(&["Look again".to_owned()], harness);
+        let told = |harness| format_lost_wake_ups(&["Look again".to_owned()], harness);
         assert!(
             told(Some(Harness::ClaudeCode)).contains("Look with CronList what's still planned")
         );

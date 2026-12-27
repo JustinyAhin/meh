@@ -1,4 +1,4 @@
-use super::{Actor, words::news_of};
+use super::{Actor, item_text::format_subthread_update};
 use crate::{
     now_ms,
     store::{
@@ -220,7 +220,7 @@ impl Item {
                 line: finished.line,
                 needs_you: finished.waits_for_you,
                 was_stopped: finished.end == SubthreadEnd::Stopped,
-                words: news_of(finished),
+                words: format_subthread_update(finished),
             },
             Body::WaitOver { .. }
             | Body::WaitCancelled { .. }

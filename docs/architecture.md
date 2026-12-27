@@ -175,7 +175,7 @@ like any other.
 | **What's decided** | Plain functions in `meh-thread`. `next` says what to do with what's waiting, `Hold` has a stop, what it lets go next and who ends a hold, `decides` says which waits are over and what's news of a pull request, and others go beside them. `ready` in the actor's `writing.rs` applies `Hold` to every change, so no caller does |
 | **What needs the inbox** | The thread's loop in `mehd/src/worker/actor`. Only there is it known what's waiting. The outpost brings each `Fact`, such as a pull request, and decides nothing about a thread |
 | **What's saved** | `mehd/src/store`. What belongs together is one `Change`, so a crash can't leave half of it |
-| **An item's words** | `worker/actor/words.rs`. What's true of one agent is [in its folder](#whats-true-of-one-agent), also the name of a tool |
+| **An item's words** | `worker/actor/item_text.rs`. What's true of one agent is [in its folder](#whats-true-of-one-agent), also the name of a tool |
 
 **For an edge case, first find every place that answers the same question,** also after a restart. If there's more than one, bring
 them together as part of the fix. Give that place the facts it lacks, save those it needs after a restart, and take out the other

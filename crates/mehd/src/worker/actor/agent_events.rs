@@ -1,6 +1,6 @@
 use meh_proto::event::EventKind;
 
-pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
+pub(super) fn is_agent_event(kind: &EventKind) -> bool {
     match kind {
         EventKind::TurnStarted
         | EventKind::TurnFinished { .. }

@@ -1,7 +1,7 @@
 use super::{
     Actor, Result, WorkerError,
     delivery::DeliveryBatch,
-    words::{dismissed, withdrawn},
+    item_text::{format_dismissed, format_withdrawn},
 };
 use crate::store::{
     Change, Local,
@@ -176,7 +176,10 @@ impl Actor {
     }
 
     pub(super) fn says_whats_withdrawn(&self, batch: &DeliveryBatch) -> Vec<String> {
-        self.withdrawn_by(batch).iter().map(withdrawn).collect()
+        self.withdrawn_by(batch)
+            .iter()
+            .map(format_withdrawn)
+            .collect()
     }
 
     pub(super) fn withdrawn(
@@ -266,7 +269,7 @@ impl Actor {
             return Ok(());
         }
         let (asked, offer) = self.shared.asked(self.thread)?;
-        let text = dismissed(&asked, offer.as_ref());
+        let text = format_dismissed(&asked, offer.as_ref());
         let id = format!("dismissed:{question}");
         let change = Change {
             events: vec![EventKind::QuestionWithdrawn {
