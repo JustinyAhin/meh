@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { SHOWN, VIEW, bundleShown, bundleView } from "../build.mjs";
 
 const BUILD = fileURLToPath(new URL("../build.mjs", import.meta.url));
+const MAX_VIEW_CODE_BYTES = 10 * 1024;
 
 test("the page is the same wherever it's built from and to", async (context) => {
   const folder = await mkdtemp(join(tmpdir(), "meh-pages-"));
@@ -35,4 +36,10 @@ test("what goes before a shown page is up to date", async () => {
 
 test("what goes before a page of an extension is up to date", async () => {
   assert.ok((await readFile(VIEW, "utf8")) === (await bundleView()), "crates/meh-pages/view.html is out of date. mise types writes it");
+});
+
+test("what goes before a page of an extension stays small", async () => {
+  const withoutFonts = (await readFile(VIEW, "utf8")).replaceAll(/@font-face\{[^}]*\}/g, "");
+  const size = Buffer.byteLength(withoutFonts);
+  assert.ok(size <= MAX_VIEW_CODE_BYTES, `crates/meh-pages/view.html without fonts is ${size} bytes (max ${MAX_VIEW_CODE_BYTES})`);
 });

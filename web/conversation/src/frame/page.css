@@ -1,4 +1,204 @@
-:where(html) { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-:where(body) { box-sizing: border-box; margin: 0; min-height: 100%; background: var(--meh-background); color: var(--meh-text); font: 14px/1.5 var(--meh-font); }
-:where(code, pre, kbd, samp) { font-family: var(--meh-mono); }
-:where(button, input, select, textarea) { font: inherit; }
+@import "./tokens.css";
+
+@layer meh {
+  html {
+    height: 100%;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    box-sizing: border-box;
+    margin: 0;
+    min-height: 100%;
+    background: var(--meh-background);
+    color: var(--meh-text);
+    font: var(--meh-size-control)/1.5 var(--meh-font);
+  }
+
+  code, pre, kbd, samp {
+    font-family: var(--meh-mono);
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--meh-focus);
+    outline-offset: 1px;
+  }
+
+  button {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--meh-control-height);
+    padding: 4px 10px;
+    border: 0;
+    border-radius: var(--meh-radius-control);
+    background: color-mix(in srgb, var(--meh-text) 14%, transparent);
+    color: var(--meh-text);
+    line-height: 1.25;
+    cursor: pointer;
+    transition: background-color var(--meh-duration-quick) var(--meh-easing), opacity var(--meh-duration-quick) var(--meh-easing);
+  }
+
+  :root[data-platform="mobile"] button {
+    min-width: var(--meh-control-height);
+    padding: 4px 14px;
+  }
+
+  @media (hover: hover) {
+    button:not(:disabled):hover {
+      background: color-mix(in srgb, var(--meh-text) 19%, transparent);
+    }
+  }
+
+  button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--meh-text) 22%, transparent);
+  }
+
+  @media (hover: hover) {
+    button[aria-pressed="true"]:not(:disabled):hover {
+      background: color-mix(in srgb, var(--meh-text) 25%, transparent);
+    }
+  }
+
+  button.meh-primary {
+    padding: 4px 12px;
+    background: var(--meh-text);
+    color: var(--meh-background);
+    font-weight: 600;
+  }
+
+  button.meh-primary:focus-visible {
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) {
+    button.meh-primary:not(:disabled):hover {
+      background: var(--meh-text);
+      opacity: .9;
+    }
+  }
+
+  button.meh-quiet {
+    background: transparent;
+  }
+
+  button.meh-quiet[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--meh-text) 14%, transparent);
+  }
+
+  @media (hover: hover) {
+    button.meh-quiet:not(:disabled):hover {
+      background: color-mix(in srgb, var(--meh-text) 14%, transparent);
+    }
+
+    button.meh-quiet[aria-pressed="true"]:not(:disabled):hover {
+      background: color-mix(in srgb, var(--meh-text) 19%, transparent);
+    }
+  }
+
+  button:not(:disabled):active,
+  button.meh-primary:not(:disabled):active {
+    opacity: .7;
+  }
+
+  input:not([type]),
+  input[type="text"],
+  input[type="search"],
+  input[type="email"],
+  input[type="url"],
+  input[type="tel"],
+  input[type="number"],
+  input[type="password"],
+  input[type="date"],
+  input[type="time"],
+  input[type="datetime-local"],
+  input[type="month"],
+  input[type="week"],
+  textarea {
+    box-sizing: border-box;
+    min-height: var(--meh-control-height);
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--meh-radius-control);
+    background: var(--meh-raised-more);
+    color: var(--meh-text);
+    caret-color: var(--meh-text);
+  }
+
+  input[type="search"] {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  textarea {
+    min-height: calc(var(--meh-control-height) * 2.5);
+    padding: 8px 10px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: var(--meh-quiet);
+    opacity: 1;
+  }
+
+  select {
+    box-sizing: border-box;
+    min-height: var(--meh-control-height);
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--meh-radius-control);
+    background: var(--meh-raised-more);
+    color: var(--meh-text);
+    cursor: pointer;
+  }
+
+  :root[data-platform="mobile"] :is(
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="url"],
+    input[type="tel"],
+    input[type="number"],
+    input[type="password"],
+    input[type="date"],
+    input[type="time"],
+    input[type="datetime-local"],
+    input[type="month"],
+    input[type="week"],
+    textarea,
+    select
+  ) {
+    font-size: max(16px, var(--meh-size-control));
+  }
+
+  input[type="checkbox"], input[type="radio"] {
+    accent-color: var(--meh-text);
+    cursor: pointer;
+  }
+
+  progress {
+    display: block;
+    width: 100%;
+    height: 6px;
+    accent-color: var(--meh-text);
+  }
+
+  :is(button, input, textarea, select):disabled {
+    opacity: .45;
+    cursor: default;
+  }
+
+  [hidden] {
+    display: none;
+  }
+}

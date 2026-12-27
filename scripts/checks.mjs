@@ -22,7 +22,7 @@ const BUILT_INTO_NOTHING = [
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd', 'meh-claude'] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
-  { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
+  { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/frame\/tokens\.css|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|thread_activity\.d\.ts|plugin\.schema\.json|starter\/|examples\/)/, crates: ['mehd'] },
   { files: /^crates\/meh-extensions\/parts\.json$/, crates: [APP, 'meh-client', 'meh-phone'] },

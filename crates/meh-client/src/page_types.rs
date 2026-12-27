@@ -61,6 +61,7 @@ const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
 const CORNERS_FOR_THE_PAGE: &str = "../../web/conversation/src/corners.css";
 const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/Rounded.swift";
+const TOKENS_FOR_EXTENSIONS: &str = "../../web/conversation/src/frame/tokens.css";
 const FOR_AN_EXTENSION: &str = "../meh-extensions/thread_activity.d.ts";
 const WIDTH: usize = 100;
 
@@ -898,6 +899,52 @@ fn corners_for_the_page() -> String {
         )
 }
 
+fn tokens_for_extensions() -> String {
+    let desktop = Corners::DESKTOP;
+    let phone = Corners::PHONE;
+    format!(
+        ":root {{ \
+            --meh-radius-control: {}px; \
+            --meh-radius-card: {}px; \
+            --meh-radius-popup: {}px; \
+            --meh-radius-frame: {}px; \
+            --meh-size-title: 22px; \
+            --meh-size-heading: 18px; \
+            --meh-size-body: 15px; \
+            --meh-size-control: 14px; \
+            --meh-size-note: 12px; \
+            --meh-size-code: 14px; \
+            --meh-control-height: 28px; \
+            --meh-duration-quick: 120ms; \
+            --meh-duration-usual: 200ms; \
+            --meh-duration-slow: 480ms; \
+            --meh-easing: cubic-bezier(.2, .8, .2, 1); \
+        }}\n\
+        :root[data-platform=\"mobile\"] {{ \
+            --meh-radius-control: {}px; \
+            --meh-radius-card: {}px; \
+            --meh-radius-popup: {}px; \
+            --meh-radius-frame: {}px; \
+            --meh-control-height: 44px; \
+        }}\n\
+        @media (prefers-reduced-motion: reduce) {{ \
+            :root {{ \
+                --meh-duration-quick: 0ms; \
+                --meh-duration-usual: 0ms; \
+                --meh-duration-slow: 0ms; \
+            }} \
+        }}\n",
+        desktop.control,
+        desktop.card,
+        desktop.popup,
+        desktop.frame,
+        phone.control,
+        phone.card,
+        phone.popup,
+        phone.frame,
+    )
+}
+
 fn corners_for_swift() -> String {
     let Corners {
         control,
@@ -1080,6 +1127,7 @@ fn every_app_lines_up_with_the_pages_column() {
 #[test]
 fn the_page_and_the_mobile_apps_are_as_round() {
     is_up_to_date(CORNERS_FOR_THE_PAGE, &corners_for_the_page());
+    is_up_to_date(TOKENS_FOR_EXTENSIONS, &tokens_for_extensions());
     is_up_to_date(CORNERS_FOR_SWIFT, &corners_for_swift());
     kotlin_is_up_to_date("Rounded.kt", &corners_for_kotlin());
 }

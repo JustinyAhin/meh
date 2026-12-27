@@ -472,15 +472,18 @@ activity after `main.ts` finishes, so `main.ts` never gets it. An account page c
 ```html
 <style>
   body { padding: 16px; }
-  li { border-radius: 8px; background: var(--meh-raised); }
+  li { border-radius: var(--meh-radius-card); background: var(--meh-raised); }
 </style>
 <ul></ul>
 <p id="status" role="status"></p>
 ```
 
-It's what goes in the body of the page. It starts without a margin, with the panel's background, and with meh's font and text color. `Color` and
-`Font` in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts) name the CSS variables you can use, which follow
-the theme. A script or a handler such as `onclick` in the HTML doesn't run: all code goes into `view.ts`.
+It's what goes in the body of the page. It starts without a margin, with the panel's background, meh's font and text color, and
+styled `button` (including `aria-pressed`, `.meh-primary`, and `.meh-quiet`), `input`, `textarea`, `select`, and `progress` controls
+inside `@layer meh` so your own CSS overrides them cleanly. `Color`, `Font`, `Radius`, `Size`, and `Motion` in
+[`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts) name the CSS variables you can use, which follow
+the theme, platform, and reduced-motion preference. A script or a handler such as `onclick` in the HTML doesn't run: all code goes into
+`view.ts`.
 
 ### view.ts
 

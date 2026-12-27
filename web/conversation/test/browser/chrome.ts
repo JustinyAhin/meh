@@ -74,6 +74,7 @@ export class Tab {
 
   #everywhere: string[] = [];
   #frames = new Set<string>();
+  #wantsLessMotion = false;
 
   async inject(source: string) {
     this.#everywhere.push(source);
@@ -84,6 +85,9 @@ export class Tab {
   async #prepare(sessionId: string) {
     await this.send("Page.enable", {}, sessionId);
     await this.send("Runtime.enable", {}, sessionId);
+    if (this.#wantsLessMotion) {
+      await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] }, sessionId);
+    }
     for (const source of this.#everywhere) {
       await this.send("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately: true }, sessionId);
     }
@@ -144,7 +148,10 @@ export class Tab {
   }
 
   async wantsLessMotion() {
-    await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    this.#wantsLessMotion = true;
+    const params = { features: [{ name: "prefers-reduced-motion", value: "reduce" }] };
+    await this.send("Emulation.setEmulatedMedia", params);
+    for (const frame of this.#frames) await this.send("Emulation.setEmulatedMedia", params, frame).catch(unlessTheFrameIsGone);
   }
 
   async clickInFrame(button: string, dragged: Point = { x: 0, y: 0 }) {

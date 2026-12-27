@@ -121,3 +121,160 @@ test("a page that fits doesn't scroll, also with room around it", async () => {
   const [tall, seen] = await page.tab.inFrame<[number, number]>("const { scrollHeight, clientHeight } = document.documentElement; return [scrollHeight, clientHeight]");
   assert.equal(tall, seen);
 });
+
+test("design tokens follow the platform and reduced motion, not viewport width", async () => {
+  const readTokens = (page: Page) =>
+    page.tab.inFrame<Record<string, string>>(`
+      const style = getComputedStyle(document.documentElement);
+      return Object.fromEntries([
+        "--meh-radius-control", "--meh-radius-card", "--meh-radius-popup", "--meh-radius-frame",
+        "--meh-size-title", "--meh-size-note", "--meh-control-height",
+        "--meh-duration-quick", "--meh-duration-usual", "--meh-duration-slow", "--meh-easing",
+      ].map((name) => [name, style.getPropertyValue(name).trim()]));
+    `);
+  const toMs = (value: string) => (value.endsWith("ms") ? parseFloat(value) : parseFloat(value) * 1000);
+
+  const narrowDesktop = await pages.open({ code: "", platform: "desktop" }, { width: 360, height: 600 });
+  const desktop = await readTokens(narrowDesktop);
+  assert.equal(desktop["--meh-radius-control"], "6px");
+  assert.equal(desktop["--meh-radius-card"], "8px");
+  assert.equal(desktop["--meh-radius-popup"], "10px");
+  assert.equal(desktop["--meh-radius-frame"], "12px");
+  assert.equal(desktop["--meh-size-title"], "22px");
+  assert.equal(desktop["--meh-size-note"], "12px");
+  assert.equal(desktop["--meh-control-height"], "28px");
+  assert.equal(toMs(desktop["--meh-duration-quick"]!), 120);
+  assert.equal(toMs(desktop["--meh-duration-usual"]!), 200);
+  assert.equal(toMs(desktop["--meh-duration-slow"]!), 480);
+  assert.match(desktop["--meh-easing"]!, /^cubic-bezier\(/);
+
+  await narrowDesktop.tab.wantsLessMotion();
+  const reduced = await readTokens(narrowDesktop);
+  assert.equal(toMs(reduced["--meh-duration-quick"]!), 0);
+  assert.equal(toMs(reduced["--meh-duration-usual"]!), 0);
+  assert.equal(toMs(reduced["--meh-duration-slow"]!), 0);
+
+  const wideMobile = await pages.open({ code: "", platform: "mobile" }, { width: 800, height: 600 });
+  const mobile = await readTokens(wideMobile);
+  assert.equal(mobile["--meh-radius-control"], "10px");
+  assert.equal(mobile["--meh-radius-card"], "14px");
+  assert.equal(mobile["--meh-radius-popup"], "20px");
+  assert.equal(mobile["--meh-radius-frame"], "26px");
+  assert.equal(mobile["--meh-control-height"], "44px");
+});
+
+test("controls look native by default and unlayered page styles win", async () => {
+  const html = `
+    <style>
+      #custom { min-width: 0; min-height: 0; height: 26px; padding: 0; border-radius: 4px; background: rgb(1, 2, 3); }
+      #green { accent-color: rgb(1, 128, 1); }
+    </style>
+    <button id="plain">Plain</button>
+    <button id="pressed" aria-pressed="true">Pressed</button>
+    <button id="primary" class="meh-primary">Save</button>
+    <button id="quiet" class="meh-quiet">Cancel</button>
+    <button id="disabled" disabled>Off</button>
+    <button id="gone" hidden>Hidden</button>
+    <button id="custom">Cell</button>
+    <input id="field" type="text" value="hi">
+    <input id="phone" type="tel" value="123">
+    <input id="day" type="date">
+    <textarea id="notes"></textarea>
+    <select id="pick"><option>One</option></select>
+    <progress id="bar" value="40" max="100"></progress>
+    <progress id="green" value="50" max="100"></progress>
+    <progress id="busy"></progress>
+    <progress id="hidden-bar" hidden value="10" max="100"></progress>
+  `;
+  const readControls = (page: Page) =>
+    page.tab.inFrame<{
+      plain: { height: number; radius: string; border: string };
+      pressed: { width: number; weight: string; background: string };
+      primary: { background: string; color: string; weight: string };
+      quiet: { background: string };
+      disabled: { opacity: number };
+      gone: { display: string };
+      custom: { height: number; background: string };
+      field: { fontSize: number; border: string; background: string };
+      phone: { fontSize: number; background: string };
+      day: { fontSize: number; background: string };
+      notes: { border: string; background: string };
+      pick: { border: string; background: string };
+      bar: { height: number; accent: string };
+      green: { accent: string };
+      busy: { height: number };
+      hiddenBar: { display: string };
+    }>(`
+      const style = (id) => getComputedStyle(document.querySelector("#" + id));
+      const rect = (id) => document.querySelector("#" + id).getBoundingClientRect();
+      return {
+        plain: { height: Math.round(rect("plain").height), radius: style("plain").borderRadius, border: style("plain").borderTopStyle },
+        pressed: { width: rect("pressed").width, weight: style("pressed").fontWeight, background: style("pressed").backgroundColor },
+        primary: { background: style("primary").backgroundColor, color: style("primary").color, weight: style("primary").fontWeight },
+        quiet: { background: style("quiet").backgroundColor },
+        disabled: { opacity: parseFloat(style("disabled").opacity) },
+        gone: { display: style("gone").display },
+        custom: { height: Math.round(rect("custom").height), background: style("custom").backgroundColor },
+        field: { fontSize: parseFloat(style("field").fontSize), border: style("field").borderTopStyle, background: style("field").backgroundColor },
+        phone: { fontSize: parseFloat(style("phone").fontSize), background: style("phone").backgroundColor },
+        day: { fontSize: parseFloat(style("day").fontSize), background: style("day").backgroundColor },
+        notes: { border: style("notes").borderTopStyle, background: style("notes").backgroundColor },
+        pick: { border: style("pick").borderTopStyle, background: style("pick").backgroundColor },
+        bar: { height: Math.round(rect("bar").height), accent: style("bar").accentColor },
+        green: { accent: style("green").accentColor },
+        busy: { height: Math.round(rect("busy").height) },
+        hiddenBar: { display: style("hidden-bar").display },
+      };
+    `);
+
+  const desktop = await pages.open({ code: "", html, platform: "desktop" });
+  const d = await readControls(desktop);
+  assert.equal(d.plain.height, 28);
+  assert.equal(d.plain.radius, "6px");
+  assert.equal(d.plain.border, "none");
+  assert.equal(d.pressed.weight, "400");
+  assert.equal(d.primary.background, "rgb(241, 239, 235)");
+  assert.equal(d.primary.color, "rgb(25, 26, 29)");
+  assert.equal(d.primary.weight, "600");
+  assert.equal(d.quiet.background, "rgba(0, 0, 0, 0)");
+  assert.equal(d.disabled.opacity, 0.45);
+  assert.equal(d.gone.display, "none");
+  assert.equal(d.custom.height, 26);
+  assert.equal(d.custom.background, "rgb(1, 2, 3)");
+  assert.equal(d.field.fontSize, 14);
+  assert.equal(d.field.border, "none");
+  assert.equal(d.field.background, "rgb(54, 55, 58)");
+  assert.equal(d.phone.background, "rgb(54, 55, 58)");
+  assert.equal(d.day.background, "rgb(54, 55, 58)");
+  assert.equal(d.notes.border, "none");
+  assert.equal(d.notes.background, "rgb(54, 55, 58)");
+  assert.equal(d.pick.border, "none");
+  assert.equal(d.pick.background, "rgb(54, 55, 58)");
+  assert.equal(d.bar.height, 6);
+  assert.equal(d.bar.accent, "rgb(241, 239, 235)");
+  assert.equal(d.green.accent, "rgb(1, 128, 1)");
+  assert.equal(d.busy.height, 6);
+  assert.equal(d.hiddenBar.display, "none");
+
+  const unpressedWidth = await desktop.tab.inFrame<number>(`
+    const it = document.querySelector("#pressed");
+    it.setAttribute("aria-pressed", "false");
+    return it.getBoundingClientRect().width;
+  `);
+  assert.equal(unpressedWidth, d.pressed.width);
+
+  const light = await pages.open({ code: "", html, theme: "light", platform: "desktop" });
+  const l = await readControls(light);
+  assert.equal(l.primary.background, "rgb(27, 28, 30)");
+  assert.equal(l.primary.color, "rgb(255, 255, 255)");
+  assert.equal(l.field.background, "rgb(216, 214, 210)");
+
+  const mobile = await pages.open({ code: "", html, platform: "mobile" });
+  const m = await readControls(mobile);
+  assert.equal(m.plain.height, 44);
+  assert.equal(m.plain.radius, "10px");
+  assert.equal(m.custom.height, 26);
+  assert.ok(m.field.fontSize >= 16, `mobile text input font size was ${m.field.fontSize}`);
+  assert.ok(m.phone.fontSize >= 16, `mobile tel input font size was ${m.phone.fontSize}`);
+  assert.ok(m.day.fontSize >= 16, `mobile date input font size was ${m.day.fontSize}`);
+});

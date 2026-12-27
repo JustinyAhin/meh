@@ -181,6 +181,9 @@ declare module "meh" {
   }
   export type Color = "--meh-background" | "--meh-raised" | "--meh-raised-more" | "--meh-line" | "--meh-text" | "--meh-quiet" | "--meh-focus" | "--meh-needs-you" | "--meh-failed" | "--meh-news" | "--meh-added" | "--meh-removed" | "--meh-red" | "--meh-green" | "--meh-yellow" | "--meh-blue" | "--meh-magenta" | "--meh-cyan";
   export type Font = "--meh-font" | "--meh-mono";
+  export type Radius = "--meh-radius-control" | "--meh-radius-card" | "--meh-radius-popup" | "--meh-radius-frame";
+  export type Size = "--meh-size-title" | "--meh-size-heading" | "--meh-size-body" | "--meh-size-control" | "--meh-size-note" | "--meh-size-code" | "--meh-control-height";
+  export type Motion = "--meh-duration-quick" | "--meh-duration-usual" | "--meh-duration-slow" | "--meh-easing";
 }
 
 declare module "meh/test" {

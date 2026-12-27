@@ -15,16 +15,24 @@ const scriptText = (code: string) => code.replace(/<(?=\/script|script|!--)/gi, 
 const attributeText = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
 type Theme = "dark" | "light";
-type PageOptions = { code: string; html?: string; state?: unknown; theme?: Theme; at?: unknown; data?: unknown; threads?: unknown };
+type Platform = "desktop" | "mobile";
+type PageOptions = { code: string; html?: string; state?: unknown; theme?: Theme; platform?: Platform; at?: unknown; data?: unknown; threads?: unknown };
 
-function documentOf({ code, html = "", state, theme = "dark" }: PageOptions) {
+function documentOf({ code, html = "", state, theme = "dark", platform = "desktop" }: PageOptions) {
   const its = documents.get(theme)!;
   const safe = scriptText(code);
   const meta = '<meta name="meh-state" content="&quot;%STATE%&quot;">';
   const fill = (text: string, parts: [string, string][]) => parts.reduce((all, [name, with_]) => all.replace(name, () => with_), text);
   return {
     policy: fill(its.policy, [[hash("%BRIDGE%"), hash(BRIDGE)], [hash("%CODE%"), hash(safe)]]),
-    html: fill(its.html, [[meta, state === undefined ? "" : meta.replace("&quot;%STATE%&quot;", () => attributeText(JSON.stringify(state)))], ["%HEAD%", HEAD], ["%BRIDGE%", BRIDGE], ["%CODE%", safe], ["%HTML%", html]]),
+    html: fill(its.html, [
+      ['data-platform="desktop"', `data-platform="${platform}"`],
+      [meta, state === undefined ? "" : meta.replace("&quot;%STATE%&quot;", () => attributeText(JSON.stringify(state)))],
+      ["%HEAD%", HEAD],
+      ["%BRIDGE%", BRIDGE],
+      ["%CODE%", safe],
+      ["%HTML%", html],
+    ]),
   };
 }
 
