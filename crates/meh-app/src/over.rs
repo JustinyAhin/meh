@@ -364,6 +364,9 @@ const FEWEST_ROWS: Pixels = px(45.);
 const BESIDE_ROWS: Pixels = px(5.);
 const AROUND_SEARCH: Pixels = px(147.);
 const FEW_TALL_ROWS: Pixels = px(286.);
+const AROUND_A_DIALOG: Pixels = px(16.);
+const TALLEST_DIALOG: Pixels = px(640.);
+const MOST_TROUBLE: Pixels = px(66.);
 const TOO_SOON_TO_HAVE_READ: Duration = Duration::from_millis(600);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
 const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
@@ -1784,20 +1787,38 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (width, around) = match dialog.question.is_none() {
-            true => (px(400.), px(400.)),
-            false => (px(480.), px(364.)),
+        let width = match dialog.question {
+            None => px(400.),
+            Some(_) => px(480.),
         };
-        let details_height = (window.viewport_size().height - around).clamp(px(140.), px(460.));
+        let height = window.viewport_size().height;
+        let top = px(160.).min((height - px(400.)).max(AROUND_A_DIALOG));
         let DrawnQuestion {
             heading,
             text,
             details,
             button,
         } = match dialog.question.as_deref() {
-            Some(question) => DrawnQuestion::of(question, cx),
-            None => DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, cx),
+            Some(question) => DrawnQuestion::of(question, window, cx),
+            None => DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx),
         };
+        let commands = dialog.commands.iter().map(|(label, command)| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(4.))
+                .pt(px(4.))
+                .pb(px(6.))
+                .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
+                .child(self.command_box(command.clone(), cx))
+                .into_any_element()
+        });
+        let details: Vec<_> = details.into_iter().chain(commands).collect();
+        let has_details = !details.is_empty();
+        let text = text.map(|text| text.when(has_details, |text| text.pb(px(8.))));
+        let text = text.map(IntoElement::into_any_element);
+        let body: Vec<_> = text.into_iter().chain(details).collect();
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
             .key_context("List")
@@ -1805,41 +1826,21 @@ impl Shell {
             .w(width)
             .p(px(18.))
             .gap(px(8.))
+            .max_h(tallest_dialog(top, height))
             .child(heading.gap(px(8.)))
-            .children(text)
-            .when(
-                !dialog.commands.is_empty() || !details.is_empty(),
-                |popup| {
-                    let commands = dialog.commands.iter().map(|(label, command)| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .gap(px(4.))
-                            .pt(px(4.))
-                            .pb(px(6.))
-                            .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
-                            .child(self.command_box(command.clone(), cx))
-                            .into_any_element()
-                    });
-                    let (scroll, most) = (&dialog.scroll, details_height);
-                    popup.child(scrolling(
-                        "details",
-                        details.into_iter().chain(commands),
-                        scroll,
-                        most,
-                        px(14.),
-                    ))
-                },
-            )
+            .when(!body.is_empty(), |popup| {
+                popup.child(dialog_body("details", body, &dialog.scroll, cx))
+            })
             .when_some(dialog.field.as_ref(), |popup, field| {
                 let input = ui::input(field).disabled(dialog.waits);
-                popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
+                let field = names::field(dialog.title.clone(), input);
+                popup.child(field.flex_none().py(px(4.)))
             })
-            .children(dialog.trouble.as_ref().map(|why| ui::trouble_line(why, cx)))
+            .children(dialog.trouble.as_deref().map(|why| dialog_trouble(why, cx)))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .justify_end()
                     .gap(px(8.))
                     .pt(px(8.))
@@ -1875,7 +1876,7 @@ impl Shell {
                 }
             }));
         let box_ = ui::float(box_, ("dialog", dialog.opened), &self.holes, cx);
-        centred(px(160.), box_).into_any_element()
+        centred(top, box_).into_any_element()
     }
 }
 
@@ -1898,6 +1899,102 @@ pub fn centred(top: Pixels, child: impl IntoElement) -> Div {
         .flex()
         .justify_center()
         .child(child)
+}
+
+pub fn tallest_dialog(top: Pixels, window: Pixels) -> Pixels {
+    TALLEST_DIALOG.min(window - top - AROUND_A_DIALOG)
+}
+
+pub fn dialog_trouble(why: &str, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id("dialog-trouble")
+        .flex_none()
+        .max_h(MOST_TROUBLE)
+        .overflow_y_scroll()
+        .child(ui::trouble_line(why, cx))
+}
+
+fn more_below(cx: &App) -> Div {
+    let ground = look(cx).pop;
+    let fade = linear_gradient(
+        180.,
+        linear_color_stop(ground.opacity(0.), 0.),
+        linear_color_stop(ground, 1.),
+    );
+    let words = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .h(px(20.))
+        .bg(ground)
+        .text_size(px(12.))
+        .text_color(look(cx).quiet)
+        .child(
+            ui::icon("chevron-down")
+                .size(px(13.))
+                .text_color(look(cx).quiet),
+        )
+        .child("More below");
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .child(div().h(px(20.)).bg(fade))
+        .child(words)
+}
+
+pub fn dialog_body(
+    id: &'static str,
+    body: Vec<AnyElement>,
+    scroll: &ScrollHandle,
+    cx: &App,
+) -> Div {
+    let gutter = px(14.);
+    let body = div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_grow(1.)
+        .min_h_0()
+        .mr(-gutter)
+        .pr(gutter)
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .children(body);
+    let bar = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(-gutter)
+        .w(BESIDE_ROWS)
+        .child(scroll_bar(scroll));
+    let (scroll, more) = (scroll.clone(), more_below(cx));
+    let hint = canvas(
+        move |bounds, window, cx| {
+            let hidden = scroll.max_offset().y + scroll.offset().y;
+            (hidden > px(1.)).then(|| {
+                let mut more = more.into_any_element();
+                more.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                more
+            })
+        },
+        |_, more, window, cx| {
+            if let Some(mut more) = more {
+                more.paint(window, cx);
+            }
+        },
+    );
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_grow(1.)
+        .min_h_0()
+        .child(body)
+        .child(hint.absolute().inset_0())
+        .child(bar)
 }
 
 fn without_a_bar(

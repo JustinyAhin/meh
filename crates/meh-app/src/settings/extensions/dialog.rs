@@ -2,8 +2,8 @@ use super::runs_on::IN_A_DIALOG;
 use crate::{
     look::look,
     names::{self, Named as _},
-    over::{centred, scroll_bar},
-    question::{DrawnQuestion, heading},
+    over::{centred, dialog_body, dialog_trouble, tallest_dialog},
+    question::DrawnQuestion,
     setup::{TO_ADD_A_PROFILE, top_of_a_setup},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
@@ -378,20 +378,22 @@ impl Shell {
                 format!("Set up {name}")
             }
         };
-        let (heading, body, agrees) = match &dialog.step {
+        let (heading, body, agrees): (_, Vec<_>, _) = match &dialog.step {
             Step::Add { asks, .. } => {
                 let DrawnQuestion {
                     heading,
                     text,
                     details,
                     button,
-                } = DrawnQuestion::of(asks, cx);
-                let text = text.map(|text| text.flex_none().pb(px(10.)).into_any_element());
+                } = DrawnQuestion::of(asks, window, cx);
+                let text = text.map(|text| text.pb(px(10.)).into_any_element());
                 (heading, text.into_iter().chain(details).collect(), button)
             }
             Step::SetUp { .. } => {
-                let body: Vec<_> = self.render_set_up(dialog.id, cx);
-                (heading(&title), body, String::new())
+                let its = DrawnQuestion::plain(&title, "", "", window, cx);
+                let name = its.text.map(IntoElement::into_any_element);
+                let body = name.into_iter().chain(self.render_set_up(dialog.id, cx));
+                (its.heading, body.collect(), its.button)
             }
         };
         let foot = self.foot_of(dialog);
@@ -445,46 +447,24 @@ impl Shell {
                 (WIDTH.min(size.width - AROUND * 2.), height, top, px(18.))
             }
         };
-        let gutter = px(14.);
-        let scroll = &dialog.scroll;
-        let body = div()
-            .id("dialog-body")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .right(-gutter)
-            .pr(gutter)
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(scroll)
-            .children(body);
-        let body = div().relative().flex_1().min_h_0().child(body).child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right(-gutter)
-                .w(px(5.))
-                .child(scroll_bar(scroll)),
-        );
+        let most = tallest_dialog(top, size.height).max(height);
         let box_ = ui::popup(cx)
             .focus_trap("extension-dialog", &dialog.focus)
             .role(Role::Dialog)
             .aria_label(title.clone())
             .w(width)
-            .h(height)
+            .min_h(height)
+            .max_h(most)
             .p(inset)
             .gap(px(6.))
-            .child(heading.flex_none().gap(px(6.)).min_h(px(28.)))
-            .child(body)
+            .child(heading.gap(px(6.)).min_h(px(28.)))
+            .child(dialog_body("dialog-body", body, &dialog.scroll, cx))
             .children(
                 dialog
                     .trouble
                     .as_ref()
                     .or(self.fields.extensions.trouble.as_ref())
-                    .map(|why| ui::trouble_line(why, cx)),
+                    .map(|why| dialog_trouble(why, cx)),
             )
             .child(
                 div()

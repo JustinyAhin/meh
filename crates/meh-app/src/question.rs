@@ -8,6 +8,9 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_link::api::permissions::{Asked, Asker, Line, Question, Source};
 
 const COLUMN: Pixels = px(220.);
+const LINES_OF_TITLE: usize = 3;
+const WIDEST_TITLE: f32 = 600.;
+const TITLE: Pixels = px(15.);
 
 fn command(runs: &str, cx: &App) -> Div {
     ui::mono(runs.to_owned())
@@ -98,7 +101,7 @@ pub fn source_link(source: &Source, on_page: bool, cx: &App) -> Stateful<Div> {
         repository
     };
     let icon = if on_page { "folder-git-2" } else { "github" };
-    let address = url.strip_prefix("https://").unwrap_or(url).to_owned();
+    let address = url.clone();
     let url = url.clone();
     let words = div()
         .flex_1()
@@ -191,7 +194,7 @@ pub struct DrawnQuestion {
 }
 
 impl DrawnQuestion {
-    pub fn of(question: &Question, cx: &App) -> Self {
+    pub fn of(question: &Question, window: &Window, cx: &App) -> Self {
         let Question {
             title,
             text,
@@ -217,28 +220,39 @@ impl DrawnQuestion {
         Self {
             details: details.map(IntoElement::into_any_element).collect(),
             heading: heading(title).children(tags.map(|tag| tag.font_weight(FontWeight::NORMAL))),
-            ..Self::plain(title, text, button, cx)
+            ..Self::plain(title, text, button, window, cx)
         }
     }
 
-    pub fn plain(title: &str, text: &str, button: &str, cx: &App) -> Self {
+    pub fn plain(title: &str, text: &str, button: &str, window: &Window, cx: &App) -> Self {
+        let width = ui::width_of(title, TITLE, FontWeight::SEMIBOLD, window);
+        let whole_title = (width > WIDEST_TITLE).then(|| div().child(title.to_owned()));
         let text = (!text.is_empty()).then(|| ui::quiet(text.to_owned(), cx));
+        let has_words = whole_title.is_some() || text.is_some();
+        let words = div().flex().flex_col().flex_none().gap(px(8.));
+        let words = words.line_height(relative(1.5));
         Self {
             heading: heading(title),
-            text: text.map(|text| text.line_height(relative(1.5))),
+            text: has_words.then(|| words.children(whole_title).children(text)),
             details: vec![],
             button: button.to_owned(),
         }
     }
 }
 
-pub fn heading(title: &str) -> Div {
+fn heading(title: &str) -> Div {
+    let title = div()
+        .min_w_0()
+        .text_ellipsis()
+        .line_clamp(LINES_OF_TITLE)
+        .child(title.to_owned());
     div()
         .flex()
+        .flex_none()
         .items_center()
-        .text_size(px(15.))
+        .text_size(TITLE)
         .font_weight(FontWeight::SEMIBOLD)
-        .child(div().min_w_0().child(title.to_owned()))
+        .child(title)
 }
 
 #[cfg(test)]
