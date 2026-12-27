@@ -1058,4 +1058,4 @@ const traces: Page<TracesAt, AccountPage> = {
   },
 };
 
-export default extension<AccountPage>({ page, pages: { traces }, settings });
+export default extension({ page, pages: { traces }, settings });

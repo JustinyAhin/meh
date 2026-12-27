@@ -510,6 +510,13 @@ mod tests {
             "extensions": {"tools.meh": {
                 "api": 19,
                 "name": "Toy",
+                "page": {"of": "account"},
+                "account": {
+                    "authorize": "https://acme.dev/a",
+                    "token": "https://acme.dev/t",
+                    "client": "1",
+                    "hosts": {"acme.dev": "Bearer"},
+                },
                 "scopes": {"database": true},
             }}
         })

@@ -1,4 +1,4 @@
-import { extension, ui, type Account, type Asks, type Box, type Button, type ClickedThread, type Extension, type IconName, type Meh, type Motion, type OpenTarget, type Page, type Platform, type Project, type Radius, type Row, type Size, type Theme } from "meh";
+import { extension, ui, type Account, type AccountPage, type Asks, type Box, type Button, type ClickedThread, type Extension, type IconName, type Meh, type Motion, type OpenTarget, type Page, type Platform, type Project, type Radius, type Row, type Size, type Theme } from "meh";
 
 const asks = ui.button("Rename", "renames", { ask: { label: "Name" } });
 const plain: Button = ui.button("Send", "sends", { about: 1 });
@@ -35,6 +35,26 @@ extension<Account>({ page: { render: async ({ account, get }) => ui.text(account
 extension<Account>({ settings: { render: () => start }, page: { render: async (its) => ui.text(await its.get<string>("https://acme.dev/me")) } });
 // @ts-expect-error
 extension({ page: { render: async (its) => ui.text(await its.get<string>("https://acme.dev/me")) } });
+
+const ofAnAccount: Page<number, AccountPage> = {
+  render: async ({ account, db }, days = 7) => ui.html({ data: { signed_in: account.signed_in, days, rows: await db.query("SELECT 1") } }),
+};
+extension({ page: ofAnAccount });
+extension({ page: ofAnAccount, pages: { project: ofAProject, account: ofAnAccount } });
+extension({
+  pages: {
+    account: { render: async (its: AccountPage) => ui.html({ data: await its.db.query("SELECT 1") }) },
+    project: { render: async (project: Project) => ui.text(project.name) },
+  },
+});
+extension<AccountPage | Project>({
+  page: { render: () => withoutText },
+  pages: { board: { render: (project) => ui.text("name" in project ? project.name : "") } },
+});
+// @ts-expect-error
+extension({ pages: { project: { render: (_project: Project) => withoutText } } });
+// @ts-expect-error
+extension({ pages: { account: { render: (_its: AccountPage) => page } } });
 
 export function mayAsk(ask?: Asks) {
   const button = ui.button("Rename", "renames", { ask });
@@ -86,6 +106,8 @@ export async function inThePage(meh: Meh<Data>) {
   await meh.open({ at: { only: "running" }, replace: true });
   await meh.open({ thread: "a" });
   await meh.open({ link: "https://acme.dev" });
+  await meh.open({ prompt: "Fix the race" });
+  await meh.open({ prompt: { text: "Fix the race", source: "sentry:acme/api" } });
   await meh.copy("hello");
   await meh.refresh();
   // @ts-expect-error

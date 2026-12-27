@@ -489,6 +489,11 @@ impl Ours {
         if self.has_any_account_page() && !has_an_account {
             return Err(format!("{MANIFEST}: a page of an account needs an account"));
         }
+        if self.scopes.database && !self.has_any_account_page() {
+            return Err(format!(
+                "{MANIFEST}: scopes.database needs a page of an account"
+            ));
+        }
         if self.pages.len() > MAX_PAGES {
             return Err(format!(
                 "{MANIFEST}: pages can have at most {MAX_PAGES} entries"

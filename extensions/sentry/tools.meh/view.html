@@ -15,9 +15,14 @@
     color: inherit;
   }
   button {
+    min-width: 0;
+    min-height: 0;
     border: 0;
+    border-radius: 0;
     background: none;
     padding: 0;
+    line-height: inherit;
+    transition: none;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
@@ -45,7 +50,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--meh-size-note);
     color: var(--meh-quiet);
     flex-wrap: wrap;
     min-width: 0;
@@ -59,12 +64,13 @@
   }
   select.pill {
     appearance: none;
+    min-height: 0;
     background: var(--meh-raised);
     color: var(--meh-text);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--meh-radius-control);
     padding: 5px 24px 5px 9px;
-    font-size: 12px;
+    font-size: var(--meh-size-note);
     cursor: pointer;
     max-width: 220px;
     text-overflow: ellipsis;
@@ -80,7 +86,7 @@
   .seg {
     display: inline-flex;
     background: var(--meh-raised);
-    border-radius: 6px;
+    border-radius: var(--meh-radius-control);
     padding: 2px;
     gap: 1px;
   }
@@ -88,7 +94,7 @@
     color: var(--meh-quiet);
     font-size: 11.5px;
     padding: 3px 8px;
-    border-radius: 5px;
+    border-radius: calc(var(--meh-radius-control) - 2px);
     white-space: nowrap;
   }
   .seg button:hover { color: var(--meh-text); }
@@ -103,9 +109,9 @@
     white-space: nowrap;
   }
   .btn {
-    border-radius: 6px;
+    border-radius: var(--meh-radius-control);
     padding: 5px 11px;
-    font-size: 12px;
+    font-size: var(--meh-size-note);
     font-weight: 500;
     display: inline-flex;
     align-items: center;
@@ -134,7 +140,7 @@
   .btn.xs {
     padding: 2px 7px;
     font-size: 11px;
-    border-radius: 5px;
+    border-radius: calc(var(--meh-radius-control) - 1px);
   }
   .opp .btn {
     white-space: normal;
@@ -148,10 +154,10 @@
   }
 
   .notice {
-    font-size: 12px;
+    font-size: var(--meh-size-note);
     color: var(--meh-yellow);
     background: color-mix(in srgb, var(--meh-yellow) 10%, var(--meh-background));
-    border-radius: 8px;
+    border-radius: var(--meh-radius-card);
     padding: 7px 11px;
   }
 
@@ -219,7 +225,7 @@
   .head-left { min-width: 0; flex: 1; }
   .head h1 {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--meh-size-heading);
     font-weight: 600;
     letter-spacing: -0.015em;
     line-height: 1.25;
@@ -228,7 +234,7 @@
   .head h1.mono { font-family: var(--meh-mono); }
   .head-sub {
     margin-top: 3px;
-    font-size: 12px;
+    font-size: var(--meh-size-note);
     color: var(--meh-quiet);
   }
   .actions {
@@ -249,7 +255,7 @@
   .figures.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .fig { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .fig-k { font-size: 11px; color: var(--meh-quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fig-v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .fig-v { font-size: var(--meh-size-body); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .fig-d { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--meh-quiet); white-space: nowrap; }
   .bad { color: var(--meh-failed); }
   .warn { color: var(--meh-yellow); }
@@ -268,7 +274,7 @@
     gap: 8px;
     flex-wrap: wrap;
   }
-  .sec-title { font-size: 12px; font-weight: 600; color: var(--meh-text); }
+  .sec-title { font-size: var(--meh-size-note); font-weight: 600; color: var(--meh-text); }
   .sec-note { font-size: 11px; color: var(--meh-quiet); }
 
   .opps {
@@ -282,7 +288,7 @@
     justify-content: space-between;
     gap: 12px;
     background: var(--meh-raised);
-    border-radius: 8px;
+    border-radius: var(--meh-radius-card);
     padding: 9px 12px;
     flex-wrap: wrap;
   }
@@ -305,7 +311,7 @@
   .opp-dot.warn { background: var(--meh-yellow); }
   .opp-title { font-size: 12.5px; font-weight: 600; color: var(--meh-text); overflow-wrap: anywhere; word-break: break-word; }
   .opp-sub { font-size: 11.5px; color: var(--meh-quiet); margin-top: 1px; overflow-wrap: anywhere; }
-  .opp-quiet { font-size: 12px; color: var(--meh-quiet); padding: 2px 0; }
+  .opp-quiet { font-size: var(--meh-size-note); color: var(--meh-quiet); padding: 2px 0; }
 
   .charts-grid {
     display: grid;
@@ -338,7 +344,7 @@
     pointer-events: none;
     background: var(--meh-raised-more);
     color: var(--meh-text);
-    border-radius: 6px;
+    border-radius: var(--meh-radius-control);
     padding: 4px 8px;
     font-size: 11px;
     font-variant-numeric: tabular-nums;
@@ -375,12 +381,13 @@
     flex-wrap: wrap;
   }
   .filter-input {
+    min-height: 0;
     background: var(--meh-raised-more);
     color: var(--meh-text);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--meh-radius-control);
     padding: 5px 9px;
-    font-size: 12px;
+    font-size: var(--meh-size-note);
     min-width: 190px;
     max-width: 280px;
     width: 100%;
@@ -398,7 +405,7 @@
   .subtabs-left { display: flex; gap: 2px; overflow-x: auto; }
   .subtab {
     color: var(--meh-quiet);
-    font-size: 12px;
+    font-size: var(--meh-size-note);
     font-weight: 500;
     padding: 6px 9px 8px;
     position: relative;
@@ -459,8 +466,8 @@
   tr:last-child td { border-bottom: 0; }
   tbody tr.clickable { cursor: pointer; }
   tbody tr:hover { background: var(--meh-raised); }
-  tbody tr td:first-child { padding-left: 6px; border-radius: 6px 0 0 6px; }
-  tbody tr td:last-child { padding-right: 6px; border-radius: 0 6px 6px 0; }
+  tbody tr td:first-child { padding-left: 6px; border-radius: var(--meh-radius-control) 0 0 var(--meh-radius-control); }
+  tbody tr td:last-child { padding-right: 6px; border-radius: 0 var(--meh-radius-control) var(--meh-radius-control) 0; }
   .name-cell { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .name-text { min-width: 0; }
   .item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
@@ -514,7 +521,7 @@
   }
   .empty h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: var(--meh-size-body);
     font-weight: 600;
   }
   .empty p {

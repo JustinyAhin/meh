@@ -284,6 +284,13 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         same("/server/requires/0/program", json!("acme")),
         same("/settings", json!({})),
         same("/server/screens", json!({"name": "Acme", "icon": "box"})),
+        json!({
+            "api": API,
+            "name": "Toy",
+            "scopes": {"database": true},
+            "pages": {"traces": {"name": "Traces", "of": "account"}},
+            "account": whole["account"],
+        }),
     ]);
     let fine: Vec<_> = fine.iter().map(manifest).collect();
     let mut odd = Vec::new();
@@ -394,6 +401,28 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {"name": "Traces", "of": "account"}}})),
         manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {}}})),
         manifest(&json!({"api": 18, "name": "Toy", "pages": {"traces": {"name": "Traces"}}})),
+        manifest(&json!({
+            "api": 18,
+            "name": "Toy",
+            "scopes": {"database": true},
+            "page": {"of": "account"},
+            "account": whole["account"],
+        })),
+        manifest(&json!({"api": API, "name": "Toy", "scopes": {"database": true}, "panel": {}})),
+        manifest(&json!({"api": API, "name": "Toy", "scopes": {"database": true}, "page": {"name": "Board"}})),
+        manifest(&json!({
+            "api": API,
+            "name": "Toy",
+            "scopes": {"database": true},
+            "settings": {},
+            "account": whole["account"],
+        })),
+        manifest(&json!({
+            "api": API,
+            "name": "Toy",
+            "scopes": {"database": true},
+            "pages": {"board": {"name": "Board", "of": "project"}},
+        })),
         changed(&fine[1], "/description", Value::Null),
         since_nothing(&whole),
         json!({"name": "acme", "description": "Acme"}),

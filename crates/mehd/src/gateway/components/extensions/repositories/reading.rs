@@ -275,6 +275,13 @@ mod tests {
                 "api": 19,
                 "name": "Toy",
                 "panel": {"name": "Toy", "icon": "box"},
+                "page": {"of": "account"},
+                "account": {
+                    "authorize": "https://acme.dev/a",
+                    "token": "https://acme.dev/t",
+                    "client": "1",
+                    "hosts": {"acme.dev": "Bearer"},
+                },
                 "scopes": {"database": true},
             }}
         })
@@ -338,6 +345,13 @@ mod tests {
                 "api": 19,
                 "name": "V19",
                 "panel": {"name": "V19", "icon": "box"},
+                "page": {"of": "account"},
+                "account": {
+                    "authorize": "https://acme.dev/a",
+                    "token": "https://acme.dev/t",
+                    "client": "1",
+                    "hosts": {"acme.dev": "Bearer"},
+                },
                 "scopes": {"database": true},
             }}
         })

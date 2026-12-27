@@ -120,17 +120,17 @@ declare module "meh" {
     actions?: Record<string, Action<ClickedAccount>>;
   }
 
-  interface Parts<Of extends Project | Account> {
+  interface Parts<Of extends Project | Account, Pages extends Record<string, Project | Account> = Record<string, Of>> {
     panel: Panel;
     page: Page<Json, Of>;
-    pages: Record<string, Page<Json, Of>>;
+    pages: { [Name in keyof Pages]: Page<Json, Pages[Name]> };
     settings: Settings;
   }
-  export type Extension<Of extends Project | Account = Project> = {
-    [Part in keyof Parts<Of>]: Pick<Parts<Of>, Part> & Partial<Parts<Of>>;
-  }[keyof Parts<Of>];
+  export type Extension<Of extends Project | Account = Project, Pages extends Record<string, Project | Account> = Record<string, Of>> = {
+    [Part in keyof Parts<Of, Pages>]: Pick<Parts<Of, Pages>, Part> & Partial<Parts<Of, Pages>>;
+  }[keyof Parts<Of, Pages>];
 
-  export function extension<Of extends Project | Account = Project>(it: Extension<Of>): Extension<Of>;
+  export function extension<Of extends Project | Account = Project, Pages extends Record<string, Project | Account> = Record<string, Of>>(it: Extension<Of, Pages>): Extension<Of, Pages>;
 
   export function visible(markdown: string | null | undefined): string;
 
@@ -200,6 +200,37 @@ declare module "meh" {
   export type Radius = "--meh-radius-control" | "--meh-radius-card" | "--meh-radius-popup" | "--meh-radius-frame";
   export type Size = "--meh-size-title" | "--meh-size-heading" | "--meh-size-body" | "--meh-size-control" | "--meh-size-note" | "--meh-size-code" | "--meh-control-height";
   export type Motion = "--meh-duration-quick" | "--meh-duration-usual" | "--meh-duration-slow" | "--meh-easing";
+  export type IconName =
+    | "arrow-up-right"
+    | "asterisk"
+    | "bot"
+    | "check"
+    | "chevron-down"
+    | "chevron-right"
+    | "circle-stop"
+    | "copy"
+    | "external-link"
+    | "file-text"
+    | "folder"
+    | "git-branch"
+    | "git-merge"
+    | "git-merge-conflict"
+    | "git-pull-request"
+    | "git-pull-request-arrow"
+    | "git-pull-request-closed"
+    | "git-pull-request-draft"
+    | "list-filter"
+    | "locate-fixed"
+    | "maximize"
+    | "minus"
+    | "pencil"
+    | "play"
+    | "plus"
+    | "refresh-cw"
+    | "search"
+    | "terminal"
+    | "wrench"
+    | "x";
 }
 
 declare module "meh/test" {

@@ -96,7 +96,7 @@ impl<'a> Both<'a> {
         }
         for rule in list(now, "allOf") {
             let mut same = list(then, "allOf").iter();
-            if !is_only_for_a_new_field(then, rule)
+            if !is_only_for_a_new_field(self.then, then, rule)
                 && !same.any(|its| self.lost(its, rule, at).is_empty())
             {
                 all.push(format!("{at} has a new rule"));
@@ -174,26 +174,42 @@ impl<'a> Both<'a> {
     }
 }
 
-fn is_only_for_a_new_field(then: &Value, rule: &Value) -> bool {
-    if then.get("additionalProperties") != Some(&Value::Bool(false)) {
+fn matches_only_a_new_field(root: &Value, schema: &Value, cond: &Value) -> bool {
+    let schema = followed(root, schema);
+    if schema.get("type") != Some(&json!("object"))
+        || schema.get("additionalProperties") != Some(&Value::Bool(false))
+        || schema.get("patternProperties").is_some()
+    {
         return false;
     }
-    let Some(properties) = then["properties"].as_object() else {
+    let Some(properties) = schema["properties"].as_object() else {
         return false;
     };
+    let required: Vec<_> = list(cond, "required")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if required.iter().any(|name| !properties.contains_key(*name)) {
+        return true;
+    }
+    required.iter().any(|name| {
+        cond["properties"]
+            .get(*name)
+            .zip(properties.get(*name))
+            .is_some_and(|(sub_cond, sub_schema)| {
+                matches_only_a_new_field(root, sub_schema, sub_cond)
+            })
+    })
+}
+
+fn is_only_for_a_new_field(root: &Value, then: &Value, rule: &Value) -> bool {
     let Some(cond) = rule.get("if") else {
         return false;
     };
     let has_only_if_then = rule
         .as_object()
         .is_some_and(|its| its.keys().all(|k| matches!(k.as_str(), "if" | "then")));
-    if !has_only_if_then {
-        return false;
-    }
-    list(cond, "required")
-        .iter()
-        .filter_map(Value::as_str)
-        .any(|name| !properties.contains_key(name))
+    has_only_if_then && matches_only_a_new_field(root, then, cond)
 }
 
 fn limits(then: &Value, now: &Value, at: &str) -> Vec<String> {
@@ -322,6 +338,15 @@ fn what_is_taken_from_a_schema_or_limited_is_named() {
             }),
             format!("{OURS} has a new rule"),
         ),
+        (
+            with("/definitions/Ours/allOf", |its| {
+                its.as_array_mut().unwrap().push(json!({
+                    "if": {"required": ["scopes"], "properties": {"scopes": {"required": ["read"]}}},
+                    "then": {"required": ["icon"]},
+                }));
+            }),
+            format!("{OURS} has a new rule"),
+        ),
     ] {
         assert!(lost.contains(&is), "{is}: {lost:#?}");
     }
@@ -342,6 +367,12 @@ fn what_only_grows_is_fine() {
         without("", "required"),
         with("/definitions", |its| {
             its["More"] = json!({"type": "object"})
+        }),
+        with("/definitions/Ours/allOf", |its| {
+            its.as_array_mut().unwrap().push(json!({
+                "if": {"required": ["scopes"], "properties": {"scopes": {"required": ["future_scope"]}}},
+                "then": {"required": ["icon"]},
+            }));
         }),
     ] {
         assert_eq!(lost, Vec::<String>::new());

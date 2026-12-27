@@ -26,8 +26,17 @@ struct Home {
 }
 
 fn manifest(name: &str, scopes: &Value) -> String {
-    let ours = json!({"api": API, "name": name.to_uppercase(), "scopes": scopes,
+    let mut ours = json!({"api": API, "name": name.to_uppercase(), "scopes": scopes,
         "panel": {"name": name.to_uppercase(), "icon": "box"}});
+    if scopes.get("database") == Some(&json!(true)) {
+        ours["page"] = json!({"of": "account"});
+        ours["account"] = json!({
+            "authorize": "https://acme.dev/a",
+            "token": "https://acme.dev/t",
+            "client": "1",
+            "hosts": {"acme.dev": "Bearer"},
+        });
+    }
     json!({"name": name, "description": format!("For {name}"), "extensions": {"tools.meh": ours}})
         .to_string()
 }

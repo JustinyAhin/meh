@@ -1,4 +1,4 @@
-use super::{API, MAX_PAGES, SINCE_PAGES, Said, command};
+use super::{API, MAX_PAGES, SINCE_DATABASE, SINCE_PAGES, Said, command};
 use crate::schema::{also, written};
 use serde_json::{Value, json};
 
@@ -76,6 +76,8 @@ pub fn schema() -> Value {
     );
     let has_pages = has("pages", json!({"type": "object", "minProperties": 1}));
     let needs_pages_api = has("api", json!({"minimum": SINCE_PAGES}));
+    let has_database = has("scopes", has("database", json!({"const": true})));
+    let needs_database_api = has("api", json!({"minimum": SINCE_DATABASE}));
     let has_an_account = has("account", there.clone());
     also(
         &mut all,
@@ -83,9 +85,11 @@ pub fn schema() -> Value {
         json!({"additionalProperties": false, "allOf": [
             is_named(),
             needs(has("settings", there), has_an_account.clone()),
-            needs(its_account, has_an_account.clone()),
-            needs(pages_account, has_an_account),
+            needs(its_account.clone(), has_an_account.clone()),
+            needs(pages_account.clone(), has_an_account),
             needs(has_pages, needs_pages_api),
+            needs(has_database.clone(), needs_database_api),
+            needs(has_database, json!({"anyOf": [its_account, pages_account]})),
         ]}),
     );
     let word = json!({"type": "string", "pattern": WORD});

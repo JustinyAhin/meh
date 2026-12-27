@@ -120,17 +120,17 @@ declare module "meh" {
     actions?: Record<string, Action<ClickedAccount>>;
   }
 
-  interface Parts<Of extends Project | Account> {
+  interface Parts<Of extends Project | Account, Pages extends Record<string, Project | Account> = Record<string, Of>> {
     panel: Panel;
     page: Page<Json, Of>;
-    pages: Record<string, Page<Json, Of>>;
+    pages: { [Name in keyof Pages]: Page<Json, Pages[Name]> };
     settings: Settings;
   }
-  export type Extension<Of extends Project | Account = Project> = {
-    [Part in keyof Parts<Of>]: Pick<Parts<Of>, Part> & Partial<Parts<Of>>;
-  }[keyof Parts<Of>];
+  export type Extension<Of extends Project | Account = Project, Pages extends Record<string, Project | Account> = Record<string, Of>> = {
+    [Part in keyof Parts<Of, Pages>]: Pick<Parts<Of, Pages>, Part> & Partial<Parts<Of, Pages>>;
+  }[keyof Parts<Of, Pages>];
 
-  export function extension<Of extends Project | Account = Project>(it: Extension<Of>): Extension<Of>;
+  export function extension<Of extends Project | Account = Project, Pages extends Record<string, Project | Account> = Record<string, Of>>(it: Extension<Of, Pages>): Extension<Of, Pages>;
 
   export function visible(markdown: string | null | undefined): string;
 
