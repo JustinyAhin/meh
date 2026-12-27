@@ -150,7 +150,10 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
 pub(super) fn now(state: &State, settings: &shared::State, own: Version) -> Vec<(Offer, Yours)> {
     let is_removed = |id: &str| settings.extensions_off.contains(id);
     let offered = state.offered.iter().filter_map(|offer| {
+        let kept = settings.extensions.get(&offer.id);
+        let is_from_a_repository = kept.is_some_and(|kept| kept.source.is_some());
         let yours = match yours(state, settings, offer, own) {
+            _ if is_removed(&offer.id) && is_from_a_repository => Yours::Nothing,
             Yours::Own | Yours::Unknown if is_removed(&offer.id) => return None,
             _ if is_removed(&offer.id) => Yours::Nothing,
             yours => yours,
@@ -168,7 +171,7 @@ pub(super) fn now(state: &State, settings: &shared::State, own: Version) -> Vec<
             source: kept.source.clone(),
         })
     });
-    let removed = kept.filter(|offer| is_removed(&offer.id));
+    let removed = kept.filter(|offer| is_removed(&offer.id) && offer.source.is_none());
     for offer in removed {
         if !all.iter().any(|(its, _)| its.id == offer.id) {
             all.push((offer, Yours::Nothing));

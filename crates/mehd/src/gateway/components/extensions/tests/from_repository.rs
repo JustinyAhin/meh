@@ -1,5 +1,8 @@
 use super::{
-    super::repositories::{Catalog, look, reading::MOST_EXTENSIONS},
+    super::{
+        repositories::{Catalog, look, reading::MOST_EXTENSIONS},
+        shown::agreed_to,
+    },
     *,
 };
 use crate::gateway::{
@@ -499,6 +502,78 @@ async fn with_updates_off_everything_waits() {
     turns(true);
     home.updates();
     assert_ne!(home.mark(TOY), mark);
+}
+
+#[tokio::test]
+async fn one_thats_off_is_offered_as_its_repository_has_it_now() {
+    let home = Home::with(Folder::new().program("toy", "1")).await;
+    home.adds("TOY").await;
+    let old = home.mark(TOY);
+    let turns_off = || Change::TurnExtension {
+        extension: TOY.to_owned(),
+        on: false,
+    };
+    home.gateway().set(turns_off()).unwrap();
+    assert_eq!(names(&home.to_add().await), ["TOY"]);
+    home.adds("TOY").await;
+    assert_eq!(home.mark(TOY), old);
+
+    home.gateway().set(turns_off()).unwrap();
+    let before = home.button("TOY").await;
+    home.pushes(Folder::new().program("toy", "2")).await;
+    assert_eq!(names(&home.to_add().await), ["TOY"]);
+    let another = home.presses(&before).await.unwrap().unwrap();
+    assert_eq!(home.presses(&another.now).await.unwrap(), None);
+    assert_ne!(home.mark(TOY), old);
+
+    home.gateway().set(turns_off()).unwrap();
+    home.pushes(Folder::new().panel("box", "1")).await;
+    assert_eq!(names(&home.to_add().await), ["BOX"]);
+}
+
+#[tokio::test]
+async fn one_thats_off_from_a_repository_isnt_offered_but_mehs_own_is() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    home.adds("TOY").await;
+    let old = home.mark(TOY);
+    let turns_off = Change::TurnExtension {
+        extension: TOY.to_owned(),
+        on: false,
+    };
+    home.gateway().set(turns_off).unwrap();
+    let offers = async || {
+        let gateway = home.gateway().clone();
+        let offers = get_offers(gateway, home.caller(), GetOfferedExtensions::OURS).await;
+        let its = offers.unwrap().offers.into_iter();
+        let its = its.filter(|its| its.extension == TOY);
+        its.map(|its| (its.mark, its.yours)).collect::<Vec<_>>()
+    };
+    let adds = async |agrees_to: Option<String>| {
+        let from = ExtensionFrom::Offer {
+            extension: TOY.to_owned(),
+            mark: old.clone(),
+        };
+        let asked = AddExtension { from, agrees_to };
+        add_extension(home.gateway().clone(), home.caller(), asked).await
+    };
+    assert_eq!(offers().await, []);
+    let why = adds(None).await.unwrap_err().to_string();
+    assert!(why.contains("isn't offered any more"), "{why}");
+    assert_eq!(home.kept(TOY), None);
+
+    let ours = Package::new(manifest("toy", &json!({})), code("1"));
+    let offer = Offer::of(ours).unwrap();
+    assert_eq!(offer.mark, old);
+    home.changes(|step| {
+        step.change(|state: &mut State| state.offered = vec![offer]);
+        Ok(())
+    });
+    assert_eq!(offers().await, [(old.clone(), Yours::Nothing)]);
+    let why = adds(None).await.unwrap_err().to_string();
+    assert!(why.contains("another one with that name"), "{why}");
+    let agreed = agreed_to(&home.gateway().index().state, TOY, &old);
+    assert_eq!(adds(Some(agreed)).await.unwrap(), None);
+    assert_eq!(home.kept(TOY).unwrap().source, None);
 }
 
 #[tokio::test]
