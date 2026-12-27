@@ -49,7 +49,7 @@ pub async fn prepare_tool_arguments(
             let Some(path) = extract_string_arg(&mut params, &name)? else {
                 continue;
             };
-            let staged = outpost.take_out(thread, path, ExportLimits::APP).await?;
+            let staged = outpost.export_file(thread, path, ExportLimits::APP).await?;
             let staged = staged.map_err(|why| why.describe(path))?;
             *path = staged.path().to_string_lossy().into_owned();
             staged_files.push(staged);

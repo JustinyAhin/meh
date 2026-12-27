@@ -5,11 +5,13 @@ mod clones;
 mod commands;
 mod device_info;
 pub mod extensions;
+pub mod file_transfers;
 mod folder;
 mod folder_guard;
 mod folders;
 mod follow;
 mod found_servers;
+mod gateway_requests;
 mod hardware;
 mod janitor;
 mod known_folders;
@@ -23,9 +25,7 @@ mod mismatches;
 pub mod models;
 mod new_projects;
 mod offers;
-mod orders;
 mod outgoing;
-pub mod parcels;
 mod prs;
 mod pushes;
 mod remote_lookup;
@@ -135,7 +135,7 @@ struct Inner {
     here: Here,
     hardware: OwnHardware,
     commands: commands::Commands,
-    offered: Mutex<parcels::Offered>,
+    offered_transfers: Mutex<file_transfers::OfferedTransfers>,
     receiving: Mutex<KeyedLock<(ThreadId, ParcelId)>>,
 }
 
@@ -252,7 +252,7 @@ impl Outpost {
             here,
             hardware: own_hardware,
             commands: commands::Commands::default(),
-            offered: Mutex::default(),
+            offered_transfers: Mutex::default(),
             receiving: Mutex::default(),
         };
         let outpost = Self(Arc::new(inner));

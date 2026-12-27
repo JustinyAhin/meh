@@ -149,7 +149,7 @@ async fn what_was_said_for_an_earlier_wait_doesnt_end_a_new_one() {
             traceparent: None,
             what: order::Others { thread, waits, are }.into(),
         };
-        session.take(order).await;
+        session.handle_request(order).await;
         while !matches!(answers.recv().await.unwrap(), Report::Answer { .. }) {}
         meh_testing::comes_to_rest().await;
     };

@@ -14,7 +14,7 @@ use meh_link::{
 use tracing::Instrument;
 
 impl Outpost {
-    pub(super) async fn own_command(&self, command: WorkerCommand) -> Answer {
+    pub(super) async fn handle_device_command(&self, command: WorkerCommand) -> Answer {
         let updates = &self.0.updates;
         match command {
             WorkerCommand::KnownRepositories(known) => {

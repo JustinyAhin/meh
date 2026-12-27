@@ -46,7 +46,7 @@ fn is_hello(report: &Report) -> bool {
 
 async fn follow_orders(session: Session, mut orders: mpsc::Receiver<Order>) {
     while let Some(order) = orders.recv().await {
-        session.take(order).await;
+        session.handle_request(order).await;
     }
 }
 
@@ -224,9 +224,9 @@ async fn link(
                     {
                         found(addresses);
                     }
-                    session.take(order).await;
+                    session.handle_request(order).await;
                 }
-                Err(_) => session.refuse(&order).await,
+                Err(_) => session.reject_unknown_request(&order).await,
             }
         }
     };

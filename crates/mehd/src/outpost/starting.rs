@@ -163,7 +163,7 @@ impl Outpost {
         };
         if let Some(parcel) = &parcel {
             let can_see = CanSee::of_one(sandbox.is_some());
-            let links = self.receive((start.id, can_see), parcel).await?;
+            let links = self.receive_transfer((start.id, can_see), parcel).await?;
             start.content.splice(0..0, links);
         }
         let setup = match is_folder {

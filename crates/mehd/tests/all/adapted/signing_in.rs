@@ -162,7 +162,7 @@ impl Device {
             what,
         };
         let mut reports = self.reports.lock().await;
-        self.session.take(order).await;
+        self.session.handle_request(order).await;
         loop {
             let report = meh_testing::soon(reports.recv()).await.unwrap();
             if let Report::Answer { order, result } = report

@@ -1,5 +1,5 @@
-mod for_threads;
-mod for_workers;
+mod device_requests;
+mod thread_requests;
 
 use super::reporting::Session;
 use crate::{
@@ -25,17 +25,17 @@ use std::{
 use tracing::{Instrument, Span, field::Empty};
 
 impl Session {
-    pub async fn take(&self, order: Order) {
+    pub async fn handle_request(&self, order: Order) {
         let id = order.id;
         let session = self.clone();
-        let span = asked(&order);
+        let span = request_span(&order);
         let timed = order.traceparent.is_some().then(|| order.what.method());
         let mut work: Pin<Box<dyn Future<Output = Answer> + Send>> = Box::pin(
             async move {
                 let began = Instant::now();
-                let answer = session.carry_out(order).await;
+                let answer = session.dispatch_request(order).await;
                 if let Some(method) = timed {
-                    answered_within(&method, began.elapsed());
+                    record_request_duration(&method, began.elapsed());
                 }
                 if answer.is_err() {
                     meh_telemetry::failed(&Span::current(), "refused");
@@ -54,7 +54,7 @@ impl Session {
         }
     }
 
-    pub async fn refuse(&self, order: &Value) {
+    pub async fn reject_unknown_request(&self, order: &Value) {
         if let Some(id) = order["id"].as_u64() {
             let why = "that device's meh needs an update first";
             let failure = Failure::new(FailureKind::TooOld, why);
@@ -62,7 +62,7 @@ impl Session {
         }
     }
 
-    async fn carry_out(&self, order: Order) -> Answer {
+    async fn dispatch_request(&self, order: Order) -> Answer {
         let (outpost, device) = (self.outpost(), order.device);
         let worker = outpost.worker();
         match order.what {
@@ -166,18 +166,18 @@ impl Session {
                 parcel,
             }) => {
                 let Some(parcel) = parcel else {
-                    return outpost.asked_of_thread(thread, command, device).await;
+                    return outpost.handle_thread_request(thread, command, device).await;
                 };
-                pin!(outpost.with_its_files(thread, &mut command, &parcel)).await?;
-                let answer = pin!(outpost.asked_of_thread(thread, command, device)).await;
+                pin!(outpost.attach_transfer_to_message(thread, &mut command, &parcel)).await?;
+                let answer = pin!(outpost.handle_thread_request(thread, command, device)).await;
                 if answer.is_err() {
                     outpost.home().files().forget_parcel(thread, parcel.id);
                 }
                 answer
             }
-            What::Worker(order::Worker { command }) => outpost.own_command(command).await,
+            What::Worker(order::Worker { command }) => outpost.handle_device_command(command).await,
             What::ShowScreen(show) => {
-                answer_now(show, |its| outpost.show_screen(its.screen, its.to))
+                answer_now(show, |its| outpost.stream_screen(its.screen, its.to))
             }
             What::Read(read) => answer_now(read, |its| {
                 if its.brief {
@@ -245,14 +245,14 @@ impl From<WorkerError> for Failure {
     }
 }
 
-fn answered_within(method: &str, took: Duration) {
+fn record_request_duration(method: &str, took: Duration) {
     if !meh_telemetry::is_untraced(method) {
         let about = [("rpc.method", method)];
         meh_telemetry::timed("rpc.server.call.duration", took, &about);
     }
 }
 
-fn asked(order: &Order) -> Span {
+fn request_span(order: &Order) -> Span {
     if order.traceparent.is_none() {
         return Span::none();
     }
@@ -285,7 +285,7 @@ mod tests {
     use meh_link::api::order::Lend;
 
     #[tokio::test]
-    async fn threads_start_only_once_both_the_keys_and_the_profiles_are_here() {
+    async fn threads_start_only_after_keys_and_state_arrive() {
         let state = || order::State {
             state: Box::default(),
         };
@@ -305,7 +305,7 @@ mod tests {
                     traceparent: None,
                     what,
                 };
-                session.take(order).await;
+                session.handle_request(order).await;
             }
             assert!(outpost.worker().has_heard_of_accounts());
         }

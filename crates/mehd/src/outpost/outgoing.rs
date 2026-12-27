@@ -142,7 +142,7 @@ impl Outpost {
                 file,
             } => {
                 let gone = || Failure::new(FailureKind::Gone, "it isn't being sent any more");
-                let (its, file) = self.enclosed(thread, parcel, file).ok_or_else(gone)?;
+                let (its, file) = self.offered_file(thread, parcel, file).ok_or_else(gone)?;
                 Ok(Outgoing {
                     name: its.name,
                     mime: UNKNOWN_KIND.to_owned(),

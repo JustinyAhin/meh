@@ -144,7 +144,7 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
         };
         assert!(why.to_string().contains(because), "{way}: {why}");
         let given = std::slice::from_ref(&way);
-        let passed_on = remote.outpost.find_files(thread, given).await;
+        let passed_on = remote.outpost.collect_transfer_files(thread, given).await;
         let why = passed_on.err().unwrap().text;
         assert!(why.contains("stays in its file"), "{way}: {why}");
     }

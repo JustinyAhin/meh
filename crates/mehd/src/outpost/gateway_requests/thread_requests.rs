@@ -20,7 +20,7 @@ use meh_proto::{
 use meh_thread::HadSeen;
 
 impl Outpost {
-    pub(super) async fn asked_of_thread(
+    pub(super) async fn handle_thread_request(
         &self,
         thread: ThreadId,
         what: ForThread,
@@ -28,7 +28,10 @@ impl Outpost {
     ) -> Answer {
         match what {
             ForThread::ThreadCommand(command) => {
-                answer(command, |command| self.command(thread, command, device)).await
+                answer(command, |command| {
+                    self.handle_thread_command(thread, command, device)
+                })
+                .await
             }
             ForThread::Panels(panels) => {
                 answer(panels, async |_| fine(panels::tabs(self, thread).await)).await
@@ -107,7 +110,7 @@ impl Outpost {
         }
     }
 
-    async fn command(
+    async fn handle_thread_command(
         &self,
         thread: ThreadId,
         command: ThreadCommand,
@@ -259,7 +262,7 @@ impl Outpost {
         Ok(None)
     }
 
-    pub(super) fn show_screen(&self, asked: FollowScreen, to: String) -> Result<(), String> {
+    pub(super) fn stream_screen(&self, asked: FollowScreen, to: String) -> Result<(), String> {
         let runtime = self.runtime_arc();
         if !runtime.has_screen(asked.thread, &asked.by, &asked.id) {
             return Err("that closed".to_owned());

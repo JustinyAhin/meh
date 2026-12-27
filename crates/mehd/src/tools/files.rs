@@ -1,5 +1,5 @@
 use crate::{
-    outpost::{Outpost, parcels::Contents},
+    outpost::{Outpost, file_transfers::FileContents},
     problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -47,7 +47,7 @@ pub async fn shown(
         let cap = left.min(LARGEST_FILE as u64);
         let read = outpost.read_file(thread, file, cap).await?;
         left = left.saturating_sub(read.bytes.len() as u64);
-        all.push(block_of(Contents {
+        all.push(block_of(FileContents {
             name: rel,
             bytes: read.bytes,
         })?);
@@ -196,7 +196,7 @@ fn shown_uri(rel: &str) -> String {
     format!("meh://shown/{}", encoded.join("/"))
 }
 
-fn block_of(Contents { name, bytes }: Contents) -> problem::Result<Block> {
+fn block_of(FileContents { name, bytes }: FileContents) -> problem::Result<Block> {
     if let Some(mime) = picture_type(&bytes) {
         return Ok(Block::Image {
             mime: mime.to_owned(),
@@ -244,26 +244,28 @@ mod tests {
     #[test]
     fn a_model_is_shown_as_a_file_that_older_apps_can_save() {
         let (name, bytes) = ("cube.glb".to_owned(), glb(&cube(), b""));
-        let shown = block_of(Contents { name, bytes }).unwrap();
+        let shown = block_of(FileContents { name, bytes }).unwrap();
         let Block::Resource { uri, mime, .. } = shown else {
             panic!("{shown:?}");
         };
         assert_eq!((&*uri, &*mime), ("meh://shown/cube.glb", MODEL));
         let (name, bytes) = ("empty.glb".to_owned(), b"glTF".to_vec());
-        let why = block_of(Contents { name, bytes }).unwrap_err().to_string();
+        let why = block_of(FileContents { name, bytes })
+            .unwrap_err()
+            .to_string();
         assert!(why.contains("empty.glb is damaged"), "{why}");
     }
 
     #[test]
     fn files_of_any_kind_become_matching_blocks() {
-        let gif = block_of(Contents {
+        let gif = block_of(FileContents {
             name: "a.png".into(),
             bytes: b"GIF89a\x01\x00\x01\x00".to_vec(),
         })
         .unwrap();
         assert!(matches!(gif, Block::Image { mime, .. } if mime == "image/gif"));
 
-        let md = block_of(Contents {
+        let md = block_of(FileContents {
             name: "report.md".into(),
             bytes: b"# Critic\n\nSee [21](21.jpg).".to_vec(),
         })
@@ -274,7 +276,7 @@ mod tests {
             if uri == "meh://shown/report.md" && mime == "text/markdown"
         ));
 
-        let bin = block_of(Contents {
+        let bin = block_of(FileContents {
             name: "archive.bin".into(),
             bytes: vec![0xff, 0xfe, 0x00, 0x01],
         })

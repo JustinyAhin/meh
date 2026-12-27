@@ -316,8 +316,8 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
                 order["what"] = json!("something_newer");
             }
             match serde_json::from_value::<Order>(order.clone()) {
-                Ok(order) => session.take(order).await,
-                Err(_) => session.refuse(&order).await,
+                Ok(order) => session.handle_request(order).await,
+                Err(_) => session.reject_unknown_request(&order).await,
             }
         }
     });

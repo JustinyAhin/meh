@@ -41,7 +41,7 @@ async fn stays_linked(
                 if loses_answers && is_about_a_thread(&order) {
                     lost.push(order.id);
                 }
-                session.take(order).await;
+                session.handle_request(order).await;
             }
             Some(report) = reports.recv() => {
                 let is_lost = matches!(&report, Report::Answer { order, .. } if lost.contains(order));

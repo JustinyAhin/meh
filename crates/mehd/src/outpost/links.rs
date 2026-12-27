@@ -256,7 +256,7 @@ impl Outpost {
                 .map(Ok);
         }
         let limits = ExportLimits::file(most_bytes);
-        Ok(self.take_out(thread, &on_it, limits).await?)
+        Ok(self.export_file(thread, &on_it, limits).await?)
     }
 
     pub(super) async fn finds(&self, thread: ThreadId, link: &str) -> Result<Place, Failure> {

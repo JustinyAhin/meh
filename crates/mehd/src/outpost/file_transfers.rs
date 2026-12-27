@@ -39,42 +39,42 @@ use std::{
 use tokio::time::Instant;
 
 #[derive(Default)]
-pub(super) struct Offered(HashMap<ParcelId, Offer>);
+pub(super) struct OfferedTransfers(HashMap<ParcelId, TransferOffer>);
 
 #[derive(Clone)]
-struct Offer {
+struct TransferOffer {
     from: ThreadId,
-    files: Vec<Arc<OnOffer>>,
+    files: Vec<Arc<OfferedFile>>,
 }
 
-struct OnOffer {
+struct OfferedFile {
     path: PathBuf,
     about: Enclosed,
     file: Arc<File>,
 }
 
-pub struct Sending {
+pub struct ActiveTransfer {
     outpost: Outpost,
     pub parcel: Parcel,
 }
 
-impl Drop for Sending {
+impl Drop for ActiveTransfer {
     fn drop(&mut self) {
-        self.outpost.offered().0.remove(&self.parcel.id);
+        self.outpost.offered_transfers().0.remove(&self.parcel.id);
     }
 }
 
-pub struct Found {
+pub struct TransferFile {
     pub name: String,
     pub path: PathBuf,
 }
 
-pub struct Contents {
+pub struct FileContents {
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
-fn why_not(given: &str, why: ExportError) -> Problem {
+fn export_error_to_problem(given: &str, why: ExportError) -> Problem {
     let problem = Problem::usage(why.describe(given));
     match why {
         ExportError::IsAFolder => problem.hint("an archive of it"),
@@ -83,19 +83,21 @@ fn why_not(given: &str, why: ExportError) -> Problem {
     }
 }
 
-fn name_of(given: &str) -> String {
+fn file_name_from_path(given: &str) -> String {
     let name = Path::new(given).file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }
 
-pub fn links(files: &[Found]) -> Result<Vec<Block>, String> {
+pub fn file_link_blocks(files: &[TransferFile]) -> Result<Vec<Block>, String> {
     let links = files.iter().map(|file| link(&file.path));
     links.collect::<io::Result<_>>().map_err(error_string)
 }
 
-fn enclose(files: Vec<Found>) -> Result<(Vec<Enclosed>, Vec<Arc<OnOffer>>), String> {
+fn prepare_transfer_files(
+    files: Vec<TransferFile>,
+) -> Result<(Vec<Enclosed>, Vec<Arc<OfferedFile>>), String> {
     let mut all = (vec![], vec![]);
-    for Found { name, path } in files {
+    for TransferFile { name, path } in files {
         let couldnt = |error: io::Error| format!("couldn't read {name}: {error}");
         let file = File::open(&path).map_err(couldnt)?;
         let size = file.metadata().map_err(couldnt)?.len();
@@ -103,14 +105,14 @@ fn enclose(files: Vec<Found>) -> Result<(Vec<Enclosed>, Vec<Arc<OnOffer>>), Stri
         let about = Enclosed { name, size, sum };
         all.0.push(about.clone());
         let file = Arc::new(file);
-        all.1.push(Arc::new(OnOffer { path, about, file }));
+        all.1.push(Arc::new(OfferedFile { path, about, file }));
     }
     Ok(all)
 }
 
-fn fits(files: &[Found], most: u64) -> Result<(), String> {
+fn check_transfer_size_limit(files: &[TransferFile], most: u64) -> Result<(), String> {
     let mut size = 0_u64;
-    for Found { name, path } in files {
+    for TransferFile { name, path } in files {
         let its = path.metadata();
         let its = its.map_err(|error| format!("couldn't read {name}: {error}"))?;
         size = size.saturating_add(its.len());
@@ -125,7 +127,10 @@ fn fits(files: &[Found], most: u64) -> Result<(), String> {
     }
 }
 
-async fn takes(incoming: &mut IncomingFile, body: Body) -> Result<Option<String>, String> {
+async fn write_response_body(
+    incoming: &mut IncomingFile,
+    body: Body,
+) -> Result<Option<String>, String> {
     let mut body = body.into_data_stream();
     while let Some(more) = poll_fn(|cx| Pin::new(&mut body).poll_next(cx)).await {
         let Ok(more) = more else { break };
@@ -135,11 +140,11 @@ async fn takes(incoming: &mut IncomingFile, body: Body) -> Result<Option<String>
 }
 
 impl Outpost {
-    fn offered(&self) -> std::sync::MutexGuard<'_, Offered> {
-        self.0.offered.lock().unwrap()
+    fn offered_transfers(&self) -> std::sync::MutexGuard<'_, OfferedTransfers> {
+        self.0.offered_transfers.lock().unwrap()
     }
 
-    pub async fn take_out(
+    pub async fn export_file(
         &self,
         thread: ThreadId,
         given: &str,
@@ -154,28 +159,28 @@ impl Outpost {
             .map_err(error_string)
     }
 
-    async fn take_a_file(
+    async fn export_single_file(
         &self,
         thread: ThreadId,
         given: &str,
         most: u64,
     ) -> Result<ExportedFile, Problem> {
         let exported = self
-            .take_out(thread, given, ExportLimits::file(most))
+            .export_file(thread, given, ExportLimits::file(most))
             .await?;
-        exported.map_err(|why| why_not(given, why))
+        exported.map_err(|why| export_error_to_problem(given, why))
     }
 
-    pub async fn find_files(
+    pub async fn collect_transfer_files(
         &self,
         thread: ThreadId,
         paths: &[String],
-    ) -> Result<Vec<Found>, Problem> {
+    ) -> Result<Vec<TransferFile>, Problem> {
         let mut all = vec![];
         let mut left = self.worker().advanced().parcel_bytes;
         for given in paths {
-            let name = name_of(given);
-            let exported = self.take_a_file(thread, given, left).await?;
+            let name = file_name_from_path(given);
+            let exported = self.export_single_file(thread, given, left).await?;
             let mut path = exported.path().to_owned();
             if exported.is_copy() {
                 let (files, name) = (self.home().files(), name.clone());
@@ -189,7 +194,7 @@ impl Outpost {
                 left = left.saturating_sub(size);
                 path = kept;
             }
-            all.push(Found { name, path });
+            all.push(TransferFile { name, path });
         }
         Ok(all)
     }
@@ -199,19 +204,26 @@ impl Outpost {
         thread: ThreadId,
         given: &str,
         most: u64,
-    ) -> Result<Contents, Problem> {
-        let exported = self.take_a_file(thread, given, most).await?;
+    ) -> Result<FileContents, Problem> {
+        let exported = self.export_single_file(thread, given, most).await?;
         let read = meh_telemetry::blocking(move || read_up_to(most, exported.path()));
-        let (name, bytes) = (name_of(given), read.await.map_err(error_string)?);
-        let bytes = bytes.map_err(|why| why_not(given, why))?;
-        Ok(Contents { name, bytes })
+        let (name, bytes) = (
+            file_name_from_path(given),
+            read.await.map_err(error_string)?,
+        );
+        let bytes = bytes.map_err(|why| export_error_to_problem(given, why))?;
+        Ok(FileContents { name, bytes })
     }
 
-    pub async fn offer(&self, from: ThreadId, files: Vec<Found>) -> Result<Sending, String> {
+    pub async fn offer_transfer(
+        &self,
+        from: ThreadId,
+        files: Vec<TransferFile>,
+    ) -> Result<ActiveTransfer, String> {
         let most = self.worker().advanced().parcel_bytes;
         let enclosed = meh_telemetry::blocking(move || {
-            fits(&files, most)?;
-            enclose(files)
+            check_transfer_size_limit(&files, most)?;
+            prepare_transfer_files(files)
         });
         let (enclosed, files) = enclosed.await.map_err(error_string)??;
         let parcel = Parcel {
@@ -219,13 +231,13 @@ impl Outpost {
             from,
             files: enclosed,
         };
-        let offer = Offer { from, files };
-        self.offered().0.insert(parcel.id, offer);
+        let offer = TransferOffer { from, files };
+        self.offered_transfers().0.insert(parcel.id, offer);
         let outpost = self.clone();
-        Ok(Sending { outpost, parcel })
+        Ok(ActiveTransfer { outpost, parcel })
     }
 
-    pub fn can_see(&self, thread: ThreadId) -> Result<CanSee, String> {
+    pub fn file_visibility(&self, thread: ThreadId) -> Result<CanSee, String> {
         let is_sandboxed = self.worker().is_sandboxed(thread).map_err(error_string)?;
         Ok(CanSee::of_one(is_sandboxed))
     }
@@ -234,13 +246,13 @@ impl Outpost {
         &self,
         (thread, can_see): (ThreadId, CanSee),
         with: &str,
-        files: &[Found],
+        files: &[TransferFile],
     ) -> Result<Vec<Block>, String> {
         let paths = files.iter().map(|file| file.path.as_path());
-        self.share((thread, can_see), with, paths)
+        self.share_paths((thread, can_see), with, paths)
     }
 
-    fn share<'a>(
+    fn share_paths<'a>(
         &self,
         (thread, can_see): (ThreadId, CanSee),
         with: &str,
@@ -251,30 +263,30 @@ impl Outpost {
         links.collect::<io::Result<_>>().map_err(error_string)
     }
 
-    fn on_offer(&self, from: ThreadId, parcel: ParcelId) -> Option<Offer> {
-        let offered = self.offered().0.get(&parcel).cloned();
+    fn find_transfer_offer(&self, from: ThreadId, parcel: ParcelId) -> Option<TransferOffer> {
+        let offered = self.offered_transfers().0.get(&parcel).cloned();
         offered.filter(|offer| offer.from == from)
     }
 
-    pub(super) fn enclosed(
+    pub(super) fn offered_file(
         &self,
         from: ThreadId,
         parcel: ParcelId,
         file: usize,
     ) -> Option<(Enclosed, Arc<File>)> {
-        let offer = self.on_offer(from, parcel)?;
+        let offer = self.find_transfer_offer(from, parcel)?;
         let its = offer.files.get(file)?;
         Some((its.about.clone(), its.file.clone()))
     }
 
-    pub(super) async fn receive(
+    pub(super) async fn receive_transfer(
         &self,
         (thread, can_see): (ThreadId, CanSee),
         parcel: &Parcel,
     ) -> Result<Vec<Block>, String> {
-        if let Some(own) = self.on_offer(parcel.from, parcel.id) {
+        if let Some(own) = self.find_transfer_offer(parcel.from, parcel.id) {
             let paths = own.files.iter().map(|file| file.path.as_path());
-            return self.share((thread, can_see), &parcel.id.to_string(), paths);
+            return self.share_paths((thread, can_see), &parcel.id.to_string(), paths);
         }
         let its_turn = self.0.receiving.lock().unwrap().get((thread, parcel.id));
         let _alone = its_turn.lock().await;
@@ -288,7 +300,7 @@ impl Outpost {
             check_room(coming.path(), parcel.size()).map_err(not_written)?;
             for (index, (file, name)) in parcel.files.iter().zip(&picked).enumerate() {
                 let to = coming.path().join(name);
-                let fetched = self.fetch(parcel, index, file, &to);
+                let fetched = self.download_transfer_file(parcel, index, file, &to);
                 let couldnt = |why| format!("couldn't get {}: {why}", file.name);
                 fetched.await.map_err(couldnt)?;
             }
@@ -298,7 +310,7 @@ impl Outpost {
         links.collect::<io::Result<_>>().map_err(error_string)
     }
 
-    async fn fetch(
+    async fn download_transfer_file(
         &self,
         parcel: &Parcel,
         index: usize,
@@ -319,7 +331,7 @@ impl Outpost {
                 mark: file.sum.clone(),
             };
             let broke_off = match gateway_client.download_attachment(asked).await {
-                Ok(body) => takes(&mut incoming, body).await?,
+                Ok(body) => write_response_body(&mut incoming, body).await?,
                 Err(DownloadError {
                     message,
                     retryable: false,
@@ -338,7 +350,7 @@ impl Outpost {
         finished.await.map_err(error_string)?
     }
 
-    pub(super) async fn with_its_files(
+    pub(super) async fn attach_transfer_to_message(
         &self,
         thread: ThreadId,
         command: &mut ForThread,
@@ -350,7 +362,7 @@ impl Outpost {
         self.worker().summary(thread)?;
         if !self.worker().knows(thread, *id)? {
             let links = self
-                .receive((thread, self.can_see(thread)?), parcel)
+                .receive_transfer((thread, self.file_visibility(thread)?), parcel)
                 .await?;
             content.splice(0..0, links);
         }

@@ -18,7 +18,7 @@ use crate::{
     new_thread, now_ms,
     outpost::{
         Heard, On, Opened, Outpost,
-        parcels::{Found, Sending, links},
+        file_transfers::{ActiveTransfer, TransferFile, file_link_blocks},
     },
     panels::{extension::not_from_the_gateway, reading},
     problem::{self, Exit, Problem},
@@ -312,8 +312,8 @@ impl Tools {
                     files,
                 } = read(arguments)?;
                 let listed = find(outpost, thread, project, to).await?;
-                let files = outpost.find_files(thread, &files).await?;
-                let shown = links(&files)?;
+                let files = outpost.collect_transfer_files(thread, &files).await?;
+                let shown = file_link_blocks(&files)?;
                 let from = Sender {
                     thread,
                     title: worker.summary(thread).map_err(error_string)?.title,
@@ -335,7 +335,8 @@ impl Tools {
                 let from = Some(from);
                 let reply = if listed.worker == outpost.own() {
                     let with = id.map(|id| id.to_string()).unwrap_or_default();
-                    let its = outpost.share_files((to, outpost.can_see(to)?), &with, &files)?;
+                    let its =
+                        outpost.share_files((to, outpost.file_visibility(to)?), &with, &files)?;
                     let content = its.into_iter().chain([words]).collect();
                     let said = Said {
                         id,
@@ -1171,8 +1172,8 @@ async fn offer(
     outpost: &Outpost,
     thread: ThreadId,
     project: ProjectId,
-    files: Vec<Found>,
-) -> problem::Result<Option<Sending>> {
+    files: Vec<TransferFile>,
+) -> problem::Result<Option<ActiveTransfer>> {
     if files.is_empty() {
         return Ok(None);
     }
@@ -1181,7 +1182,7 @@ async fn offer(
         let why = "files can't go to another device yet. Update meh on the gateway first, then on this device and the other one";
         return Err(Problem::refused(why));
     }
-    Ok(Some(outpost.offer(thread, files).await?))
+    Ok(Some(outpost.offer_transfer(thread, files).await?))
 }
 
 fn nothing() -> Failure {
@@ -1410,8 +1411,8 @@ async fn start(
         let commit = habitat.commit_all("What a subthread starts from");
         commit.await.map_err(error_string)?;
     }
-    let files = outpost.find_files(parent, &start.files).await?;
-    let shown = links(&files)?;
+    let files = outpost.collect_transfer_files(parent, &start.files).await?;
+    let shown = file_link_blocks(&files)?;
     let here = Where::Computer { id: outpost.own() };
     let on = start
         .on
@@ -1429,7 +1430,7 @@ async fn start(
     let (shared, from, sending) = if is_in_another {
         (vec![], None, offer(outpost, parent, project, files).await?)
     } else if is_here {
-        let can_see = outpost.can_see(parent)?;
+        let can_see = outpost.file_visibility(parent)?;
         let shared = outpost.share_files((new_id, can_see), &new_id.to_string(), &files)?;
         (shared, None, None)
     } else {

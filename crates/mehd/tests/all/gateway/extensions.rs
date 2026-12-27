@@ -399,7 +399,9 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
     let (session, _reports) = remote.outpost.open(None).await;
     let order = json!({"id": 1, "device": null, "what": "state", "state": state});
-    session.take(serde_json::from_value(order).unwrap()).await;
+    session
+        .handle_request(serde_json::from_value(order).unwrap())
+        .await;
 
     let app = worktree.join("build/Toy.app");
     std::fs::create_dir_all(&app).unwrap();

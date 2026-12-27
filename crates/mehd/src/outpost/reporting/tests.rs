@@ -25,7 +25,7 @@ async fn a_devices_answer_comes_after_what_it_changed() {
             traceparent: None,
             what: what.into(),
         };
-        session.take(order).await;
+        session.handle_request(order).await;
         let mut shown = String::new();
         loop {
             match meh_testing::soon(reports.recv()).await.unwrap() {
@@ -161,7 +161,7 @@ async fn watching_a_thread_replays_its_current_live_status() {
         }
         .into(),
     };
-    session.take(order).await;
+    session.handle_request(order).await;
     loop {
         match meh_testing::soon(reports.recv()).await.unwrap() {
             Report::Live {
@@ -203,7 +203,7 @@ async fn watching_a_thread_replays_live_status_under_backpressure() {
         }
         .into(),
     };
-    session.take(order).await;
+    session.handle_request(order).await;
     loop {
         match meh_testing::soon(reports.recv()).await.unwrap() {
             Report::Live {
