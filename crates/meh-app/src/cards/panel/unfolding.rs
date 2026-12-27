@@ -66,13 +66,22 @@ impl HorizontalScroll {
         }
     }
 
-    fn sync_viewport(&self) {
+    fn sync_viewport_width(&self, width: Pixels) {
         let mut inner = self.inner.get();
-        inner.viewport_width = self.list.viewport_bounds().size.width;
-        let max_x = Self::max_scroll_x_for(inner.content_width, inner.viewport_width);
+        let viewport_width = if width > px(0.) {
+            width
+        } else {
+            self.list.viewport_bounds().size.width
+        };
+        inner.viewport_width = viewport_width;
+        let max_x = Self::max_scroll_x_for(inner.content_width, viewport_width);
         let clamped = inner.offset_x.clamp(-max_x, px(0.));
+        let changed = clamped != inner.offset_x;
         inner.offset_x = clamped;
         self.inner.set(inner);
+        if changed {
+            self.list.splice(0..0, 0);
+        }
     }
 
     fn clamped_offset_x(&self) -> Pixels {
@@ -143,8 +152,10 @@ impl ScrollbarHandle for HorizontalScroll {
     }
 
     fn offset(&self) -> Point<Pixels> {
-        self.sync_viewport();
-        point(self.inner.get().offset_x, px(0.))
+        let inner = self.inner.get();
+        let viewport_width = self.list.viewport_bounds().size.width;
+        let max_x = Self::max_scroll_x_for(inner.content_width, viewport_width);
+        point(inner.offset_x.clamp(-max_x, px(0.)), px(0.))
     }
 
     fn set_offset(&self, offset: Point<Pixels>) {
@@ -427,6 +438,7 @@ pub(super) struct DiffList {
     last_key: Option<DiffListKey>,
     last_files_loaded: usize,
     pending_scroll: Rc<Cell<Option<Point<Pixels>>>>,
+    last_pending_y: Cell<Option<Pixels>>,
 }
 
 impl Default for DiffList {
@@ -448,6 +460,7 @@ impl Default for DiffList {
             last_key: None,
             last_files_loaded: 0,
             pending_scroll: Rc::new(Cell::new(None)),
+            last_pending_y: Cell::new(None),
         }
     }
 }
@@ -462,13 +475,16 @@ impl DiffList {
 
     pub(super) fn set_pending_scroll(&self, offset: Point<Pixels>) {
         self.pending_scroll.set(Some(offset));
+        self.last_pending_y.set(None);
     }
 
     pub(super) fn clear_pending_scroll(&self) {
         self.pending_scroll.set(None);
+        self.last_pending_y.set(None);
     }
 
     pub(super) fn on_wrap_toggled(&mut self) {
+        self.clear_pending_scroll();
         self.scroll_x.reset();
         self.list.remeasure();
     }
@@ -490,7 +506,7 @@ impl DiffList {
         self.last_follow_active = false;
         self.last_key = None;
         self.last_files_loaded = 0;
-        self.pending_scroll.set(None);
+        self.clear_pending_scroll();
     }
 
     fn sync_visible_from_list(&self) {
@@ -594,9 +610,15 @@ impl DiffList {
         }
     }
 
-    fn apply_pending_scroll(&self, wrap: bool, entity: WeakEntity<PanelView>, window: &mut Window) {
+    fn apply_pending_scroll(
+        &self,
+        wrap: bool,
+        has_active_loading: bool,
+        entity: WeakEntity<PanelView>,
+        window: &mut Window,
+    ) {
         if self.list.is_scrollbar_dragging() {
-            self.pending_scroll.set(None);
+            self.clear_pending_scroll();
             return;
         }
         let Some(offset) = self.pending_scroll.get() else {
@@ -611,20 +633,26 @@ impl DiffList {
             });
             return;
         }
+        if let Some(prev_y) = self.last_pending_y.get() {
+            let now_y = self.list.scroll_px_offset_for_scrollbar().y;
+            if (now_y - prev_y).abs() > px(1.) {
+                self.clear_pending_scroll();
+                return;
+            }
+        }
         if offset.y < px(0.) {
             self.list.set_offset_from_scrollbar(point(px(0.), offset.y));
         }
         if !wrap && offset.x < px(0.) {
             self.scroll_x.set_offset(point(offset.x, px(0.)));
         }
-        let has_loading = self
-            .rows
-            .iter()
-            .any(|row| matches!(row, DiffListRow::UnfoldedLoading { .. }));
         let target_y = (-offset.y).max(px(0.));
         let reached = self.list.max_offset_for_scrollbar().y >= target_y;
-        if !has_loading || reached {
-            self.pending_scroll.set(None);
+        if !has_active_loading || reached {
+            self.clear_pending_scroll();
+        } else {
+            self.last_pending_y
+                .set(Some(self.list.scroll_px_offset_for_scrollbar().y));
         }
     }
 }
@@ -984,6 +1012,14 @@ impl PanelView {
         );
 
         if self.diff_list.last_key.as_ref() != Some(&next_key) {
+            if self
+                .diff_list
+                .last_key
+                .as_ref()
+                .is_some_and(|prev| prev.fields != next_key.fields)
+            {
+                self.diff_list.clear_pending_scroll();
+            }
             let mut rows = Vec::new();
             let mut diffs = Vec::new();
             let mut filter_handles = HashMap::new();
@@ -1036,10 +1072,18 @@ impl PanelView {
             }
         }
 
-        self.diff_list
-            .apply_pending_scroll(wrap, cx.entity().downgrade(), window);
+        let has_active_loading = self.diff_list.last_follow_queries.iter().any(|open| {
+            let (now, looked) = self.unfolded_looked_for(open, cx);
+            looked.is_none() && matches!(now, Shows::NotYet { .. })
+        });
+        self.diff_list.apply_pending_scroll(
+            wrap,
+            has_active_loading,
+            cx.entity().downgrade(),
+            window,
+        );
         self.diff_list.sync_visible_from_list();
-        self.diff_list.scroll_x.sync_viewport();
+        self.diff_list.scroll_x.sync_viewport_width(px(ctx.width));
         if self.unfolded.len() > MOST_LIVE_QUERIES {
             self.follow_unfolded(cx);
         }
@@ -1073,12 +1117,12 @@ impl PanelView {
         let capture_pending = self.diff_list.pending_scroll.clone();
         let is_nowrap = self.diff_nowrap;
         let wheel_capture = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
                 let capture_scroll_x = capture_scroll_x.clone();
                 let capture_pending = capture_pending.clone();
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                    if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                         return;
                     }
                     capture_pending.set(None);
@@ -1500,6 +1544,7 @@ impl PanelView {
                             &look,
                             move |_, _, cx| {
                                 toggle_entity.update(cx, |this, cx| {
+                                    this.diff_list.clear_pending_scroll();
                                     if all_open {
                                         let drop_set: HashSet<&Value> = targets.iter().collect();
                                         this.unfolded.retain(|it| !drop_set.contains(it));
@@ -1538,6 +1583,7 @@ impl PanelView {
                 let on_toggle: code::ClickHandler = Box::new(move |_, _, cx| {
                     if let Some(open) = open_for_toggle.clone() {
                         toggle_entity.update(cx, |this, cx| {
+                            this.diff_list.clear_pending_scroll();
                             this.toggle_unfolded(open);
                             this.diff_list.sync_visible_from_list();
                             this.follow_unfolded(cx);
@@ -1889,6 +1935,8 @@ mod tests {
         assert_eq!(scroll.scroll_x(), px(120.));
         scroll.set_content_width(px(60.));
         assert_eq!(scroll.scroll_x(), px(60.));
+        scroll.sync_viewport_width(px(100.));
+        assert_eq!(scroll.scroll_x(), px(0.));
         scroll.reset();
         assert_eq!(scroll.scroll_x(), px(0.));
     }
