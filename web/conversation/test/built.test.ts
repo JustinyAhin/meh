@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SHOWN, VIEW, bundleShown, bundleView } from "../build.mjs";
+import { ICONS } from "../src/frame/icons.ts";
 
 const BUILD = fileURLToPath(new URL("../build.mjs", import.meta.url));
-const MAX_VIEW_CODE_BYTES = 10 * 1024;
+const EXTENSION_TYPES = fileURLToPath(new URL("../../../crates/meh-extensions/meh.d.ts", import.meta.url));
+const MAX_VIEW_CODE_BYTES = 16 * 1024;
 
 test("the page is the same wherever it's built from and to", async (context) => {
   const folder = await mkdtemp(join(tmpdir(), "meh-pages-"));
@@ -42,4 +44,12 @@ test("what goes before a page of an extension stays small", async () => {
   const withoutFonts = (await readFile(VIEW, "utf8")).replaceAll(/@font-face\{[^}]*\}/g, "");
   const size = Buffer.byteLength(withoutFonts);
   assert.ok(size <= MAX_VIEW_CODE_BYTES, `crates/meh-pages/view.html without fonts is ${size} bytes (max ${MAX_VIEW_CODE_BYTES})`);
+});
+
+test("IconName in meh.d.ts matches the bundled extension icons", async () => {
+  const types = await readFile(EXTENSION_TYPES, "utf8");
+  const block = types.match(/export type IconName =([\s\S]*?);/)?.[1];
+  assert.ok(block, "IconName missing from crates/meh-extensions/meh.d.ts");
+  const inTypes = [...block.matchAll(/"([^"]+)"/g)].map(([, name]) => name);
+  assert.deepEqual(inTypes, Object.keys(ICONS));
 });

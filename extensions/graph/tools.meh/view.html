@@ -4,7 +4,6 @@
   button { min-width: 0; min-height: 0; margin: 0; border: 0; border-radius: 0; padding: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: inherit; opacity: 1; transition: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
   :focus { outline: none; }
   :focus-visible { outline: 2px solid var(--meh-focus); outline-offset: 1px; }
-  svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
   #graph { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: var(--meh-radius-card); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
     background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--meh-background), var(--meh-text) 13%) .6px, transparent 1.1px); }
@@ -27,7 +26,7 @@
   .is-quiet .title { font-weight: 400; color: var(--meh-quiet); }
   .detail { -webkit-line-clamp: 1; word-break: break-all; font-size: var(--meh-size-note); line-height: 16px; color: var(--meh-quiet); }
   .tile { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--meh-radius-control); color: var(--its); background: color-mix(in srgb, var(--meh-raised), var(--its) 20%); }
-  .tile svg { width: 15px; height: 15px; }
+  .tile meh-icon { width: 15px; height: 15px; }
   .is-quiet .tile { opacity: .6; }
   .thread { --its: var(--meh-blue); }
   .edits { --its: var(--meh-yellow); }
@@ -35,16 +34,9 @@
   .reads { --its: var(--meh-cyan); }
   .subagent { --its: var(--meh-magenta); }
   .uses { --its: var(--meh-quiet); }
-  .mark { flex: none; display: grid; place-items: center; width: 12px; height: 12px; margin-top: 3px; color: var(--meh-quiet); }
-  .mark .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
-  .mark.running { color: var(--meh-text); animation: flash 2.4s ease-in-out infinite alternate; }
-  .mark.running svg, .mark.waiting svg { stroke-width: 3.2; }
-  .mark.needs-you { color: var(--meh-needs-you); }
-  .mark.failed { color: var(--meh-failed); }
-  .mark.unread { color: var(--meh-news); }
-  @keyframes flash { to { opacity: .3; } }
+  .mark { flex: none; display: grid; place-items: center; width: 12px; height: 12px; margin-top: 3px; font-size: 12px; color: var(--meh-quiet); }
   .pr { flex: none; display: flex; align-items: center; gap: 4px; height: 12px; margin-top: 3px; font-size: var(--meh-size-note); font-variant-numeric: tabular-nums; color: var(--meh-quiet); }
-  .pr svg { color: var(--tone); }
+  .pr meh-mark { width: 12px; height: 12px; }
 
   .question { -webkit-line-clamp: 7; margin-top: 9px; font-size: 13px; }
   .choices { -webkit-line-clamp: 3; margin-top: 4px; color: var(--meh-quiet); font-size: var(--meh-size-note); line-height: 17px; }
@@ -62,7 +54,7 @@
 
   #tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; border-radius: calc(var(--meh-radius-control) + 3px); background: var(--meh-raised-more); cursor: default; }
   .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--meh-radius-control); color: var(--meh-quiet); }
-  .tool svg { width: 16px; height: 16px; }
+  .tool meh-icon { width: 16px; height: 16px; }
   .tool[aria-pressed="true"] { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 10%); }
   @media (hover: hover) { .tool:hover { color: var(--meh-text); background: color-mix(in srgb, var(--meh-raised-more), var(--meh-text) 8%); } }
   @media (pointer: coarse) { .tool { width: 40px; height: 40px; } }
@@ -87,8 +79,8 @@
   .todo .in-progress { color: var(--meh-text); }
   .todo .done { text-decoration: line-through; }
   .step { display: flex; align-items: center; gap: 8px; height: 26px; font-size: 12.5px; }
-  .step svg { width: 13px; height: 13px; color: var(--its); }
-  .step.has-failed svg { color: var(--meh-failed); }
+  .step meh-icon { width: 13px; height: 13px; color: var(--its); }
+  .step.has-failed meh-icon { color: var(--meh-failed); }
   .step span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .step i { font-style: normal; color: var(--meh-quiet); }
 
@@ -97,7 +89,6 @@
   #time canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   #time span { position: absolute; top: 8px; width: 60px; border-radius: 5px; background: var(--meh-raised-more); color: var(--meh-quiet); font-size: var(--meh-size-note); text-align: center; }
   #time span:empty { display: none; }
-  @media (prefers-reduced-motion: reduce) { .mark.running { animation: none; } }
 </style>
 <div id="graph" role="group" aria-label="Graph" tabindex="0">
   <canvas id="lines" aria-hidden="true"></canvas>

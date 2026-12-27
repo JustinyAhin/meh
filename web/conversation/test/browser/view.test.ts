@@ -282,3 +282,148 @@ test("controls look native by default and unlayered page styles win", async () =
   assert.ok(m.phone.fontSize >= 16, `mobile tel input font size was ${m.phone.fontSize}`);
   assert.ok(m.day.fontSize >= 16, `mobile date input font size was ${m.day.fontSize}`);
 });
+
+test("meh-icon and meh-mark render built-in icons, thread states, and PR statuses", async () => {
+  const html = `
+    <style>
+      #hidden-icon, #hidden-mark { display: block; }
+    </style>
+    <meh-icon id="copy" name="copy"></meh-icon>
+    <meh-icon id="labeled" name="check" label="Saved"></meh-icon>
+    <meh-icon id="missing" name="not-an-icon"></meh-icon>
+    <meh-icon id="proto-icon" name="toString"></meh-icon>
+    <meh-icon id="hidden-icon" name="x" hidden></meh-icon>
+    <meh-mark id="needs" state="needs_you"></meh-mark>
+    <meh-mark id="failed" state="failed"></meh-mark>
+    <meh-mark id="unread" state="unread"></meh-mark>
+    <meh-mark id="working" state="working"></meh-mark>
+    <meh-mark id="later" state="later"></meh-mark>
+    <meh-mark id="quiet" state="quiet"></meh-mark>
+    <meh-mark id="decorative" state="failed" label=""></meh-mark>
+    <meh-mark id="aria-hidden" state="failed" label="Visible" aria-hidden="true"></meh-mark>
+    <meh-mark id="host-labeled" state="needs_you" aria-label="Custom"></meh-mark>
+    <meh-mark id="proto-state" state="hasOwnProperty"></meh-mark>
+    <meh-mark id="proto-pr" pr="toString"></meh-mark>
+    <meh-mark id="pr-fail" pr="checks_failed"></meh-mark>
+    <meh-mark id="pr-draft" pr="draft" draft></meh-mark>
+    <meh-mark id="pr-draft-fail" pr="checks_failed" draft></meh-mark>
+    <meh-mark id="pr-draft-conflict" pr="conflicts" draft></meh-mark>
+    <meh-mark id="pr-merged" pr="merged"></meh-mark>
+    <meh-mark id="pr-queued" pr="queued"></meh-mark>
+    <meh-mark id="hidden-mark" state="unread" hidden></meh-mark>
+  `;
+  const ids = [
+    "copy", "labeled", "missing", "proto-icon", "hidden-icon",
+    "needs", "failed", "unread", "working", "later", "quiet",
+    "decorative", "aria-hidden", "host-labeled", "proto-state", "proto-pr",
+    "pr-fail", "pr-draft", "pr-draft-fail", "pr-draft-conflict", "pr-merged", "pr-queued", "hidden-mark",
+  ];
+  const inspectAll = (page: Page) =>
+    page.tab.inFrame<Record<string, any>>(`
+      const inspect = (id) => {
+        const host = document.querySelector("#" + id);
+        const inner = host.shadowRoot?.firstElementChild;
+        const style = inner ? getComputedStyle(inner) : null;
+        return {
+          display: getComputedStyle(host).display,
+          tag: inner?.tagName ?? null,
+          cls: inner?.getAttribute("class") ?? null,
+          d: inner?.querySelector("path")?.getAttribute("d") ?? null,
+          role: inner?.getAttribute("role") ?? null,
+          label: inner?.getAttribute("aria-label") ?? null,
+          hidden: inner?.getAttribute("aria-hidden") ?? null,
+          color: style?.color ?? null,
+          animation: style?.animationName ?? null,
+        };
+      };
+      return Object.fromEntries(${JSON.stringify(ids)}.map((id) => [id, inspect(id)]));
+    `);
+
+  const page = await pages.open({ code: "", html });
+  const got = await inspectAll(page);
+  assert.deepEqual(page.tab.errors, []);
+
+  assert.equal(got.copy.tag, "svg");
+  assert.equal(got.copy.hidden, "true");
+  assert.equal(got.copy.role, null);
+  assert.ok(got.copy.d?.length > 10);
+  assert.equal(got.labeled.role, "img");
+  assert.equal(got.labeled.label, "Saved");
+  assert.equal(got.missing.tag, null);
+  assert.equal(got["proto-icon"].tag, null);
+  assert.equal(got["hidden-icon"].display, "none");
+
+  assert.equal(got.needs.tag, "SPAN");
+  assert.equal(got.needs.cls, "dot");
+  assert.equal(got.needs.role, "img");
+  assert.equal(got.needs.label, "Needs you");
+  assert.equal(got.needs.color, "rgb(240, 179, 65)");
+  assert.equal(got.failed.label, "Failed");
+  assert.equal(got.failed.color, "rgb(239, 123, 98)");
+  assert.equal(got.unread.label, "Unread");
+  assert.equal(got.unread.color, "rgb(124, 196, 220)");
+
+  assert.equal(got.working.tag, "svg");
+  assert.equal(got.working.cls, "ring working");
+  assert.equal(got.working.label, "Working");
+  assert.equal(got.working.animation, "flash");
+
+  assert.equal(got.later.tag, "svg");
+  assert.equal(got.later.cls, "ring later");
+  assert.equal(got.later.label, "Later");
+
+  assert.equal(got.quiet.tag, null);
+  assert.equal(got.decorative.hidden, "true");
+  assert.equal(got.decorative.role, null);
+  assert.equal(got["aria-hidden"].hidden, "true");
+  assert.equal(got["aria-hidden"].role, null);
+  assert.equal(got["host-labeled"].hidden, "true");
+  assert.equal(got["host-labeled"].role, null);
+  assert.equal(got["proto-state"].tag, null);
+  assert.equal(got["proto-pr"].tag, null);
+  assert.equal(got["hidden-mark"].display, "none");
+
+  assert.equal(got["pr-fail"].color, "rgb(239, 123, 98)");
+  assert.equal(got["pr-fail"].label, "Checks failed");
+  assert.equal(got["pr-draft"].label, "Draft");
+  assert.equal(got["pr-draft-fail"].color, "rgb(239, 123, 98)");
+  assert.equal(got["pr-draft-fail"].label, "Draft, checks failed");
+  assert.notEqual(got["pr-draft-fail"].d, got["pr-fail"].d);
+  assert.equal(got["pr-draft-conflict"].color, "rgb(239, 123, 98)");
+  assert.equal(got["pr-draft-conflict"].label, "Draft, has conflicts");
+  assert.notEqual(got["pr-draft-conflict"].d, got["pr-draft-fail"].d);
+  assert.equal(got["pr-merged"].color, "rgb(182, 156, 242)");
+  assert.equal(got["pr-merged"].label, "Merged");
+  assert.equal(got["pr-queued"].color, "rgb(240, 179, 65)");
+  assert.equal(got["pr-queued"].label, "In the merge queue");
+
+  const updated = await page.tab.inFrame<{ d: string | null; label: string | null; markLabel: string | null; markColor: string }>(`
+    const icon = document.querySelector("#copy");
+    icon.name = "check";
+    icon.label = "Done";
+    const mark = document.querySelector("#pr-fail");
+    mark.pr = "merged";
+    mark.draft = false;
+    const svg = icon.shadowRoot.firstElementChild;
+    const markSvg = mark.shadowRoot.firstElementChild;
+    return {
+      d: svg.querySelector("path").getAttribute("d"),
+      label: svg.getAttribute("aria-label"),
+      markLabel: markSvg.getAttribute("aria-label"),
+      markColor: getComputedStyle(markSvg).color,
+    };
+  `);
+  assert.equal(updated.d, got.labeled.d);
+  assert.equal(updated.label, "Done");
+  assert.equal(updated.markLabel, "Merged");
+  assert.equal(updated.markColor, "rgb(182, 156, 242)");
+
+  await page.tab.wantsLessMotion();
+  const workingAnimation = await page.tab.inFrame<string>("return getComputedStyle(document.querySelector('#working').shadowRoot.firstElementChild).animationName");
+  assert.equal(workingAnimation, "none");
+
+  const light = await pages.open({ code: "", html, theme: "light" });
+  const lightGot = await inspectAll(light);
+  assert.equal(lightGot.needs.color, "rgb(184, 117, 3)");
+  assert.equal(lightGot["pr-merged"].color, "rgb(116, 70, 194)");
+});

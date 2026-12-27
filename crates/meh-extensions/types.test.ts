@@ -1,4 +1,4 @@
-import { extension, ui, type Account, type Asks, type Box, type Button, type ClickedThread, type Extension, type Meh, type Motion, type OpenTarget, type Page, type Platform, type Project, type Radius, type Row, type Size, type Theme } from "meh";
+import { extension, ui, type Account, type Asks, type Box, type Button, type ClickedThread, type Extension, type IconName, type Meh, type Motion, type OpenTarget, type Page, type Platform, type Project, type Radius, type Row, type Size, type Theme } from "meh";
 
 const asks = ui.button("Rename", "renames", { ask: { label: "Name" } });
 const plain: Button = ui.button("Send", "sends", { about: 1 });
@@ -132,8 +132,9 @@ ui.button("Go", "goes", { about: () => 1 });
 export const saves = (thread: ClickedThread) => thread.save({ files: ["a", "b"] as const, only });
 
 export type Importable = [import("meh").Plain, import("meh").RunState, import("meh").State, import("meh/test").MockThread];
-export type DesignTokens = [Radius, Size, Motion];
+export type DesignTokens = [Radius, Size, Motion, IconName];
 const _radius: Radius = "--meh-radius-control";
 const _size: Size = "--meh-control-height";
 const _motion: Motion = "--meh-duration-quick";
-void [_radius, _size, _motion];
+const _icon: IconName = "copy";
+void [_radius, _size, _motion, _icon];

@@ -200,6 +200,37 @@ declare module "meh" {
   export type Radius = "--meh-radius-control" | "--meh-radius-card" | "--meh-radius-popup" | "--meh-radius-frame";
   export type Size = "--meh-size-title" | "--meh-size-heading" | "--meh-size-body" | "--meh-size-control" | "--meh-size-note" | "--meh-size-code" | "--meh-control-height";
   export type Motion = "--meh-duration-quick" | "--meh-duration-usual" | "--meh-duration-slow" | "--meh-easing";
+  export type IconName =
+    | "arrow-up-right"
+    | "asterisk"
+    | "bot"
+    | "check"
+    | "chevron-down"
+    | "chevron-right"
+    | "circle-stop"
+    | "copy"
+    | "external-link"
+    | "file-text"
+    | "folder"
+    | "git-branch"
+    | "git-merge"
+    | "git-merge-conflict"
+    | "git-pull-request"
+    | "git-pull-request-arrow"
+    | "git-pull-request-closed"
+    | "git-pull-request-draft"
+    | "list-filter"
+    | "locate-fixed"
+    | "maximize"
+    | "minus"
+    | "pencil"
+    | "play"
+    | "plus"
+    | "refresh-cw"
+    | "search"
+    | "terminal"
+    | "wrench"
+    | "x";
 }
 
 declare module "meh/test" {

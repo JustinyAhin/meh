@@ -1,4 +1,5 @@
 import type { PageEvent, PageRequest, Platform, Theme } from "../proto.ts";
+import "./elements.ts";
 import { MAX_MESSAGE_BYTES, MAX_STATE_BYTES } from "./limits.ts";
 
 type Json = unknown;

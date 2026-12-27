@@ -22,8 +22,8 @@ const BUILT_INTO_NOTHING = [
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd', 'meh-claude'] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
-  { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/frame\/tokens\.css|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
-  { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
+  { files: /^web\/conversation\/(src\/proto\.ts|src\/frame\/limits\.ts|src\/frame\/tokens\.css|src\/frame\/pr-status\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
+  { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs|extension-icons\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|thread_activity\.d\.ts|plugin\.schema\.json|starter\/|examples\/)/, crates: ['mehd'] },
   { files: /^crates\/meh-extensions\/parts\.json$/, crates: [APP, 'meh-client', 'meh-phone'] },
   { files: /^crates\/meh-extensions\/pages\.json$/, crates: ['meh-client', 'meh-phone'], browser: true },
@@ -207,6 +207,7 @@ const quickChecks = () => [
   run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
   run('extension sandbox types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions/tsconfig.main.json']),
+  run('extension icons', ['node', 'scripts/extension-icons.mjs', '--check']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
   run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),

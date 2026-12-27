@@ -1,4 +1,4 @@
-import type { ActivityGroup, ActivityGroupDetails, ActivityStep, Change, Meh, Subagent, SubagentDetails, ThreadActivity, ThreadDetails } from "meh";
+import type { ActivityGroup, ActivityGroupDetails, ActivityStep, Change, IconName, Meh, State, Subagent, SubagentDetails, ThreadActivity, ThreadDetails } from "meh";
 import type { Data } from "./main";
 
 declare const meh: Meh<Data, SavedState>;
@@ -44,29 +44,8 @@ const [NARROW_WIDTH, DETAILS_WIDTH] = [460, 308];
 const [LANE_HEIGHT, MAX_LANES, LANE_GAP_DIVISOR, HANDLE_SIZE, NOW_THRESHOLD] = [3.6, 8, 120, 10, 0.993];
 const [MINUTE, HOUR, DAY] = [60_000, 3_600_000, 86_400_000];
 
-const ICONS = {
-  thread: "M12 5v14M18.065 8.496l-12.125 7M5.94 8.504l12.125 7",
-  edits: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4",
-  runs: "M12 19h8M4 17l6-6-6-6",
-  reads: "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2zM14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8",
-  subagent: "M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2",
-  uses: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z",
-  running: "M1.6 12a10.4 10.4 0 1 0 20.8 0a10.4 10.4 0 1 0-20.8 0",
-  waiting: "M8.786 2.109A10.4 10.4 0 0 1 15.214 2.109M18.959 4.271A10.4 10.4 0 0 1 22.173 9.838M22.173 14.162A10.4 10.4 0 0 1 18.959 19.729M15.214 21.891A10.4 10.4 0 0 1 8.786 21.891M5.041 19.729A10.4 10.4 0 0 1 1.827 14.162M1.827 9.838A10.4 10.4 0 0 1 5.041 4.271",
-  done: "M20 6 9 17l-5-5",
-  stopped: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z",
-  open: "M7 7h10v10M7 17 17 7",
-  close: "M18 6 6 18M6 6l12 12",
-  only: "M2 5h20M6 12h12M9 19h6",
-  find: "M2 12h3M19 12h3M12 2v3M12 19v3M5 12a7 7 0 1 0 14 0a7 7 0 1 0-14 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
-  whole: "M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3",
-  pr: "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M13 6h3a2 2 0 0 1 2 2v7M6 9v12",
-  pr_draft: "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18 6V5M18 11v-1M6 9v12",
-  pr_merged: "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M6 21V9a9 9 0 0 0 9 9",
-  pr_closed: "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15.5 3.5l5 5M15.5 8.5l5-5M18 11.62V15M6 9v12",
-  pr_conflicts: "M15 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 6h4a2 2 0 0 1 2 2v7M6 12v9M8.5 3.5l-5 5M8.5 8.5l-5-5",
-  pr_queued: "M2 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 9v12M16 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 9l-3-3 3-3M12 6h5a2 2 0 0 1 2 2v7",
-};
+const KIND_ICON: Record<Kind, IconName> = { thread: "asterisk", edits: "pencil", runs: "terminal", reads: "file-text", subagent: "bot", uses: "wrench" };
+const MARK_STATE: Partial<Record<BoxState, State>> = { running: "working", "needs-you": "needs_you", failed: "failed", waiting: "later", unread: "unread" };
 const STATE_LABELS: Record<BoxState, string> = { running: "running", "needs-you": "needs you", failed: "failed", waiting: "waiting", unread: "unread", done: "done", stopped: "stopped" };
 const FAILING_STATUSES: PullRequest["status"][] = ["conflicts", "checks_failed", "changes_requested", "dequeued"];
 const KIND_OF_STEP: Record<StepKind, Kind> = { read: "reads", search: "reads", edit: "edits", run: "runs", other: "uses" };
@@ -83,14 +62,14 @@ const make = (name: string, className: string, ...inside: (Node | string)[]) => 
   it.append(...inside);
   return it;
 };
-const icon = (name: keyof typeof ICONS) => {
-  const space = "http://www.w3.org/2000/svg";
-  const it = document.createElementNS(space, "svg");
-  const path = document.createElementNS(space, "path");
-  it.setAttribute("viewBox", "0 0 24 24");
-  it.setAttribute("aria-hidden", "true");
-  path.setAttribute("d", ICONS[name]);
-  it.append(path);
+const icon = (name: IconName) => {
+  const it = document.createElement("meh-icon");
+  it.setAttribute("name", name);
+  return it;
+};
+const mark = (attributes: Record<string, string | undefined>) => {
+  const it = document.createElement("meh-mark");
+  for (const [name, value] of Object.entries(attributes)) if (value !== undefined) it.setAttribute(name, value);
   return it;
 };
 const button = (className: string, name: string, onClick: () => void, ...inside: (Node | string)[]) => {
@@ -424,8 +403,11 @@ const computeLayout = () => {
   edges = all.edges.sort((one, other) => one.priority - other.priority);
 };
 
-const stateIcon = (state: BoxState) => make("span", `mark ${state}`, state === "running" || state === "waiting" || state === "done" || state === "stopped" ? icon(state) : make("span", "dot"));
-const kindIcon = (kind: Kind) => make("span", `tile ${kind}`, icon(kind));
+const stateIcon = (state: BoxState) => {
+  const its = MARK_STATE[state];
+  return make("span", `mark ${state}`, its ? mark({ state: its, label: "" }) : icon(state === "stopped" ? "circle-stop" : "check"));
+};
+const kindIcon = (kind: Kind) => make("span", `tile ${kind}`, icon(KIND_ICON[kind]));
 const changeCount = (className: string, sign: string, amount: number) => (amount > 0 ? [make("b", className, `${sign}${amount}`)] : []);
 const fileRow = ({ path, added, removed }: Change, showPath = false) => {
   const row = make("div", "file", make("span", "", showPath ? path : fileName(path)), ...changeCount("added", "+", added), ...changeCount("removed", "−", removed));
@@ -435,17 +417,13 @@ const fileRow = ({ path, added, removed }: Change, showPath = false) => {
 const planBar = ({ done, in_progress, total }: NonNullable<ThreadActivity["plan"]>) =>
   make("div", "plan", ...Array.from({ length: total }, (_, index) => make("i", index < done ? "done" : index < done + in_progress ? "in-progress" : "")));
 const choiceList = (choices: string[]) => (choices.length ? [make("div", "choices", choices.join(" · "))] : []);
-const isDraft = ({ state, status }: PullRequest) => state === "draft" && status !== "conflicts";
 const pullRequestBadge = (all: PullRequest[], amount: string) => {
   const first = all[0];
   if (!first) return [];
   const isPassing = !all.some((it) => FAILING_STATUSES.includes(it.status));
   const status = !amount ? first.status : !isPassing ? "checks_failed" : first.state === "merged" ? "merged" : "open";
-  const name = !amount && isDraft(first) ? "pr_draft" : status === "merged" || status === "closed" || status === "conflicts" ? (`pr_${status}` as const) : status === "queued" || status === "auto_merge" ? "pr_queued" : "pr";
-  const tone = FAILING_STATUSES.includes(status) ? "failed" : status === "merged" ? "magenta" : status === "queued" ? "needs-you" : ["ready", "behind", "auto_merge"].includes(status) ? "green" : "quiet";
-  const badge = make("span", "pr", icon(name), amount);
-  badge.style.setProperty("--tone", `var(--meh-${tone})`);
-  return [badge];
+  const draft = !amount && first.state === "draft" ? { draft: "" } : {};
+  return [make("span", "pr", mark({ pr: status, label: "", ...draft }), amount)];
 };
 const subtitleOf = (it: Box) => (isQuiet(it.state) && it.body ? it.body : it.detail);
 const accessibleLabel = (it: Box) => [it.title, STATE_LABELS[it.state], it.question?.text ?? it.detail].filter(Boolean).join(", ");
@@ -761,7 +739,7 @@ const textBlock = (className: string, text: string | undefined) => (text ? [make
 const stepList = (steps: ActivityStep[], omitted = 0) => {
   const rows = steps.map((it) => {
     const kind = KIND_OF_STEP[it.kind];
-    const row = make("div", `step ${kind} ${it.failed ? "has-failed" : ""}`, icon(kind), make("span", "", it.description ?? it.target), make("i", "", stepDuration(it)));
+    const row = make("div", `step ${kind} ${it.failed ? "has-failed" : ""}`, icon(KIND_ICON[kind]), make("span", "", it.description ?? it.target), make("i", "", stepDuration(it)));
     row.title = it.target;
     return row;
   });
@@ -811,8 +789,8 @@ const renderDetails = () => {
   const focusedLabel = document.activeElement?.getAttribute("aria-label");
   const hasFocus = details.contains(document.activeElement);
   const about = make("div", "about", ...(it.kind === "thread" ? threadDetails(it, threadsDetails) : groupDetails(it, step)));
-  const openButton = it.kind === "thread" ? [button("tool", "Open the thread", () => void meh.open({ thread: it.thread }).catch(() => {}), icon("open"))] : [];
-  const closeButton = button("tool", "Close", () => select(undefined), icon("close"));
+  const openButton = it.kind === "thread" ? [button("tool", "Open the thread", () => void meh.open({ thread: it.thread }).catch(() => {}), icon("arrow-up-right"))] : [];
+  const closeButton = button("tool", "Close", () => select(undefined), icon("x"));
   const names = make("div", "names", make("div", "title", it.title), make("div", "duration", stateIcon(it.state), durationText(it)));
   details.replaceChildren(make("div", "head", kindIcon(it.kind), names, make("div", "actions", ...openButton, closeButton)), about);
   details.dataset["id"] = it.id;
@@ -847,10 +825,10 @@ const update = () => {
   if (focused && document.activeElement === document.body) cards.get(focused)?.element.focus({ preventScroll: true });
 };
 
-const TOOLS: [keyof typeof ICONS, string, () => void][] = [
-  ["only", "Only what runs", () => ((activeOnly = !activeOnly), showRunning())],
-  ["find", "Go to what runs (J)", () => showRunning()],
-  ["whole", "See it all (0)", () => showAll()],
+const TOOLS: [IconName, string, () => void][] = [
+  ["list-filter", "Only what runs", () => ((activeOnly = !activeOnly), showRunning())],
+  ["locate-fixed", "Go to what runs (J)", () => showRunning()],
+  ["maximize", "See it all (0)", () => showAll()],
 ];
 const showRunning = () => {
   [follow, selectedTime] = ["running", undefined];

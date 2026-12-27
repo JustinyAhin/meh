@@ -55,6 +55,7 @@ use ts_rs::{Config, TS, TypeVisitor};
 
 const TYPES: &str = "../../web/conversation/src/proto.ts";
 const STATUSES: &str = "../../web/conversation/src/pr-status.ts";
+const PR_STATUS_FOR_EXTENSIONS: &str = "../../web/conversation/src/frame/pr-status.ts";
 const LIMITS_OF_A_PAGE: &str = "../../web/conversation/src/frame/limits.ts";
 const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
 const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
@@ -323,6 +324,34 @@ import type {{ PrStatus, Tone }} from \"./proto.ts\";
 
 export const PR: Record<PrStatus, {{ icon: IconName; tone: Tone; says: string }}> = {{
 {lines}}};
+"
+    )
+}
+
+fn pr_status_for_extensions() -> String {
+    let lines = PrStatus::ALL.map(|status| {
+        let key = json!(MergeStatus::from(status));
+        let key = key.as_str().unwrap();
+        let icon = json!(icon(status));
+        let color = match tone(status) {
+            Tone::Failed => "failed",
+            Tone::Quiet => "quiet",
+            Tone::Open => "green",
+            Tone::Queued => "needs-you",
+            Tone::Merged => "magenta",
+        };
+        let color = json!(color);
+        let says = json!(status.words());
+        format!("  {key}: [{icon}, {color}, {says}],\n")
+    });
+    let lines = lines.concat();
+    format!(
+        "import type {{ IconName }} from \"./icons.ts\";
+
+export const PR_STATUS = {{
+{lines}}} as const satisfies Record<string, readonly [IconName, string, string]>;
+
+export type PrStatusName = keyof typeof PR_STATUS;
 "
     )
 }
@@ -1110,6 +1139,7 @@ fn a_page_of_an_extension_has_the_limits_of_the_gateway() {
 #[test]
 fn the_page_draws_a_pull_request_as_the_apps_do() {
     is_up_to_date(STATUSES, &statuses());
+    is_up_to_date(PR_STATUS_FOR_EXTENSIONS, &pr_status_for_extensions());
 }
 
 #[test]

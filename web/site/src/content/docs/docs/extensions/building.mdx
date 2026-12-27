@@ -480,10 +480,12 @@ activity after `main.ts` finishes, so `main.ts` never gets it. An account page c
 
 It's what goes in the body of the page. It starts without a margin, with the panel's background, meh's font and text color, and
 styled `button` (including `aria-pressed`, `.meh-primary`, and `.meh-quiet`), `input`, `textarea`, `select`, and `progress` controls
-inside `@layer meh` so your own CSS overrides them cleanly. `Color`, `Font`, `Radius`, `Size`, and `Motion` in
-[`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts) name the CSS variables you can use, which follow
-the theme, platform, and reduced-motion preference. A script or a handler such as `onclick` in the HTML doesn't run: all code goes into
-`view.ts`.
+inside `@layer meh` so your own CSS overrides them cleanly. Two custom elements are built in: `<meh-icon name="copy">` draws one of
+meh's icons (listed in `IconName`, decorative unless you pass `label`), and `<meh-mark state="working">` or
+`<meh-mark pr="checks_failed" draft>` draws a thread state or pull request status mark matching the rest of meh. `Color`, `Font`,
+`Radius`, `Size`, and `Motion` in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts) name the CSS
+variables you can use, which follow the theme, platform, and reduced-motion preference. A script or a handler such as `onclick` in the
+HTML doesn't run: all code goes into `view.ts`.
 
 ### view.ts
 
