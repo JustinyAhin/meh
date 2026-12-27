@@ -325,7 +325,11 @@ impl Peer {
     }
 
     pub fn refuse(&self, id: Value, method: &str) -> Result<(), RpcError> {
-        let error = json!({"code": NO_METHOD, "message": format!("meh doesn't support {method}")});
+        self.fail(id, NO_METHOD, format!("meh doesn't support {method}"))
+    }
+
+    pub fn fail(&self, id: Value, code: i64, message: impl Into<String>) -> Result<(), RpcError> {
+        let error = json!({"code": code, "message": message.into()});
         self.send(json!({"id": id, "error": error}))
     }
 

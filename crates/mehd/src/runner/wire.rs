@@ -439,6 +439,8 @@ pub enum RunnerRequest {
         run_id: RunId,
         question: QuestionId,
         answer: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dismissed: bool,
     },
     Interrupt {
         run_id: RunId,
@@ -1212,6 +1214,16 @@ mod tests {
                 run_id: "r1".to_owned(),
                 question,
                 answer: "Yes".to_owned(),
+                dismissed: false,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"answer","run_id":"r1","question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","answer":"No","dismissed":true}"#,
+            &RunnerRequest::Answer {
+                run_id: "r1".to_owned(),
+                question,
+                answer: "No".to_owned(),
+                dismissed: true,
             },
         );
         assert_wire_json(

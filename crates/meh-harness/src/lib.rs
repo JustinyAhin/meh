@@ -1,4 +1,5 @@
 pub mod background;
+pub mod elicitation;
 pub mod model_service;
 pub mod models;
 pub mod notes;
@@ -384,6 +385,9 @@ pub trait LiveAgent: Send + Sync {
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent>;
+    fn dismiss<'a>(&'a self, question: QuestionId, note: &'a str) -> Reply<'a, (), NotSent> {
+        self.answer(question, note)
+    }
     fn may_begin_what_it_hasnt_read(&self) -> bool;
     fn can_rest(&self) -> bool;
 }

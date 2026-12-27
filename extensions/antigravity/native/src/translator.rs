@@ -14,7 +14,10 @@ use meh_proto::{
 };
 use pace::Pace;
 use serde_json::{Map, Value};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 const MEHS_SERVERS: [&str; 2] = [CONNECTORS, MEH];
 
@@ -46,6 +49,7 @@ pub struct Translator {
     said: Option<Said>,
     thought: ThoughtLine,
     calls: HashMap<String, Map<String, Value>>,
+    elicited_calls: HashSet<String>,
     used: Usage,
     pace: Pace,
     end: Result<TurnEnd, RpcError>,
@@ -59,11 +63,16 @@ impl Translator {
             said: None,
             thought: ThoughtLine::default(),
             calls: HashMap::new(),
+            elicited_calls: HashSet::new(),
             used: Usage::default(),
             pace: Pace::default(),
             end: Ok(TurnEnd::Finished),
             was_blocked: false,
         }
+    }
+
+    pub fn mark_elicited(&mut self, tool_call_id: &str) {
+        self.elicited_calls.insert(tool_call_id.to_owned());
     }
 
     pub fn begins(&mut self, asked_ms: u64) {
@@ -237,16 +246,20 @@ impl Translator {
 
     fn leave_calls(&mut self) -> Vec<Output> {
         let calls = std::mem::take(&mut self.calls);
+        let elicited = std::mem::take(&mut self.elicited_calls);
         let mut open: Vec<_> = calls
             .iter()
-            .filter(|(_, call)| status(call) == StepStatus::Running)
+            .filter(|(id, call)| {
+                status(call) == StepStatus::Running
+                    && !(call.get("name").and_then(Value::as_str) == Some("ask_question")
+                        && elicited.contains(id.as_str()))
+            })
             .collect();
         open.sort_by_key(|(id, _)| *id);
-        let left = open.into_iter().filter_map(|(id, call)| {
-            let mut step = self.read(id, call)?;
-            step.status = StepStatus::Failed;
-            Some(Output::Event(EventKind::Step(step)))
-        });
+        let left = open
+            .into_iter()
+            .filter_map(|(id, call)| self.read(id, call, StepStatus::Failed))
+            .map(|step| Output::Event(EventKind::Step(step)));
         left.collect()
     }
 
@@ -257,7 +270,7 @@ impl Translator {
         if known.is_none() && !is_named {
             return None;
         }
-        let before = known.and_then(|call| self.read(id, call));
+        let before = known.and_then(|call| self.read(id, call, status(call)));
         let was = known.map(status);
         let mut call = known.cloned().unwrap_or_default();
         for (key, value) in update.as_object()? {
@@ -269,7 +282,7 @@ impl Translator {
         if was != Some(is) {
             self.pace.runs(id, is == StepStatus::Running, now_ms);
         }
-        let after = self.read(id, &call);
+        let after = self.read(id, &call, is);
         self.calls.insert(id.to_owned(), call);
         let after = after?;
         let is_news = before.is_none_or(|before| {
@@ -278,13 +291,19 @@ impl Translator {
         is_news.then_some(Output::Event(EventKind::Step(after)))
     }
 
-    fn read(&self, id: &str, call: &Map<String, Value>) -> Option<Step> {
+    fn read(&self, id: &str, call: &Map<String, Value>, step_status: StepStatus) -> Option<Step> {
         let text = |key: &str| call.get(key).and_then(Value::as_str).unwrap_or_default();
         let input = |keys: &[&str]| {
             let input = call.get("rawInput")?;
             keys.iter().find_map(|key| input[*key].as_str())
         };
         let (kind, name, title) = (text("kind"), text("name"), text("title"));
+        if name == "ask_question"
+            && (step_status == StepStatus::Running
+                || (step_status == StepStatus::Done && self.elicited_calls.contains(id)))
+        {
+            return None;
+        }
         let called = input(&["ServerName"]).map(|server| {
             let tool = input(&["ToolName"]).unwrap_or(title);
             (server, tool)
@@ -341,7 +360,7 @@ impl Translator {
             id: id.to_owned(),
             kind,
             subject,
-            status: status(call),
+            status: step_status,
             files,
             result: result(call),
             helper: None,
@@ -685,6 +704,7 @@ mod tests {
         let of = |server: &str| json!({"ServerName": server, "ToolName": "find"});
         assert!(call(of("meh"), "call_mcp_tool").is_empty());
         assert!(call(json!({}), "mcp_meh_user_ask").is_empty());
+        assert!(call(json!({}), "ask_question").is_empty());
         let skill = json!({"ServerName": "meh", "ToolName": "skill_load"});
         assert_eq!(step(call(skill, "call_skill")).subject, "skill_load");
         for (name, subject) in [
@@ -694,6 +714,74 @@ mod tests {
             assert_eq!(step(call(json!({}), name)).subject, subject);
         }
         assert_eq!(step(call(of("linear"), "call_mcp")).subject, "linear.find");
+    }
+
+    #[test]
+    fn ask_question_hides_running_and_elicited_done_but_keeps_failed_and_legacy() {
+        let mut agent = translator();
+        agent.mark_elicited("q_elicit");
+        let elicited_done = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "q_elicit",
+            "name": "ask_question",
+            "title": "ask_question",
+            "kind": "other",
+            "status": "completed",
+        });
+        assert!(agent.update(&elicited_done, NOW).is_empty());
+        let legacy_done = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "q_legacy",
+            "name": "ask_question",
+            "title": "ask_question",
+            "kind": "other",
+            "status": "completed",
+            "rawOutput": {"output": "asked in chat"},
+        });
+        assert_eq!(
+            step(agent.update(&legacy_done, NOW)).subject,
+            "ask_question"
+        );
+        let failed = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "q_elicit",
+            "name": "ask_question",
+            "title": "ask_question",
+            "kind": "other",
+            "status": "failed",
+            "rawOutput": {"error": "timed out"},
+        });
+        assert_eq!(step(agent.update(&failed, NOW)).status, StepStatus::Failed);
+
+        let unfinished_legacy = json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "q_unfinished_legacy",
+            "name": "ask_question",
+            "title": "ask_question",
+            "kind": "other",
+            "status": "in_progress",
+        });
+        let unfinished_elicited = json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "q_unfinished_elicited",
+            "name": "ask_question",
+            "title": "ask_question",
+            "kind": "other",
+            "status": "in_progress",
+        });
+        assert!(agent.update(&unfinished_legacy, NOW).is_empty());
+        assert!(agent.update(&unfinished_elicited, NOW).is_empty());
+        agent.mark_elicited("q_unfinished_elicited");
+        let left: Vec<Step> = events(agent.finish(false, NOW))
+            .into_iter()
+            .filter_map(|event| match event {
+                EventKind::Step(step) => Some(step),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(left[0].id, "q_unfinished_legacy");
+        assert_eq!(left[0].status, StepStatus::Failed);
     }
 
     #[test]

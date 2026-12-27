@@ -133,6 +133,9 @@ pub trait Session: Send + Sync {
     }
     fn may_go_on(&self) {}
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent>;
+    fn dismiss<'a>(&'a self, question: QuestionId, note: &'a str) -> Reply<'a, (), NotSent> {
+        self.answer(question, note)
+    }
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome>;

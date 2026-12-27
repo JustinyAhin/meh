@@ -1391,6 +1391,31 @@ struct RemoteSession {
     runners: Weak<Runners>,
 }
 
+impl RemoteSession {
+    fn send_answer<'a>(
+        &'a self,
+        question: QuestionId,
+        answer: &'a str,
+        dismissed: bool,
+    ) -> Reply<'a, (), NotSent> {
+        let req = RunnerRequest::Answer {
+            run_id: self.run_id.clone(),
+            question,
+            answer: answer.to_owned(),
+            dismissed,
+        };
+        Box::pin(async move {
+            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::Ok) => Ok(()),
+                Ok(RunnerReply::SendResult { result }) => result,
+                Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
+                Ok(_) => Err(NotSent::Unsure),
+                Err(_) => Err(NotSent::Unsure),
+            }
+        })
+    }
+}
+
 impl Session for RemoteSession {
     fn send<'a>(
         &'a self,
@@ -1471,20 +1496,11 @@ impl Session for RemoteSession {
     }
 
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
-        let req = RunnerRequest::Answer {
-            run_id: self.run_id.clone(),
-            question,
-            answer: answer.to_owned(),
-        };
-        Box::pin(async move {
-            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
-                Ok(RunnerReply::Ok) => Ok(()),
-                Ok(RunnerReply::SendResult { result }) => result,
-                Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
-                Ok(_) => Err(NotSent::Unsure),
-                Err(_) => Err(NotSent::Unsure),
-            }
-        })
+        self.send_answer(question, answer, false)
+    }
+
+    fn dismiss<'a>(&'a self, question: QuestionId, note: &'a str) -> Reply<'a, (), NotSent> {
+        self.send_answer(question, note, true)
     }
 
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome> {

@@ -216,6 +216,7 @@ impl Actor {
         question: QuestionId,
         answer: &str,
         id: String,
+        dismissed: bool,
         mut change: Change,
     ) -> Result<()> {
         change.items.push(ItemChange::Hand {
@@ -223,15 +224,23 @@ impl Actor {
             handover: question.to_string(),
         });
         self.commit(change)?;
-        self.passes_on_the_answer(question, answer).await;
+        self.passes_on_the_answer(question, answer, dismissed).await;
         Ok(())
     }
 
-    pub(super) async fn passes_on_the_answer(&mut self, question: QuestionId, answer: &str) {
+    pub(super) async fn passes_on_the_answer(
+        &mut self,
+        question: QuestionId,
+        answer: &str,
+        dismissed: bool,
+    ) {
         let Some(session) = self.process.session() else {
             return;
         };
-        let answered = session.answer(question, answer).await;
+        let answered = match dismissed {
+            true => session.dismiss(question, answer).await,
+            false => session.answer(question, answer).await,
+        };
         self.native = None;
         match answered {
             Ok(()) => {}
@@ -291,7 +300,10 @@ impl Actor {
             ..Change::default()
         };
         match self.holds_its_turn(question) {
-            true => self.answers_in_its_turn(question, &text, id, change).await,
+            true => {
+                self.answers_in_its_turn(question, &text, id, true, change)
+                    .await
+            }
             false => self.commit(change),
         }
     }

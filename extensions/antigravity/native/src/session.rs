@@ -5,10 +5,14 @@ use super::{
     translator::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
 };
 use meh_harness::{
-    Capabilities, Cloud, LiveAgent, NotSent, NotStarted, Output, Reply, SignInSpec, models, now_ms,
+    Capabilities, Cloud, LiveAgent, NotSent, NotStarted, Output, Reply, SignInSpec,
+    elicitation::{
+        FormField, FormRequest, accept_result, cancel_result, decline_result, parse_form_request,
+    },
+    models, now_ms,
     process::Process,
     processes::{Environment, runs_something_besides},
-    rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
+    rpc::{self, INTERNAL, INVALID_PARAMS, Incoming, NOT_FOUND, Peer, RpcError},
     skills::{BY_ITSELF, in_a_project, in_packs, may_name_one, own_names, spelled_in},
 };
 use meh_proto::{
@@ -18,9 +22,9 @@ use meh_proto::{
     profile::{Account, Model},
     skills::Skill,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
@@ -52,6 +56,8 @@ pub enum SessionError {
     Gone,
     #[error("nothing is running")]
     NotRunning,
+    #[error("that question was already answered or withdrawn")]
+    NoQuestion,
 }
 
 type Result<T> = std::result::Result<T, SessionError>;
@@ -141,7 +147,11 @@ pub fn spawn(
 
 pub async fn initialize(peer: &Peer, sign_in: &SignInSpec) -> Result<Value> {
     let client = json!({"name": "meh", "title": "meh", "version": meh_link::release::VERSION});
-    let can_do = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
+    let can_do = json!({
+        "fs": {"readTextFile": false, "writeTextFile": false},
+        "terminal": false,
+        "elicitation": {"form": {}},
+    });
     let hello = json!({"protocolVersion": 1, "clientInfo": client, "clientCapabilities": can_do});
     let about = peer.request("initialize", hello).await?;
     let way_in = match sign_in {
@@ -332,6 +342,15 @@ struct Asked {
     is_heard: bool,
 }
 
+struct PendingElicitation {
+    request_id: Value,
+    tool_call_id: Option<String>,
+    current: Option<(QuestionId, FormField)>,
+    remaining: VecDeque<FormField>,
+    content: Map<String, Value>,
+    answered_handovers: Vec<String>,
+}
+
 #[derive(Default)]
 struct State {
     asked: Vec<Asked>,
@@ -343,6 +362,9 @@ struct State {
     has_had_a_turn: bool,
     schedules: BTreeSet<String>,
     stays_until: Option<Instant>,
+    elicitations: VecDeque<PendingElicitation>,
+    in_flight_answers: Vec<(Option<String>, Vec<String>)>,
+    last_question_ms: u64,
 }
 
 impl State {
@@ -366,8 +388,89 @@ impl State {
 
     fn is_done(&self) -> bool {
         let may_go_on = self.stays_until.is_some_and(|until| Instant::now() < until);
-        let goes_on = may_go_on || !self.schedules.is_empty();
+        let goes_on = may_go_on || !self.schedules.is_empty() || !self.elicitations.is_empty();
         self.has_had_a_turn && self.asked.is_empty() && !goes_on
+    }
+
+    fn next_question_id(&mut self) -> QuestionId {
+        let at = now_ms().max(self.last_question_ms.saturating_add(1));
+        self.last_question_ms = at;
+        QuestionId::made_at(at)
+    }
+
+    fn emit_next_question(&mut self, outputs: &mpsc::UnboundedSender<Output>) {
+        let Some(field) = self
+            .elicitations
+            .front_mut()
+            .filter(|pending| pending.current.is_none())
+            .and_then(|pending| pending.remaining.pop_front())
+        else {
+            return;
+        };
+        let id = self.next_question_id();
+        let _ = outputs.send(Output::Event(field.to_asked(id)));
+        if let Some(pending) = self.elicitations.front_mut() {
+            pending.current = Some((id, field));
+        }
+    }
+
+    fn cancel_elicitations(&mut self, peer: &Peer) -> Vec<Output> {
+        let mut dropped = Vec::new();
+        for pending in self.elicitations.drain(..) {
+            let _ = peer.respond(pending.request_id, cancel_result());
+            dropped.extend(pending.answered_handovers.into_iter().map(Output::Dropped));
+        }
+        dropped
+    }
+
+    fn drain_in_flight_answers(&mut self, as_heard: bool) -> Vec<Output> {
+        self.in_flight_answers
+            .drain(..)
+            .flat_map(|(_, handovers)| handovers)
+            .map(|handover| {
+                if as_heard {
+                    heard(handover)
+                } else {
+                    Output::Dropped(handover)
+                }
+            })
+            .collect()
+    }
+
+    fn settle_answers_on(&mut self, update: &Value) -> Vec<Output> {
+        if self.in_flight_answers.is_empty() || self.was_stopped {
+            return Vec::new();
+        }
+        if update["sessionUpdate"] == "tool_call_update"
+            && matches!(update["status"].as_str(), Some("completed" | "failed"))
+            && let Some(call_id) = update["toolCallId"].as_str()
+        {
+            let mut settled = Vec::new();
+            let mut remaining = Vec::new();
+            for (id, handovers) in self.in_flight_answers.drain(..) {
+                if id.as_deref() == Some(call_id) {
+                    settled.extend(handovers.into_iter().map(heard));
+                } else {
+                    remaining.push((id, handovers));
+                }
+            }
+            self.in_flight_answers = remaining;
+            return settled;
+        }
+        if works(update) {
+            let mut settled = Vec::new();
+            let mut remaining = Vec::new();
+            for (id, handovers) in self.in_flight_answers.drain(..) {
+                if id.is_none() {
+                    settled.extend(handovers.into_iter().map(heard));
+                } else {
+                    remaining.push((id, handovers));
+                }
+            }
+            self.in_flight_answers = remaining;
+            return settled;
+        }
+        Vec::new()
     }
 
     fn has_waiting_steer(&self) -> bool {
@@ -379,7 +482,7 @@ impl State {
     }
 
     fn observe(&mut self, update: &Value) -> Vec<Output> {
-        let mut settled = vec![];
+        let mut settled = self.settle_answers_on(update);
         if works(update)
             && let Some(first) = self
                 .asked
@@ -563,8 +666,99 @@ impl Session {
             return Err(SessionError::NotRunning);
         }
         state.was_stopped = true;
+        let dropped = state.cancel_elicitations(&self.peer);
+        if let Some(outputs) = self.outputs.upgrade() {
+            for output in dropped {
+                let _ = outputs.send(output);
+            }
+        }
         let cancel = json!({"sessionId": self.id});
         Ok(self.peer.notify("session/cancel", cancel)?)
+    }
+
+    fn answer(&self, question: QuestionId, answer: &str) -> Result<()> {
+        let outputs = self.outputs.upgrade().ok_or(SessionError::NotRunning)?;
+        let mut state = self.state.lock().unwrap();
+        let matches_question = |pending: &PendingElicitation| {
+            pending
+                .current
+                .as_ref()
+                .is_some_and(|(id, _)| *id == question)
+        };
+        if !state.elicitations.front().is_some_and(matches_question) {
+            return Err(SessionError::NoQuestion);
+        }
+        if self.peer.is_closed() {
+            return Err(SessionError::NotRunning);
+        }
+        let mut pending = state.elicitations.pop_front().unwrap();
+        let (_, field) = pending.current.take().unwrap();
+        if let Err(error) = field.record_answer(answer, &mut pending.content) {
+            let retry_id = state.next_question_id();
+            let _ = outputs.send(heard(question.to_string()));
+            let _ = outputs.send(Output::Event(field.to_asked_with_error(retry_id, &error)));
+            pending.current = Some((retry_id, field));
+            state.elicitations.push_front(pending);
+            return Ok(());
+        }
+        if pending.remaining.is_empty() {
+            if self
+                .peer
+                .respond(pending.request_id, accept_result(pending.content))
+                .is_err()
+            {
+                for handover in pending.answered_handovers {
+                    let _ = outputs.send(Output::Dropped(handover));
+                }
+                return Err(SessionError::NotRunning);
+            }
+            pending.answered_handovers.push(question.to_string());
+            state
+                .in_flight_answers
+                .push((pending.tool_call_id, pending.answered_handovers));
+            state.emit_next_question(&outputs);
+            return Ok(());
+        }
+        pending.answered_handovers.push(question.to_string());
+        state.elicitations.push_front(pending);
+        state.emit_next_question(&outputs);
+        Ok(())
+    }
+
+    fn dismiss(&self, question: QuestionId) -> Result<()> {
+        let outputs = self.outputs.upgrade().ok_or(SessionError::NotRunning)?;
+        let mut state = self.state.lock().unwrap();
+        let matches_question = |pending: &PendingElicitation| {
+            pending
+                .current
+                .as_ref()
+                .is_some_and(|(id, _)| *id == question)
+        };
+        if !state.elicitations.front().is_some_and(matches_question) {
+            return Err(SessionError::NoQuestion);
+        }
+        if self.peer.is_closed() {
+            return Err(SessionError::NotRunning);
+        }
+        let pending = state.elicitations.pop_front().unwrap();
+        if self
+            .peer
+            .respond(pending.request_id, decline_result())
+            .is_err()
+        {
+            for handover in pending.answered_handovers {
+                let _ = outputs.send(Output::Dropped(handover));
+            }
+            return Err(SessionError::NotRunning);
+        }
+        for handover in pending.answered_handovers {
+            let _ = outputs.send(Output::Dropped(handover));
+        }
+        state
+            .in_flight_answers
+            .push((pending.tool_call_id, vec![question.to_string()]));
+        state.emit_next_question(&outputs);
+        Ok(())
     }
 }
 
@@ -606,13 +800,25 @@ impl Pump {
                 Incoming::Reply { id, result } => self.reply(id, result),
             }
         }
-        let was_stopped = {
+        let (was_stopped, dropped) = {
             let mut state = self.state.lock().unwrap();
+            let mut dropped: Vec<Output> = state
+                .elicitations
+                .drain(..)
+                .flat_map(|pending| pending.answered_handovers)
+                .map(Output::Dropped)
+                .collect();
+            dropped.extend(state.drain_in_flight_answers(false));
             if std::mem::take(&mut state.asked).is_empty() {
+                drop(state);
+                self.tell(dropped);
                 return;
             }
-            state.was_stopped
+            (state.was_stopped, dropped)
         };
+        if !dropped.is_empty() {
+            self.tell(dropped);
+        }
         if was_stopped {
             let outputs = self.translator.finish(was_stopped, now_ms());
             return self.tell(outputs);
@@ -649,10 +855,15 @@ impl Pump {
             }));
         }
         let was_cancelled = matches!(&result, Ok(reply) if reply["stopReason"] == "cancelled");
+        let ended_cleanly = result.is_ok() && !state.was_stopped && !was_cancelled;
         if asked.is_first && result.is_ok() && !was_cancelled {
             state.read_point.prompt_ended();
         }
-        let mut settled = vec![];
+        let mut settled = if asked.is_first && !ended_cleanly {
+            state.drain_in_flight_answers(false)
+        } else {
+            Vec::new()
+        };
         if !asked.is_heard {
             match &result {
                 Err(_) => settled.push(Output::Dropped(asked.handover)),
@@ -676,6 +887,8 @@ impl Pump {
             self.translator.reply(result);
         }
         if state.asked.is_empty() {
+            let cancelled_elicitations = state.cancel_elicitations(&self.peer);
+            let final_answers = state.drain_in_flight_answers(ended_cleanly);
             let deferred = std::mem::take(&mut state.deferred_steers);
             let deferred_outputs = deferred.into_iter().map(|handover| {
                 if state.was_stopped || was_cancelled {
@@ -685,6 +898,8 @@ impl Pump {
                 }
             });
             let mut end_settled: Vec<_> = deferred_outputs.collect();
+            end_settled.extend(cancelled_elicitations);
+            end_settled.extend(final_answers);
             end_settled.extend(settled);
             state.read_point.cleared();
             state.has_had_a_turn = true;
@@ -703,7 +918,48 @@ impl Pump {
         self.tell(outputs);
     }
 
-    fn request(&self, id: Value, method: &str, params: &Value) {
+    fn request(&mut self, id: Value, method: &str, params: &Value) {
+        if method == "elicitation/create" {
+            if !params["sessionId"].is_null()
+                && params["sessionId"].as_str() != Some(self.session.as_str())
+            {
+                let _ = self.peer.fail(id, INVALID_PARAMS, "unknown session");
+                return;
+            }
+            let mut state = self.state.lock().unwrap();
+            if state.asked.is_empty() || state.was_stopped {
+                let _ = self.peer.respond(id, cancel_result());
+                return;
+            }
+            match parse_form_request(params) {
+                FormRequest::UnsupportedMode => {
+                    let _ = self
+                        .peer
+                        .fail(id, INVALID_PARAMS, "unsupported elicitation mode");
+                }
+                FormRequest::Decline => {
+                    let _ = self.peer.respond(id, decline_result());
+                }
+                FormRequest::Form(fields) => {
+                    let tool_call_id = params["toolCallId"].as_str().map(str::to_owned);
+                    if let Some(call_id) = tool_call_id.as_deref() {
+                        self.translator.mark_elicited(call_id);
+                    }
+                    let flushed = self.translator.finish_message();
+                    self.tell(flushed);
+                    state.elicitations.push_back(PendingElicitation {
+                        request_id: id,
+                        tool_call_id,
+                        current: None,
+                        remaining: fields.into(),
+                        content: Map::new(),
+                        answered_handovers: Vec::new(),
+                    });
+                    state.emit_next_question(&self.outputs);
+                }
+            }
+            return;
+        }
         let was_stopped = self.state.lock().unwrap().was_stopped;
         let choices = params["options"].as_array().into_iter().flatten();
         let mut allows = choices.filter(|choice| {
@@ -785,9 +1041,12 @@ impl LiveAgent for Antigravity {
         meh_harness::runs_nothing_in_the_background()
     }
 
-    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
-        let gone = "that question was already answered or withdrawn".to_owned();
-        Box::pin(async { Err(NotSent::Refused(gone)) })
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, (), NotSent> {
+        Box::pin(async move { Ok(self.session.answer(question, answer)?) })
+    }
+
+    fn dismiss<'a>(&'a self, question: QuestionId, _note: &'a str) -> Reply<'a, (), NotSent> {
+        Box::pin(async move { Ok(self.session.dismiss(question)?) })
     }
 
     fn move_to_background(&self) -> Reply<'_, bool> {
@@ -1770,6 +2029,634 @@ mod tests {
         let line = agy.heard.next_line().await.unwrap().unwrap();
         let reply: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(reply["result"]["outcome"]["optionId"], "yes");
+    }
+
+    #[tokio::test]
+    async fn initialize_advertises_form_elicitation() {
+        let (mut agy, reader, writer) = wires();
+        let start = Session::start(reader, writer, options(None, choice("flash", None)));
+        let agys = async {
+            let hello = agy.hears("initialize").await;
+            assert_eq!(
+                hello["params"]["clientCapabilities"]["elicitation"],
+                json!({"form": {}})
+            );
+            agy.answer(&hello, json!({})).await;
+            let new = agy.hears("session/new").await;
+            agy.answer(
+                &new,
+                json!({"sessionId": SESSION, "configOptions": config("flash", "low")}),
+            )
+            .await;
+            agy
+        };
+        let (session, _agy) = tokio::join!(start, agys);
+        session.unwrap();
+    }
+
+    #[tokio::test]
+    async fn elicitation_asks_questions_sequentially_and_replies_with_answers() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Help me choose."), &choice("flash", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::TurnStarted))
+        );
+        agy.writes("Let me ask.").await;
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "e1",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "mode": "form",
+                "message": "The agent has 2 questions.",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "q1": {
+                            "type": "string",
+                            "title": "Tea or Coffee?",
+                            "oneOf": [
+                                {"const": "1", "title": "(Recommended) Tea"},
+                                {"const": "2", "title": "Coffee"}
+                            ]
+                        },
+                        "q1_other": {"type": "string", "title": "Other"},
+                        "q2": {
+                            "type": "array",
+                            "title": "Toppings?",
+                            "items": {
+                                "anyOf": [
+                                    {"const": "1", "title": "Milk"},
+                                    {"const": "2", "title": "Sugar"}
+                                ]
+                            }
+                        },
+                        "q2_other": {"type": "string", "title": "Other"}
+                    }
+                }
+            }
+        }))
+        .await;
+
+        let mut first_id = None;
+        let mut saw_message = false;
+        while first_id.is_none() {
+            match outputs.recv().await.unwrap() {
+                Output::Event(EventKind::AgentMessage { .. }) => saw_message = true,
+                Output::Event(EventKind::Asked {
+                    id,
+                    question,
+                    choices,
+                    pick,
+                    blocks: true,
+                    ..
+                }) => {
+                    assert!(saw_message);
+                    assert_eq!(question, "Tea or Coffee?");
+                    assert_eq!(choices, ["(Recommended) Tea", "Coffee"]);
+                    assert_eq!(pick, Some(0));
+                    first_id = Some(id);
+                }
+                _ => {}
+            }
+        }
+        let first_id = first_id.unwrap();
+        assert!(outputs.try_recv().is_err());
+
+        session.answer(first_id, "(Recommended) Tea").unwrap();
+        assert!(matches!(
+            session.answer(first_id, "Coffee"),
+            Err(SessionError::NoQuestion)
+        ));
+
+        let Some(Output::Event(EventKind::Asked {
+            id: second_id,
+            question,
+            choices,
+            pick,
+            blocks: true,
+            ..
+        })) = outputs.recv().await
+        else {
+            panic!("expected second question")
+        };
+        assert_ne!(first_id, second_id);
+        assert_eq!(
+            question,
+            "Toppings? (pick one, or reply with comma-separated choices)"
+        );
+        assert_eq!(choices, ["Milk", "Sugar"]);
+        assert_eq!(pick, None);
+
+        session.answer(second_id, "Oat milk").unwrap();
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "e1");
+        assert_eq!(
+            reply["result"],
+            json!({"action": "accept", "content": {"q1": "1", "q2_other": "Oat milk"}})
+        );
+
+        agy.writes("Done.").await;
+        agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+
+        let mut heard_ids = Vec::new();
+        while let Some(output) = outputs.recv().await {
+            match output {
+                Output::Heard { handover, is_saved } if is_saved => heard_ids.push(handover),
+                Output::Event(EventKind::TurnFinished { .. }) => break,
+                _ => {}
+            }
+        }
+        assert!(heard_ids.contains(&first_id.to_string()), "{heard_ids:?}");
+        assert!(heard_ids.contains(&second_id.to_string()), "{heard_ids:?}");
+    }
+
+    #[tokio::test]
+    async fn interrupting_cancels_pending_elicitation_and_rejects_url_mode() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Start."), &choice("flash", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::TurnStarted))
+        );
+
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "u1",
+            "method": "elicitation/create",
+            "params": {"sessionId": SESSION, "mode": "url", "url": "https://example.com"}
+        }))
+        .await;
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "u1");
+        assert_eq!(reply["error"]["code"], INVALID_PARAMS);
+
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "d1",
+            "method": "elicitation/create",
+            "params": {"sessionId": SESSION, "mode": "form", "requestedSchema": {"type": "object", "properties": {}}}
+        }))
+        .await;
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "d1");
+        assert_eq!(reply["result"], json!({"action": "decline"}));
+
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "e2",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {"q1": {"type": "string", "title": "Continue?"}}
+                }
+            }
+        }))
+        .await;
+        assert!(matches!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::Asked { blocks: true, .. }))
+        ));
+
+        session.interrupt().unwrap();
+        let first_line = agy.heard.next_line().await.unwrap().unwrap();
+        let second_line = agy.heard.next_line().await.unwrap().unwrap();
+        let messages: Vec<Value> = [first_line, second_line]
+            .into_iter()
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|msg| msg["id"] == "e2" && msg["result"] == json!({"action": "cancel"})),
+            "{messages:?}"
+        );
+        assert!(
+            messages.iter().any(|msg| msg["method"] == "session/cancel"),
+            "{messages:?}"
+        );
+        agy.answer(&prompt, json!({"stopReason": "cancelled"}))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn interrupting_partially_answered_form_drops_earlier_answers() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Start."), &choice("flash", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::TurnStarted))
+        );
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "e1",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "q1": {"type": "string", "title": "First?"},
+                        "q2": {"type": "string", "title": "Second?"}
+                    }
+                }
+            }
+        }))
+        .await;
+        let Some(Output::Event(EventKind::Asked { id: first_id, .. })) = outputs.recv().await
+        else {
+            panic!("expected first question")
+        };
+        session.answer(first_id, "Alpha").unwrap();
+        let Some(Output::Event(EventKind::Asked { .. })) = outputs.recv().await else {
+            panic!("expected second question")
+        };
+
+        session.interrupt().unwrap();
+        let first_line = agy.heard.next_line().await.unwrap().unwrap();
+        let second_line = agy.heard.next_line().await.unwrap().unwrap();
+        let messages: Vec<Value> = [first_line, second_line]
+            .into_iter()
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|msg| msg["id"] == "e1" && msg["result"] == json!({"action": "cancel"})),
+            "{messages:?}"
+        );
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Dropped(first_id.to_string()))
+        );
+
+        agy.answer(&prompt, json!({"stopReason": "cancelled"}))
+            .await;
+        let mut saw_finished = false;
+        while let Some(output) = outputs.recv().await {
+            assert!(
+                !matches!(&output, Output::Heard { handover, .. } if handover == &first_id.to_string()),
+                "cancelled answer must not be marked heard: {output:?}"
+            );
+            if matches!(output, Output::Event(EventKind::TurnFinished { .. })) {
+                saw_finished = true;
+                break;
+            }
+        }
+        assert!(saw_finished);
+    }
+
+    #[tokio::test]
+    async fn dismissing_elicitation_declines_without_submitting_false_and_drops_earlier_answers() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Start."), &choice("flash", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::TurnStarted))
+        );
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "e1",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "toolCallId": "ask-1",
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "q1": {"type": "string", "title": "Name?"},
+                        "q2": {"type": "boolean", "title": "Deploy now?"}
+                    }
+                }
+            }
+        }))
+        .await;
+        let Some(Output::Event(EventKind::Asked { id: first_id, .. })) = outputs.recv().await
+        else {
+            panic!("expected first question")
+        };
+        session.answer(first_id, "api").unwrap();
+        let Some(Output::Event(EventKind::Asked { id: second_id, .. })) = outputs.recv().await
+        else {
+            panic!("expected second question")
+        };
+
+        session.dismiss(second_id).unwrap();
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "e1");
+        assert_eq!(reply["result"], json!({"action": "decline"}));
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Dropped(first_id.to_string()))
+        );
+
+        agy.update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "ask-1",
+            "status": "completed"
+        }))
+        .await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Heard {
+                handover: second_id.to_string(),
+                is_saved: true
+            })
+        );
+        agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+    }
+
+    #[tokio::test]
+    async fn metadata_updates_and_steer_replies_do_not_settle_answers_and_eof_drops_them() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Start."), &choice("flash", None))
+            .await
+            .unwrap();
+        let _prompt = agy.hears("session/prompt").await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::TurnStarted))
+        );
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "e1",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "toolCallId": "ask-1",
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {"q1": {"type": "string", "title": "Choice?"}}
+                }
+            }
+        }))
+        .await;
+        let Some(Output::Event(EventKind::Asked { id: q1, .. })) = outputs.recv().await else {
+            panic!("expected question")
+        };
+        session.answer(q1, "Yes").unwrap();
+        let _ = agy.heard.next_line().await.unwrap().unwrap();
+
+        agy.update(json!({"sessionUpdate": "session_info_update", "title": "Working"}))
+            .await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Title("Working".to_owned()))
+        );
+
+        session.steer(LATER, &says("Wait.")).unwrap();
+        let steer = agy.hears("session/prompt").await;
+        agy.refuse(&steer, INTERNAL, "busy").await;
+        assert!(matches!(
+            outputs.recv().await,
+            Some(Output::Capabilities(_))
+        ));
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Dropped(LATER.to_owned()))
+        );
+
+        agy.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "other-tool",
+            "name": "read_file",
+            "title": "Read file",
+            "kind": "read",
+            "status": "in_progress"
+        }))
+        .await;
+        assert!(matches!(
+            outputs.recv().await,
+            Some(Output::Heard { handover, .. }) if handover == HANDOVER
+        ));
+        assert!(matches!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::Step(_)))
+        ));
+        assert!(outputs.try_recv().is_err());
+
+        drop(agy);
+        let mut saw_dropped = false;
+        while let Some(output) = outputs.recv().await {
+            assert!(
+                !matches!(&output, Output::Heard { handover, .. } if handover == &q1.to_string()),
+                "unconfirmed answer must not be marked heard on disconnect: {output:?}"
+            );
+            if output == Output::Dropped(q1.to_string()) {
+                saw_dropped = true;
+            }
+            if matches!(output, Output::CutOff(_)) {
+                break;
+            }
+        }
+        assert!(saw_dropped);
+    }
+
+    #[tokio::test]
+    async fn answer_during_steer_prompt_settles_as_heard_when_steer_finishes() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("First."), &choice("flash", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::TurnStarted))
+        );
+        session.steer(LATER, &says("Follow up.")).unwrap();
+        let steer = agy.hears("session/prompt").await;
+
+        agy.answer(&first, json!({"stopReason": "end_turn"})).await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Heard {
+                handover: HANDOVER.to_owned(),
+                is_saved: true
+            })
+        );
+
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "e1",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "toolCallId": "ask-steer",
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {"q1": {"type": "string", "title": "Confirm?"}}
+                }
+            }
+        }))
+        .await;
+        let Some(Output::Event(EventKind::Asked { id: q1, .. })) = outputs.recv().await else {
+            panic!("expected question")
+        };
+        session.answer(q1, "Yes").unwrap();
+        let _ = agy.heard.next_line().await.unwrap().unwrap();
+
+        agy.answer(&steer, json!({"stopReason": "end_turn"})).await;
+        let mut saw_heard = false;
+        while let Some(output) = outputs.recv().await {
+            assert_ne!(output, Output::Dropped(q1.to_string()));
+            if output
+                == (Output::Heard {
+                    handover: q1.to_string(),
+                    is_saved: true,
+                })
+            {
+                saw_heard = true;
+            }
+            if matches!(output, Output::Event(EventKind::TurnFinished { .. })) {
+                break;
+            }
+        }
+        assert!(saw_heard);
+    }
+
+    #[tokio::test]
+    async fn wrong_session_and_out_of_turn_elicitation_do_not_emit_questions() {
+        let (_session, mut outputs, mut agy) = started().await;
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "wrong",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": "other-session",
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {"q1": {"type": "string", "title": "Other?"}}
+                }
+            }
+        }))
+        .await;
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "wrong");
+        assert_eq!(reply["error"]["code"], INVALID_PARAMS);
+
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "idle",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {"q1": {"type": "string", "title": "Idle?"}}
+                }
+            }
+        }))
+        .await;
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "idle");
+        assert_eq!(reply["result"], json!({"action": "cancel"}));
+        assert!(outputs.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn invalid_answer_reasks_field_preserves_prior_answers_and_accepts_retry() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Start."), &choice("flash", None))
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Event(EventKind::TurnStarted))
+        );
+        agy.say(json!({
+            "jsonrpc": "2.0",
+            "id": "e1",
+            "method": "elicitation/create",
+            "params": {
+                "sessionId": SESSION,
+                "mode": "form",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "q1": {"type": "string", "title": "Service?"},
+                        "q2": {"type": "integer", "title": "Retries?", "minimum": 1}
+                    },
+                    "required": ["q1", "q2"]
+                }
+            }
+        }))
+        .await;
+        let Some(Output::Event(EventKind::Asked { id: q1, .. })) = outputs.recv().await else {
+            panic!("expected first question")
+        };
+        session.answer(q1, "worker").unwrap();
+        let Some(Output::Event(EventKind::Asked { id: q2, .. })) = outputs.recv().await else {
+            panic!("expected second question")
+        };
+
+        session.answer(q2, "not a number").unwrap();
+        assert_eq!(
+            outputs.recv().await,
+            Some(Output::Heard {
+                handover: q2.to_string(),
+                is_saved: true
+            })
+        );
+        let Some(Output::Event(EventKind::Asked {
+            id: q2_retry,
+            question: retry_prompt,
+            blocks: true,
+            ..
+        })) = outputs.recv().await
+        else {
+            panic!("expected retry question")
+        };
+        assert_ne!(q2_retry, q2);
+        assert!(retry_prompt.contains("Retries?"), "{retry_prompt}");
+        assert!(retry_prompt.contains("whole number"), "{retry_prompt}");
+
+        session.answer(q2_retry, "3").unwrap();
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "e1");
+        assert_eq!(
+            reply["result"],
+            json!({"action": "accept", "content": {"q1": "worker", "q2": 3}})
+        );
+
+        agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
     }
 
     #[tokio::test]

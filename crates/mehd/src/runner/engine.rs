@@ -514,7 +514,11 @@ impl Engine {
                 run_id,
                 question,
                 answer,
-            } => self.answer(conn_id, &run_id, question, &answer).await,
+                dismissed,
+            } => {
+                self.answer(conn_id, &run_id, question, &answer, dismissed)
+                    .await
+            }
             RunnerRequest::Interrupt { run_id, has_unread } => {
                 self.interrupt(&run_id, has_unread).await
             }
@@ -1596,6 +1600,7 @@ impl Engine {
         run_id: &str,
         question: QuestionId,
         answer: &str,
+        dismissed: bool,
     ) -> RunnerReply {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
             return RunnerReply::SendResult {
@@ -1604,7 +1609,11 @@ impl Engine {
         };
         let handover = question.to_string();
         entry.state.lock().unwrap().in_flight.push(handover.clone());
-        let taken = timeout(ANSWERS_WITHIN, entry.agent.answer(question, answer)).await;
+        let sending = match dismissed {
+            true => entry.agent.dismiss(question, answer),
+            false => entry.agent.answer(question, answer),
+        };
+        let taken = timeout(ANSWERS_WITHIN, sending).await;
         let result = taken.unwrap_or(Err(NotSent::Unsure));
         let emit_failure = {
             let attached = self.attached.lock().unwrap();
@@ -1971,6 +1980,12 @@ mod tests {
                 _ => Box::pin(pending()),
             }
         }
+        fn dismiss<'a>(&'a self, _: QuestionId, note: &'a str) -> Reply<'a, (), NotSent> {
+            match note {
+                "dismissed" => Box::pin(async { Ok(()) }),
+                _ => Box::pin(async { Err(NotSent::Refused("expected dismiss".to_owned())) }),
+            }
+        }
         fn move_to_background(&self) -> Reply<'_, bool> {
             meh_harness::moves_nothing_to_the_background()
         }
@@ -2270,7 +2285,7 @@ mod tests {
             now(EventKind::TurnStarted);
             now(asked);
             if let Some(answer) = answer {
-                let reply = bench.engine.answer(1, "run", question, answer).await;
+                let reply = bench.engine.answer(1, "run", question, answer, false).await;
                 assert!(matches!(reply, RunnerReply::SendResult { .. }));
                 let state = entry.state.lock().unwrap();
                 let its = |is: bool| Vec::from_iter(is.then(|| question.to_string()));
@@ -2294,6 +2309,25 @@ mod tests {
             assert_eq!(dropped.is_some(), is_dropped, "{answer:?}: {said:?}");
             assert!(dropped < at(&over), "{said:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn dismissed_answer_calls_agent_dismiss() {
+        let bench = Bench::new();
+        let _say = bench.runs("run", Agent::NeverAnswers);
+        let question = QuestionId::made_at(2);
+        let reply = bench
+            .engine
+            .answer(1, "run", question, "dismissed", true)
+            .await;
+        assert_eq!(reply, RunnerReply::SendResult { result: Ok(()) });
+        let wrong = bench.engine.answer(1, "run", question, "taken", true).await;
+        assert!(matches!(
+            wrong,
+            RunnerReply::SendResult {
+                result: Err(NotSent::Refused(_))
+            }
+        ));
     }
 
     #[tokio::test(start_paused = true)]

@@ -206,7 +206,7 @@ struct Reconcile {
     target_seq: u64,
     in_flight: Vec<String>,
     sent: Vec<String>,
-    deliver_answer: Option<(QuestionId, String)>,
+    deliver_answer: Option<(QuestionId, String, bool)>,
 }
 
 pub(super) struct Actor {
@@ -269,7 +269,9 @@ impl Actor {
                 self.native = Some(question);
                 self.outlived = false;
             } else if !session.in_flight.contains(&question.to_string()) {
-                deliver_answer = self.what_it_was_told(question).map(|told| (question, told));
+                deliver_answer = self
+                    .what_it_was_told(question)
+                    .map(|(told, dismissed)| (question, told, dismissed));
             }
         }
         let reconcile = Reconcile {
@@ -365,8 +367,9 @@ impl Actor {
                 ..Change::default()
             });
         }
-        if let Some((question, answer)) = rec.deliver_answer {
-            self.passes_on_the_answer(question, &answer).await;
+        if let Some((question, answer, dismissed)) = rec.deliver_answer {
+            self.passes_on_the_answer(question, &answer, dismissed)
+                .await;
         }
         self.look_soon(false);
     }
@@ -962,16 +965,16 @@ impl Actor {
         Ok(())
     }
 
-    fn what_it_was_told(&self, question: QuestionId) -> Option<String> {
+    fn what_it_was_told(&self, question: QuestionId) -> Option<(String, bool)> {
         let (store, id) = (&self.shared.store, question.to_string());
         let ended = store.with(|store| store.how_it_ended(self.thread, &id));
         match ended.ok()?? {
-            EventKind::Answered { answer, .. } => Some(answer),
+            EventKind::Answered { answer, .. } => Some((answer, false)),
             EventKind::QuestionWithdrawn {
                 question,
                 dismissed: true,
                 ..
-            } => Some(item_text::format_dismissed(&question, None)),
+            } => Some((item_text::format_dismissed(&question, None), true)),
             _ => None,
         }
     }
@@ -1059,7 +1062,7 @@ impl Actor {
         };
         match is_native {
             true => {
-                self.answers_in_its_turn(question, &answer, id, change)
+                self.answers_in_its_turn(question, &answer, id, false, change)
                     .await
             }
             false => self.commit(change),
