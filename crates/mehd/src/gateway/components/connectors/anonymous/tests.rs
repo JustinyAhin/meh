@@ -270,7 +270,7 @@ const NOTHING: &[&str] = &[];
 const BOTH: &[&str] = &["billing", "refunds"];
 
 #[tokio::test]
-async fn one_that_wants_a_sign_in_gives_no_skills_until_you_are_signed_in_again() {
+async fn requires_sign_in_withholds_skills_until_signed_in_again() {
     let mut shop = Shop::signed_in().await;
     shop.tells(BOTH).await;
     shop.says.lock().unwrap().lets_nobody_in = true;
@@ -286,7 +286,7 @@ async fn one_that_wants_a_sign_in_gives_no_skills_until_you_are_signed_in_again(
 }
 
 #[tokio::test]
-async fn one_that_lets_anybody_in_goes_on_with_what_it_gives_them() {
+async fn anonymous_server_continues_with_public_skills() {
     let shop = Shop::signed_in().await;
     shop.signs_out().await;
     assert_eq!(shop.way_in(), WayIn::Nothing);
@@ -302,7 +302,7 @@ async fn one_that_lets_anybody_in_goes_on_with_what_it_gives_them() {
 }
 
 #[tokio::test]
-async fn another_sign_in_gets_the_skills_back_once_its_files_are_the_same() {
+async fn new_sign_in_restores_skills_when_files_match() {
     let shop = Shop::signed_in().await;
     shop.signs_out().await;
     shop.gives(&["refunds"]).await;
@@ -313,7 +313,7 @@ async fn another_sign_in_gets_the_skills_back_once_its_files_are_the_same() {
 }
 
 #[tokio::test]
-async fn a_skill_that_says_something_else_to_anybody_is_off_and_the_approved_one_comes_back() {
+async fn changed_anonymous_skill_is_disabled_until_signed_in() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().lists_billing = true;
     shop.signs_out().await;
@@ -328,7 +328,7 @@ async fn a_skill_that_says_something_else_to_anybody_is_off_and_the_approved_one
 }
 
 #[tokio::test]
-async fn one_skill_that_cant_be_checked_doesnt_keep_the_others_from_anybody() {
+async fn uncheckable_skill_does_not_block_other_anonymous_skills() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().has_a_live_billing = true;
     shop.signs_out().await;
@@ -337,7 +337,7 @@ async fn one_skill_that_cant_be_checked_doesnt_keep_the_others_from_anybody() {
 }
 
 #[tokio::test]
-async fn one_that_lists_a_skill_but_doesnt_give_it_to_anybody_doesnt_offer_it() {
+async fn listed_but_unauthorized_anonymous_skill_is_not_offered() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().refuses = Some("resources/read");
     shop.signs_out().await;
@@ -352,7 +352,7 @@ async fn one_that_lists_a_skill_but_doesnt_give_it_to_anybody_doesnt_offer_it() 
 }
 
 #[tokio::test]
-async fn skills_stay_while_a_sign_in_waits_to_be_renewed() {
+async fn skills_remain_while_sign_in_can_renew() {
     let mut shop = Shop::signed_in().await;
     shop.tells(BOTH).await;
     shop.has_a_session(1);
@@ -365,7 +365,7 @@ async fn skills_stay_while_a_sign_in_waits_to_be_renewed() {
 }
 
 #[tokio::test]
-async fn what_was_approved_only_counts_for_the_sign_in_it_came_with() {
+async fn approval_mark_is_scoped_to_sign_in_session() {
     let shop = Shop::signed_in().await;
     let yours = shop.mark();
     shop.has_a_session(2);
@@ -382,7 +382,7 @@ async fn what_was_approved_only_counts_for_the_sign_in_it_came_with() {
 }
 
 #[tokio::test]
-async fn one_that_cant_say_what_anybody_gets_stays_signed_out() {
+async fn anonymous_probe_failure_keeps_connector_signed_out() {
     for method in ["initialize", "tools/list", "skills/list"] {
         let shop = Shop::signed_in().await;
         shop.says.lock().unwrap().fails = Some(method);
@@ -397,7 +397,7 @@ async fn one_that_cant_say_what_anybody_gets_stays_signed_out() {
 }
 
 #[tokio::test]
-async fn a_skill_that_cant_be_had_from_it_for_now_waits_and_isnt_given_up() {
+async fn transient_anonymous_skill_fetch_failure_stays_pending() {
     for (method, cant_be_had, given) in [
         ("skills/get", "billing", &["refunds"][..]),
         ("resources/read", "refunds", NOTHING),
@@ -420,7 +420,7 @@ async fn a_skill_that_cant_be_had_from_it_for_now_waits_and_isnt_given_up() {
 }
 
 #[tokio::test]
-async fn one_that_was_signed_out_before_is_asked_when_the_gateway_starts() {
+async fn signed_out_connector_is_probed_on_startup() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().lets_nobody_in = true;
     shop.signs_out().await;
@@ -437,17 +437,20 @@ async fn one_that_was_signed_out_before_is_asked_when_the_gateway_starts() {
 }
 
 #[tokio::test]
-async fn a_sign_in_that_comes_first_wins() {
+async fn concurrent_sign_in_wins_over_anonymous_probe() {
     let shop = Shop::signed_in().await;
     shop.says.lock().unwrap().lets_nobody_in = true;
     shop.signs_out().await;
     shop.says.lock().unwrap().lets_nobody_in = false;
     let gateway = &shop.bench.gateway;
-    let asked = gateway.with(|core| what_to_ask(&core.view(), connector()));
-    let asked = asked.unwrap();
-    let found = finds(&asked).await.map_err(|why| why.message).unwrap();
+    let request = gateway.with(|core| build_probe(&core.view(), connector()));
+    let request = request.unwrap();
+    let result = run_probe(&request)
+        .await
+        .map_err(|why| why.message)
+        .unwrap();
     shop.signs_in().await;
-    goes_on(gateway, connector(), asked, found).unwrap();
+    save_if_still_signed_out(gateway, connector(), request, result).unwrap();
     assert!(matches!(shop.way_in(), WayIn::SignedIn { .. }));
     shop.gives(BOTH).await;
 }

@@ -1,5 +1,5 @@
 use super::{
-    State, openly, serving, skills,
+    State, anonymous, serving, skills,
     state::{couldnt_try, is_tried, isnt_tried, was_tried},
     was_removed,
 };
@@ -81,13 +81,13 @@ pub(super) fn whats_unknown(view: &mut View) {
     for whose in serving::unknown(view).into_iter().chain(turned_away) {
         looks_later(view, whose);
     }
-    for whose in openly::those_without_a_sign_in(view) {
+    for whose in anonymous::all_lacking_sign_in(view) {
         asks_if_its_open(view, whose);
     }
 }
 
 pub(super) fn asks_if_its_open(view: &mut View, whose: Whose) {
-    if openly::lacks_a_sign_in(view, whose) {
+    if anonymous::lacks_sign_in(view, whose) {
         let own = view.own();
         let key = wanted(view, own, whose);
         view.work(|work| work.again(&key));
@@ -126,7 +126,7 @@ fn now_by(view: &mut View, by: DeviceId, whose: Whose) -> Asking {
 pub fn looks_for_skills_now(view: &mut View, caller: &Caller) {
     for whose in skills::with_some(view) {
         let can_be_asked =
-            serving::can_be_asked(view, whose) || openly::lacks_a_sign_in(view, whose);
+            serving::can_be_asked(view, whose) || anonymous::lacks_sign_in(view, whose);
         if can_be_asked && !is_under_way(view, whose) {
             again(view, caller, whose);
         }
@@ -194,9 +194,9 @@ async fn tries(gateway: Gateway, which: String) -> Did {
 
 async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
     gateway.admits(by, &[Scope::Admin])?;
-    let lacks_a_sign_in = gateway.with(|core| openly::lacks_a_sign_in(&core.view(), whose));
-    if let Some(id) = whose.connector().filter(|_| lacks_a_sign_in) {
-        return openly::goes_on_if_anybody_may(gateway, id).await;
+    let lacks_sign_in = gateway.with(|core| anonymous::lacks_sign_in(&core.view(), whose));
+    if let Some(id) = whose.connector().filter(|_| lacks_sign_in) {
+        return anonymous::try_anonymous_access(gateway, id).await;
     }
     let leads_to = |view: &View| {
         let settings = &view.index().state;

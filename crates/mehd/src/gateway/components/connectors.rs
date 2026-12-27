@@ -1,11 +1,11 @@
 mod adding;
+mod anonymous;
 mod door;
 pub mod icons;
 mod keys;
 mod known;
 mod offers;
 mod older;
-mod openly;
 mod requests;
 mod servers;
 mod serving;
