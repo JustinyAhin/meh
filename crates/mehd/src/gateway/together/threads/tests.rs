@@ -1264,7 +1264,7 @@ async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_whe
     let its = [(thread, (home.start.project, home.its()))];
     home.near.reports(&home.gateway, hello(info, its));
 
-    let mut news = home.gateway.with(|core| core.index.hear());
+    let mut news = home.gateway.with(|core| core.index.subscribe());
     let delivered = home
         .near
         .is_asked(|what| {
@@ -1342,7 +1342,7 @@ async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_n
     let its = [(thread, (home.start.project, home.its()))];
     home.near.reports(&home.gateway, hello(info, its));
 
-    let mut news = home.gateway.with(|core| core.index.hear());
+    let mut news = home.gateway.with(|core| core.index.subscribe());
     let order = home.near.is_asked(message(first)).await;
     let why = Failure::new(FailureKind::MovedOn, "moved on");
     home.near.refuses(&home.gateway, order, why);

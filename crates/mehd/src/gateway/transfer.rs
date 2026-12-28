@@ -35,7 +35,7 @@ impl Core {
     fn take_start_wait(&mut self) -> Option<oneshot::Sender<()>> {
         let waited = self.waits_for_start.take();
         if self.index.slow_move.is_some() {
-            self.index.show(News::SlowMove { slow_move: None });
+            self.index.publish(News::SlowMove { slow_move: None });
         }
         waited
     }
@@ -350,7 +350,7 @@ impl Gateway {
                 name: name.to_owned(),
                 since_ms: now_ms(),
             });
-            core.index.show(News::SlowMove { slow_move });
+            core.index.publish(News::SlowMove { slow_move });
         }
     }
 
@@ -398,7 +398,7 @@ impl Gateway {
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
             core.view().send(worker, order::Moved { to: to.clone() });
         }
-        core.index.show(News::Moved { to });
+        core.index.publish(News::Moved { to });
     }
 
     pub(super) fn changing(&self) -> Result<MutexGuard<'_, Core>> {

@@ -200,7 +200,7 @@ fn what_a_device_says_is_kept_and_what_it_no_longer_says_goes() {
     let office = Office::new();
     let [a, b] = office.workers;
     let [plan, other] = ["dana@acme.dev", "kim@acme.dev"].map(|its| office.profile(its));
-    let (_, mut news) = office.bench.gateway.core().index.follow();
+    let (_, mut news) = office.bench.gateway.core().index.subscribe_with_snapshot();
     let of = |id| list("1.0.0", [usual(id)]);
     office.says(a, [(plan, of("big")), (other, of("big"))]);
     let heard = std::iter::from_fn(|| news.try_recv().ok());

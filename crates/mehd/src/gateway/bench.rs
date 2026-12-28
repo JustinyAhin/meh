@@ -5,8 +5,8 @@ pub(super) mod remote_repository;
 use super::{
     Components, Elsewhere, Gateway, GatewayError, Keep,
     base::{
-        board::Heard,
         secrets::{SecretId, Secrets},
+        subscriptions::ClientUpdate,
     },
     components::{
         agents, connectors,
@@ -169,7 +169,7 @@ impl Gateway {
         kept.unwrap();
     }
 
-    pub(super) fn news(&self) -> (Index, Receiver<Heard>) {
+    pub(super) fn news(&self) -> (Index, Receiver<ClientUpdate>) {
         self.with(|core| core.view().follow())
     }
 
@@ -381,7 +381,7 @@ impl Bench {
         before: &Everything,
         does: impl FnOnce() -> super::Result<()>,
     ) -> bool {
-        let (_, mut news) = self.gateway.core().index.follow();
+        let (_, mut news) = self.gateway.core().index.subscribe_with_snapshot();
         if does().is_ok() {
             return false;
         }

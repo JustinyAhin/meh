@@ -60,17 +60,17 @@ test('shared never uses a component, and the base uses neither', () => {
   );
   each(
     [
-      ['base/board.rs', 'use crate::gateway::components::agents;'],
-      ['base/board.rs', 'use crate::gateway::{Result, together::fit};'],
-      ['base/board.rs', 'use crate::gateway::Core;'],
+      ['base/subscriptions.rs', 'use crate::gateway::components::agents;'],
+      ['base/subscriptions.rs', 'use crate::gateway::{Result, together::fit};'],
+      ['base/subscriptions.rs', 'use crate::gateway::Core;'],
     ],
     ['gateway-components-stay-apart'],
   );
   each(
     [
-      ['base/board.rs', 'use crate::gateway::shared::Access;'],
-      ['base/board.rs', 'use crate::gateway::{Result, shared::Access};'],
-      ['base/board.rs', 'fn a(step: &crate::gateway::Step) {}'],
+      ['base/subscriptions.rs', 'use crate::gateway::shared::Access;'],
+      ['base/subscriptions.rs', 'use crate::gateway::{Result, shared::Access};'],
+      ['base/subscriptions.rs', 'fn a(step: &crate::gateway::Step) {}'],
       ['base.rs', 'use crate::gateway::Gateway;'],
     ],
     ['gateway-base-uses-nothing-above'],
@@ -89,7 +89,7 @@ test('nothing in the folders uses what is beside them', () => {
       [COMPONENT, 'use crate::gateway as all;'],
       [COMPONENT, 'use crate::gateway::{self as all};'],
       ['base/db.rs', 'use crate::gateway::store::Store;'],
-      ['shared/access.rs', 'use crate::gateway::{base::Board, transfer::OutgoingTransfer};'],
+      ['shared/access.rs', 'use crate::gateway::{base::Subscriptions, transfer::OutgoingTransfer};'],
       ['together/reports.rs', 'use crate::gateway::{Core, links::Link};'],
     ],
     ['gateway-folders-use-nothing-beside-them'],
@@ -109,7 +109,7 @@ test('a path cannot lead out of a folder unseen', () => {
       [DEEPER, 'use super::super::skills;'],
       [DEEPER, 'use super::{Said, super::skills};'],
       [DEEPER, 'fn a() { self::super::super::skills::add() }'],
-      ['base/board.rs', 'use super::super::links;'],
+      ['base/subscriptions.rs', 'use super::super::links;'],
       ['together/start.rs', 'use super::super::links;'],
       ['transfer.rs', 'use super::super::worker::Worker;'],
     ],
@@ -160,12 +160,12 @@ test('a component starts nothing by itself', () => {
 test('the folders change things only in a save', () => {
   each(
     [
-      [COMPONENT, 'fn a(board: &mut Board) { board.index_mut().models.clear() }'],
+      [COMPONENT, 'fn a(subscriptions: &mut Subscriptions) { subscriptions.index_mut().models.clear() }'],
       ['together/start.rs', 'fn a(core: &mut Core) { core.index.index_mut().models.clear() }'],
-      ['base/work.rs', 'fn a(board: &mut Board) { Board::index_mut(board).models.clear() }'],
+      ['base/work.rs', 'fn a(subscriptions: &mut Subscriptions) { Subscriptions::index_mut(subscriptions).models.clear() }'],
       ['shared/access.rs', 'fn a(gateway: &Gateway) { gateway.core().index.models.len() }'],
       [COMPONENT, 'fn a(gateway: &Gateway, op: Op) { gateway.set(op) }'],
-      ['together/start.rs', 'fn a(core: &mut Core, news: News) { core.index.show(news) }'],
+      ['together/start.rs', 'fn a(core: &mut Core, news: News) { core.index.publish(news) }'],
       ['together/start.rs', 'fn a(core: &mut Core) { core.store.put_quota() }'],
       ['together/start.rs', 'fn a(core: &mut Core, next: Shared) { core.shared = next }'],
       [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|core| core.index.threads.len()) }'],
@@ -220,13 +220,13 @@ test('what goes down, and tests, are left alone', () => {
       [COMPONENT, '#[cfg(test)] mod tests { use super::*; use crate::gateway::{bench::Bench, components::skills}; }'],
       ['components/agents/tests.rs', 'use super::*; use crate::gateway::{bench::Bench, together::removal};'],
       [DEEPER, 'use super::{Said, SaidBy}; use crate::gateway::base::Tx;'],
-      ['base/board.rs', 'use super::db; impl Board { pub fn index_mut(&mut self) {} }'],
+      ['base/subscriptions.rs', 'use super::db; impl Subscriptions { pub fn index_mut(&mut self) {} }'],
       ['shared/access.rs', 'use super::settings; use crate::gateway::{Gateway, shared::devices};'],
       ['together/start.rs', 'use crate::gateway::{Components, Core, components::agents}; fn a(step: &Step) { step.parts() }'],
       [COMPONENT, 'fn a(path: &Path, asked: Asked) { let components = path.components(); (asked.parts, asked.core, components) }'],
       [DEEPER, 'fn a() { vec![super::said()] }'],
       ['components/agents/store/deep.rs', 'use super::super::Said;'],
-      ['base/db/deep.rs', 'use super::super::Board;'],
+      ['base/db/deep.rs', 'use super::super::Subscriptions;'],
       ['together/reports.rs', 'fn a(core: &mut Core) { core.save(While::ItMoves, Keep::Soon, |step| Ok(())); core.view().show(news) }'],
       [COMPONENT, 'fn a(gateway: Gateway) { gateway.with(|core| core.view().index().threads.len()) }'],
       ['shared/api/relay.rs', 'async fn a(gateway: Gateway) { gateway.ask_device(&caller, device, words, what, limit).await }'],

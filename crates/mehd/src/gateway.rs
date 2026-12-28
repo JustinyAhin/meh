@@ -37,7 +37,7 @@ use crate::{
     internet::Internet,
     now_ms,
 };
-use base::{Board, Keep, Work, log, secrets::Secrets};
+use base::{Keep, Subscriptions, Work, log, secrets::Secrets};
 use components::{agents::OpenAi, members};
 use links::Links;
 use meh_link::{
@@ -159,7 +159,7 @@ struct Inner {
 struct Core {
     settings: Settings,
     store: Store,
-    index: Board,
+    index: Subscriptions,
     parts: Components,
     work: Work<Gateway>,
     github: GitHub,
@@ -267,7 +267,7 @@ impl Gateway {
         let core = Core {
             settings,
             store,
-            index: Board::new(index),
+            index: Subscriptions::new(index),
             parts,
             work: Work::default(),
             github: github.clone(),

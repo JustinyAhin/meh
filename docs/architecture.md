@@ -71,7 +71,7 @@ Into one of these folders in `mehd/src/gateway`. Each uses only itself and what'
 | **`together/`** | What several components do in a fixed order: starting, taking reports, removing or replacing a device |
 | **`components/`** | One for each thing the gateway keeps, with its state, rules and tables. It never uses another |
 | **`shared/`** | What several components need |
-| **`base/`** | The database, `Board` with the `Index` and its news, secrets, and background work |
+| **`base/`** | The database, `Subscriptions` with the `Index` and its news, secrets, and background work |
 
 Beside them is only what has to do with the gateway as a whole: its connections, its database, a save and moving it to
 another device. Nothing in the folders uses that.

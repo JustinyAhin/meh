@@ -1,11 +1,11 @@
 use super::{
     Core, Gateway, Result, StoreError,
     base::{
-        Board, Keep, Tx, Work,
-        board::Heard,
+        Keep, Subscriptions, Tx, Work,
         db::Stored,
         log,
         secrets::{self, Secrets, StagedSecrets},
+        subscriptions::ClientUpdate,
     },
     components::{
         agents, connectors, exports, extensions, github, members, notifications, programs,
@@ -268,7 +268,7 @@ pub struct Replaced {
 }
 
 pub struct Step<'a> {
-    board: &'a Board,
+    subscriptions: &'a Subscriptions,
     parts: &'a Components,
     tx: Tx<'a>,
     now_ms: u64,
@@ -287,11 +287,11 @@ pub struct Step<'a> {
 
 impl<'a> Step<'a> {
     pub fn index(&self) -> &'a Index {
-        self.board
+        self.subscriptions
     }
 
     pub fn is_listed(&self, thread: ThreadId) -> bool {
-        self.board.is_listed(thread)
+        self.subscriptions.is_listed(thread)
     }
 
     pub fn own(&self) -> DeviceId {
@@ -475,7 +475,7 @@ struct Kept {
 
 pub struct View<'a> {
     store: &'a Store,
-    board: &'a mut Board,
+    subscriptions: &'a mut Subscriptions,
     parts: &'a mut Components,
     links: &'a mut Links,
     work: &'a mut Work<Gateway>,
@@ -488,7 +488,7 @@ pub struct View<'a> {
 
 impl View<'_> {
     pub fn index(&self) -> &Index {
-        self.board
+        self.subscriptions
     }
 
     pub fn has_unread_extensions(&self) -> bool {
@@ -496,7 +496,7 @@ impl View<'_> {
     }
 
     pub fn is_listed(&self, thread: ThreadId) -> bool {
-        self.board.is_listed(thread)
+        self.subscriptions.is_listed(thread)
     }
 
     pub fn parts(&self) -> &Components {
@@ -540,11 +540,11 @@ impl View<'_> {
     }
 
     pub fn admits_to<E: Endpoint>(&self, who: Authenticated) -> Result<Caller> {
-        self.access.admits_to::<E>(&self.board.state, who)
+        self.access.admits_to::<E>(&self.subscriptions.state, who)
     }
 
     pub fn beyond_doubt(&self, device: DeviceId) -> Result<()> {
-        self.access.beyond_doubt(&self.board.state, device)
+        self.access.beyond_doubt(&self.subscriptions.state, device)
     }
 
     pub fn expects(&self, ticket: &Hidden) -> bool {
@@ -556,7 +556,7 @@ impl View<'_> {
     }
 
     pub fn is_who_it_says(&mut self, says: &SignIn) -> Result<()> {
-        self.access.is_who_it_says(&self.board.state, says)
+        self.access.is_who_it_says(&self.subscriptions.state, says)
     }
 
     pub fn read<T>(&self, what: impl FnOnce(&Connection) -> Stored<T>) -> Result<T> {
@@ -568,14 +568,14 @@ impl View<'_> {
     }
 
     pub fn ends_for_who_is_out(&mut self) {
-        self.access.ends_for_who_is_out(&self.board.state);
+        self.access.ends_for_who_is_out(&self.subscriptions.state);
     }
 
     pub fn work<T>(&mut self, change: impl FnOnce(&mut Work<Gateway>) -> T) -> T {
         let answer = change(self.work);
         for (key, doing) in self.work.news() {
-            if self.board.work.get(&key) != doing.as_ref() {
-                self.board.show(News::Work { key, doing });
+            if self.subscriptions.work.get(&key) != doing.as_ref() {
+                self.subscriptions.publish(News::Work { key, doing });
             }
         }
         answer
@@ -584,54 +584,56 @@ impl View<'_> {
     pub fn may(&self, caller: &Caller, scope: Scope) -> bool {
         let may = self
             .access
-            .may(&self.board.state, caller.device(), &[scope]);
+            .may(&self.subscriptions.state, caller.device(), &[scope]);
         may.is_ok()
     }
 
     pub fn admits_all(&self, caller: &Caller, scopes: &[Scope]) -> Result<()> {
-        let settings = &self.board.state;
+        let settings = &self.subscriptions.state;
         self.access.admits_all(settings, caller.device(), scopes)
     }
 
-    pub fn follow(&mut self) -> (Index, Receiver<Heard>) {
-        self.board.follow()
+    pub fn follow(&mut self) -> (Index, Receiver<ClientUpdate>) {
+        self.subscriptions.subscribe_with_snapshot()
     }
 
-    pub fn hear(&self) -> Receiver<Heard> {
-        self.board.hear()
+    pub fn hear(&self) -> Receiver<ClientUpdate> {
+        self.subscriptions.subscribe()
     }
 
     pub fn hears_who_may(&self) -> watch::Receiver<()> {
-        self.board.hears_who_may()
+        self.subscriptions.subscribe_access_changes()
     }
 
     pub fn for_apps(&mut self) -> Index {
-        self.board.for_apps()
+        self.subscriptions.client_index()
     }
 
     pub fn not_on_the_list(&self, named: impl IntoIterator<Item = ThreadId>) -> Threads {
-        let its = named.into_iter().filter(|id| !self.board.is_listed(*id));
-        with_those_above(&self.board.threads, its)
+        let its = named
+            .into_iter()
+            .filter(|id| !self.subscriptions.is_listed(*id));
+        with_those_above(&self.subscriptions.threads, its)
     }
 
     pub fn asks_for(&mut self, app: DeviceId, thread: ThreadId) -> Threads {
-        self.board.asks_for(app, thread)
+        self.subscriptions.watch_thread(app, thread)
     }
 
     pub fn asks_no_more(&mut self, app: DeviceId) {
-        self.board.asks_no_more(app);
+        self.subscriptions.unwatch_app(app);
     }
 
     pub fn show(&mut self, news: News) {
-        self.board.show(news);
+        self.subscriptions.publish(news);
     }
 
     pub fn show_all(&mut self, news: Vec<News>) {
-        self.board.show_all(news);
+        self.subscriptions.publish_all(news);
     }
 
     pub fn show_whats_due(&mut self, now_ms: u64) {
-        self.board.show_whats_due(now_ms);
+        self.subscriptions.publish_due(now_ms);
     }
 
     pub fn links_as(&self, worker: DeviceId) -> mcp::Links {
@@ -640,7 +642,7 @@ impl View<'_> {
     }
 
     pub fn tell(&self, client: DeviceId, news: News) {
-        self.board.tell(client, news);
+        self.subscriptions.send_to_client(client, news);
     }
 
     pub fn is_linked(&self, worker: DeviceId) -> bool {
@@ -694,7 +696,7 @@ pub(super) enum While {
 impl Core {
     pub(super) fn moves(&mut self, moving: Moving) {
         self.access.moves(moving);
-        self.index.who_may_changed();
+        self.index.notify_access_changed();
     }
 
     pub(super) fn save<T>(
@@ -770,7 +772,7 @@ impl Core {
             let tx = store.begin(keep)?;
             let before = tx.total_changes();
             let mut step = Step {
-                board: index,
+                subscriptions: index,
                 parts,
                 tx,
                 now_ms,
@@ -824,7 +826,7 @@ impl Core {
         let has_skills = news
             .iter()
             .any(|news| matches!(news, News::SkillSources { .. }));
-        self.index.show_all(news);
+        self.index.publish_all(news);
         if are_new_settings {
             self.show_settings();
             follow::settings(&mut self.view());
@@ -849,7 +851,7 @@ impl Core {
 
     fn show_settings(&mut self) {
         let state = Box::new(self.index.state.clone());
-        self.index.show(News::State {
+        self.index.publish(News::State {
             questions: members::questions(&state),
             may_answer: may_answer(&state),
             views: Some(state.views(&self.index.drawings)),
@@ -860,7 +862,7 @@ impl Core {
     pub fn view(&mut self) -> View<'_> {
         View {
             store: &self.store,
-            board: &mut self.index,
+            subscriptions: &mut self.index,
             parts: &mut self.parts,
             links: &mut self.links,
             work: &mut self.work,

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     gateway::{
         Gateway, Keep, While,
-        base::board::Heard,
+        base::subscriptions::ClientUpdate,
         bench::{Adds, Bench, Laptop, Worker, acme::Acme, at_once, summary},
         shared::{access::Caller, devices::raise},
     },
@@ -142,7 +142,7 @@ fn wanted(gateway: &Gateway) -> Vec<(SignInTo, bool)> {
         .collect()
 }
 
-fn rings(news: &mut Receiver<Heard>) -> Vec<SignInTo> {
+fn rings(news: &mut Receiver<ClientUpdate>) -> Vec<SignInTo> {
     let told = std::iter::from_fn(|| news.try_recv().ok());
     told.filter_map(|(_, news)| match news {
         News::SignInAlert { to } => Some(to),
