@@ -10,7 +10,7 @@ import * as github from './look/github.mjs';
 const repo = resolve(import.meta.dirname, '..');
 const look = join(repo, 'scripts/look');
 const SHORT_ENOUGH_FOR_A_SOCKET = '/tmp';
-export const base = join(SHORT_ENOUGH_FOR_A_SOCKET, `meh-ios-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
+const base = join(SHORT_ENOUGH_FOR_A_SOCKET, `meh-ios-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
 const home = join(base, 'home');
 const second = join(base, 'second');
 const pid = join(base, 'mehd.pid');
@@ -44,10 +44,11 @@ const environment = (home) => ({
   npm_config_prefer_offline: 'true',
 });
 
+const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(home), stdio: 'ignore' });
+
 function furnishBoth(mehd) {
   furnish(mehd);
   const origin = join(base, 'calc.git');
-  const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(home), stdio: 'ignore' });
   git('init', '--bare', origin);
   git('remote', 'add', 'origin', origin);
   git('push', '-u', 'origin', 'main');
@@ -62,8 +63,6 @@ function furnish(mehd) {
   put(join(base, 'agents/node_modules/@anthropic-ai/claude-agent-sdk/package.json'), JSON.stringify({ claudeCodeVersion: '2.1.348' }));
   put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(join(look, 'claude.mjs'))};\n`);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(look, 'tickets.mjs')}" "$@"\n`, 0o755);
-  fs.mkdirSync(join(base, 'bin'), { recursive: true });
-  fs.rmSync(join(base, 'bin/meh'), { force: true });
   fs.symlinkSync(mehd, join(base, 'bin/meh'));
   put(join(home, '.meh/accounts/claude/.credentials.json'), '{}');
   put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } }, projects: { [join(home, 'code/calc')]: {} } }));
@@ -76,7 +75,6 @@ function furnish(mehd) {
   const hasSkill = (name, about) => put(join(home, 'code/calc/.agents/skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${about}\n---\n`);
   hasSkill('changelog', 'Writes what changed since the last release, for the people who use it.');
   hasSkill('pr-writer', 'How this project describes its pull requests.');
-  const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(home), stdio: 'ignore' });
   git('init');
   git('add', '.');
   git('commit', '-m', 'Add a calculator');
@@ -105,16 +103,19 @@ function stay(program, args, options, pid, name) {
 
 const run = (mehd, args, home, pid, name) => stay(resolve(mehd), args, { cwd: home, env: environment(home) }, pid, name);
 
-async function startGitHub() {
-  stay(process.execPath, [import.meta.filename, 'github'], { cwd: base }, githubPid, 'github');
-  for (let tries = 0; tries < 100 && !fs.existsSync(itsGitHub); tries++) await sleep(50);
-  if (!fs.existsSync(itsGitHub)) fail(`the pretend GitHub never started. What it said is in ${join(base, 'github.log')}`);
+const publish = (file, content) => {
+  put(`${file}.part`, content);
+  fs.renameSync(`${file}.part`, file);
+};
+
+async function startHelper(name, what) {
+  const ready = join(base, name);
+  stay(process.execPath, [import.meta.filename, name], { cwd: base }, join(base, `${name}.pid`), name);
+  for (let tries = 0; tries < 100 && !fs.existsSync(ready); tries++) await sleep(50);
+  if (!fs.existsSync(ready)) fail(`${what}. What it said is in ${join(base, `${name}.log`)}`);
 }
 
-async function serveGitHub() {
-  put(`${itsGitHub}.part`, await github.serve(join(base, 'skills-git')));
-  fs.renameSync(`${itsGitHub}.part`, itsGitHub);
-}
+const serveGitHub = async () => publish(itsGitHub, await github.serve(join(base, 'skills-git')));
 
 function fetchBrowserTools() {
   const { mcpServers } = JSON.parse(fs.readFileSync(join(repo, 'extensions/browser/mcp.json'), 'utf8'));
@@ -133,18 +134,9 @@ function newLink() {
   return addresses?.length ? link : '';
 }
 
-async function startInvitations() {
-  stay(process.execPath, [import.meta.filename, 'invitations'], { cwd: base }, invitationsPid, 'invitations');
-  for (let tries = 0; tries < 100 && !fs.existsSync(itsInvitations); tries++) await sleep(50);
-  if (!fs.existsSync(itsInvitations)) fail(`nothing gives invitations. What it said is in ${join(base, 'invitations.log')}`);
-}
-
 function serveInvitations() {
   const server = createWebServer((_, answer) => answer.end(newLink()));
-  server.listen(0, '127.0.0.1', () => {
-    put(`${itsInvitations}.part`, `http://127.0.0.1:${server.address().port}/`);
-    fs.renameSync(`${itsInvitations}.part`, itsInvitations);
-  });
+  server.listen(0, '127.0.0.1', () => publish(itsInvitations, `http://127.0.0.1:${server.address().port}/`));
 }
 
 const startSecond = (mehd) => run(mehd, [], second, secondPid, 'second');
@@ -169,10 +161,10 @@ async function stop() {
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-export function ulid(now = Date.now(), random = crypto.getRandomValues(new Uint8Array(16))) {
+function ulid() {
   let time = '';
-  for (let left = now, at = 0; at < 10; at++, left = Math.floor(left / 32)) time = CROCKFORD[left % 32] + time;
-  return time + [...random].map((byte) => CROCKFORD[byte % 32]).join('');
+  for (let left = Date.now(), at = 0; at < 10; at++, left = Math.floor(left / 32)) time = CROCKFORD[left % 32] + time;
+  return time + [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => CROCKFORD[byte % 32]).join('');
 }
 
 const freePort = () =>
@@ -188,7 +180,7 @@ async function start(mehd, director, ...options) {
   const extensions = options.map((option) => EXTENSIONS[option] ?? fail(`${option} is none of ${Object.keys(EXTENSIONS).join(', ')}`));
   await stop();
   fs.mkdirSync(base, { mode: 0o700 });
-  await startGitHub();
+  await startHelper('github', 'the pretend GitHub never started');
   furnishBoth(resolve(mehd));
   const port = await freePort();
   const config = { device: ulid(), name: 'atlas', role: { role: 'gateway', listen: ['127.0.0.1'], port } };
@@ -211,19 +203,16 @@ async function start(mehd, director, ...options) {
   const phone = execFileSync(resolve(director), [link, join(second, '.meh'), ...extensions], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   if (extensions.includes('browser')) fetchBrowserTools();
   startSecond(mehd);
-  await startInvitations();
-  if (!phone.includes(`:${port}/`)) fail(`the gateway isn't on port ${port}, so this stops: ${phone}`);
+  await startHelper('invitations', 'nothing gives invitations');
   console.log(`a gateway with pretend agents is running, on ${phone.split('#')[0]}. mise ios look stop ends it`);
 }
 
-if (process.argv[1] === import.meta.filename) {
-  const [command, ...rest] = process.argv.slice(2);
-  if (command === 'start') await start(...rest);
-  else if (command === 'stop') await stop();
-  else if (command === 'second-off') end(secondPid);
-  else if (command === 'second-on') startSecond(...rest);
-  else if (command === 'github') await serveGitHub();
-  else if (command === 'invitations') serveInvitations();
-  else if (command === 'where') console.log(base);
-  else fail('start <mehd> <director> [--browser] [--simulator], stop, second-off, second-on <mehd> or where');
-}
+const [command, ...rest] = process.argv.slice(2);
+if (command === 'start') await start(...rest);
+else if (command === 'stop') await stop();
+else if (command === 'second-off') end(secondPid);
+else if (command === 'second-on') startSecond(...rest);
+else if (command === 'github') await serveGitHub();
+else if (command === 'invitations') serveInvitations();
+else if (command === 'where') console.log(base);
+else fail('start <mehd> <director> [--browser] [--simulator], stop, second-off, second-on <mehd> or where');

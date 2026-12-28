@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [udid, bundle, invitation, out, device = 'phone'] = process.argv.slice(2);
-if (!out) {
-  console.error('usage: ios-qa.mjs <simulator> <bundle> <invitation> <folder> [phone|iPad]');
+const [udid, bundle, invitation, out, device] = process.argv.slice(2);
+if (!device) {
+  console.error('usage: ios-qa.mjs <simulator> <bundle> <invitation> <folder> <phone|iPad>');
   process.exit(2);
 }
 
@@ -16,25 +16,17 @@ mkdirSync(homes, { recursive: true });
 const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
-let folder;
+const folder = join(out, 'drive-1');
 let asked = 0;
 let taken = 0;
-let launches = 0;
 const steps = [];
 
-function launch({ paired, look = 'dark' }) {
-  launches += 1;
-  folder = join(out, `drive-${launches}`);
-  rmSync(folder, { recursive: true, force: true });
+function launch() {
   mkdirSync(folder, { recursive: true });
-  asked = 0;
-  simctl('ui', udid, 'appearance', look);
+  simctl('ui', udid, 'appearance', 'dark');
   try { simctl('terminate', udid, bundle); } catch {}
   try { simctl('spawn', udid, 'defaults', 'delete', bundle, 'theme'); } catch {}
-  const home = join(homes, String(launches));
-  const args = ['-MehDrive', folder, '-MehHome', home, '-composes', 'typing'];
-  if (paired) args.push('-MehPair', invitation);
-  simctl('launch', udid, bundle, ...args);
+  simctl('launch', udid, bundle, '-MehDrive', folder, '-MehHome', join(homes, '1'), '-composes', 'typing');
 }
 
 async function ask(command) {
@@ -74,14 +66,14 @@ async function shoot(name) {
   return file;
 }
 
-const tap = (name, more = {}) => ask({ do: 'tap', name, ...more });
-const tapText = (text, more = {}) => ask({ do: 'tap', text, ...more });
+const tap = (name) => ask({ do: 'tap', name });
+const tapText = (text) => ask({ do: 'tap', text });
 const act = (name, text) => ask({ do: 'act', name, text });
 const see = (name, more = {}) => ask({ do: 'see', name, ...more });
 const seeText = (text, more = {}) => ask({ do: 'see', text, ...more });
 const gone = (name) => ask({ do: 'gone', name });
-const type = (name, text, more = {}) => ask({ do: 'type', name, text, ...more });
-const page = (text, within = 30) => ask({ do: 'page_see', text, within });
+const type = (name, text) => ask({ do: 'type', name, text });
+const page = (text) => ask({ do: 'page_see', text, within: 30 });
 const pageTap = (text) => ask({ do: 'page_tap', text });
 const settle = () => pause(600);
 const looks = (text) => ask({ do: 'look', text, within: 5 });
@@ -122,7 +114,7 @@ async function step(name, body) {
 }
 
 async function flow() {
-  launch({ paired: false });
+  launch();
   await step('pair', () => seeText(`Pair this ${device}`, { within: 30 }));
   await step('pair-wrong-link', async () => {
     await type('Link', 'K7Q4M2');
@@ -278,10 +270,7 @@ async function flow() {
     await tap('Settings');
     await see('Devices');
   });
-  await step('unpair-asks', async () => {
-    await tap(`Unpair this ${device}`);
-    await seeText(`Unpair this ${device}`, { within: 5 });
-  });
+  await step('unpair-asks', () => tap(`Unpair this ${device}`));
   await step('unpaired', async () => {
     const all = (await ask({ do: 'tree' })).tree.filter((one) => one.label === `Unpair this ${device}` || one.name === `Unpair this ${device}`);
     if (all.length < 2) throw new Error('no confirmation appeared');

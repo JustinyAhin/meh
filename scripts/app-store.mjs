@@ -2,6 +2,7 @@ import { sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const BUNDLE_ID = 'tools.meh.phone';
+const BASE_URL = 'https://api.appstoreconnect.apple.com';
 const EACH_ANSWER_WITHIN = 60_000;
 
 const b64u = (value) => Buffer.from(value).toString('base64url');
@@ -14,11 +15,11 @@ export function makeToken({ keyId, issuer, pem, now = Math.floor(Date.now() / 10
   return `${input}.${b64u(signature)}`;
 }
 
-export function appStore({ keyId, issuer, pem, baseUrl = 'https://api.appstoreconnect.apple.com', fetchImpl = fetch }) {
+export function appStore({ keyId, issuer, pem, fetchImpl = fetch }) {
   const ask = async (method, path, body) => {
     const headers = { Authorization: `Bearer ${makeToken({ keyId, issuer, pem })}`, Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetchImpl(`${baseUrl}${path}`, {
+    const response = await fetchImpl(`${BASE_URL}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -58,7 +59,7 @@ export function appStore({ keyId, issuer, pem, baseUrl = 'https://api.appstoreco
 }
 
 export function ownStore() {
-  const { APPLE_KEY_ID: keyId, APPLE_ISSUER: issuer, APPLE_KEY_PATH: path, APPLE_API_BASE: baseUrl } = process.env;
+  const { APPLE_KEY_ID: keyId, APPLE_ISSUER: issuer, APPLE_KEY_PATH: path } = process.env;
   if (!keyId || !issuer || !path) throw new Error('set up the App Store Connect .p8 key first (docs/releasing.md)');
-  return appStore({ keyId, issuer, pem: readFileSync(path, 'utf8'), ...(baseUrl && { baseUrl }) });
+  return appStore({ keyId, issuer, pem: readFileSync(path, 'utf8') });
 }

@@ -1,17 +1,14 @@
-import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { ownStore } from './app-store.mjs';
 
-export async function invite({ store, emails, groupName = 'Beta', listOnly = false }) {
+export async function invite({ store, emails, groupName = 'Beta', listOnly }) {
   const { ask } = store;
   const app = await store.app();
   const group = await store.group(app, groupName);
 
   if (listOnly) {
     const testers = await ask('GET', `/v1/betaGroups/${group}/betaTesters?limit=200`);
-    return {
-      group: groupName,
-      testers: (testers.data ?? []).map((one) => one.attributes?.email).filter(Boolean),
-    };
+    return { testers: (testers.data ?? []).map((one) => one.attributes?.email).filter(Boolean) };
   }
 
   const invited = [];
@@ -43,40 +40,23 @@ export async function invite({ store, emails, groupName = 'Beta', listOnly = fal
   return { group: groupName, invited };
 }
 
-function parseArgs(argv) {
-  let groupName = 'Beta';
-  let listOnly = false;
-  const emails = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--group') {
-      if (i + 1 >= argv.length) throw new Error('--group needs a group name');
-      groupName = argv[++i];
-    } else if (arg === '--list') {
-      listOnly = true;
-    } else if (arg.startsWith('-')) {
-      throw new Error(`unknown option ${arg}`);
-    } else {
-      emails.push(arg);
-    }
-  }
-  if (!listOnly && emails.length === 0) {
-    throw new Error('pass one or more emails, or --list: mise ios invite person@example.com');
-  }
-  return { groupName, listOnly, emails };
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] === import.meta.filename) {
   try {
-    const { groupName, listOnly, emails } = parseArgs(process.argv.slice(2));
-    const result = await invite({ store: ownStore(), emails, groupName, listOnly });
-    if (listOnly) {
+    const { values, positionals: emails } = parseArgs({
+      options: { group: { type: 'string' }, list: { type: 'boolean' } },
+      allowPositionals: true,
+    });
+    if (!values.list && emails.length === 0) {
+      throw new Error('pass one or more emails, or --list: mise ios invite person@example.com');
+    }
+    const result = await invite({ store: ownStore(), emails, groupName: values.group, listOnly: values.list });
+    if (values.list) {
       for (const email of result.testers) console.log(email);
     } else {
       for (const email of result.invited) console.log(`invited ${email} to ${result.group}`);
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(error.message);
     process.exit(1);
   }
 }

@@ -20,7 +20,7 @@ mise android shot <screen> <look>   build it, render a screen to target/android-
                                     Use pair, sidebar, jump, reachability, thread, new, settings, themes, limits,
                                     profiles, profile, devices, device, notifications, speech, words, about, credits, licenses,
                                     live, overview, things, thing, changes, files, requests, graph, graph-page, hours,
-                                    page, page-step, page-pick, page-thread, lock, locked, parts, milestone2 or all.
+                                    page, page-step, page-pick, page-thread, lock, locked, parts or all.
                                     parts draws every part an extension has, usual, long, empty and failed, and fails
                                     if its words aren't there.
                                     The look is dark, light or both
@@ -37,12 +37,7 @@ USAGE
 }
 
 build() {
-  case "$1" in
-    x86_64) target=x86_64-linux-android ;;
-    arm64-v8a) target=aarch64-linux-android ;;
-    *) fail "the ABI is x86_64 or arm64-v8a" ;;
-  esac
-  scripts/android-rust.sh "$target"
+  scripts/android-rust.sh "$1"
   android/gradlew -p android -Pabi="$1" :app:assembleDebug
   echo "built $apk"
 }
@@ -171,15 +166,13 @@ case "$command" in
     ;;
   shot)
     [ $# -ge 2 ] || fail 'shot takes a screen and a look'
-    core="pair sidebar thread new"
-    more="settings themes limits devices device profiles profile notifications speech words about credits licenses live overview things thing changes files requests graph graph-page hours page page-step page-pick page-thread lock locked"
+    all="pair sidebar thread new settings themes limits devices device profiles profile notifications speech words about credits licenses live overview things thing changes files requests graph graph-page hours page page-step page-pick page-thread lock locked"
     case "$1" in
-      all) screens="$core $more" ;;
-      milestone2) screens=$more ;;
-      jump | panel | reachability | parts) screens=$1 ;;
+      all) screens=$all ;;
+      jump | reachability | parts) screens=$1 ;;
       *" "* | '') fail "give one screen" ;;
       *)
-        case " $core $more " in
+        case " $all " in
           *" $1 "*) screens=$1 ;;
           *) fail "don't know the screen $1" ;;
         esac

@@ -2,11 +2,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-target=$1
-case "$target" in
-  x86_64-linux-android) abi=x86_64 ;;
-  aarch64-linux-android) abi=arm64-v8a ;;
-  *) echo "No Android build for $target" >&2; exit 1 ;;
+abi=$1
+case "$abi" in
+  x86_64) target=x86_64-linux-android ;;
+  arm64-v8a) target=aarch64-linux-android ;;
+  *) echo "the ABI is x86_64 or arm64-v8a" >&2; exit 1 ;;
 esac
 
 sdk=${ANDROID_HOME:-$HOME/Android/Sdk}

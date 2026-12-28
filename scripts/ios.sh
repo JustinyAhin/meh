@@ -69,16 +69,16 @@ device=iPhone-17-Pro
 word=phone
 simulator_gigabytes=10
 
-free_gigabytes() { df -Pk "$1" | awk 'END { print int($4 / 1048576) }'; }
+free_gigabytes() { df -Pk "$repo" | awk 'END { print int($4 / 1048576) }'; }
 
 prune() {
-  [ "$(free_gigabytes "$repo")" -lt "$enough_gigabytes" ] || return 0
+  [ "$(free_gigabytes)" -lt "$enough_gigabytes" ] || return 0
   git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r other; do
     [ "$other" != "$repo" ] || continue
     stale=$(find "$other/target/ios.noindex" -maxdepth 0 -mtime +2 2> /dev/null || true)
     [ -z "$stale" ] || { rm -rf "$stale"; echo "deleted $stale, since space is short"; }
   done
-  if [ "$(free_gigabytes "$repo")" -lt "$enough_gigabytes" ]; then
+  if [ "$(free_gigabytes)" -lt "$enough_gigabytes" ]; then
     rm -rf "$cache"
     echo "deleted the shared compilation cache, since space is short"
   fi
@@ -94,21 +94,12 @@ Settings > Accounts, add your Apple ID, then Manage Certificates > + > Apple Dev
   [ -n "$team" ] || fail "couldn't read the team of certificate $identity"
 }
 
-apple_key() {
-  . scripts/apple-key.sh
-  key_id='' issuer='' key=''
-  apple_key_load "$1" || return 0
-  key_id=$apple_key_id
-  issuer=$apple_issuer
-  key=$apple_key_path
-}
-
 app_store() {
   key_dir=$(mktemp -d)
   trap 'rm -rf "$key_dir"' EXIT
-  apple_key "$key_dir"
-  [ -n "$key_id" ] || fail "set up the App Store Connect .p8 key first (docs/releasing.md)"
-  APPLE_KEY_ID=$key_id APPLE_ISSUER=$issuer APPLE_KEY_PATH=$key
+  . scripts/apple-key.sh
+  apple_key_load "$key_dir" || fail "set up the App Store Connect .p8 key first (docs/releasing.md)"
+  APPLE_KEY_ID=$apple_key_id APPLE_ISSUER=$apple_issuer APPLE_KEY_PATH=$apple_key_path
   export APPLE_KEY_ID APPLE_ISSUER APPLE_KEY_PATH
 }
 
@@ -142,7 +133,6 @@ take_slot() {
 }
 
 compile() {
-  log=$built/build.log
   take_slot builds 3 xcodebuild build \
     -quiet \
     -project ios/Meh.xcodeproj \
@@ -161,7 +151,7 @@ compile() {
     MEH_BUNDLE="$bundle" \
     INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" \
     MEH_PHONE_LIBRARY="$library" \
-    > "$log" 2>&1
+    > "$built/build.log" 2>&1
 }
 
 compile_rust() {
@@ -194,7 +184,6 @@ build() {
   node scripts/traces.mjs --receive
   rust_for aarch64-apple-ios-macabi
   prune
-  mkdir -p "$built"
   make_project
   if ! compile; then
     if grep 'error:' "$built/build.log" | grep -qiE 'compilation cache|\bCAS\b|llvm-?cas'; then
@@ -285,7 +274,7 @@ invitation() {
 
 own_simulator() {
   drop_left_simulators >&2
-  [ "$(free_gigabytes "$repo")" -ge "$simulator_gigabytes" ] || fail "a simulator needs $simulator_gigabytes GiB free"
+  [ "$(free_gigabytes)" -ge "$simulator_gigabytes" ] || fail "a simulator needs $simulator_gigabytes GiB free"
   udid=$(simulator_id)
   [ -n "$udid" ] || udid=$(new_simulator)
   if ! xcrun simctl list devices booted | grep -q "$udid"; then
@@ -344,19 +333,18 @@ launch() {
   shift
   said=$built/said.log
   : > "$said"
-  stop_it() { pkill -f "$app/Contents/MacOS/" 2> /dev/null || true; }
   status=0
   take_slot runs 6 perl -e 'alarm(shift); exec(@ARGV) or die' "$((minutes * 60))" \
     open -g -n -W --stderr "$said" "$app" --args -ApplePersistenceIgnoreState YES "$@" || status=$?
   if [ "$status" = 142 ]; then
-    stop_it
+    pkill -f "$app/Contents/MacOS/" 2> /dev/null || true
     fail "it was still running after $minutes minutes, so it was stopped"
   fi
   return "$status"
 }
 
-command=${1:-}
-[ $# = 0 ] || shift
+command=$1
+shift
 case "$command" in
   build)
     if [ "${1:-}" = --phone ]; then
@@ -516,7 +504,7 @@ PLIST
       perl -e 'alarm shift; exec @ARGV or die "no $ARGV[0]: $!\n"' "$seconds_to_send" \
         xcodebuild -exportArchive -archivePath "$release/Meh.xcarchive" -exportOptionsPlist "$release/upload.plist" \
         -exportPath "$release/export" -allowProvisioningUpdates \
-        -authenticationKeyPath "$key" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer" > "$release/upload.log" 2>&1 || status=$?
+        -authenticationKeyPath "$APPLE_KEY_PATH" -authenticationKeyID "$APPLE_KEY_ID" -authenticationKeyIssuerID "$APPLE_ISSUER" > "$release/upload.log" 2>&1 || status=$?
       [ "$status" != 142 ] || fail "it was still being sent after $((seconds_to_send / 60)) minutes. Run it again: it isn't sent twice"
       [ "$status" = 0 ] || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
     fi

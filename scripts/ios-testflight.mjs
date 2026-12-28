@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { setTimeout as after } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
 import { ownStore } from './app-store.mjs';
 
 const GROUP = 'Beta';
@@ -123,7 +122,7 @@ export async function offer(store, { version, build, to, notes = '', channel, re
   return SAYS[outside];
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] === import.meta.filename) {
   try {
     const [step, version, build, to] = process.argv.slice(2);
     if (!['team', 'beta'].includes(to)) throw new Error("say who it's for: team or beta");
@@ -141,7 +140,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       throw new Error("don't know what to do: has or offer");
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(error.message);
     process.exit(1);
   }
 }
