@@ -202,6 +202,7 @@ enum What {
     OlderLocal(Vec<Event>),
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
+    TurnLocal(u64, Turn),
     Media(String, Comes),
     Only(BlockRef, Result<EventList, ClientError>),
     Gallery(Vec<GalleryItem>, usize, Result<Vec<Event>, ClientError>),
@@ -1660,6 +1661,11 @@ impl<V: View> Conversation<V> {
                 let events = whole.as_deref();
                 self.tell(&Tells::Turn { seq, events });
             }
+            What::TurnLocal(seq, turn) => {
+                let whole = self.change(|copy| copy.put_turn(turn));
+                let events = whole.as_deref();
+                self.tell(&Tells::Turn { seq, events });
+            }
             What::Only(at, events) => match events {
                 Ok(events) => match events.items.into_iter().next() {
                     Some(event) => self.shows_only(at, event),
@@ -1757,6 +1763,7 @@ impl<V: View> Conversation<V> {
                 } else if !self.shown {
                     self.opening_failed("offline");
                 }
+                self.finds = None;
             }
             ThreadNews::Gone => {
                 self.live_status = None;
@@ -2090,8 +2097,19 @@ impl<V: View> Conversation<V> {
                 return None;
             }
             Said::NeedTurn { seq } => {
-                let asked = link.ask(ReadTurn { thread, seq });
-                self.bring(asked, move |turn| What::Turn(seq, turn.ok()));
+                let (copies, asks, mail) = (self.copies.clone(), link.clone(), self.mail());
+                link.spawn(async move {
+                    let local = meh_telemetry::blocking(move || copies.turn_at(thread, seq))
+                        .await
+                        .ok()
+                        .flatten();
+                    if let Some(turn) = local {
+                        let _ = mail.send(What::TurnLocal(seq, turn));
+                        return;
+                    }
+                    let turn = asks.ask(ReadTurn { thread, seq }).await.ok();
+                    let _ = mail.send(What::Turn(seq, turn));
+                });
                 return None;
             }
             Said::Frame { id, of } => {

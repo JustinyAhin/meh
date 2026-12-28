@@ -425,6 +425,11 @@ fn head_span_read_at_and_lacking_tail_repair_behave_safely() {
         Some(Packed(Line { first: 4, last: 6 }))
     );
     assert_eq!(talks.read_at(thread(1), 11), None);
+    assert_eq!(talks.read_after(thread(1), 4, 2), Some(lines(&[(7, 10)])));
+    assert_eq!(
+        talks.read_after(thread(1), 1, 2),
+        Some(lines(&[(4, 6), (7, 10)]))
+    );
 
     talks.join(thread(1), 12, titled("Gap"), lines(&[(12, 12)]));
     assert!(talks.lacks(thread(1)));

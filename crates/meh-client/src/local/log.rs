@@ -323,15 +323,44 @@ impl<L: Log> LogOf<L> {
             let Some(id) = id else {
                 return Ok(None);
             };
-            tx.prepare_cached(
-                "SELECT body FROM entry
-                 WHERE item = ?1 AND first <= ?2 AND last >= ?2
-                 LIMIT 1",
-            )?
-            .query_row(params![id, seq as i64], |row| row.get::<_, Vec<u8>>(0))
-            .optional()
+            let row = tx
+                .prepare_cached(
+                    "SELECT last, body FROM entry
+                     WHERE item = ?1 AND first <= ?2
+                     ORDER BY first DESC LIMIT 1",
+                )?
+                .query_row(params![id, seq as i64], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })
+                .optional()?;
+            Ok(row.and_then(|(last, body)| ((last as u64) >= seq).then_some(body)))
         })?;
         L::Entry::read(body)
+    }
+
+    pub fn read_after(&self, thread: ThreadId, after: u64, limit: usize) -> Option<Vec<L::Entry>> {
+        let at = at::<L>(thread);
+        let entries = self.store.reads(self.generation, |db| {
+            let tx = db.unchecked_transaction()?;
+            let id: Option<i64> = tx
+                .prepare_cached(
+                    "SELECT id FROM item
+                     WHERE collection = ?1 AND thread = ?2 AND name = ?3",
+                )?
+                .query_row(params![at.collection, at.thread, at.name], |row| row.get(0))
+                .optional()?;
+            let Some(id) = id else {
+                return Ok(None);
+            };
+            let mut query = tx.prepare_cached(
+                "SELECT body FROM entry WHERE item = ?1 AND first > ?2 ORDER BY first ASC LIMIT ?3",
+            )?;
+            let rows = query.query_map(params![id, after as i64, limit as i64], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })?;
+            rows.collect::<Result<Vec<_>>>().map(Some)
+        })?;
+        entries.into_iter().map(L::Entry::read).collect()
     }
 
     pub fn read_before(

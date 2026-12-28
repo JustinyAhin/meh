@@ -821,6 +821,75 @@ async fn event_at_need_older_until_stale_older_and_find_across_reload() {
 }
 
 #[tokio::test]
+async fn need_turn_expands_cached_raw_turn_locally_and_offline_clears_finds() {
+    use meh_proto::event::{Step, StepKind, StepStatus, TurnEnd, Usage};
+
+    let mut threads = Threads::new();
+    let thread = threads.thread("Offline raw", |summary| summary.seq = 12);
+    let mut bench = bench(threads);
+    let raw_step = |seq: u64, status: StepStatus| Event {
+        seq,
+        at_ms: seq,
+        kind: EventKind::Step(Step {
+            id: "s1".into(),
+            kind: StepKind::Run,
+            subject: "make".into(),
+            status,
+            files: vec![],
+            result: vec![],
+            helper: None,
+            tool: None,
+            brief: None,
+            about: None,
+        }),
+    };
+    let cached_events = vec![
+        Event {
+            seq: 1,
+            at_ms: 1,
+            kind: EventKind::TurnStarted,
+        },
+        raw_step(2, StepStatus::Running),
+        raw_step(3, StepStatus::Done),
+        Event {
+            seq: 4,
+            at_ms: 4,
+            kind: EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+        },
+    ];
+    let mut summary = bench.board.index.threads[&thread].summary.clone();
+    summary.seq = 4;
+    let mut cached = Copy::starting(summary);
+    cached.events = cached_events;
+    bench.page.copies.saves(thread).closes(Some(cached));
+    bench.ready();
+
+    bench.page.open(&bench.board, thread, None);
+    let says = Arc::new(Says::default());
+    bench.page.lock().link = Some(says.link());
+    bench.page.find(thread, 2, vec!["make".into()]);
+    assert_eq!(bench.told("find").len(), 1);
+    bench.comes(What::News(ThreadNews::Offline));
+    assert!(bench.page.finds.is_none());
+
+    bench.says(json!({"call": "needTurn", "seq": 2}));
+    let came = loop {
+        let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+        if matches!(came.what, What::TurnLocal(_, _)) {
+            break came;
+        }
+    };
+    bench.page.came(came, &bench.board);
+    let turns = bench.told("turn");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["events"].as_array().unwrap().len(), 4);
+    assert!(
+        says.asked().is_empty(),
+        "cached raw turns must expand offline without asking the gateway"
+    );
+}
+
+#[tokio::test]
 async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});
