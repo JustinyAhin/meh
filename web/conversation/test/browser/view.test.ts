@@ -105,10 +105,7 @@ test("while something is over the page, a real press goes to the page around it"
   await page.tab.run("document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   assert.equal(await covers(), 0);
   await page.tab.until("return document.elementFromPoint(20, 20) === document.documentElement || document.elementFromPoint(20, 20) === document.body");
-  await page.tab.run("await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
-  const press = { x: 20, y: 20, button: "left", clickCount: 1 };
-  await page.tab.send("Input.dispatchMouseEvent", { type: "mousePressed", ...press });
-  await page.tab.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
+  await page.tab.pressHost({ x: 20, y: 20 });
   await page.tab.until("return posted.some((it) => it.type === 'cover_pressed')");
   assert.equal(await page.tab.inFrame("return window.presses"), 0);
   await page.command({ type: "set_covered", is_covered: false });

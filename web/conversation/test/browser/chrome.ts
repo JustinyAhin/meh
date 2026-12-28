@@ -166,6 +166,17 @@ export class Tab {
     await this.#mouse("mouseReleased", to);
   }
 
+  async pressHost(at: Point) {
+    await this.run("window.__hostMoved = false; addEventListener('pointermove', () => (window.__hostMoved = true), { once: true })");
+    let step = 0;
+    await until("the pointer reaches the outer page", async () => {
+      await this.#mouse("mouseMoved", { x: at.x + (step++ & 1), y: at.y });
+      return this.run<boolean>("return window.__hostMoved");
+    });
+    await this.#mouse("mousePressed", at);
+    await this.#mouse("mouseReleased", at);
+  }
+
   inFrame<T = any>(code: string): Promise<T> {
     return this.run<T>(code, this.#onlyFrame);
   }
