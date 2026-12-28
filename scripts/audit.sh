@@ -9,7 +9,7 @@ fail() { echo "$*" >&2; exit 1; }
 command -v cargo-deny > /dev/null || fail 'run it with mise: mise audit-packages'
 found=''
 cargo deny --locked check advisories sources || found=yes
-cargo deny --locked --manifest-path crates/meh-extensions/engine/Cargo.toml --config deny.toml check advisories sources || found=yes
+cargo deny --locked --manifest-path crates/meh-extensions/engine/Cargo.toml check advisories sources || found=yes
 for folder in web/conversation web/site agents; do
   echo "$folder"
   npm --prefix "$folder" audit --package-lock-only || found=yes

@@ -37,9 +37,7 @@ fi
 
 . scripts/built-in.sh
 
-if [ -n "$sign" ]; then
-  [ "$system" = mac ] && [ "$app" = mac ] || fail "--sign is for macOS builds on a Mac"
-fi
+[ -z "$sign" ] || [ "$app" = mac ] || fail "--sign is for macOS builds on a Mac"
 
 newer=''
 [ "$command" != run ] || [ -n "$with_mehd" ] || newer=$(scripts/follow.sh)

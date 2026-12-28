@@ -270,10 +270,10 @@ test('mac-verify.sh checks Developer ID, team consistency, runtime, timestamp, e
           fi
           target=$3
           case "$target" in
-            *.app) id=tools.meh.app; team="\${MOCK_APP_TEAM:-TEAM123456}" ;;
-            *meh-speech) id=tools.meh.speech; team="\${MOCK_SPEECH_TEAM:-TEAM123456}" ;;
+            *.app) id=tools.meh.app; team=TEAM123456 ;;
+            *meh-speech) id=tools.meh.speech; team=TEAM123456 ;;
             *mehd-darwin-*) id=tools.meh.mehd; team="\${MOCK_MEHD_TEAM:-TEAM123456}" ;;
-            *.dmg) id=meh-mac-arm64; team="\${MOCK_DMG_TEAM:-TEAM123456}" ;;
+            *.dmg) id=meh-mac-arm64; team=TEAM123456 ;;
           esac
           printf 'Identifier=%s\\n' "$id"
           printf 'CodeDirectory v=20500 size=100 flags=%s hashes=1+1\\n' "\${MOCK_FLAGS:-0x10000(runtime)}"
@@ -317,26 +317,26 @@ fi`,
     assert.notEqual(badTeam.status, 0);
     assert.match(badTeam.stderr, /team OTHER99999/);
 
-    const noRuntime = run('sh', [script('mac-verify.sh'), '--app', app], { ...env, MOCK_FLAGS: '0x0(none)' });
+    const noRuntime = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], { ...env, MOCK_FLAGS: '0x0(none)' });
     assert.notEqual(noRuntime.status, 0);
     assert.match(noRuntime.stderr, /hardened runtime/);
 
-    const noTimestamp = run('sh', [script('mac-verify.sh'), '--app', app], { ...env, MOCK_NO_TIMESTAMP: '1' });
+    const noTimestamp = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], { ...env, MOCK_NO_TIMESTAMP: '1' });
     assert.notEqual(noTimestamp.status, 0);
     assert.match(noTimestamp.stderr, /timestamp/);
 
-    const badLib = run('sh', [script('mac-verify.sh'), '--app', app], { ...env, MOCK_BAD_LIB: '/opt/homebrew/lib/libfoo.dylib' });
+    const badLib = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], { ...env, MOCK_BAD_LIB: '/opt/homebrew/lib/libfoo.dylib' });
     assert.notEqual(badLib.status, 0);
     assert.match(badLib.stderr, /non-system libraries/);
 
     const nowhere = { ...env, MOCK_BAD_LIB: '@rpath/libswiftCoreMedia.dylib' };
-    const lostLib = run('sh', [script('mac-verify.sh'), '--app', app], nowhere);
+    const lostLib = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], nowhere);
     assert.notEqual(lostLib.status, 0);
     assert.match(lostLib.stderr, /nothing in it says where @rpath is, for @rpath\/libswiftCoreMedia\.dylib/);
-    const foundLib = run('sh', [script('mac-verify.sh'), '--app', app], { ...nowhere, MOCK_RPATH: '1' });
+    const foundLib = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], { ...nowhere, MOCK_RPATH: '1' });
     assert.equal(foundLib.status, 0, foundLib.stderr);
 
-    const noEnt = run('sh', [script('mac-verify.sh'), '--app', app], {
+    const noEnt = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], {
       ...env,
       MOCK_DROP_ENTITLEMENT: join(app, 'Contents/MacOS/speech/meh-speech'),
     });
@@ -344,7 +344,7 @@ fi`,
     assert.match(noEnt.stderr, /audio-input/);
 
     await writeFile(join(app, 'Contents/Resources/mehd-darwin-x64'), 'stray');
-    const stray = run('sh', [script('mac-verify.sh'), '--app', app], env);
+    const stray = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], env);
     assert.notEqual(stray.status, 0);
     assert.match(stray.stderr, /Contents\/Resources/);
     await rm(join(app, 'Contents/Resources/mehd-darwin-x64'));
@@ -422,14 +422,12 @@ test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async
     const mehds = join(folder, 'mehds');
     const out = join(folder, 'out');
     const logFile = join(folder, 'calls.log');
-    await mkdir(mehds, { recursive: true });
     await writeProgram(join(mehds, 'mehd-darwin-arm64'), 'echo "mehd 0.1.0"');
     await writeProgram(join(mehds, 'mehd-darwin-x64'), 'echo "mehd 0.1.0"');
     await writeProgram(join(mehds, 'mehd-linux-x64'), 'echo "mehd 0.1.0"');
     await writeProgram(join(mehds, 'mehd-linux-arm64'), 'echo "mehd 0.1.0"');
 
-    await mkdir(join(folder, 'target/aarch64-apple-darwin/release'), { recursive: true });
-    await writeFile(join(folder, 'target/aarch64-apple-darwin/release/meh-app'), '#!/bin/sh\necho "meh 0.1.0"\n', { mode: 0o755 });
+    await writeProgram(join(folder, 'target/aarch64-apple-darwin/release/meh-app'), 'echo "meh 0.1.0"');
 
     await writeProgram(join(bin, 'uname'), 'echo Darwin');
     await writeProgram(
@@ -439,7 +437,6 @@ test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async
       elif [ "$1" = build ]; then
         for arg in "$@"; do
           if [ "$arg" = meh-speech ]; then
-            mkdir -p "${join(folder, 'target/aarch64-apple-darwin/release')}"
             printf 'fake-speech' > "${join(folder, 'target/aarch64-apple-darwin/release/meh-speech')}"
             printf '{"reason":"build-script-executed","package_id":"transcribe-cpp-sys","out_dir":"%s"}\\n' "${folder}"
             exit 0
@@ -449,7 +446,6 @@ test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async
     );
     await writeProgram(join(bin, 'dsymutil'), 'exit 0');
     await writeProgram(join(bin, 'strip'), 'exit 0');
-    await writeProgram(join(bin, 'codesign'), `printf 'codesign %s\\n' "$*" >> "${logFile}"`);
     await writeProgram(join(bin, 'otool'), 'printf "%s:\\n\\t/usr/lib/libSystem.B.dylib\\n" "$2"');
     await writeProgram(
       join(bin, 'hdiutil'),
@@ -594,7 +590,6 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
         merge-base) [ "$2" != --is-ancestor ] || [ -z "\${ELSEWHERE:-}" ] || exit 1; echo "${folder}/.git" ;;
         tag) [ -z "\${TAGGED:-}" ] || echo v0.4.1 ;;
         rev-list) echo 42 ;;
-        worktree) exit 0 ;;
         config) exit 1 ;;
         *) exit 0 ;;
       esac`,

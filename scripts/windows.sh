@@ -63,7 +63,6 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --only-build) run='' ;;
     --release) profile=release ;;
-    --) shift; break ;;
     *) fail "don't know $1" ;;
   esac
   shift
@@ -75,11 +74,7 @@ command -v clang > /dev/null || fail "this needs Clang to link for Windows. Run:
 [ "$(checksum "$(shaders_source)")" = "$(cat "$SHADERS/source.sha256")" ] ||
   fail "GPUI's shaders have changed. In WSL, run: scripts/windows.sh --shaders"
 
-if [ "$profile" = release ]; then
-  cargo build --locked -p meh-app --target "$TARGET" --release
-else
-  cargo build --locked -p meh-app --target "$TARGET"
-fi
+cargo build --locked -p meh-app --target "$TARGET" --profile "$([ "$profile" = release ] && echo release || echo dev)"
 
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 built="$target/$TARGET/$profile"
@@ -113,4 +108,4 @@ if [ "$profile" = debug ] && [ -s target/traces-to ]; then
 fi
 export WSLENV="MEH_TRACES_TO:MEHD:MEH_APP_HOME/p:MEH_HOME:RUST_LOG:RUST_BACKTRACE:${WSLENV:-}"
 cd "$folder"
-exec ./meh-app.exe "$@"
+exec ./meh-app.exe

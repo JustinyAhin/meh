@@ -35,12 +35,10 @@ else
   printf 'MAC_IDENTITY=%s\nMAC_KEYCHAIN=%s\n' "$identity" "$keychain"
 fi
 
-if [ -n "${APPLE_KEY:-}" ] || [ -n "${APPLE_KEY_ID:-}" ] || [ -n "${APPLE_ISSUER:-}" ] || [ -n "${APPLE_KEY_PATH:-}" ]; then
+if [ -n "${GITHUB_ENV:-}" ] && { [ -n "${APPLE_KEY:-}" ] || [ -n "${APPLE_KEY_ID:-}" ] || [ -n "${APPLE_ISSUER:-}" ] || [ -n "${APPLE_KEY_PATH:-}" ]; }; then
   . "$(dirname "$0")/apple-key.sh"
   apple_key_load "$dir"
-  if [ -n "${GITHUB_ENV:-}" ]; then
-    echo "APPLE_KEY_PATH=$apple_key_path" >> "$GITHUB_ENV"
-    echo "APPLE_KEY_ID=$apple_key_id" >> "$GITHUB_ENV"
-    echo "APPLE_ISSUER=$apple_issuer" >> "$GITHUB_ENV"
-  fi
+  echo "APPLE_KEY_PATH=$apple_key_path" >> "$GITHUB_ENV"
+  echo "APPLE_KEY_ID=$apple_key_id" >> "$GITHUB_ENV"
+  echo "APPLE_ISSUER=$apple_issuer" >> "$GITHUB_ENV"
 fi

@@ -68,9 +68,9 @@ case "${1:-}" in
     check_binary "$2" "$3"
     ;;
   --app)
-    [ $# -ge 2 ] && [ $# -le 3 ] || fail "usage: mac-verify.sh [--ad-hoc] --app <meh.app> [mehd]"
+    [ $# = 3 ] || fail "usage: mac-verify.sh [--ad-hoc] --app <meh.app> <mehd>"
     app=$2
-    original_mehd=${3:-}
+    original_mehd=$3
     codesign --verify --deep --strict "$app" 2> /dev/null || fail "$app failed deep codesign verification"
     check_binary tools.meh.app "$app"
     check_entitlement "$app" com.apple.security.device.audio-input
@@ -86,10 +86,8 @@ case "${1:-}" in
     for stray in "$app/Contents/Resources"/mehd-darwin-*; do
       [ ! -e "$stray" ] || fail "$(basename "$stray") belongs in Contents/MacOS, not Contents/Resources"
     done
-    if [ -n "$original_mehd" ]; then
-      bundled="$app/Contents/MacOS/$(basename "$original_mehd")"
-      cmp "$original_mehd" "$bundled" > /dev/null || fail "$bundled changed when signing $app"
-    fi
+    bundled="$app/Contents/MacOS/$(basename "$original_mehd")"
+    cmp "$original_mehd" "$bundled" > /dev/null || fail "$bundled changed when signing $app"
     ;;
   --dmg)
     [ -z "$ad_hoc" ] || fail "--dmg requires a signed and notarized disk image"
@@ -106,6 +104,6 @@ case "${1:-}" in
     spctl --assess --type execute "$mount/meh.app" || fail "Gatekeeper wouldn't open meh.app in $disk"
     ;;
   *)
-    fail "usage: mac-verify.sh [--ad-hoc] --binary <id> <path> | --app <meh.app> [mehd] | --dmg <disk.dmg>"
+    fail "usage: mac-verify.sh [--ad-hoc] --binary <id> <path> | --app <meh.app> <mehd> | --dmg <disk.dmg>"
     ;;
 esac

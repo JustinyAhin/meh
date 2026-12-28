@@ -29,7 +29,7 @@ case "$(uname -s)" in
     packages='build-essential ca-certificates clang cmake curl git openssl pkg-config
       libasound2-dev libgtk-3-dev libwayland-dev libwebkit2gtk-4.1-dev libx11-xcb-dev libxkbcommon-dev
       libxkbcommon-x11-dev gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nsis
-      iproute2 mesa-vulkan-drivers unzip xdotool xvfb'
+      mesa-vulkan-drivers xdotool xvfb'
     if has apt-get; then
       need=''
       for package in $packages; do

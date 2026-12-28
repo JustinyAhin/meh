@@ -2,7 +2,7 @@ ARG UBUNTU
 FROM ubuntu:${UBUNTU}
 ENV DEBIAN_FRONTEND=noninteractive RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo HOME=/tmp
 ENV PATH=/opt/cargo/bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git sudo
 WORKDIR /setup
 COPY . .
 RUN node=v$(cat .node-version) && \

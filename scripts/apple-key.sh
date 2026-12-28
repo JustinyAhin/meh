@@ -32,5 +32,4 @@ apple_key_load() {
     apple_key_path="$HOME/.appstoreconnect/private_keys/AuthKey_$apple_key_id.p8"
     [ -f "$apple_key_path" ] || fail "there's no $apple_key_path"
   fi
-  return 0
 }

@@ -13,7 +13,6 @@ mkdir -p "$2"
 to=$(cd "$2" && pwd)
 name=$(basename "$mehd")
 from=$(cd "$(dirname "$mehd")" && pwd)
-[ -f "$mehd" ] || fail "there's no $mehd"
 case "$name" in
   mehd-linux-x64) triple=x86_64-unknown-linux-gnu ;;
   mehd-linux-arm64) triple=aarch64-unknown-linux-gnu ;;
@@ -40,9 +39,7 @@ runs() {
 }
 runs "$mehd"
 carry() {
-  for one in $all; do
-    [ "$one" = "${2:-}" ] || install -m 755 "$from/$one" "$1/"
-  done
+  for one in $all; do install -m 755 "$from/$one" "$1/"; done
 }
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 icons=crates/meh-app/icons
@@ -132,19 +129,16 @@ case "$name" in
   mehd-darwin-*)
     bundle="$work/disk/meh.app/Contents"
     mkdir -p "$bundle/MacOS" "$bundle/Resources"
-    cp "$app" "$mehd" "$bundle/MacOS/"
-    chmod 755 "$bundle/MacOS/"*
+    install -m 755 "$app" "$bundle/MacOS/"
     mv "$work/speech" "$bundle/MacOS/"
     for one in $all; do
       case "$one" in
-        "$name") ;;
         mehd-darwin-*) install -m 755 "$from/$one" "$bundle/MacOS/" ;;
         *) install -m 755 "$from/$one" "$bundle/Resources/" ;;
       esac
     done
     cp "$icons/meh.icns" "$bundle/Resources/"
     sed "s/@VERSION@/$version/; s/@NUMBERS@/$numbers/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
-    codesign --verify --strict "$bundle/MacOS/$name"
     microphone=crates/meh-app/macos/microphone.plist
     scripts/mac-sign.sh tools.meh.speech --entitlements "$microphone" "$bundle/MacOS/speech/meh-speech"
     scripts/mac-sign.sh tools.meh.app --entitlements "$microphone" "$work/disk/meh.app"
