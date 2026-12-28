@@ -25,7 +25,7 @@ fun JSONObject.asPanel(): JSONObject? {
     val screen = opens.obj("screen")
     return when {
         screen != null -> json("panel" to "screen", "screen" to json(
-            "by" to screen.str("by"), "id" to screen.str("id"), "title" to str("name"), "about" to str("about")
+            "by" to screen.str("by"), "id" to screen.str("id"), "title" to str("name")
         ))
         opens.has("thing") -> json("thing" to opens.str("thing"), "title" to str("name"), "about" to str("about"))
         else -> null

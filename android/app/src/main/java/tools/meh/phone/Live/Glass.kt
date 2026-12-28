@@ -23,8 +23,6 @@ internal enum class Mode(val icon: String, val label: String) {
 internal data class NoteLine(val role: String, val name: String)
 
 internal class Glass(private val asks: (JSONObject) -> JSONObject?) {
-    var drawn: JSONObject? = null
-        private set
     var mode by mutableStateOf(Mode.Observe)
         private set
     var modes by mutableStateOf(emptyList<Mode>())
@@ -48,7 +46,6 @@ internal class Glass(private val asks: (JSONObject) -> JSONObject?) {
 
     fun does(what: String, vararg with: Pair<String, Any?>): JSONObject? {
         val now = asks(json("do" to what, *with)) ?: return null
-        drawn = now
         mode = Mode.of(now.str("mode"))
         modes = now.strings("modes").map(Mode::of)
         looks = now.bool("looks")

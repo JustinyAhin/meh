@@ -61,7 +61,6 @@ object Motion {
     val curve = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
     const val quick = 120
     const val usual = 200
-    const val slow = 480
     val ringDiameter = 7.4.dp
     val ringStroke = 1.3.dp
     const val ringRestOpacity = 0.55f

@@ -105,9 +105,7 @@ fun CodeLine(
     }
 }
 
-data class Counts(val added: Long, val removed: Long) {
-    operator fun plus(other: Counts) = Counts(added + other.added, removed + other.removed)
-}
+data class Counts(val added: Long, val removed: Long)
 
 fun JSONObject.counts(): Counts? = optJSONArray("counts")?.takeIf { it.length() == 2 }?.let {
     Counts(it.optLong(0), it.optLong(1))

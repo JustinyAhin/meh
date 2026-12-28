@@ -43,8 +43,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private val extras = if (BuildConfig.DEBUG) intent.extras else null
     val shot = extras?.getString("MehShot")
     private val look = extras?.getString("MehLook")
-    val thread = extras?.getString("MehThread") ?: extras?.getString("MehShotThread")
-    val typed = extras?.getString("MehShotTyped") ?: extras?.getString("MehTyped")
+    val thread = extras?.getString("MehShotThread")
+    val typed = extras?.getString("MehShotTyped")
     private val mock = extras?.getString("MehMock")?.takeIf { it.isNotEmpty() }
     private val testing = shot != null || mock != null
     val shotSay = if (testing) extras?.getString("MehShotSay") else null
