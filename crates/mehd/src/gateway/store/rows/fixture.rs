@@ -1,5 +1,5 @@
 use super::What;
-use crate::{gateway::base::kept::KeptKind, now_ms};
+use crate::{gateway::base::stored_values::ValueKind, now_ms};
 use crate::{
     gateway::{bench::summary, store::Store},
     mcp_servers::ServerConfig,
@@ -98,7 +98,7 @@ pub fn fill(path: &Path, those: &[Those]) {
         threads(&db, its);
         usage(&db, its);
         devices(&db, its);
-        kept(&db, its);
+        seed_stored_values(&db, its);
     }
     let own = Version::own().to_string();
     let wanted = those.iter().map(|its| {
@@ -106,16 +106,16 @@ pub fn fill(path: &Path, those: &[Those]) {
         json!([to, {"since_ms": 1, "rang": true, "put_off_ms": null}])
     });
     let last_here = json!({"thread": those[0].thread, "device": those[0].device, "at_ms": 1});
-    for (kind, id, held) in [
-        (KeptKind::LastHere, "last", last_here),
-        (KeptKind::PanelsOpened, "panels", json!(["terminal"])),
-        (KeptKind::Notifications, "seen", json!(1)),
-        (KeptKind::Notifications, "cleared", json!(1)),
-        (KeptKind::Todos, "all", wanted.collect()),
-        (KeptKind::ReceiptKey, "own", json!("a-key")),
-        (KeptKind::Ran, &own, json!(now_ms())),
+    for (kind, id, value) in [
+        (ValueKind::LastHere, "last", last_here),
+        (ValueKind::PanelsOpened, "panels", json!(["terminal"])),
+        (ValueKind::Notifications, "seen", json!(1)),
+        (ValueKind::Notifications, "cleared", json!(1)),
+        (ValueKind::Todos, "all", wanted.collect()),
+        (ValueKind::ReceiptKey, "own", json!("a-key")),
+        (ValueKind::Ran, &own, json!(now_ms())),
     ] {
-        keeps(&db, kind, id, held);
+        insert_value(&db, kind, id, value);
     }
 }
 
@@ -369,12 +369,12 @@ fn devices(db: &Connection, its: &Those) {
     add(db, "audit", line);
 }
 
-fn keeps(db: &Connection, kind: KeptKind, id: impl ToString, held: Value) {
-    let row = json!({"kind": kind.name(), "id": id.to_string(), "held": held.to_string()});
+fn insert_value(db: &Connection, kind: ValueKind, id: impl ToString, value: Value) {
+    let row = json!({"kind": kind.name(), "id": id.to_string(), "held": value.to_string()});
     add(db, "kept", row);
 }
 
-fn kept(db: &Connection, its: &Those) {
+fn seed_stored_values(db: &Connection, its: &Those) {
     let Those {
         device,
         project,
@@ -402,114 +402,114 @@ fn kept(db: &Connection, its: &Those) {
     let push_key = PushKeyPair::generate().public();
     let question = QuestionId::made_at(its.number);
     let answer = json!([{"question": question, "answer": "Left", "by": device, "at_ms": now}]);
-    for (kind, id, held) in [
-        (KeptKind::BroughtBy, project.to_string(), json!(device)),
-        (KeptKind::Build, which.to_owned(), set),
+    for (kind, id, value) in [
+        (ValueKind::BroughtBy, project.to_string(), json!(device)),
+        (ValueKind::Build, which.to_owned(), set),
         (
-            KeptKind::Click,
+            ValueKind::Click,
             ClickId::made_at(its.number).to_string(),
             json!({"by": device, "on": "m", "at_ms": now, "did": {"did": "changed"}}),
         ),
         (
-            KeptKind::ConnectorKey,
+            ValueKind::ConnectorKey,
             format!("connector/{connector}/KEY"),
             json!({"since_ms": 1, "from": "KEY", "on": device}),
         ),
-        (KeptKind::FlaggedThrough, device.to_string(), json!(5)),
+        (ValueKind::FlaggedThrough, device.to_string(), json!(5)),
         (
-            KeptKind::FoundAgent,
+            ValueKind::FoundAgent,
             its.named("agent"),
             json!({"version": "1.0.0", "mark": "", "at_ms": now}),
         ),
-        (KeptKind::Handed, device.to_string(), json!({})),
-        (KeptKind::HeldAnswer, thread.to_string(), answer),
+        (ValueKind::Handed, device.to_string(), json!({})),
+        (ValueKind::HeldAnswer, thread.to_string(), answer),
         (
-            KeptKind::Icon,
+            ValueKind::Icon,
             site.to_owned(),
             json!({"is": null, "as_of_ms": now}),
         ),
         (
-            KeptKind::LeftoverAgents,
+            ValueKind::LeftoverAgents,
             device.to_string(),
             json!(BTreeMap::from([(Harness::IN_MEH[0], json!({}))])),
         ),
         (
-            KeptKind::Raised,
+            ValueKind::Raised,
             its.number.to_string(),
             json!({"about": "copy", "goes_on": true, "is_read": false,
                 "flag": {"title": "A damaged copy", "on": device, "thread": thread}}),
         ),
-        (KeptKind::MadeOn, project.to_string(), json!(device)),
+        (ValueKind::MadeOn, project.to_string(), json!(device)),
         (
-            KeptKind::Placed,
+            ValueKind::Placed,
             thread.to_string(),
             json!({"on": device, "at_ms": now, "parent": thread}),
         ),
         (
-            KeptKind::ProjectIcon,
+            ValueKind::ProjectIcon,
             project.to_string(),
             json!({"png": "aGk=", "icon": {"sum": "a", "fades_on_dark": false, "fades_on_light": false}}),
         ),
         (
-            KeptKind::PullRequest,
+            ValueKind::PullRequest,
             format!("acme/api#{}", its.number),
             json!({"is": pr, "as_of_ms": 1, "mark": "m"}),
         ),
         (
-            KeptKind::ProviderModels,
+            ValueKind::ProviderModels,
             its.key.to_string(),
             json!({"models": [], "as_of_ms": now}),
         ),
         (
-            KeptKind::PushRegistration,
+            ValueKind::PushRegistration,
             device.to_string(),
             json!({"token": "t", "pass": "p", "key": push_key, "sandbox": true}),
         ),
-        (KeptKind::ReadUpto, thread.to_string(), json!(5)),
-        (KeptKind::Receipt, device.to_string(), receipt),
-        (KeptKind::Replaced, before.to_string(), json!(device)),
-        (KeptKind::SignedOut, connector.to_string(), json!(1)),
-        (KeptKind::SignedOutAccount, is_on(its), json!(1)),
+        (ValueKind::ReadUpto, thread.to_string(), json!(5)),
+        (ValueKind::Receipt, device.to_string(), receipt),
+        (ValueKind::Replaced, before.to_string(), json!(device)),
+        (ValueKind::SignedOut, connector.to_string(), json!(1)),
+        (ValueKind::SignedOutAccount, is_on(its), json!(1)),
         (
-            KeptKind::SkillsBrought,
+            ValueKind::SkillsBrought,
             format!("{project}/{profile}"),
             json!([{"name": "look", "about": ""}]),
         ),
         (
-            KeptKind::SkillsBrought,
+            ValueKind::SkillsBrought,
             format!("{project}/{profile}/{device}"),
             json!([{"name": "uncommitted:mine", "about": ""}]),
         ),
-        (KeptKind::Starting, starting.to_string(), json!(starts)),
-        (KeptKind::Repository, its.named("acme/tools"), json!({})),
-        (KeptKind::SkillSource, its.named("acme/skills"), json!({})),
+        (ValueKind::Starting, starting.to_string(), json!(starts)),
+        (ValueKind::Repository, its.named("acme/tools"), json!({})),
+        (ValueKind::SkillSource, its.named("acme/skills"), json!({})),
         (
-            KeptKind::ExtensionCatalog,
+            ValueKind::ExtensionCatalog,
             its.named("acme/tools"),
             json!({}),
         ),
         (
-            KeptKind::StillOpen,
+            ValueKind::StillOpen,
             connector.to_string(),
             json!({"1": null}),
         ),
-        (KeptKind::StillOpenAccount, is_on(its), json!({"1": null})),
+        (ValueKind::StillOpenAccount, is_on(its), json!({"1": null})),
         (
-            KeptKind::Changed,
+            ValueKind::Changed,
             thread.to_string(),
             json!([{"to": {"do": "pin", "pinned": true}, "at_ms": now}]),
         ),
         (
-            KeptKind::WaitingCommand,
+            ValueKind::WaitingCommand,
             format!("{} {{\"npm\":\"acme\"}}", its.named("command")),
             json!({"version": "1.2.3", "get": {}}),
         ),
         (
-            KeptKind::Wanted,
+            ValueKind::Wanted,
             thread.to_string(),
             json!({"archived": "by_hand", "at_ms": now}),
         ),
     ] {
-        keeps(db, kind, id, held);
+        insert_value(db, kind, id, value);
     }
 }

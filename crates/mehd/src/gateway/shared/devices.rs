@@ -4,7 +4,7 @@ use crate::gateway::{
     Result, Step,
     base::{
         Tx,
-        kept::{KeptKind, keep, kept},
+        stored_values::{ValueKind, load_all, set},
     },
 };
 use meh_link::{
@@ -129,20 +129,20 @@ pub fn raise(step: &mut Step, device: DeviceId, concern: Concern) -> Result<bool
 }
 
 pub fn forget(step: &Step, device: DeviceId) -> Result<()> {
-    let replaced: BTreeMap<DeviceId, DeviceId> = kept(step.tx(), KeptKind::Replaced)?;
+    let replaced: BTreeMap<DeviceId, DeviceId> = load_all(step.tx(), ValueKind::Replaced)?;
     for (before, _) in replaced.iter().filter(|(_, by)| **by == device) {
-        keep(step.tx(), KeptKind::Replaced, before, None::<&DeviceId>)?;
+        set(step.tx(), ValueKind::Replaced, before, None::<&DeviceId>)?;
     }
     Ok(store::forget(step.tx(), device)?)
 }
 
 pub fn replace(step: &Step, old: DeviceId, new: DeviceId) -> Result<()> {
     forget(step, old)?;
-    Ok(keep(step.tx(), KeptKind::Replaced, &old, Some(&new))?)
+    Ok(set(step.tx(), ValueKind::Replaced, &old, Some(&new))?)
 }
 
 pub fn took_the_place_of(step: &Step, new: DeviceId, old: DeviceId) -> Result<bool> {
-    let replaced: BTreeMap<DeviceId, DeviceId> = kept(step.tx(), KeptKind::Replaced)?;
+    let replaced: BTreeMap<DeviceId, DeviceId> = load_all(step.tx(), ValueKind::Replaced)?;
     Ok(replaced.get(&old) == Some(&new))
 }
 

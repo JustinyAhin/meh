@@ -3,7 +3,7 @@ use crate::{
     gateway::base::{
         Tx,
         db::{Stored, id, json, parse, those_read},
-        kept::{KeptKind, kept},
+        stored_values::{ValueKind, load_all},
     },
     migrate::Failure,
 };
@@ -221,11 +221,11 @@ pub fn held_messages(db: &Connection) -> Stored<BTreeMap<ThreadId, Vec<HeldMessa
 }
 
 pub fn held_answers(db: &Connection) -> Stored<BTreeMap<ThreadId, Vec<HeldAnswer>>> {
-    kept(db, KeptKind::HeldAnswer)
+    load_all(db, ValueKind::HeldAnswer)
 }
 
 pub fn kept_starting(db: &Connection) -> Stored<BTreeMap<ThreadId, Starting>> {
-    kept(db, KeptKind::Starting)
+    load_all(db, ValueKind::Starting)
 }
 
 pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<bool> {

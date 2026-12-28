@@ -1,7 +1,7 @@
 use super::{HOUR_MS, State, store, updated::logs_at};
 use crate::gateway::{
     Result, Step,
-    base::kept::{self, KeptKind},
+    base::stored_values::{self, ValueKind},
     shared::{
         flags::{self, Raised},
         skills_found::flag_of,
@@ -79,7 +79,12 @@ pub fn found_on(step: &mut Step, device: DeviceId, all: Vec<NumberedMismatch>) -
     let Some(through) = new.iter().map(|its| its.number).max() else {
         return Ok(());
     };
-    kept::keep(step.tx(), KeptKind::FlaggedThrough, &device, Some(&through))?;
+    stored_values::set(
+        step.tx(),
+        ValueKind::FlaggedThrough,
+        &device,
+        Some(&through),
+    )?;
     step.change(move |state: &mut State| {
         state.flagged_through.insert(device, through);
     });
@@ -113,7 +118,7 @@ pub(super) fn read(step: &mut Step, ids: &[String], upto_ms: Option<u64>) -> Res
 }
 
 pub(super) fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
-    kept::keep(step.tx(), KeptKind::FlaggedThrough, &device, None::<&u64>)?;
+    stored_values::set(step.tx(), ValueKind::FlaggedThrough, &device, None::<&u64>)?;
     step.change(move |state: &mut State| {
         state.flagged_through.remove(&device);
     });

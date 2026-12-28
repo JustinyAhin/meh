@@ -1,6 +1,6 @@
 use crate::gateway::{
     Result, Step, View,
-    base::kept::{self, KeptKind},
+    base::stored_values::{self, ValueKind},
 };
 use meh_link::api::{LastHere, News};
 use meh_proto::id::{DeviceId, ThreadId};
@@ -8,7 +8,7 @@ use meh_proto::id::{DeviceId, ThreadId};
 const LAST: &str = "last";
 
 pub(super) fn show(view: &mut View) {
-    match view.read(|db| kept::kept::<String, LastHere>(db, KeptKind::LastHere)) {
+    match view.read(|db| stored_values::load_all::<String, LastHere>(db, ValueKind::LastHere)) {
         Ok(kept) => {
             if let Some(last_here) = kept.get(LAST).copied() {
                 let last_here = Some(last_here);
@@ -33,7 +33,7 @@ pub(super) fn is_news(view: &View, device: DeviceId, thread: ThreadId) -> bool {
 }
 
 pub(super) fn keep(step: &mut Step, last_here: Option<LastHere>) -> Result<()> {
-    kept::keep(step.tx(), KeptKind::LastHere, &LAST, last_here.as_ref())?;
+    stored_values::set(step.tx(), ValueKind::LastHere, &LAST, last_here.as_ref())?;
     step.show(News::LastHere { last_here });
     Ok(())
 }

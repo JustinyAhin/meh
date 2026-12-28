@@ -1,6 +1,6 @@
 use crate::gateway::{
     Gateway, Keep, Result, View, While,
-    base::kept::{self, KeptKind},
+    base::stored_values::{self, ValueKind},
     shared::access::Caller,
 };
 use meh_link::api::{News, views::NoteOpened};
@@ -8,7 +8,9 @@ use meh_link::api::{News, views::NoteOpened};
 const PANELS: &str = "panels";
 
 pub fn show(view: &mut View) {
-    match view.read(|db| kept::kept::<String, Vec<String>>(db, KeptKind::PanelsOpened)) {
+    match view
+        .read(|db| stored_values::load_all::<String, Vec<String>>(db, ValueKind::PanelsOpened))
+    {
         Ok(mut kept) => {
             let newest_first = kept.remove(PANELS).unwrap_or_default();
             view.show(News::PanelsOpened { newest_first });
@@ -27,9 +29,9 @@ pub async fn note_opened(gateway: Gateway, _: Caller, asked: NoteOpened) -> Resu
             return Ok(());
         }
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            kept::keep(
+            stored_values::set(
                 step.tx(),
-                KeptKind::PanelsOpened,
+                ValueKind::PanelsOpened,
                 &PANELS,
                 Some(&newest_first),
             )?;

@@ -3,7 +3,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While,
         base::{
             Tx,
-            kept::{self, KeptKind},
+            stored_values::{self, ValueKind},
         },
     },
     packs::sum_of,
@@ -25,12 +25,12 @@ pub struct Raised {
 pub struct State(BTreeMap<String, Raised>);
 
 pub fn load(tx: &Tx) -> Result<State> {
-    Ok(State(kept::kept(tx, KeptKind::Raised)?))
+    Ok(State(stored_values::load_all(tx, ValueKind::Raised)?))
 }
 
 pub fn raise(step: &mut Step, raised: Raised) -> Result<()> {
     let id = sum_of(&serde_json::to_vec(&raised).unwrap_or_default());
-    kept::keep(step.tx(), KeptKind::Raised, &id, Some(&raised))?;
+    stored_values::set(step.tx(), ValueKind::Raised, &id, Some(&raised))?;
     step.change(|state: &mut State| drop(state.0.insert(id, raised)));
     Ok(())
 }
@@ -54,7 +54,7 @@ pub fn forget_places(step: &mut Step, device: DeviceId) -> Result<()> {
     let its = all.iter_mut().filter(|(_, its)| its.flag.on == device);
     for (id, raised) in its {
         if raised.flag.forgets_places() {
-            kept::keep(step.tx(), KeptKind::Raised, id, Some(&*raised))?;
+            stored_values::set(step.tx(), ValueKind::Raised, id, Some(&*raised))?;
         }
     }
     step.change(|state: &mut State| state.0 = all);
@@ -68,7 +68,7 @@ pub fn are_waiting(view: &View) -> bool {
 pub fn take(step: &mut Step) -> Result<Vec<Raised>> {
     let all = step.mine::<State>().0.clone();
     for id in all.keys() {
-        kept::keep(step.tx(), KeptKind::Raised, id, None::<&()>)?;
+        stored_values::set(step.tx(), ValueKind::Raised, id, None::<&()>)?;
     }
     step.change(|state: &mut State| state.0.clear());
     Ok(all.into_values().collect())

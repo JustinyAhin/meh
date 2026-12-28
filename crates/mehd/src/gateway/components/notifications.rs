@@ -23,7 +23,7 @@ use crate::gateway::{
     Result, Step, View,
     base::{
         Tx,
-        kept::{self, KeptKind},
+        stored_values::{self, ValueKind},
     },
     shared::threads::Turned,
 };
@@ -109,18 +109,19 @@ pub fn load(tx: &Tx, key: DeviceKey) -> Result<State> {
     let is_an_account = |row: &Row| matches!(row.is.what, Happened::NeedsYou { sign_in: true, .. });
     let rows = store::unread(tx)?.into_iter();
     let rows = rows.filter(|row| !is_an_account(row));
-    let push = kept::kept::<DeviceId, PushRegistration>(tx, KeptKind::PushRegistration)?;
+    let push =
+        stored_values::load_all::<DeviceId, PushRegistration>(tx, ValueKind::PushRegistration)?;
     Ok(State {
         unread: rows.map(|row| (row.is.thread, row)).collect(),
         push,
-        flagged_through: kept::kept(tx, KeptKind::FlaggedThrough)?,
+        flagged_through: stored_values::load_all(tx, ValueKind::FlaggedThrough)?,
         key: push::Signer::from(key),
         ..State::default()
     })
 }
 
 pub fn show(view: &mut View, now_ms: u64) {
-    match view.read(|db| kept::kept::<String, u64>(db, KeptKind::Notifications)) {
+    match view.read(|db| stored_values::load_all::<String, u64>(db, ValueKind::Notifications)) {
         Ok(kept) => {
             if let Some(at_ms) = kept.get(SEEN).copied() {
                 view.show(News::NotificationsSeen { at_ms });
@@ -375,9 +376,9 @@ pub fn set_push(
     device: DeviceId,
     registration: Option<PushRegistration>,
 ) -> Result<()> {
-    kept::keep(
+    stored_values::set(
         step.tx(),
-        KeptKind::PushRegistration,
+        ValueKind::PushRegistration,
         &device,
         registration.as_ref(),
     )?;
@@ -399,9 +400,9 @@ pub(super) fn clear_push(step: &mut Step, device: DeviceId) -> Result<()> {
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     flagged::forget_device(step, device)?;
     here::forget(step, |last| last.device == device)?;
-    kept::keep(
+    stored_values::set(
         step.tx(),
-        KeptKind::PushRegistration,
+        ValueKind::PushRegistration,
         &device,
         None::<&PushRegistration>,
     )?;
@@ -416,7 +417,7 @@ pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
 
 fn see(step: &mut Step) -> Result<()> {
     let at_ms = step.now_ms();
-    kept::keep(step.tx(), KeptKind::Notifications, &SEEN, Some(&at_ms))?;
+    stored_values::set(step.tx(), ValueKind::Notifications, &SEEN, Some(&at_ms))?;
     step.show(News::NotificationsSeen { at_ms });
     Ok(())
 }
@@ -424,7 +425,7 @@ fn see(step: &mut Step) -> Result<()> {
 pub fn clear(step: &mut Step) -> Result<()> {
     let had = &step.index().notifications;
     let at_ms = step.now_ms().max(had.updated_ms).max(had.cleared_ms + 1);
-    kept::keep(step.tx(), KeptKind::Notifications, &CLEARED, Some(&at_ms))?;
+    stored_values::set(step.tx(), ValueKind::Notifications, &CLEARED, Some(&at_ms))?;
     step.show(News::NotificationsCleared { at_ms });
     Ok(())
 }

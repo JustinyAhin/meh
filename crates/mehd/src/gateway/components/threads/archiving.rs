@@ -4,7 +4,7 @@ use super::{
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
-    base::kept::{KeptKind, keep},
+    base::stored_values::{ValueKind, set},
     shared::threads::Turned,
 };
 use meh_link::api::{Listed, ThreadCommand, What, order};
@@ -64,7 +64,7 @@ pub fn is_wanted(view: &View, thread: ThreadId) -> Option<Wanted> {
 }
 
 fn keeps(step: &mut Step, thread: ThreadId, wanted: Option<Wanted>) -> Result<()> {
-    keep(step.tx(), KeptKind::Wanted, &thread, wanted.as_ref())?;
+    set(step.tx(), ValueKind::Wanted, &thread, wanted.as_ref())?;
     step.change(move |state: &mut State| {
         let all = &mut state.listing.wanted;
         match wanted {

@@ -3,15 +3,15 @@ use crate::gateway::{
     Result, Step,
     base::{
         Tx,
-        kept::{self, KeptKind},
+        stored_values::{self, ValueKind},
     },
 };
 use meh_link::shared::Whose;
 use std::collections::BTreeMap;
 
 const STILL_OPEN: Kinds = Kinds {
-    connectors: KeptKind::StillOpen,
-    accounts: KeptKind::StillOpenAccount,
+    connectors: ValueKind::StillOpen,
+    accounts: ValueKind::StillOpenAccount,
 };
 const MOST_OF_ONE: usize = 16;
 
@@ -65,7 +65,7 @@ pub(super) fn changes<T>(
         its.pop_first();
     }
     let held = Some(&its).filter(|its| !its.is_empty());
-    kept::keep(step.tx(), STILL_OPEN.of(whose), &whose, held)?;
+    stored_values::set(step.tx(), STILL_OPEN.of(whose), &whose, held)?;
     step.change(move |state: &mut State| {
         let all = &mut state.still_open;
         match its.is_empty() {

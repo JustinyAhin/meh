@@ -9,7 +9,7 @@ use super::{
 };
 use crate::gateway::{
     base::{
-        kept::{self, KeptKind},
+        stored_values::{self, ValueKind},
         work::Did,
     },
     bench::remote_repository::RemoteRepository,
@@ -727,7 +727,7 @@ async fn what_an_older_gateway_read_is_still_known_by_its_id() {
     home.adds("TOY").await;
     let mark = home.mark(TOY);
     home.changes(|step| {
-        kept::keep(step.tx(), KeptKind::Repository, &ITS, None::<&()>)?;
+        stored_values::set(step.tx(), ValueKind::Repository, &ITS, None::<&()>)?;
         Ok(())
     });
     home.repository.is_renamed("Acme/better");

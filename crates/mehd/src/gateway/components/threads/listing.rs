@@ -8,7 +8,7 @@ use crate::gateway::{
     GatewayError, Result, Step, View,
     base::{
         Tx,
-        kept::{KeptKind, keep, kept},
+        stored_values::{ValueKind, load_all, set},
     },
     shared::access::is_in,
 };
@@ -215,7 +215,7 @@ pub fn is_read(step: &mut Step, thread: ThreadId, upto: u64) -> Result<()> {
     let listed = step.index().threads.get(&thread);
     let mut listed = listed.ok_or(GatewayError::NoThread)?.clone();
     isnt_unread(&mut listed);
-    keep(step.tx(), KeptKind::ReadUpto, &thread, Some(&upto))?;
+    set(step.tx(), ValueKind::ReadUpto, &thread, Some(&upto))?;
     step.change(move |state: &mut State| {
         state.listing.read.insert(thread, upto);
     });
@@ -235,7 +235,7 @@ pub fn is_seen(step: &mut Step, thread: ThreadId, what: &InPanel) -> Result<()> 
 }
 
 pub fn owes_no_read(step: &mut Step, thread: ThreadId) -> Result<()> {
-    keep(step.tx(), KeptKind::ReadUpto, &thread, None::<&u64>)?;
+    set(step.tx(), ValueKind::ReadUpto, &thread, None::<&u64>)?;
     step.change(move |state: &mut State| {
         state.listing.read.remove(&thread);
     });
@@ -373,9 +373,9 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 
 pub fn load(tx: &Tx) -> Result<Listing> {
     Ok(Listing {
-        read: kept(tx, KeptKind::ReadUpto)?,
-        wanted: kept(tx, KeptKind::Wanted)?,
-        changed: kept(tx, KeptKind::Changed)?,
+        read: load_all(tx, ValueKind::ReadUpto)?,
+        wanted: load_all(tx, ValueKind::Wanted)?,
+        changed: load_all(tx, ValueKind::Changed)?,
         ..Listing::default()
     })
 }

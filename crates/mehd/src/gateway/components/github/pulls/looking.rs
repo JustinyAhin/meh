@@ -9,7 +9,7 @@ use crate::{
     gateway::{
         Gateway, Keep, View, While,
         base::{
-            kept::{KeptKind, keep},
+            stored_values::{ValueKind, set},
             work::{Did, Every, Job, Next},
         },
         shared::{
@@ -250,7 +250,7 @@ fn forgets_the_unused(gateway: &Gateway) {
         }
         let forgotten = core.save(While::ItsTheGateway, Keep::Soon, |step| {
             for id in &gone {
-                keep(step.tx(), KeptKind::PullRequest, id, None::<&()>)?;
+                set(step.tx(), ValueKind::PullRequest, id, None::<&()>)?;
             }
             Ok(())
         });
@@ -361,7 +361,7 @@ fn takes(
         if !took.news.is_empty() {
             let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
                 for (id, held) in &took.news {
-                    keep(step.tx(), KeptKind::PullRequest, id, Some(held))?;
+                    set(step.tx(), ValueKind::PullRequest, id, Some(held))?;
                 }
                 Ok(())
             });

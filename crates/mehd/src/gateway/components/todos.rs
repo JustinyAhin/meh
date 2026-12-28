@@ -7,7 +7,7 @@ use crate::gateway::{
     Result, Step, View,
     base::{
         Tx,
-        kept::{self, KeptKind},
+        stored_values::{self, ValueKind},
     },
     shared::sign_ins,
 };
@@ -42,7 +42,7 @@ pub struct State {
 }
 
 pub fn load(tx: &Tx) -> Result<State> {
-    let mut rows = kept::kept::<String, Vec<(Value, Told)>>(tx, KeptKind::Todos)?;
+    let mut rows = stored_values::load_all::<String, Vec<(Value, Told)>>(tx, ValueKind::Todos)?;
     let rows = rows.remove(ALL).into_iter().flatten();
     let known = rows.filter_map(|(what, told)| Some((serde_json::from_value(what).ok()?, told)));
     let known: Known = known.collect();
@@ -150,7 +150,7 @@ pub fn keep(step: &mut Step, rang: &[What]) -> Result<()> {
 fn write(step: &mut Step, known: Known) -> Result<()> {
     let rows: Vec<_> = known.iter().collect();
     let held = (!rows.is_empty()).then_some(&rows);
-    kept::keep(step.tx(), KeptKind::Todos, &ALL, held)?;
+    stored_values::set(step.tx(), ValueKind::Todos, &ALL, held)?;
     step.change(move |state: &mut State| {
         state.kept.clone_from(&known);
         state.known = known;

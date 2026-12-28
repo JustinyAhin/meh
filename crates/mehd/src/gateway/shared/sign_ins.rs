@@ -17,8 +17,8 @@ use crate::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{
             Tx,
-            kept::{self, KeptKind},
             secrets::{EndingId, Given, Secret, SecretId, Secrets},
+            stored_values::{self, ValueKind},
             work::Every,
         },
     },
@@ -58,8 +58,8 @@ pub use unsaved::keep_unsaved;
 
 const FOUND_WITHIN: Duration = Duration::from_secs(15);
 const SIGNED_OUT: Kinds = Kinds {
-    connectors: KeptKind::SignedOut,
-    accounts: KeptKind::SignedOutAccount,
+    connectors: ValueKind::SignedOut,
+    accounts: ValueKind::SignedOutAccount,
 };
 const STAYS_OPEN: Duration = Duration::from_secs(10 * 60);
 const LONGEST: Duration = Duration::from_secs(2 * 60);
@@ -411,7 +411,7 @@ fn has_no_account(step: &mut Step, whose: Whose) -> Result<()> {
 }
 
 fn is_signed_out(step: &mut Step, whose: Whose, since_ms: Option<u64>) -> Result<()> {
-    kept::keep(step.tx(), SIGNED_OUT.of(whose), &whose, since_ms.as_ref())?;
+    stored_values::set(step.tx(), SIGNED_OUT.of(whose), &whose, since_ms.as_ref())?;
     step.change(move |state: &mut State| {
         let all = &mut state.signed_out;
         match since_ms {

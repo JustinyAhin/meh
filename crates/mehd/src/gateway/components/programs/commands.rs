@@ -9,7 +9,7 @@ use crate::{
     gateway::{
         Result, Step, View,
         base::{
-            kept::{KeptKind, keep},
+            stored_values::{ValueKind, set},
             work::Asking,
         },
     },
@@ -188,10 +188,10 @@ fn waits(step: &mut Step, name: &str, kept_as: &str, newest: Option<NewerCommand
         return Ok(());
     }
     for gone in before.keys().filter(|kept| !now.contains_key(*kept)) {
-        keep(step.tx(), KeptKind::WaitingCommand, gone, None::<&()>)?;
+        set(step.tx(), ValueKind::WaitingCommand, gone, None::<&()>)?;
     }
     if let Some(its) = now.get(kept_as) {
-        keep(step.tx(), KeptKind::WaitingCommand, &kept_as, Some(its))?;
+        set(step.tx(), ValueKind::WaitingCommand, &kept_as, Some(its))?;
     }
     step.change(move |state: &mut State| state.waiting = now);
     step.is_followed_anyway();

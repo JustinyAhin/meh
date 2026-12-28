@@ -16,7 +16,7 @@ use crate::{
         Gateway, GatewayError, Result, View,
         base::{
             Tx,
-            kept::{self, KeptKind},
+            stored_values::{self, ValueKind},
         },
     },
     now_ms,
@@ -48,7 +48,10 @@ pub fn plan(view: &mut View) {
 }
 
 pub(super) fn load(tx: &Tx) -> Result<Pulls> {
-    Ok(Pulls::of(kept::kept(tx, KeptKind::PullRequest)?))
+    Ok(Pulls::of(stored_values::load_all(
+        tx,
+        ValueKind::PullRequest,
+    )?))
 }
 
 pub(super) fn show(view: &mut View) {

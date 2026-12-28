@@ -1,7 +1,7 @@
 pub mod db;
-pub mod kept;
 pub mod log;
 pub mod secrets;
+pub mod stored_values;
 pub mod subscriptions;
 pub mod work;
 

@@ -197,7 +197,9 @@ fn a_kind_from_a_newer_mehd_doesnt_take_the_others_along() {
         let mut rows = serde_json::to_value(Vec::from_iter(known)).unwrap();
         let newer = serde_json::json!([{ "from_the_future": 1 }, Told::default()]);
         rows.as_array_mut().unwrap().push(newer);
-        core.store.keep(KeptKind::Todos, &ALL, Some(&rows)).unwrap();
+        core.store
+            .set_value(ValueKind::Todos, &ALL, Some(&rows))
+            .unwrap();
     }
     let known = &home
         .bench

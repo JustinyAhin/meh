@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     gateway::{
-        base::kept::{KeptKind, kept},
+        base::stored_values::{ValueKind, load_all},
         bench::hello,
     },
     icon_drawing::draw_upload,
@@ -29,7 +29,7 @@ const BLUE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 
 fn kept_project_icons(bench: &Bench) -> BTreeMap<ProjectId, serde_json::Value> {
     let db = rusqlite::Connection::open(bench.database()).unwrap();
-    kept(&db, KeptKind::ProjectIcon).unwrap()
+    load_all(&db, ValueKind::ProjectIcon).unwrap()
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While,
         base::{
             Tx,
-            kept::{self, KeptKind},
+            stored_values::{self, ValueKind},
             work::{Did, Every, Failed, Job, Next, Then},
         },
         shared::{access::Caller, error::Error},
@@ -65,7 +65,7 @@ impl Icons {
     pub(super) fn load(tx: &Tx, web: Web) -> Result<Self> {
         Ok(Self {
             web,
-            held: kept::kept(tx, KeptKind::Icon)?,
+            held: stored_values::load_all(tx, ValueKind::Icon)?,
             ..Self::default()
         })
     }
@@ -133,7 +133,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         .cloned()
         .collect();
     for site in &gone {
-        kept::keep(step.tx(), KeptKind::Icon, site, None::<&Held>)?;
+        stored_values::set(step.tx(), ValueKind::Icon, site, None::<&Held>)?;
     }
     step.change(move |state: &mut State| {
         let icons = &mut state.icons;
@@ -237,7 +237,7 @@ fn found(step: &mut Step, site: &str, held: Held) -> Result<()> {
         return Ok(());
     }
     let site = site.to_owned();
-    kept::keep(step.tx(), KeptKind::Icon, &site, Some(&held))?;
+    stored_values::set(step.tx(), ValueKind::Icon, &site, Some(&held))?;
     step.change(move |state: &mut State| drop(state.icons.held.insert(site, held)));
     Ok(())
 }

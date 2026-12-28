@@ -15,8 +15,8 @@ use crate::{
         base::{
             Tx,
             db::Stored,
-            kept::{self, KeptKind},
             secrets::{self, Given, Secret, SecretId},
+            stored_values::{self, ValueKind},
             work::{Did, Every, Job, Next},
         },
         shared::{
@@ -74,7 +74,7 @@ pub(super) use limits::LastAsked;
 pub use limits::threads_changed;
 
 pub(super) fn load(tx: &Tx) -> Stored<Lists> {
-    kept::kept(tx, KeptKind::ProviderModels)
+    stored_values::load_all(tx, ValueKind::ProviderModels)
 }
 
 struct Asking {
@@ -406,7 +406,7 @@ fn is_listed(step: &mut Step, key: KeyId, secret: &str, list: List) -> Result<()
 }
 
 fn now_lists(step: &mut Step, key: KeyId, list: Option<List>) -> Result<()> {
-    kept::keep(step.tx(), KeptKind::ProviderModels, &key, list.as_ref())?;
+    stored_values::set(step.tx(), ValueKind::ProviderModels, &key, list.as_ref())?;
     let settings = step.settings();
     let its = settings.paid_with(key);
     let its = its.map(|(id, its)| (*id, turned_on(settings, list.as_ref(), key, its)));
@@ -436,7 +436,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         .filter(|key| !settings.keys.contains_key(key) && !unread.contains(key));
     let gone: Vec<_> = gone.collect();
     for key in &gone {
-        kept::keep(step.tx(), KeptKind::ProviderModels, key, None::<&List>)?;
+        stored_values::set(step.tx(), ValueKind::ProviderModels, key, None::<&List>)?;
     }
     if !gone.is_empty() {
         step.change(move |state: &mut Agents| {

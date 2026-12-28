@@ -17,7 +17,7 @@ use crate::{
         GatewayError, Result, Step, View,
         base::{
             Tx,
-            kept::{KeptKind, keep, kept},
+            stored_values::{ValueKind, load_all, set},
         },
     },
     keyed_lock::KeyedLock,
@@ -228,7 +228,7 @@ impl Default for State {
 
 pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
-        receipts: kept(tx, KeptKind::Click)?,
+        receipts: load_all(tx, ValueKind::Click)?,
         seen_latest: unread::load(tx)?,
         ..State::default()
     })
@@ -341,9 +341,9 @@ pub fn keeps(step: &mut Step, click: ClickId, its: Receipt) -> Result<()> {
         return Err(GatewayError::Busy);
     }
     for id in &old {
-        keep(step.tx(), KeptKind::Click, id, None::<&()>)?;
+        set(step.tx(), ValueKind::Click, id, None::<&()>)?;
     }
-    keep(step.tx(), KeptKind::Click, &click, Some(&its))?;
+    set(step.tx(), ValueKind::Click, &click, Some(&its))?;
     step.change(move |state: &mut State| {
         old.iter().for_each(|id| drop(state.receipts.remove(id)));
         state.receipts.insert(click, its);
@@ -352,7 +352,7 @@ pub fn keeps(step: &mut Step, click: ClickId, its: Receipt) -> Result<()> {
 }
 
 pub fn forgets(step: &mut Step, click: ClickId) -> Result<()> {
-    keep(step.tx(), KeptKind::Click, &click, None::<&()>)?;
+    set(step.tx(), ValueKind::Click, &click, None::<&()>)?;
     step.change(move |state: &mut State| drop(state.receipts.remove(&click)));
     Ok(())
 }
@@ -373,7 +373,7 @@ pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     for (click, its) in whose(step, old) {
         let its = Receipt { by: new, ..its };
-        keep(step.tx(), KeptKind::Click, &click, Some(&its))?;
+        set(step.tx(), ValueKind::Click, &click, Some(&its))?;
         step.change(move |state: &mut State| drop(state.receipts.insert(click, its)));
     }
     Ok(())

@@ -7,8 +7,8 @@ use crate::{
         Gateway, GatewayError, Keep, Result, Step, View,
         base::{
             Tx,
-            kept::{self, KeptKind},
             secrets::{Given, SecretId},
+            stored_values::{self, ValueKind},
         },
         shared::{access::Caller, servers::with_key},
     },
@@ -61,7 +61,7 @@ impl NewSecret {
 }
 
 pub(super) fn load(tx: &Tx) -> Result<Keys> {
-    Ok(kept::kept(tx, KeptKind::ConnectorKey)?)
+    Ok(stored_values::load_all(tx, ValueKind::ConnectorKey)?)
 }
 
 pub(super) fn all(view: &View) -> ConnectorKeys {
@@ -89,7 +89,7 @@ pub(super) fn keep(step: &mut Step, connector: ConnectorId, key: NewSecret) -> R
     } = key;
     let id = SecretId::Connector { connector, name };
     step.secrets().set(&id, value, Some(given))?;
-    kept::keep(step.tx(), KeptKind::ConnectorKey, &id, Some(&is))?;
+    stored_values::set(step.tx(), ValueKind::ConnectorKey, &id, Some(&is))?;
     step.change(move |state: &mut State| drop(state.keys.insert(id.to_string(), is)));
     Ok(())
 }
@@ -127,9 +127,9 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         !of_unread && (!named.contains(*name) || !is_held)
     });
     for name in gone.cloned().collect::<Vec<_>>() {
-        kept::keep(
+        stored_values::set(
             step.tx(),
-            KeptKind::ConnectorKey,
+            ValueKind::ConnectorKey,
             &name,
             None::<&ConnectorKey>,
         )?;
@@ -147,7 +147,7 @@ pub(super) fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> R
     for (name, key) in from_it {
         let on = Some(new);
         let key = ConnectorKey { on, ..key };
-        kept::keep(step.tx(), KeptKind::ConnectorKey, &name, Some(&key))?;
+        stored_values::set(step.tx(), ValueKind::ConnectorKey, &name, Some(&key))?;
         step.change(move |state: &mut State| drop(state.keys.insert(name, key)));
     }
     Ok(())

@@ -1,7 +1,7 @@
 use super::{listing, queued_messages};
 use crate::gateway::{
     Result, Step, View,
-    base::kept::{KeptKind, keep},
+    base::stored_values::{ValueKind, set},
 };
 use meh_link::{
     answer::Failure,
@@ -25,7 +25,7 @@ pub fn all_starting(view: &View) -> Vec<ThreadId> {
 }
 
 pub(super) fn put(step: &mut Step, thread: ThreadId, starting: Option<Starting>) -> Result<()> {
-    keep(step.tx(), KeptKind::Starting, &thread, starting.as_ref())?;
+    set(step.tx(), ValueKind::Starting, &thread, starting.as_ref())?;
     let starting = starting.map(Box::new);
     step.show(News::Starting { thread, starting });
     Ok(())

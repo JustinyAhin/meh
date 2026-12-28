@@ -5,7 +5,7 @@ use super::{
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
-    base::kept::{KeptKind, keep},
+    base::stored_values::{ValueKind, set},
     shared::{access::is_in, threads::Turned},
 };
 use meh_link::{
@@ -82,8 +82,8 @@ fn is_answered(answer: &HeldAnswer, listed: &mut Listed) {
 }
 
 fn keeps(step: &mut Step, thread: ThreadId, answers: Vec<HeldAnswer>) -> Result<()> {
-    let kept = Some(&answers).filter(|all| !all.is_empty());
-    keep(step.tx(), KeptKind::HeldAnswer, &thread, kept)?;
+    let value = Some(&answers).filter(|all| !all.is_empty());
+    set(step.tx(), ValueKind::HeldAnswer, &thread, value)?;
     step.show(News::HeldAnswers { thread, answers });
     Ok(())
 }

@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, Step,
     base::{
         Tx,
-        kept::{KeptKind, keep, kept},
+        stored_values::{ValueKind, load_all, set},
     },
 };
 use meh_link::{
@@ -73,13 +73,13 @@ impl Starts {
 
 pub fn load(tx: &Tx) -> Result<Starts> {
     Ok(Starts {
-        placed: kept(tx, KeptKind::Placed)?,
+        placed: load_all(tx, ValueKind::Placed)?,
         ..Starts::default()
     })
 }
 
 fn put(step: &mut Step, thread: ThreadId, its: Placed) -> Result<()> {
-    keep(step.tx(), KeptKind::Placed, &thread, Some(&its))?;
+    set(step.tx(), ValueKind::Placed, &thread, Some(&its))?;
     step.change(move |state: &mut State| {
         state.starts.placed.insert(thread, its);
     });
@@ -91,7 +91,7 @@ fn drop_those(step: &mut Step, which: impl Fn(&ThreadId, &Placed) -> bool) -> Re
     let gone = placed.iter().filter(|(thread, its)| which(thread, its));
     let gone: Vec<_> = gone.map(|(thread, _)| *thread).collect();
     for thread in &gone {
-        keep(step.tx(), KeptKind::Placed, thread, None::<&Placed>)?;
+        set(step.tx(), ValueKind::Placed, thread, None::<&Placed>)?;
     }
     step.change(move |state: &mut State| {
         state

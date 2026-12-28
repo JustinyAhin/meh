@@ -2,7 +2,7 @@ use crate::gateway::{
     Result,
     base::{
         Tx,
-        kept::{KeptKind, kept},
+        stored_values::{ValueKind, load_all},
     },
 };
 use meh_link::shared::Whose;
@@ -10,12 +10,12 @@ use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 
 pub(super) struct Kinds {
-    pub(super) connectors: KeptKind,
-    pub(super) accounts: KeptKind,
+    pub(super) connectors: ValueKind,
+    pub(super) accounts: ValueKind,
 }
 
 impl Kinds {
-    pub(super) fn of(&self, whose: Whose) -> KeptKind {
+    pub(super) fn of(&self, whose: Whose) -> ValueKind {
         match whose {
             Whose::Connector(_) => self.connectors,
             Whose::Extension(_) => self.accounts,
@@ -23,8 +23,8 @@ impl Kinds {
     }
 
     pub(super) fn load<T: DeserializeOwned>(&self, tx: &Tx) -> Result<BTreeMap<Whose, T>> {
-        let mut all: BTreeMap<Whose, T> = kept(tx, self.connectors)?;
-        all.extend(kept::<Whose, T>(tx, self.accounts)?);
+        let mut all: BTreeMap<Whose, T> = load_all(tx, self.connectors)?;
+        all.extend(load_all::<Whose, T>(tx, self.accounts)?);
         Ok(all)
     }
 }

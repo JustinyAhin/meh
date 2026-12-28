@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, Step,
     base::{
         Tx,
-        kept::{KeptKind, keep, kept},
+        stored_values::{ValueKind, load_all, set},
     },
 };
 use aws_lc_rs::hmac;
@@ -81,7 +81,7 @@ impl Checked {
 
     pub fn keep(self, step: &mut Step, device: DeviceId) -> Result<()> {
         if let Some(held) = self.held {
-            keep(step.tx(), KeptKind::Receipt, &device, Some(&held))?;
+            set(step.tx(), ValueKind::Receipt, &device, Some(&held))?;
             step.change(move |its: &mut State| its.receipts.keep(device, held));
         }
         Ok(())
@@ -90,18 +90,18 @@ impl Checked {
 
 impl Receipts {
     pub fn load(tx: &Tx) -> Result<Self> {
-        let mut keys = kept::<String, String>(tx, KeptKind::ReceiptKey)?;
+        let mut keys = load_all::<String, String>(tx, ValueKind::ReceiptKey)?;
         let key = match keys.remove(OWN) {
             Some(key) => key,
             None => {
                 let key = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
-                keep(tx, KeptKind::ReceiptKey, &OWN, Some(&key))?;
+                set(tx, ValueKind::ReceiptKey, &OWN, Some(&key))?;
                 key
             }
         };
         Ok(Self {
             key: hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes()),
-            held: kept(tx, KeptKind::Receipt)?,
+            held: load_all(tx, ValueKind::Receipt)?,
         })
     }
 
@@ -201,7 +201,7 @@ impl Receipts {
 }
 
 pub fn forget(step: &mut Step, device: DeviceId) -> Result<()> {
-    keep(step.tx(), KeptKind::Receipt, &device, None::<&Held>)?;
+    set(step.tx(), ValueKind::Receipt, &device, None::<&Held>)?;
     step.change(move |its: &mut State| drop(its.receipts.held.remove(&device)));
     Ok(())
 }
@@ -241,7 +241,7 @@ mod tests {
             let checked = self.receipts.check(self.device, shown, None, 1);
             if let Some(held) = checked.held.clone() {
                 self.store
-                    .keep(KeptKind::Receipt, &self.device, Some(&held))
+                    .set_value(ValueKind::Receipt, &self.device, Some(&held))
                     .unwrap();
                 self.receipts.keep(self.device, held);
             }

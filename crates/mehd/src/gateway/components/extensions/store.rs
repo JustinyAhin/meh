@@ -6,7 +6,7 @@ use crate::{
     gateway::base::{
         Tx,
         db::{Stored, json, pair, parse, text, those_read},
-        kept::{KeptKind, keep, kept},
+        stored_values::{ValueKind, load_all, set},
     },
     migrate::Failure,
 };
@@ -59,11 +59,11 @@ pub(super) fn package(db: &Connection, mark: &str) -> Stored<Option<Package>> {
 }
 
 pub(super) fn catalogs(tx: &Tx) -> Stored<Catalogs> {
-    kept(tx, KeptKind::ExtensionCatalog)
+    load_all(tx, ValueKind::ExtensionCatalog)
 }
 
 pub(super) fn put_catalog(tx: &Tx, repository: &str, catalog: Option<&Catalog>) -> Stored<()> {
-    keep(tx, KeptKind::ExtensionCatalog, &repository, catalog)
+    set(tx, ValueKind::ExtensionCatalog, &repository, catalog)
 }
 
 pub(super) fn put(tx: &Transaction, mark: &str, package: &Package) -> rusqlite::Result<()> {

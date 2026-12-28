@@ -12,7 +12,7 @@ use crate::{
         Gateway, Result, Step, View,
         base::{
             Tx,
-            kept::{KeptKind, keep, kept},
+            stored_values::{ValueKind, load_all, set},
         },
         shared::{access::Caller, api::asks},
     },
@@ -69,7 +69,7 @@ pub(super) struct Known {
 impl Known {
     pub fn load(tx: &Tx) -> Result<Self> {
         Ok(Self {
-            found: kept(tx, KeptKind::FoundAgent)?,
+            found: load_all(tx, ValueKind::FoundAgent)?,
             trouble: BTreeMap::new(),
         })
     }
@@ -236,9 +236,9 @@ pub(super) fn keeps(
         at_ms: step.now_ms(),
     };
     for gone in &gone {
-        keep(step.tx(), KeptKind::FoundAgent, gone, None::<&Found>)?;
+        set(step.tx(), ValueKind::FoundAgent, gone, None::<&Found>)?;
     }
-    keep(step.tx(), KeptKind::FoundAgent, &of, Some(&found))?;
+    set(step.tx(), ValueKind::FoundAgent, &of, Some(&found))?;
     step.change(move |state: &mut State| {
         let all = &mut state.agents.found;
         all.retain(|of, _| !gone.contains(of));

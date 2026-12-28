@@ -4,7 +4,7 @@ use crate::{
         Result, Step, View,
         base::{
             Tx,
-            kept::{KeptKind, keep, kept, kept_for},
+            stored_values::{ValueKind, load_all, load_keys, set},
         },
     },
     icon_drawing::Drawn,
@@ -16,17 +16,17 @@ use std::collections::BTreeMap;
 pub type By = BTreeMap<ProjectId, Option<DeviceId>>;
 pub type KeptIcons = BTreeMap<ProjectId, Option<Drawn>>;
 
-fn by(tx: &Tx, kind: KeptKind) -> Result<By> {
-    let mut by: By = kept(tx, kind)?;
-    for project in kept_for(tx, kind)? {
+fn by(tx: &Tx, kind: ValueKind) -> Result<By> {
+    let mut by: By = load_all(tx, kind)?;
+    for project in load_keys(tx, kind)? {
         by.entry(project).or_default();
     }
     Ok(by)
 }
 
 fn kept_icons(tx: &Tx) -> Result<KeptIcons> {
-    let mut all: KeptIcons = kept(tx, KeptKind::ProjectIcon)?;
-    for project in kept_for(tx, KeptKind::ProjectIcon)? {
+    let mut all: KeptIcons = load_all(tx, ValueKind::ProjectIcon)?;
+    for project in load_keys(tx, ValueKind::ProjectIcon)? {
         all.entry(project).or_default();
     }
     Ok(all)
@@ -34,15 +34,15 @@ fn kept_icons(tx: &Tx) -> Result<KeptIcons> {
 
 pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
-        made_on: by(tx, KeptKind::MadeOn)?,
-        brought_by: by(tx, KeptKind::BroughtBy)?,
+        made_on: by(tx, ValueKind::MadeOn)?,
+        brought_by: by(tx, ValueKind::BroughtBy)?,
         icons: kept_icons(tx)?,
         ..State::default()
     })
 }
 
 pub(super) fn set_icon(step: &mut Step, project: ProjectId, drawn: Drawn) -> Result<()> {
-    keep(step.tx(), KeptKind::ProjectIcon, &project, Some(&drawn))?;
+    set(step.tx(), ValueKind::ProjectIcon, &project, Some(&drawn))?;
     step.change(move |state: &mut State| {
         state.icons.insert(project, Some(drawn));
     });
@@ -68,7 +68,7 @@ pub fn icon_png(view: &View, sum: &str) -> Option<Bytes> {
 }
 
 pub(super) fn was_made_on(step: &mut Step, project: ProjectId, device: DeviceId) -> Result<()> {
-    keep(step.tx(), KeptKind::MadeOn, &project, Some(&device))?;
+    set(step.tx(), ValueKind::MadeOn, &project, Some(&device))?;
     step.change(move |state: &mut State| {
         state.made_on.insert(project, Some(device));
     });
@@ -80,7 +80,7 @@ pub(super) fn was_brought_by(
     project: ProjectId,
     device: Option<DeviceId>,
 ) -> Result<()> {
-    keep(step.tx(), KeptKind::BroughtBy, &project, Some(&device))?;
+    set(step.tx(), ValueKind::BroughtBy, &project, Some(&device))?;
     step.change(move |state: &mut State| {
         state.brought_by.insert(project, device);
     });
@@ -121,13 +121,13 @@ pub fn fit(step: &mut Step) -> Result<()> {
             has_no_image.then_some(project)
         })
         .collect();
-    for (kind, gone) in [(KeptKind::MadeOn, &made), (KeptKind::BroughtBy, &brought)] {
+    for (kind, gone) in [(ValueKind::MadeOn, &made), (ValueKind::BroughtBy, &brought)] {
         for project in gone {
-            keep(step.tx(), kind, project, None::<&DeviceId>)?;
+            set(step.tx(), kind, project, None::<&DeviceId>)?;
         }
     }
     for project in &gone_icons {
-        keep(step.tx(), KeptKind::ProjectIcon, project, None::<&Drawn>)?;
+        set(step.tx(), ValueKind::ProjectIcon, project, None::<&Drawn>)?;
     }
     step.change(move |state: &mut State| {
         state.made_on.retain(|project, _| !made.contains(project));
@@ -146,7 +146,7 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
     let is_gone = |by: &Option<DeviceId>| by.is_some_and(|by| gone.contains(&by));
     let made = those(&state.made_on, |_, on| is_gone(on));
     for project in &made {
-        keep(step.tx(), KeptKind::MadeOn, project, None::<&DeviceId>)?;
+        set(step.tx(), ValueKind::MadeOn, project, None::<&DeviceId>)?;
     }
     for project in those(&state.brought_by, |_, by| is_gone(by)) {
         was_brought_by(step, project, None)?;

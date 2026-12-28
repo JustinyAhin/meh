@@ -2,7 +2,7 @@ mod fixture;
 
 use super::super::{
     Elsewhere, Gateway,
-    base::kept::{IfUnread, KeptKind},
+    base::stored_values::{OnDecodeError, ValueKind},
     bench::{at_once, opened, project},
     together::threads::delete_thread,
 };
@@ -79,7 +79,11 @@ const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 4] = [
     ("services", "key"),
 ];
 
-const MADE_ANEW: [KeptKind; 3] = [KeptKind::Ran, KeptKind::ReceiptKey, KeptKind::SkillSource];
+const MADE_ANEW: [ValueKind; 3] = [
+    ValueKind::Ran,
+    ValueKind::ReceiptKey,
+    ValueKind::SkillSource,
+];
 
 const STILL_NAMED: [(What, &str, &str); 22] = [
     (Device, "audit", "the log says who did what"),
@@ -284,12 +288,14 @@ fn becomes(row: Option<&Row>, column: &Column, odd: Odd) -> Unread {
 
 fn should_become(column: &Column, row: &Row, odd: Odd) -> Option<Unread> {
     if column.table == "kept" {
-        let kind = KeptKind::ALL.iter().find(|kind| kind.name() == row["kind"]);
+        let kind = ValueKind::ALL
+            .iter()
+            .find(|kind| kind.name() == row["kind"]);
         let kind = kind.expect("the fixture has only known kinds");
-        return (column.name == "held").then_some(match kind.if_unread() {
-            IfUnread::Goes if MADE_ANEW.contains(kind) => Unread::IsMadeAnew,
-            IfUnread::Goes => Unread::Goes,
-            IfUnread::Stays => Unread::Stays,
+        return (column.name == "held").then_some(match kind.on_decode_error() {
+            OnDecodeError::Delete if MADE_ANEW.contains(kind) => Unread::IsMadeAnew,
+            OnDecodeError::Delete => Unread::Goes,
+            OnDecodeError::Keep => Unread::Stays,
         });
     }
     if GOES_WHEN_NOTHING_HAS_IT.contains(&(&column.table, &column.name)) {
@@ -424,7 +430,7 @@ fn nothing_names_what_was_removed_except_for_a_reason() {
         .iter()
         .map(|((table, _), row)| place(table, row))
         .collect();
-    for kind in KeptKind::ALL {
+    for kind in ValueKind::ALL {
         assert!(
             kinds.contains(&format!("kept: {}", kind.name())),
             "{kind:?}"

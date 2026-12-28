@@ -10,7 +10,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While,
         base::{
             Tx,
-            kept::{KeptKind, kept},
+            stored_values::{ValueKind, load_all},
             work::{Did, Every, Job, Next},
         },
     },
@@ -67,7 +67,7 @@ pub fn load(tx: &Tx, sources: ReleaseSources) -> Result<State> {
     Ok(State {
         sources,
         agents: agents::Known::load(tx)?,
-        waiting: kept(tx, KeptKind::WaitingCommand)?,
+        waiting: load_all(tx, ValueKind::WaitingCommand)?,
         most: Most::default(),
     })
 }

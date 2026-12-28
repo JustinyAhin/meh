@@ -12,7 +12,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While,
         base::{
             Tx,
-            kept::{KeptKind, keep, kept},
+            stored_values::{ValueKind, load_all, set},
         },
         shared::finished::Finished,
     },
@@ -71,7 +71,7 @@ pub fn load(tx: &Tx, home: &Path) -> Result<State> {
             false => Channel::built_for(),
         },
         sets: Sets::load(tx, folder(home))?,
-        handed: kept(tx, KeptKind::Handed)?,
+        handed: load_all(tx, ValueKind::Handed)?,
         ages: Ages::load(tx, &Version::own(), now_ms())?,
         is_proven: false,
         fetches: Fetches::default(),
@@ -174,7 +174,7 @@ fn put_handed(step: &mut Step, device: DeviceId, change: impl FnOnce(&mut Handed
     }
     let before = step.mine::<State>().handed.get(&device);
     if let Some(handed) = with_change(before, change) {
-        keep(step.tx(), KeptKind::Handed, &device, Some(&handed))?;
+        set(step.tx(), ValueKind::Handed, &device, Some(&handed))?;
         step.change(move |state: &mut State| drop(state.handed.insert(device, handed)));
     }
     Ok(())
@@ -197,7 +197,7 @@ pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()>
 }
 
 pub fn forget_device(step: &mut Step, gone: DeviceId) -> Result<()> {
-    keep(step.tx(), KeptKind::Handed, &gone, None::<&Handed>)?;
+    set(step.tx(), ValueKind::Handed, &gone, None::<&Handed>)?;
     step.change(move |state: &mut State| {
         state.handed.remove(&gone);
         state.ages.forget(gone);

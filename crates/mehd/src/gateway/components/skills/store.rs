@@ -2,7 +2,7 @@ use super::Sources;
 use crate::gateway::base::{
     Tx,
     db::{Stored, parse, text},
-    kept::{KeptKind, keep, kept},
+    stored_values::{ValueKind, load_all, set},
 };
 use serde_json::Value;
 
@@ -32,17 +32,17 @@ pub(super) fn forgets_before(tx: &Tx) -> Stored<()> {
 }
 
 pub(super) fn sources(tx: &Tx) -> Stored<Sources> {
-    kept(tx, KeptKind::SkillSource)
+    load_all(tx, ValueKind::SkillSource)
 }
 
 pub(super) fn put(tx: &Tx, before: &Sources, now: &Sources) -> Stored<()> {
     for (from, source) in now {
         if before.get(from) != Some(source) {
-            keep(tx, KeptKind::SkillSource, from, Some(&**source))?;
+            set(tx, ValueKind::SkillSource, from, Some(&**source))?;
         }
     }
     for from in before.keys().filter(|its| !now.contains_key(*its)) {
-        keep(tx, KeptKind::SkillSource, from, None::<&()>)?;
+        set(tx, ValueKind::SkillSource, from, None::<&()>)?;
     }
     Ok(())
 }

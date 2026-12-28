@@ -4,7 +4,7 @@ use crate::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{
             db::{Stored, parse, text},
-            kept::{self, KeptKind},
+            stored_values::{self, ValueKind},
             work::{Failed, Next, Then},
         },
     },
@@ -138,7 +138,7 @@ pub fn all_listed(settings: &shared::State) -> BTreeSet<&String> {
 
 fn stored(db: &Connection, listed: &str) -> Stored<Option<KnownRepository>> {
     let one = "SELECT held FROM kept WHERE kind = ?1 AND id = ?2";
-    let kind = KeptKind::Repository.name();
+    let kind = ValueKind::Repository.name();
     let held = db.query_row(one, [kind, listed], |row| text(row, 0));
     Ok(held.optional()?.and_then(|held| parse(&held).ok()))
 }
@@ -158,7 +158,7 @@ pub fn known_ids(view: &View) -> Result<BTreeSet<u64>> {
 
 fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
     if all_listed(step.settings()).contains(&listed.to_owned()) {
-        kept::keep(step.tx(), KeptKind::Repository, &listed, Some(known))?;
+        stored_values::set(step.tx(), ValueKind::Repository, &listed, Some(known))?;
     }
     Ok(())
 }
@@ -168,9 +168,10 @@ pub fn fit(step: &Step) -> Result<()> {
         return Ok(());
     }
     let listed = all_listed(step.settings());
-    let all: BTreeMap<String, KnownRepository> = kept::kept(step.tx(), KeptKind::Repository)?;
+    let all: BTreeMap<String, KnownRepository> =
+        stored_values::load_all(step.tx(), ValueKind::Repository)?;
     for gone in all.keys().filter(|its| !listed.contains(its)) {
-        kept::keep(step.tx(), KeptKind::Repository, gone, None::<&()>)?;
+        stored_values::set(step.tx(), ValueKind::Repository, gone, None::<&()>)?;
     }
     Ok(())
 }

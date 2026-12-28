@@ -4,7 +4,7 @@ use super::{
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
-    base::kept::{KeptKind, keep},
+    base::stored_values::{ValueKind, set},
     shared::threads::Turned,
 };
 use meh_link::{
@@ -97,7 +97,7 @@ pub(super) fn comes_before_messages(state: &State, thread: ThreadId) -> bool {
 
 fn keeps(step: &mut Step, thread: ThreadId, changed: Vec<Changed>) -> Result<()> {
     let some = Some(&changed).filter(|all| !all.is_empty());
-    keep(step.tx(), KeptKind::Changed, &thread, some)?;
+    set(step.tx(), ValueKind::Changed, &thread, some)?;
     step.change(move |state: &mut State| {
         let all = &mut state.listing.changed;
         match changed.is_empty() {

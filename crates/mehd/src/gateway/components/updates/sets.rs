@@ -9,7 +9,7 @@ use crate::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{
             Tx,
-            kept::{KeptKind, keep, kept},
+            stored_values::{ValueKind, load_all, set},
         },
         shared::access::Caller,
     },
@@ -161,7 +161,7 @@ pub fn percent(at: u64, size: u64) -> Percent {
 impl Sets {
     pub fn load(tx: &Tx, folder: PathBuf) -> Result<Self> {
         incoming_file::clear_temp_files(&folder);
-        let mut all: BTreeMap<String, KeptSet> = kept(tx, KeptKind::Build)?;
+        let mut all: BTreeMap<String, KeptSet> = load_all(tx, ValueKind::Build)?;
         let mut held = |which: &str| {
             let mut held = Held::read(all.remove(which)?)?;
             let is_whole = |file: &String| {
@@ -259,9 +259,9 @@ pub fn say(error: impl ToString) -> GatewayError {
 }
 
 fn put(step: &mut Step, which: &'static str, held: Option<Held>) -> Result<()> {
-    keep(
+    set(
         step.tx(),
-        KeptKind::Build,
+        ValueKind::Build,
         &which,
         held.as_ref().map(|held| &held.kept),
     )?;

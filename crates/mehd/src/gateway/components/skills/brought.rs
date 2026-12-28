@@ -4,7 +4,7 @@ use crate::gateway::{
     base::{
         Tx,
         db::Stored,
-        kept::{KeptKind, keep, kept},
+        stored_values::{ValueKind, load_all, set},
     },
 };
 use meh_proto::{
@@ -61,7 +61,7 @@ pub(super) struct Brought(BTreeMap<Of, Vec<Skill>>);
 
 impl Brought {
     pub fn load(tx: &Tx) -> Stored<Self> {
-        Ok(Self(kept(tx, KeptKind::SkillsBrought)?))
+        Ok(Self(load_all(tx, ValueKind::SkillsBrought)?))
     }
 
     pub fn with(&self, by: By, runs_on: Option<DeviceId>, given: Vec<Skill>) -> Vec<Skill> {
@@ -98,7 +98,7 @@ fn put(step: &mut Step, of: Of, its: Option<Vec<Skill>>) -> Result<()> {
     if step.mine::<State>().brought.0.get(&of) == its.as_ref() {
         return Ok(());
     }
-    keep(step.tx(), KeptKind::SkillsBrought, &of, its.as_ref())?;
+    set(step.tx(), ValueKind::SkillsBrought, &of, its.as_ref())?;
     step.change(move |state: &mut State| {
         let all = &mut state.brought.0;
         drop(match its {

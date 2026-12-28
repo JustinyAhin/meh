@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, Step, View,
     base::{
         Tx,
-        kept::{KeptKind, keep, kept},
+        stored_values::{ValueKind, load_all, set},
     },
     shared::devices::raise,
 };
@@ -35,7 +35,7 @@ pub struct Ages {
 
 impl Ages {
     pub fn load(tx: &Tx, own: &Version, now: u64) -> Result<Self> {
-        let mut ran = kept::<Version, u64>(tx, KeptKind::Ran)?;
+        let mut ran = load_all::<Version, u64>(tx, ValueKind::Ran)?;
         let was_known = ran.keys().copied().collect::<BTreeSet<_>>();
         ran.retain(|version, _| version <= own);
         ran.entry(*own).or_insert(now);
@@ -45,10 +45,10 @@ impl Ages {
             ran.retain(|version, _| *version >= newest_old);
         }
         for gone in was_known.iter().filter(|it| !ran.contains_key(it)) {
-            keep(tx, KeptKind::Ran, gone, None::<&u64>)?;
+            set(tx, ValueKind::Ran, gone, None::<&u64>)?;
         }
         if !was_known.contains(own) {
-            keep(tx, KeptKind::Ran, own, ran.get(own))?;
+            set(tx, ValueKind::Ran, own, ran.get(own))?;
         }
         Ok(Self {
             ran,
@@ -157,7 +157,7 @@ pub fn is_outdated(step: &mut Step, worker: DeviceId, is_outdated: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::{Keep, base::kept::kept, store::Store};
+    use crate::gateway::{Keep, base::stored_values::load_all, store::Store};
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -215,10 +215,11 @@ mod tests {
         let bench = Bench::new();
         let open = |own, day| {
             bench.opens(own, day);
-            let kept = bench
+            let versions = bench
                 .store
-                .read(|db| kept::<Version, u64>(db, KeptKind::Ran));
-            kept.unwrap()
+                .read(|db| load_all::<Version, u64>(db, ValueKind::Ran));
+            versions
+                .unwrap()
                 .into_keys()
                 .map(|it| it.to_string())
                 .collect::<Vec<_>>()

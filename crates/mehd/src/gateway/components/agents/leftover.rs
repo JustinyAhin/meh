@@ -5,9 +5,8 @@ use super::State;
 use crate::gateway::{
     Result, Step, View,
     base::{
-        Tx,
-        kept::{self, KeptKind},
-        log,
+        Tx, log,
+        stored_values::{self, ValueKind},
     },
     shared::devices::others_on_its_computer,
 };
@@ -55,7 +54,7 @@ impl Note {
 impl Leftover {
     pub(super) fn load(tx: &Tx) -> Result<Self> {
         Ok(Self {
-            noted: kept::kept(tx, KeptKind::LeftoverAgents)?,
+            noted: stored_values::load_all(tx, ValueKind::LeftoverAgents)?,
             ..Self::default()
         })
     }
@@ -120,7 +119,7 @@ fn put(step: &mut Step, worker: DeviceId, notes: Notes) -> Result<()> {
         return Ok(());
     }
     let left = (!notes.is_empty()).then_some(notes);
-    kept::keep(step.tx(), KeptKind::LeftoverAgents, &worker, left.as_ref())?;
+    stored_values::set(step.tx(), ValueKind::LeftoverAgents, &worker, left.as_ref())?;
     step.change(move |state: &mut State| {
         let Leftover { noted, told } = &mut state.leftover;
         let left = left.unwrap_or_default();

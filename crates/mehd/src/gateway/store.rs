@@ -316,21 +316,21 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub fn kept<K: std::str::FromStr + Ord, V: serde::de::DeserializeOwned>(
+    pub fn load_values<K: std::str::FromStr + Ord, V: serde::de::DeserializeOwned>(
         &self,
-        kind: super::base::kept::KeptKind,
+        kind: super::base::stored_values::ValueKind,
     ) -> Result<BTreeMap<K, V>> {
-        super::base::kept::kept(&self.fast.0, kind)
+        super::base::stored_values::load_all(&self.fast.0, kind)
     }
 
     #[cfg(test)]
-    pub fn keep(
+    pub fn set_value(
         &self,
-        kind: super::base::kept::KeptKind,
+        kind: super::base::stored_values::ValueKind,
         id: &impl ToString,
-        held: Option<&impl serde::Serialize>,
+        value: Option<&impl serde::Serialize>,
     ) -> Result<()> {
-        block_in_place(|| super::base::kept::keep(&self.fast.0, kind, id, held))
+        block_in_place(|| super::base::stored_values::set(&self.fast.0, kind, id, value))
     }
 
     pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, goes_on: bool) -> Result<()> {
@@ -353,7 +353,7 @@ mod tests {
     use super::*;
     use crate::{
         gateway::{
-            base::{db::json, kept::KeptKind},
+            base::{db::json, stored_values::ValueKind},
             shared::{self, github::KnownRepository},
         },
         git_credentials::CredentialSource,
@@ -1136,14 +1136,14 @@ mod tests {
         assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
         assert_eq!(logged(&store)[0].1, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
-        let (one, other) = (KeptKind::Icon, KeptKind::Build);
-        for (kind, held) in [(one, "one"), (other, "two")] {
-            store.keep(kind, &7, Some(&held)).unwrap();
+        let (one, other) = (ValueKind::Icon, ValueKind::Build);
+        for (kind, value) in [(one, "one"), (other, "two")] {
+            store.set_value(kind, &7, Some(&value)).unwrap();
         }
-        store.keep(other, &7, None::<&str>.as_ref()).unwrap();
-        let kept = |kind| store.kept::<u8, String>(kind).unwrap();
-        assert_eq!(kept(one), BTreeMap::from([(7, "one".to_owned())]));
-        assert!(kept(other).is_empty());
+        store.set_value(other, &7, None::<&str>.as_ref()).unwrap();
+        let values = |kind| store.load_values::<u8, String>(kind).unwrap();
+        assert_eq!(values(one), BTreeMap::from([(7, "one".to_owned())]));
+        assert!(values(other).is_empty());
 
         store
             .durable
