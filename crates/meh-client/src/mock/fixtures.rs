@@ -1,3 +1,4 @@
+use super::permissions::{Permissions, asks_in};
 use super::{keys, screen};
 use crate::{
     crowd::{self, Crowd},
@@ -66,10 +67,11 @@ pub enum Scenario {
     SignIns,
     Accounts,
     Parts,
+    Permissions,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Typical,
         Self::Empty,
         Self::Offline,
@@ -80,6 +82,7 @@ impl Scenario {
         Self::SignIns,
         Self::Accounts,
         Self::Parts,
+        Self::Permissions,
     ];
 
     pub fn name(self) -> &'static str {
@@ -94,6 +97,7 @@ impl Scenario {
             Self::SignIns => "sign-ins",
             Self::Accounts => "accounts",
             Self::Parts => "parts",
+            Self::Permissions => "permissions",
         }
     }
 }
@@ -186,6 +190,7 @@ pub struct Seed {
     pub history: Vec<Notification>,
     pub updates: Vec<FinishedUpdate>,
     pub flags: Vec<FlagEntry>,
+    pub(super) permissions: Permissions,
     pub initial_offline: Option<String>,
     pub initial_refused: Option<String>,
     pub is_suspended: bool,
@@ -316,6 +321,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             history: vec![],
             updates: vec![],
             flags: vec![],
+            permissions: Permissions::new(),
             initial_offline: None,
             initial_refused: None,
             is_suspended: false,
@@ -1365,6 +1371,30 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         super::views::adds_every_part(&mut index);
         super::views::html_page::add_pages(&mut index, now);
     }
+    let mut permissions = Permissions::new();
+    if scenario == Scenario::Permissions {
+        let choice = &primary_choice;
+        let starts = |title: &str, at_ms| {
+            let choice = choice.clone();
+            start_log(
+                gateway_id,
+                web_id,
+                title,
+                primary_profile,
+                choice,
+                None,
+                at_ms,
+            )
+        };
+        for (thread, log, permission, asks) in super::permissions::threads(app_id, now, starts) {
+            index.permissions.insert(permission, asks.request().clone());
+            permissions.insert(permission, asks);
+            let mut listed = log.listed();
+            asks_in(&permissions, thread, &mut listed);
+            index.threads.insert(thread, listed);
+            threads.insert(thread, log);
+        }
+    }
     let updates = match scenario {
         Scenario::Long => updating(&mut index, [gateway_id, studio_id], now),
         _ => vec![],
@@ -1414,6 +1444,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         history,
         updates,
         flags,
+        permissions,
         initial_offline,
         initial_refused,
         is_suspended: scenario == Scenario::Suspended,

@@ -13,6 +13,8 @@ use crate::{
 use meh_link::{
     api::{ErrorCode, WorkerInfo, agents::ModelsOf},
     keys::DeviceKey,
+    pairing::DeviceKind,
+    shared::Device,
 };
 use meh_proto::{
     event::{BackgroundTask, PullRequest},
@@ -475,6 +477,56 @@ async fn a_dismissed_question_is_gone_from_the_page_before_its_device_hears() {
     let told = bench.told("summary");
     assert_eq!(told.len(), 1);
     assert_eq!(told[0]["summary"]["asks_nothing"], true);
+}
+
+#[tokio::test]
+async fn a_page_can_only_ask_to_review_a_request_of_its_own_thread_and_say_no() {
+    let mut threads = Threads::new();
+    let [thread, other] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
+    let [mine, newer, elsewhere] = [1, 2, 3].map(PermissionId::made_at);
+    for (id, thread, format, asked_ms) in [
+        (mine, thread, 1, 1),
+        (newer, thread, 99, 2),
+        (elsewhere, other, 1, 3),
+    ] {
+        let request = json!({"thread": thread, "state": "waiting", "scopes": ["admin"],
+            "format": format, "title": "Add Toy?", "asked_ms": asked_ms});
+        let request = serde_json::from_value(request).unwrap();
+        threads.index.permissions.insert(id, request);
+    }
+    let mut bench = bench(threads);
+    let app = bench.board.this_app().unwrap();
+    let key = DeviceKey::generate().public();
+    let its = Device::new("desk".into(), DeviceKind::App, key);
+    bench.board.index.beneath(|index| {
+        index.state.devices.insert(app, its);
+    });
+    bench.ready();
+    bench.page.open(&bench.board, thread, None);
+    let told = |bench: &Bench| -> Vec<Value> {
+        let told = bench.told("permissions").pop().expect("it's told");
+        let rows = told["rows"].as_array().unwrap().iter();
+        rows.map(|row| row["id"].clone()).collect()
+    };
+    assert_eq!(told(&bench), [json!(mine), json!(newer)]);
+    bench.shows(thread, vec![skips(1, 1)]);
+
+    let review = |id| json!({"call": "reviewPermission", "permission": id});
+    let decline = |id| json!({"call": "declinePermission", "permission": id});
+    let mut unsigned = review(mine);
+    unsigned["thread"] = json!(thread);
+    assert_eq!(bench.page.heard(unsigned, &mut bench.board), None);
+    assert_eq!(bench.says(review(elsewhere)), None);
+    assert_eq!(bench.says(review(newer)), None);
+    let wants = bench.says(review(mine));
+    assert_eq!(wants, Some(Wants::ReviewPermission(mine)));
+    assert_eq!(bench.board.index.permissions.len(), 3, "it said no yes");
+
+    assert_eq!(bench.says(decline(elsewhere)), None);
+    assert!(bench.board.index.permissions.contains_key(&elsewhere));
+    bench.told_all();
+    assert_eq!(bench.says(decline(mine)), None);
+    assert_eq!(told(&bench), [json!(newer)]);
 }
 
 #[tokio::test]

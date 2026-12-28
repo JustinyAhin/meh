@@ -4,6 +4,7 @@ use meh_link::{
         Index, Listed, States, SuggestionAct, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
+        permissions::{DeclinePermission, PermissionRequest, PermissionState},
         read_with,
         threads::{AsksAThread as _, PinThread},
         todos::{PutOff, Todo},
@@ -13,7 +14,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Archived, EventKind},
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, PermissionId, ThreadId},
     thread::Summary,
 };
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,7 @@ pub enum Change {
     #[serde(alias = "put_off_sign_in")]
     PutOff(PutOff),
     NoteOpened(NoteOpened),
+    DeclinePermission(DeclinePermission),
 }
 
 impl Change {
@@ -46,6 +48,7 @@ impl Change {
             | Self::ClearNotifications(_)
             | Self::PutOff(_) => Lane::Notifications,
             Self::NoteOpened(_) => Lane::Panels,
+            Self::DeclinePermission(_) => Lane::Permissions,
         }
     }
 
@@ -56,7 +59,8 @@ impl Change {
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
             | Self::PutOff(_)
-            | Self::NoteOpened(_) => true,
+            | Self::NoteOpened(_)
+            | Self::DeclinePermission(_) => true,
             Self::SeeNotifications(_) => false,
         }
     }
@@ -143,6 +147,7 @@ struct Real {
     notifications: Option<Notifications>,
     todos: Option<Vec<Todo>>,
     panels_opened: Option<Vec<String>>,
+    permissions: Option<BTreeMap<PermissionId, PermissionRequest>>,
 }
 
 struct Settings {
@@ -248,6 +253,9 @@ impl Real {
         if let Some(opened) = self.panels_opened.take() {
             index.panels_opened = Some(opened);
         }
+        if let Some(permissions) = self.permissions.take() {
+            index.permissions = permissions;
+        }
     }
 
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
@@ -267,6 +275,7 @@ impl Real {
             }
             Change::PutOff(asked) => self.put_off(index, asked),
             Change::NoteOpened(asked) => self.note_opened(index, asked),
+            Change::DeclinePermission(asked) => self.decline(index, asked.permission),
             Change::Thread(told) => self.tell(index, told, at_ms),
         }
     }
@@ -419,6 +428,17 @@ impl Real {
         true
     }
 
+    fn decline(&mut self, index: &mut Index, permission: PermissionId) -> bool {
+        let its = index.permissions.get(&permission);
+        if its.is_none_or(|its| its.state != PermissionState::Waiting) {
+            return false;
+        }
+        self.permissions
+            .get_or_insert_with(|| index.permissions.clone());
+        index.permissions.remove(&permission);
+        true
+    }
+
     fn note_opened(&mut self, index: &mut Index, asked: &NoteOpened) -> bool {
         let Some(opened) = &mut index.panels_opened else {
             return false;
@@ -558,6 +578,7 @@ impl Change {
             }
             Self::PutOff(_) => return "Couldn't put that off".into(),
             Self::NoteOpened(_) => return "Couldn't remember which panels you open".into(),
+            Self::DeclinePermission(_) => return "Couldn't say no to that".into(),
         };
         let listed = index.threads.get(&told.thread());
         let it = listed.map_or_else(
@@ -679,6 +700,39 @@ mod tests {
         assert_eq!(shown(&app), ["files", "terminal"]);
         assert!(app.shown.forget(number));
         assert_eq!(shown(&app), ["terminal"]);
+    }
+
+    #[test]
+    fn a_declined_request_goes_at_once_and_comes_back_only_if_that_failed() {
+        let (thread, permission) = (ThreadId::made_at(1), PermissionId::made_at(1));
+        let request = |state| -> PermissionRequest {
+            let its = serde_json::json!({"thread": thread, "state": state,
+                "scopes": ["admin"], "format": 1, "title": "Add Toy?"});
+            serde_json::from_value(its).unwrap()
+        };
+        let says = |app: &mut App, state| {
+            let request = Some(Box::new(request(state)));
+            let news = News::Permission {
+                permission,
+                request,
+            };
+            app.shown.beneath(|index| index.apply(news));
+        };
+        let decline = || Change::DeclinePermission(DeclinePermission { permission });
+        let mut app = App::new(Bench::new());
+        assert_eq!(app.shown.add(decline(), NOW), None, "there's none");
+        says(&mut app, "approved");
+        assert_eq!(app.shown.add(decline(), NOW), None, "it's answered");
+        says(&mut app, "waiting");
+        let refused = app.shown.add(decline(), NOW).unwrap();
+        assert!(app.shown.permissions.is_empty());
+        assert!(app.shown.forget(refused));
+        assert_eq!(app.shown.permissions[&permission], request("waiting"));
+
+        app.shown.add(decline(), NOW).unwrap();
+        says(&mut app, "approved");
+        let shown = &app.shown.permissions[&permission];
+        assert_eq!(shown.state, PermissionState::Approved, "another device won");
     }
 
     #[test]

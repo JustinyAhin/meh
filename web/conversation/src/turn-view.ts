@@ -4,6 +4,7 @@ import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./glimpses.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
+import { PermissionView } from "./permission-view.ts";
 import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, isUnseen, lead, picturesIn, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
 import { linked } from "./links.ts";
 import { drawSaid } from "./markdown-view.ts";
@@ -300,7 +301,7 @@ export class TurnView {
     if (isBoxed(item)) view.el.classList.add("boxed");
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
-    if (news && (isAsk(item) || item.is === "reply" || answersOf(item))) arrive(view.el);
+    if (news && (isAsk(item) || item.is === "reply" || item.is === "permission" || answersOf(item))) arrive(view.el);
     return view.el;
   }
 
@@ -330,6 +331,8 @@ export class TurnView {
       case "question":
         if (item.state === "dismissed") return new DismissedView(item, context);
         return item.state === "open" ? new AskView(item, context) : new LineView(item, context);
+      case "permission":
+        return new PermissionView(item, context);
       case "secret":
         return item.state === "open" ? new AskView(item, context) : new SecretView(item, context);
       default:
@@ -491,7 +494,7 @@ export function guess(turn: Turn, width: number): number {
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
+    }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
   const folds = all.filter((stretch) => saysItWorked(turn, stretch)).length;

@@ -1,5 +1,5 @@
 import { kindOf } from "./cards/kinds.ts";
-import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
+import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PermissionRow, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
@@ -27,7 +27,8 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
-  | { is: "note"; text: string; by?: Sender; mark?: "done" | "goal"; isWork?: boolean }
+  | { is: "note"; text: string; by?: Sender; mark?: "done" | "close" | "goal"; isWork?: boolean }
+  | { is: "permission"; id: Id; text: string; row: PermissionRow | null; isOver: boolean }
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "adopted" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[]; project?: string }
@@ -91,7 +92,7 @@ export const isGoing = ({ state }: SubthreadNow) => state === "needs_you" || sta
 
 export const shownResults = ({ results }: ItemOf<"subthreads">) => results.filter(({ asks, isLatest, now }) => !(asks && isLatest && now?.state === "needs_you"));
 
-const isEmpty = (item: Item) => item.is === "subthreads" && !shownResults(item).length;
+const isEmpty = (item: Item) => (item.is === "subthreads" && !shownResults(item).length) || (item.is === "permission" && item.isOver);
 
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
 
@@ -122,6 +123,7 @@ function isTalk(item: Item): boolean {
     case "question":
     case "secret":
     case "yourTurn":
+    case "permission":
       return true;
     case "note":
       return !item.isWork;

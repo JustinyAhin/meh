@@ -1,4 +1,4 @@
-import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction, isOutsidePath } from "./words.ts";
 import { date } from "./time.ts";
@@ -66,6 +66,8 @@ const SAYS_NOTHING_OF_THE_TURN: ReadonlySet<Event["kind"]> = new Set([
   "renamed", "pinned", "unread", "trying", "noted", "wake_ups", "responded", "checked_out", "blocked", "unknown",
 ]);
 
+const PERMISSION_MARKS: Partial<Record<PermissionEnd, "done" | "close">> = { done: "done", declined: "close" };
+
 export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
@@ -101,6 +103,9 @@ export class Turns {
   #openNow = new Set<string>();
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
+  #permissions = new Map<Id, PermissionRow>();
+  #permissionItems = new Map<Id, Of<"permission">>();
+  #permissionsOver = new Set<Id>();
   #awaitsTask = false;
   #unread: { at: number; seq: number } | null = null;
 
@@ -301,7 +306,9 @@ export class Turns {
         break;
       }
       case "note":
-        if (event.waits_for_you) this.#handToYou({ key, is: "yourTurn", text: event.text }, at, seq);
+        if (event.permission?.end) this.#permissionIsOver(event.permission.id, { key, is: "note", text: event.text, mark: PERMISSION_MARKS[event.permission.end] }, at, seq);
+        else if (event.permission && !this.#permissionItems.has(event.permission.id)) this.#asksPermission(event.permission.id, { key, text: event.text }, at, seq);
+        else if (event.waits_for_you) this.#handToYou({ key, is: "yourTurn", text: event.text }, at, seq);
         else this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
         break;
       case "goal_edited":
@@ -937,6 +944,32 @@ export class Turns {
     if (item.isOpen === isOpen) return;
     item.isOpen = isOpen;
     this.#touch(turn, item);
+  }
+
+  showPermissions(rows: readonly PermissionRow[]) {
+    this.#permissions = new Map(rows.map((row) => [row.id, row]));
+    for (const [id, { turn, item }] of this.#permissionItems) {
+      const [row, isOver] = [this.#permissions.get(id) ?? null, this.#permissionsOver.has(id)];
+      if (item.isOver === isOver && JSON.stringify(item.row) === JSON.stringify(row)) continue;
+      Object.assign(item, { row, isOver });
+      this.#touch(turn, item);
+    }
+  }
+
+  get permissionsWithoutNote(): PermissionRow[] {
+    return [...this.#permissions.values()].filter(({ id }) => !this.#permissionItems.has(id) && !this.#permissionsOver.has(id));
+  }
+
+  #asksPermission(id: Id, note: { key: string; text: string }, at: number, seq: number) {
+    this.news++;
+    const [row, isOver] = [this.#permissions.get(id) ?? null, this.#permissionsOver.has(id)];
+    this.#permissionItems.set(id, this.#say({ ...note, is: "permission", id, row, isOver }, at, this.#between(seq)));
+  }
+
+  #permissionIsOver(id: Id, line: Extract<Fresh, { is: "note" }>, at: number, seq: number) {
+    this.#permissionsOver.add(id);
+    this.showPermissions([...this.#permissions.values()]);
+    this.#say(line, at, this.#between(seq));
   }
 
   showSubthreads(now: Record<Id, SubthreadNow>) {

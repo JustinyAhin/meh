@@ -4,6 +4,7 @@ mod folder;
 mod keys;
 #[cfg(test)]
 mod later;
+mod permissions;
 mod screen;
 mod shown;
 mod skills;
@@ -46,6 +47,7 @@ use meh_link::{
             ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
         },
+        permissions::{ApprovePermission, DeclinePermission, GetPermission},
         profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
         provider_keys::{GetKeysCredit, GetKeysModels, TurnKeysAgent, TurnKeysModels},
@@ -92,6 +94,7 @@ use meh_proto::{
     thing::Thing,
     thread::Summary,
 };
+use permissions::Permissions;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -121,6 +124,7 @@ struct World {
     history: Vec<Notification>,
     updates: Vec<FinishedUpdate>,
     flags: Vec<FlagEntry>,
+    permissions: Permissions,
     offline: Option<String>,
     refused: Option<String>,
     is_suspended: bool,
@@ -141,6 +145,7 @@ impl World {
             history: seed.history,
             updates: seed.updates,
             flags: seed.flags,
+            permissions: seed.permissions,
             offline: seed.initial_offline,
             refused: seed.initial_refused,
             is_suspended: seed.is_suspended,
@@ -377,6 +382,7 @@ impl Mock {
         world.history = seed.history;
         world.updates = seed.updates;
         world.flags = seed.flags;
+        world.permissions = seed.permissions;
         world.offline = seed.initial_offline;
         world.refused = seed.initial_refused;
         world.is_suspended = seed.is_suspended;
@@ -419,12 +425,13 @@ impl Mock {
     pub(crate) fn append_event(&self, thread: ThreadId, kind: EventKind) -> Option<Event> {
         let mut world = self.lock();
         let at_ms = self.advance_clock(&mut world);
-        let (event, listed) = {
+        let (event, mut listed) = {
             let before = world.index.threads.get(&thread)?.clone();
             let log = world.threads.get_mut(&thread)?;
             let event = log.push(at_ms, kind);
             (event, log.listed_after(before))
         };
+        permissions::asks_in(&world.permissions, thread, &mut listed);
         world.index.threads.insert(thread, listed.clone());
         world.broadcast_thread(
             thread,
@@ -892,6 +899,10 @@ impl Mock {
             StartThread::NAME => {
                 drop(world);
                 self.start(parse(body)?)
+            }
+            GetPermission::NAME | ApprovePermission::NAME | DeclinePermission::NAME => {
+                drop(world);
+                self.handle_permission_ask(name, body)
             }
             _ => {
                 drop(world);

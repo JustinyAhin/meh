@@ -40,12 +40,12 @@ enum Role {
 
 impl Role {
     fn scopes(self) -> &'static [Scope] {
-        use Scope::{Admin, App, Install, Manage, Member, Operate, Read, Work};
+        use Scope::{Admin, Install, Manage, Member, Operate, Read, Work};
         match self {
-            Self::App => &[Read, Operate, Manage, Admin, App, Install, Member],
-            Self::Script => &[Read, Operate, Manage, Admin, Member],
-            Self::Phone => &[Read, Operate, Manage, Member],
-            Self::Worker => &[Work, Member],
+            Self::App => DeviceKind::App.scopes(),
+            Self::Script => DeviceKind::Script.scopes(),
+            Self::Phone => DeviceKind::Phone.scopes(),
+            Self::Worker => DeviceKind::Computer.scopes(),
             Self::Gateway => &[Read, Operate, Manage, Admin, Work, Install, Member],
         }
     }

@@ -14,12 +14,13 @@ import { Log } from "./log.ts";
 import { type Picture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { messageNear } from "./message-view.ts";
+import { Permissions } from "./permission-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
 import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./missing.ts";
-import type { Absent, AppReply, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { Absent, AppReply, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -58,6 +59,7 @@ let sending: Sending[] = [];
 let made: { of: Id; all: Made[] } | null = null;
 let screens: { of: Id; open: ScreenRef[] } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
+let permissions: { of: Id; rows: PermissionRow[] } | null = null;
 let held: { of: Id; now: Held | null } | null = null;
 let absent: { of: Id; now: Absent | null } | null = null;
 let hasLanded = false;
@@ -197,6 +199,8 @@ const context: ViewContext = {
 const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
 
+const permissionsWithoutNote = new Permissions(send);
+const permissionsInStrip = new Permissions(send);
 const waits = new Waits(context);
 const heldLine = new HeldLine(send);
 const startingLine = el("div", { class: "entry line starting", hidden: true }, el("span", { class: "mark" }, icon("running")), el("div", {}, "Starting."));
@@ -215,7 +219,7 @@ const silence = new Silence(draw);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
-const column = el("main", {}, earlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
+const column = el("main", {}, earlier, conversation.el, permissionsWithoutNote.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -264,18 +268,22 @@ function reportStripHeight() {
   send({ call: "strip", height });
 }
 
+const permissionRows = () => (permissions?.of === thread ? permissions.rows : []);
+
 function syncStrip() {
   if (!inStrip) return;
   const card = asking.card?.el ?? null;
   for (const child of [...stripInner.children]) {
-    if (child !== tray.el && child !== card) child.remove();
+    if (child !== tray.el && child !== card && child !== permissionsInStrip.el) child.remove();
   }
+  permissionsInStrip.update(permissionRows().filter(({ stage }) => stage === "waiting"));
+  if (permissionsInStrip.el.parentElement !== stripInner) stripInner.prepend(permissionsInStrip.el);
   if (card && card.parentElement !== stripInner) {
     if (card.parentElement?.classList.contains("entry")) askHost = card.parentElement;
     stripInner.prepend(card);
   }
   if (tray.el.parentElement !== stripInner) stripInner.append(tray.el);
-  strip.hidden = !card && tray.el.hidden;
+  strip.hidden = !card && permissionsInStrip.el.hidden && tray.el.hidden;
   reportStripHeight();
 }
 
@@ -445,6 +453,7 @@ function drawNow() {
   scroll.resize(() => {
     asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
+    permissionsWithoutNote.update(turns.permissionsWithoutNote, !opening);
     drawSending();
     drawHeld();
   });
@@ -634,6 +643,7 @@ function replay() {
   turns.showMade(made?.of === thread ? made.all : []);
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
+  turns.showPermissions(permissionRows());
   turns.showBehind(summary!.background);
   for (const event of log.events) turns.apply(event);
   turns.goOnFrom(before);
@@ -949,6 +959,14 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     subthreads = { of: id, now };
     if (id !== thread || !summary) return;
     turns.showSubthreads(now);
+    draw();
+  },
+  permissions({ thread: id, rows }) {
+    const before = permissions?.of === id ? permissions.rows : null;
+    permissions = { of: id, rows };
+    if (id !== thread || !summary) return;
+    if (before) aloud.hearPermissions(before, rows);
+    turns.showPermissions(rows);
     draw();
   },
   absent({ thread: id, absent: now }) {

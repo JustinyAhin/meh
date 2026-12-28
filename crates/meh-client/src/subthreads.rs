@@ -1,4 +1,4 @@
-use crate::{project_elsewhere, project_name, pull_request::Together, sidebar, words};
+use crate::{permissions, project_elsewhere, project_name, pull_request::Together, sidebar, words};
 use meh_link::{
     api::{Index, Listed, ancestors},
     find,
@@ -128,7 +128,7 @@ fn needs_by_child(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Promote
                 .needs_since_ms
                 .unwrap_or(listed.summary.last_active_ms),
             from: id,
-            asks: asks(listed),
+            asks: asks(index, id, listed),
         };
         let replace = needs.get(&child).is_none_or(|had| next.rank() < had.rank());
         if replace {
@@ -157,7 +157,7 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
                 Some(need) if listed.status.is != State::NeedsYou => {
                     (State::NeedsYou, need.asks.clone())
                 }
-                _ => (listed.status.is, asks(listed)),
+                _ => (listed.status.is, asks(index, *id, listed)),
             };
             let now = Now {
                 title: summary.title.clone(),
@@ -395,9 +395,15 @@ pub fn all(
     }
 }
 
-pub(crate) fn asks(listed: &Listed) -> Option<String> {
+pub(crate) fn asks(index: &Index, thread: ThreadId, listed: &Listed) -> Option<String> {
     let summary = &listed.summary;
-    match listed.status.needs? {
+    let needs = listed.status.needs?;
+    let permission = permissions::waiting_title(index, thread);
+    if let Some(title) = permission.filter(|_| needs != Needs::SignIn && !summary.asks_something())
+    {
+        return Some(title.to_owned());
+    }
+    match needs {
         Needs::Answer => summary.said.clone(),
         Needs::SignIn => summary.sign_in.clone(),
         Needs::Message => None,

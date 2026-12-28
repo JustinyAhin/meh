@@ -1459,7 +1459,7 @@ impl Shell {
                     .update(cx, |hub, _| hub.answered_in.insert(*question, from));
                 self.follow_draft(window, cx);
             }
-            Wants::Queues { .. } => cx.notify(),
+            Wants::Queues { .. } | Wants::ReviewPermission(_) => cx.notify(),
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::ThreadThing {
                 thread,

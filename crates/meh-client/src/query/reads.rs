@@ -9,6 +9,7 @@ use meh_link::api::devices::GetIndex;
 use meh_link::api::guide::GetGuideFile;
 use meh_link::api::guide::GetGuidePart;
 use meh_link::api::moving::CheckGateway;
+use meh_link::api::permissions::GetPermission;
 use meh_link::api::profiles::GetAccounts;
 use meh_link::api::projects::GetProjectOffers;
 use meh_link::api::projects::GetUnstarted;
@@ -183,6 +184,7 @@ reads!(
     GetGuidePart,
     GetIndex,
     GetOffers,
+    GetPermission,
     GetProjectSkills,
     ReadSkill,
     ReadSkillFile,

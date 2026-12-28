@@ -1,5 +1,5 @@
 import { el } from "./dom.ts";
-import type { Event } from "./proto.ts";
+import type { Event, PermissionRow } from "./proto.ts";
 import { spent } from "./time.ts";
 import type { Turns } from "./turns.ts";
 
@@ -13,6 +13,15 @@ export class Aloud {
   hear(event: Event, turns: Turns, agent: string) {
     const said = words(event, turns, agent);
     if (said) this.el.textContent = said;
+  }
+
+  hearPermissions(before: PermissionRow[], now: PermissionRow[]) {
+    const changed = now.filter((row) => {
+      const was = before.find(({ id }) => id === row.id);
+      return was?.stage !== row.stage || was.trouble !== row.trouble;
+    });
+    const said = changed.map(({ says, title, trouble }) => [says, title, trouble].flatMap((words) => (words ? [/[.?!]$/.test(words) ? words : `${words}.`] : [])).join(" "));
+    if (said.length) this.el.textContent = said.join(" ");
   }
 }
 

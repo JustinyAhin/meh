@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, isUnseen, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
-import type { Archived, Block, Event, EventKind, GoalEnd, Made, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
+import type { Archived, Block, Event, EventKind, GoalEnd, Made, PermissionEnd, PermissionRow, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
@@ -1192,4 +1192,53 @@ test("adopting a thread shows in both, outside of the work", () => {
   const notes = (...events: EventKind[]) => turnsOf(you("a"), started, said("m"), finished, ...events).last!.items.flatMap((item) => (item.is === "note" ? [[item.text, item.by]] : []));
   assert.deepEqual(notes({ kind: "parent_changed", parent: by }), [["Adopted by", by]]);
   assert.deepEqual(notes({ kind: "parent_changed" }), [["Made top-level.", undefined]]);
+});
+
+const permissionNote = (text = "Claude needs your permission.", end?: PermissionEnd): EventKind => ({ kind: "note", text, permission: { id: "p", ...(end && { end }) } });
+const permissionRow = (change: Partial<PermissionRow> = {}): PermissionRow => ({
+  id: "p", stage: "waiting", title: "Add Toy?", says: "Claude needs your permission", trouble: null, whereToAnswer: null, canReview: true, canDecline: true, ...change,
+});
+
+test("a permission request is where its note is until its outcome's note takes over", () => {
+  const events = [you("Add it"), started, said("a", "Found it."), permissionNote(), said("b", "I'll wait.")];
+  const turns = reduced(log(...events));
+  const all = () => turns.all.flatMap(shown);
+  const request = () => all().find((item) => item.is === "permission");
+  assert.deepEqual(is(all()), ["message", "said", "permission", "said"]);
+  assert.equal(request()?.row, null, "only the note's words are left");
+  for (const stage of ["waiting", "approved", "done"] as const) {
+    turns.showPermissions([permissionRow({ stage })]);
+    assert.equal(request()?.row?.stage, stage);
+    assert.deepEqual(turns.permissionsWithoutNote, []);
+  }
+  for (const event of log(...events, permissionNote("You added Toy", "done")).slice(-1)) turns.apply(event);
+  assert.deepEqual(is(all()), ["message", "said", "said", "note"], "it's said once, also while the request is there");
+  turns.showPermissions([]);
+  assert.deepEqual(is(all()), ["message", "said", "said", "note"]);
+});
+
+test("an outcome's note says how a permission request ended, also without the request's or after a newer one", () => {
+  for (const [end, mark] of [["done", "done"], ["declined", "close"], ["over", undefined], ["unknown", undefined]] as const) {
+    const turns = reduced(log(you("Add it"), started, permissionNote("It ended", end)));
+    turns.showPermissions([permissionRow({ stage: "done" })]);
+    const items = turns.all.flatMap(shown);
+    assert.deepEqual(is(items), ["message", "note"], end);
+    assert.equal((items[1] as ItemOf<"note">).mark, mark, end);
+    assert.deepEqual(turns.permissionsWithoutNote, [], end);
+  }
+  const newer: EventKind = { kind: "note", text: "Claude needs your permission.", permission: { id: "q" } };
+  const turns = reduced(log(you("Add it"), started, permissionNote(), newer, permissionNote("It took that back", "over")));
+  turns.showPermissions([permissionRow({ id: "q" })]);
+  const items = turns.all.flatMap(shown);
+  assert.deepEqual(is(items), ["message", "permission", "note"]);
+  assert.equal((items[1] as ItemOf<"permission">).row?.id, "q");
+});
+
+test("a permission request without a note comes at the end", () => {
+  const turns = reduced(log(you("Add it"), started));
+  const [first, second] = [permissionRow({ id: "x" }), permissionRow({ id: "y", stage: "approved" })];
+  turns.showPermissions([first, second]);
+  assert.deepEqual(turns.permissionsWithoutNote, [first, second]);
+  turns.showPermissions([]);
+  assert.deepEqual(turns.permissionsWithoutNote, []);
 });

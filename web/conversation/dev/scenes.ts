@@ -1,4 +1,4 @@
-import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
+import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, PermissionRow, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
 import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -12,9 +12,24 @@ export interface Scene {
   open?: ScreenRef[];
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
+  permissions?: PermissionRow[];
   workflow?: { task: string; progress: WorkflowProgress };
   then?: EventKind[];
 }
+
+const waitingPermission: PermissionRow = {
+  id: "p1", stage: "waiting", title: "Add Postgres from acme/tools?", says: "Claude needs your permission", trouble: null, whereToAnswer: null, canReview: true, canDecline: true,
+};
+const permissionLines = (): Line[] => [
+  [9, { kind: "user_message", id: "m1", device: DESK, content: text("Can you install the postgres extension from acme/tools?") }],
+  [9, { kind: "turn_started" }],
+  [8, { kind: "agent_message", id: "m2", content: text("Found it. It needs your okay.") }],
+  [8, { kind: "note", text: "Claude needs your permission to add Postgres from acme/tools.", permission: { id: "p1" } }],
+];
+const permission = (change: Partial<PermissionRow>, now: number, ...more: Line[]) => ({
+  ...scene("Fix the slow query", [...permissionLines(), ...more], now),
+  permissions: [{ ...waitingPermission, ...change }],
+});
 
 export const usage: Usage = { input: 1200, output: 800, cache_read: 40_000, cache_write: 900 };
 const choice = { model: "claude-opus-5-5", effort: "high" };
@@ -848,6 +863,28 @@ export function scenes(now: number): Record<string, Scene> {
         [2, { kind: "user_message", id: "m3", device: DESK, content: text("Do that, and run it a hundred times.") }],
       ] as Line[], now),
       held: { by: "away", device: "linux-02" },
+    },
+    permission: permission({}, now),
+    permissionAgain: permission({ trouble: "GitHub didn't answer, so nothing was added." }, now),
+    permissionElsewhere: permission({ whereToAnswer: "Review it in the desktop app.", canReview: false }, now),
+    permissionLong: permission({ title: `Add ${"Everything you could ever want ".repeat(5)}from acme/${"a-repository-with-a-long-name-".repeat(4)}?`, trouble: "GitHub didn't answer. ".repeat(8).trim() }, now),
+    permissionApproved: permission({ stage: "approved", says: "You allowed this", title: "Adding Postgres", canReview: false, canDecline: false }, now),
+    permissionDone: permission({ stage: "done", says: "", title: "You added Postgres from acme/tools", canReview: false, canDecline: false }, now),
+    permissionDeclined: permission({ stage: "declined", says: "", title: "You didn't add Postgres", canReview: false, canDecline: false }, now),
+    permissionLater: permission({ stage: "unknown", says: "Finishing", title: "Adding Postgres", canReview: false, canDecline: false }, now),
+    permissionWithoutNote: {
+      ...scene("Fix the slow query", permissionLines().slice(0, -1), now),
+      permissions: [waitingPermission, { ...waitingPermission, id: "p2", title: "Add the connector Linear?" }],
+    },
+    permissionForgotten: { ...scene("Fix the slow query", permissionLines(), now), permissions: [] },
+    permissionOver: {
+      ...scene("Fix the slow query", [
+        ...permissionLines(),
+        [7, { kind: "note", text: "You added Postgres from acme/tools", permission: { id: "p1", end: "done" } }],
+        [6, { kind: "agent_message", id: "m3", content: text("I have its tools now, but it isn't signed in to db.example.com yet.") }],
+        [6, { kind: "turn_finished", outcome: "finished", usage }],
+      ], now),
+      permissions: [],
     },
     agentOff: {
       ...scene("Fix the burst test", [

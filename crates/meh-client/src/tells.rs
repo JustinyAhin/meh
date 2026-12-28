@@ -6,6 +6,7 @@ use crate::{
     names::Names,
     on_page::OnPage,
     outbox::Item,
+    permissions::PermissionRow,
     printed::Printed,
     said::{About, BlockRef, Place},
     subthreads,
@@ -187,6 +188,10 @@ pub enum Tells<'a> {
     Held {
         thread: ThreadId,
         held: Option<&'a Held>,
+    },
+    Permissions {
+        thread: ThreadId,
+        rows: &'a [PermissionRow],
     },
     Look {
         look: &'a Look,

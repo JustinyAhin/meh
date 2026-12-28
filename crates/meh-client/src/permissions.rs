@@ -1,0 +1,144 @@
+use meh_link::{
+    api::{
+        Index, Scope,
+        permissions::{
+            ApprovePermission, FORMAT, MayApprove, PermissionQuestion, PermissionRequest,
+            PermissionState,
+        },
+    },
+    pairing::DeviceKind,
+    shared::Device,
+};
+use meh_proto::id::{DeviceId, PermissionId, ThreadId};
+use serde::Serialize;
+
+#[cfg(test)]
+mod tests;
+
+pub const NEEDS_A_NEWER_APP: &str = "Update meh to answer.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionStage {
+    Waiting,
+    Approved,
+    Done,
+    Declined,
+    Over,
+    Unknown,
+}
+
+impl From<PermissionState> for PermissionStage {
+    fn from(state: PermissionState) -> Self {
+        match state {
+            PermissionState::Waiting => Self::Waiting,
+            PermissionState::Approved => Self::Approved,
+            PermissionState::Done => Self::Done,
+            PermissionState::Declined => Self::Declined,
+            PermissionState::Over => Self::Over,
+            PermissionState::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRow {
+    pub id: PermissionId,
+    pub stage: PermissionStage,
+    pub title: String,
+    pub says: String,
+    pub trouble: Option<String>,
+    pub where_to_answer: Option<String>,
+    pub can_review: bool,
+    pub can_decline: bool,
+}
+
+impl PermissionRow {
+    fn new(id: PermissionId, request: &PermissionRequest, app: Option<&Device>) -> Self {
+        let PermissionRequest {
+            thread: _,
+            state,
+            scopes: _,
+            format: _,
+            title,
+            says,
+            trouble,
+            where_to_answer,
+            asked_ms: _,
+        } = request;
+        let is_waiting = *state == PermissionState::Waiting;
+        let has = |scope| app.is_some_and(|app| app.may(scope));
+        let can_decline = is_waiting && has(Scope::Operate);
+        let has_the_dialog = app.is_some_and(|app| app.kind == DeviceKind::App);
+        let may_approve = match request.may_approve(has) {
+            MayApprove::Yes | MayApprove::NeedsANewerApp if !has_the_dialog => {
+                MayApprove::Elsewhere
+            }
+            may_approve => may_approve,
+        };
+        let where_to_answer = match may_approve {
+            MayApprove::Yes | MayApprove::NotNow => None,
+            MayApprove::NeedsANewerApp => Some(NEEDS_A_NEWER_APP.to_owned()),
+            MayApprove::Elsewhere => Some(where_to_answer.clone()),
+        };
+        let (title, says) = match state {
+            PermissionState::Done | PermissionState::Declined | PermissionState::Over
+                if !says.is_empty() =>
+            {
+                (says.clone(), String::new())
+            }
+            _ => (title.clone(), says.clone()),
+        };
+        Self {
+            id,
+            stage: (*state).into(),
+            title,
+            says,
+            trouble: trouble.clone().filter(|_| is_waiting),
+            where_to_answer: where_to_answer.filter(|words| !words.is_empty()),
+            can_review: may_approve == MayApprove::Yes && can_decline,
+            can_decline,
+        }
+    }
+}
+
+pub fn row(index: &Index, app: Option<DeviceId>, id: PermissionId) -> Option<PermissionRow> {
+    let request = index.permissions.get(&id)?;
+    Some(PermissionRow::new(id, request, device(index, app)))
+}
+
+pub fn rows(index: &Index, app: Option<DeviceId>, thread: ThreadId) -> Vec<PermissionRow> {
+    let app = device(index, app);
+    let its = index.permissions.iter();
+    let mut its: Vec<_> = its.filter(|(_, it)| it.thread == thread).collect();
+    its.sort_by_key(|(id, it)| (it.asked_ms, **id));
+    let rows = its.into_iter();
+    rows.map(|(id, request)| PermissionRow::new(*id, request, app))
+        .collect()
+}
+
+fn device(index: &Index, app: Option<DeviceId>) -> Option<&Device> {
+    index.state.devices.get(&app?)
+}
+
+pub fn waiting_title(index: &Index, thread: ThreadId) -> Option<&str> {
+    let its = index.permissions.values();
+    let waiting = its.filter(|it| it.thread == thread && it.state == PermissionState::Waiting);
+    let newest = waiting.max_by_key(|it| it.asked_ms);
+    newest.map(|it| it.title.as_str())
+}
+
+pub fn can_show(asked: &PermissionQuestion) -> bool {
+    asked.format.max(asked.question.format()) <= FORMAT
+}
+
+pub fn approval(permission: PermissionId, asked: &PermissionQuestion) -> Option<ApprovePermission> {
+    can_show(asked).then(|| ApprovePermission {
+        permission,
+        hash: asked.hash.clone(),
+        format: FORMAT,
+    })
+}

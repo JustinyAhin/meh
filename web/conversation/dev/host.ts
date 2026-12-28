@@ -27,6 +27,7 @@ function show(name: string) {
   page.meh.hear({ tell: "screens", thread: scene.thread, open: scene.open ?? [] });
   page.meh.hear({ tell: "subthreads", thread: scene.thread, now: scene.subthreads ?? {} });
   page.meh.hear({ tell: "held", thread: scene.thread, held: scene.held ?? null });
+  page.meh.hear({ tell: "permissions", thread: scene.thread, rows: scene.permissions ?? [] });
   page.meh.hear({ tell: "load", thread: scene.thread, summary: scene.summary, events: scene.events.map(inBrief), place: null, sending: [], picturesHere: [] });
   const { live, then, workflow } = scene;
   if (workflow) page.meh.hear({ tell: "workflow", ...workflow });
@@ -89,6 +90,9 @@ function received(message: Posted) {
     case "dismissQuestion":
       push({ kind: "question_withdrawn", id: message.question, question: "", dismissed: true });
       break;
+    case "declinePermission":
+      page.meh.hear({ tell: "permissions", thread: scene.thread, rows: [] });
+      return push({ kind: "note", text: "You didn't add Postgres", permission: message.permission });
     case "dontResume":
       push({ kind: "paused", window: "", until_ms: Date.now(), auto_resume: false, tries_again: false });
       break;

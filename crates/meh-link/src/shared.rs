@@ -491,6 +491,10 @@ impl Device {
         self.usually_may().contains(&scope) && its.is_some_and(|its| !its.contains(scope.name()))
     }
 
+    pub fn may(&self, scope: Scope) -> bool {
+        self.kind.scopes().contains(&scope) && !self.has_off(scope)
+    }
+
     pub fn switches(&self) -> BTreeMap<Scope, bool> {
         let can_be_off: &[Scope] = match self.kind {
             DeviceKind::Phone => &[Scope::Manage],

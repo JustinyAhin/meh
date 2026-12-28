@@ -55,6 +55,7 @@ pub mod opening;
 pub mod outbox;
 pub mod overview;
 pub mod paying;
+pub mod permissions;
 pub mod picker;
 pub mod pleasantries;
 pub mod printed;

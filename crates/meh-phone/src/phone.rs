@@ -2785,7 +2785,11 @@ impl Actor {
             Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
             Wants::Place(_) => self.you.scrolls(Instant::now()),
             Wants::Pressed | Wants::Key { .. } => self.you.uses(),
-            Wants::Released(_) | Wants::Closable | Wants::System { .. } | Wants::Entered => {}
+            Wants::Released(_)
+            | Wants::Closable
+            | Wants::System { .. }
+            | Wants::Entered
+            | Wants::ReviewPermission(_) => {}
         }
     }
 

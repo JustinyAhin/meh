@@ -652,6 +652,17 @@ figcaption:has(> .media-line) .actions { flex: none; }
 .address { font-weight: 600; }
 
 .question { display: flex; flex-direction: column; gap: 8px; margin-inline: calc(-1 * var(--bleed)); padding: 10px calc(var(--bleed) - 8px) 4px; border-radius: var(--corner-frame); background: var(--raise); }
+.permission { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; margin-inline: calc(-1 * var(--bleed)); padding: 10px var(--bleed); border-radius: var(--corner-frame); background: var(--raise); }
+[data-platform="mobile"] .permission { padding: 14px 16px; }
+.permission > .mark { align-self: start; justify-self: center; display: grid; place-items: center; width: 20px; height: 18px; }
+.permission .permission-title { font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text); }
+.permission .permission-says { font-size: 12px; line-height: 18px; color: var(--quiet); }
+.permission-words { min-width: 0; overflow-wrap: anywhere; }
+.permission-words > .is-trouble { color: var(--failed); }
+.permission-acts { display: flex; gap: 8px; }
+:root[data-strip] .permission { margin-inline: 0; }
+:root[data-strip] .permissions:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
+:root[data-strip] .permissions > .entry { padding-bottom: 0; margin-top: 0; }
 .asking-line { position: fixed; bottom: calc(8px + var(--inset)); left: calc(var(--margin) - var(--bleed)); right: calc(var(--margin) - var(--bleed)); z-index: 3; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; max-width: calc(var(--reading) + 2 * var(--bleed)); margin: 0 auto; padding: 9px var(--bleed); border-radius: var(--corner-frame); background: var(--raise); color: var(--text); line-height: 22px; }
 [data-platform="mobile"] .asking-line { bottom: var(--inset); }
 .tray:not([hidden]) ~ .asking-line { bottom: calc(8px + var(--inset) + var(--gap) + var(--tray)); }
@@ -857,6 +868,7 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .code-head .copy { width: 44px; height: 44px; }
   .code-fold { min-height: 44px; }
   .tablebox > .copy { width: 44px; height: 44px; }
+  .permission-acts .button { height: 44px; padding-inline: 18px; border-radius: 14px; }
   .asking-line { padding-block: 11px; }
   :is(.going, .subthreads) > li { padding-block: 7px; }
   .subthread-file { height: 34px; padding: 0 11px 0 9px; }
@@ -888,6 +900,8 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .fold:has(> .glimpses:not([hidden])) + .stamped > .stamp > time { display: none; }
 }
 @media (max-width: 520px) {
+  .permission { grid-template-columns: 20px minmax(0, 1fr); }
+  .permission-acts { grid-column: 2; justify-content: flex-end; }
   .subthread { grid-template-columns: var(--mark) minmax(0, 1fr) fit-content(35%) auto; }
   .subthread .device, .task .latest-line { display: none; }
   .task { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; }

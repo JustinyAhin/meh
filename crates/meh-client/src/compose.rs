@@ -508,7 +508,7 @@ pub fn prompt(index: &Index, listed: &Listed) -> String {
     };
     let agent = profile.harness.short_name();
     match status.needs {
-        Some(Needs::Answer) if summary.secret.is_none() => format!("Answer {agent}"),
+        Some(Needs::Answer) if summary.question.is_some() => format!("Answer {agent}"),
         _ => format!("Reply to {agent}"),
     }
 }

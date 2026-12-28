@@ -259,7 +259,7 @@ fn promoted(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Promot
             state: State::NeedsYou,
             is_working: listed.status.moves(),
             says: says(&listed.status),
-            asks: subthreads::asks(listed),
+            asks: subthreads::asks(index, thread, listed),
         });
     }
     if showing.unsent.contains(&thread) {
@@ -360,7 +360,7 @@ fn row(
         .cloned()
         .unwrap_or(ProjectIcon::Chat);
     let asks = (state == State::NeedsYou)
-        .then(|| subthreads::asks(listed))
+        .then(|| subthreads::asks(index, thread, listed))
         .flatten();
     Row {
         thread,

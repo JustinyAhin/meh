@@ -16,6 +16,7 @@ use crate::{
     notifications::History,
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To},
+    permissions,
     query::{self, LiveQuery, Queries, Query, Told},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     said::Said,
@@ -30,6 +31,7 @@ use meh_link::{
         ErrorCode, News, StartThread,
         exports::SetExport,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
+        permissions::DeclinePermission,
         read_with,
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
         todos,
@@ -44,7 +46,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::texts,
-    id::{EditId, FileId, MessageId, ProjectId, ThreadId},
+    id::{DeviceId, EditId, FileId, MessageId, PermissionId, ProjectId, ThreadId},
 };
 use serde::Serialize;
 use std::{
@@ -590,6 +592,24 @@ impl Board {
         self.notifications_change(Change::PutOff(PutOff { what }));
     }
 
+    pub fn this_app(&self) -> Option<DeviceId> {
+        self.link.as_ref().map(|link| link.paired().device)
+    }
+
+    pub fn permission(&self, permission: PermissionId) -> Option<permissions::PermissionRow> {
+        permissions::row(&self.index, self.this_app(), permission)
+    }
+
+    pub fn decline_permission(&mut self, permission: PermissionId) -> bool {
+        let row = self.permission(permission);
+        let can_decline = row.is_some_and(|row| row.can_decline);
+        if can_decline {
+            let declines = DeclinePermission { permission };
+            self.waits(Change::DeclinePermission(declines), By::Someone, None);
+        }
+        can_decline
+    }
+
     pub fn read(&mut self, thread: ThreadId) -> bool {
         if self.link.is_none() || read_with(&self.index, thread).is_empty() {
             return false;
@@ -621,6 +641,7 @@ impl Board {
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
             Change::PutOff(its) => self.put_off(its.what),
             Change::NoteOpened(its) => self.note_opened(&its.panel),
+            Change::DeclinePermission(its) => drop(self.decline_permission(its.permission)),
         }
     }
 

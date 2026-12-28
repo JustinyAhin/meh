@@ -10,7 +10,10 @@ use meh_link::api::{
 use meh_proto::{
     content::{Block, reworded},
     event::{Event, EventKind},
-    id::{EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId},
+    id::{
+        EditId, MessageId, PermissionId, QuestionId, SecretRequestId, SuggestionId, ThreadId,
+        WaitId,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -105,6 +108,12 @@ pub enum Said {
     },
     DismissQuestion {
         question: QuestionId,
+    },
+    ReviewPermission {
+        permission: PermissionId,
+    },
+    DeclinePermission {
+        permission: PermissionId,
     },
     GiveSecret {
         request: SecretRequestId,
@@ -346,6 +355,7 @@ impl Said {
             Self::Answer { .. }
             | Self::DismissQuestion { .. }
             | Self::GiveSecret { .. }
+            | Self::DeclinePermission { .. }
             | Self::DontResume
             | Self::Resume
             | Self::EditMessage { .. }
@@ -361,7 +371,8 @@ impl Said {
             | Self::Suggestion { .. }
             | Self::StopTask { .. }
             | Self::AskToFix { .. } => true,
-            Self::OpenPanel { .. }
+            Self::ReviewPermission { .. }
+            | Self::OpenPanel { .. }
             | Self::OpenSubthreadThing { .. }
             | Self::OpenGallery { .. }
             | Self::OpenScreen { .. }

@@ -11,6 +11,7 @@ use crate::{
     names::{Names, ProfileName},
     on_page::{OnPage, OutOfReach},
     outbox::{Item, Row},
+    permissions::{PermissionRow, PermissionStage},
     printed::{Printed, Says, tests::every as every_printed},
     pull_request::Together,
     said::{About, BlockRef, Place, Said},
@@ -616,6 +617,26 @@ fn held() -> Vec<Held> {
     ]
 }
 
+fn permission_rows() -> Vec<PermissionRow> {
+    let row = PermissionRow {
+        id: id(1),
+        stage: PermissionStage::Waiting,
+        title: "Add Postgres from acme/tools?".into(),
+        says: "Claude needs your permission".into(),
+        trouble: Some("GitHub didn't answer, so nothing was added.".into()),
+        where_to_answer: None,
+        can_review: true,
+        can_decline: true,
+    };
+    let elsewhere = PermissionRow {
+        trouble: None,
+        where_to_answer: Some("Review it in the desktop app.".into()),
+        can_review: false,
+        ..row.clone()
+    };
+    vec![row, elsewhere]
+}
+
 fn names() -> Names {
     let profile = ProfileName {
         agent: "Claude".into(),
@@ -671,6 +692,7 @@ fn tells() -> String {
     };
     let printed = Printed::new(None, "text", "text", Some(1));
     let progress = WorkflowProgress::new(samples::workflow());
+    let permissions = permission_rows();
     let (look, seq) = (&Look::of(Theme::System, true), 1);
     let every = [
         Tells::Start {
@@ -805,6 +827,10 @@ fn tells() -> String {
         Tells::Held {
             thread,
             held: held.first(),
+        },
+        Tells::Permissions {
+            thread,
+            rows: &permissions,
         },
         Tells::Look { look },
         Tells::Names { names },

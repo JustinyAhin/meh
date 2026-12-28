@@ -19,6 +19,7 @@ use crate::{
     on_page::{AwaitedThread, OnPage, OutOfReach},
     opening::{Opening, Screen},
     outbox::is_starting,
+    permissions::{self, PermissionRow},
     printed::Printed,
     read_link,
     said::{self, About, BlockRef, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place, Said},
@@ -45,7 +46,7 @@ use meh_proto::{
         frame::{Hosts, policy},
     },
     event::{Awaited, Event, EventKind, Live, Step},
-    id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
+    id::{DeviceId, EditId, MessageId, PermissionId, QuestionId, SecretRequestId, ThreadId},
     made::Made,
     outline::Turn,
     thread::Does,
@@ -151,6 +152,7 @@ pub enum Wants {
         question: QuestionId,
         typed: String,
     },
+    ReviewPermission(PermissionId),
     Thread(ThreadId),
     ThreadThing {
         thread: ThreadId,
@@ -528,6 +530,7 @@ pub struct Conversation<V> {
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     awaited_threads: BTreeMap<ThreadId, AwaitedThread>,
     held: Option<(ThreadId, Option<Held>)>,
+    permissions: Option<(ThreadId, Vec<PermissionRow>)>,
     absent: Option<(ThreadId, Option<Absent>)>,
     only: Option<(BlockRef, Block)>,
     only_file: Option<String>,
@@ -638,6 +641,7 @@ impl<V: View> Conversation<V> {
             subthreads: None,
             awaited_threads: BTreeMap::new(),
             held: None,
+            permissions: None,
             absent: None,
             only: None,
             only_file: None,
@@ -817,6 +821,7 @@ impl<V: View> Conversation<V> {
         self.tell_screens();
         self.tell_subthreads();
         self.tell_held();
+        self.tell_permissions();
         self.tell_absent();
         self.tell_answering();
     }
@@ -929,6 +934,13 @@ impl<V: View> Conversation<V> {
         }
     }
 
+    fn tell_permissions(&self) {
+        if let Some((thread, rows)) = &self.permissions {
+            let thread = *thread;
+            self.tell(&Tells::Permissions { thread, rows });
+        }
+    }
+
     fn tell_absent(&self) {
         if let Some((thread, absent)) = &self.absent {
             self.tell(&Tells::Absent {
@@ -1001,6 +1013,12 @@ impl<V: View> Conversation<V> {
         if self.held != held {
             self.held = held;
             self.tell_held();
+        }
+        let rows = permissions::rows(index, board.this_app(), thread);
+        let permissions = Some((thread, rows));
+        if self.permissions != permissions {
+            self.permissions = permissions;
+            self.tell_permissions();
         }
         let absent = Some((thread, absent::of(board, thread)));
         if self.absent != absent {
@@ -2077,6 +2095,21 @@ impl<V: View> Conversation<V> {
             Said::Resume | Said::AskToFix { .. } => {
                 let content = said.message(self.lock().events());
                 self.write(board, thread, content?);
+                return None;
+            }
+            Said::ReviewPermission { permission } => {
+                let its = permissions::rows(&board.index, board.this_app(), thread);
+                let mut can_review = its.iter().filter(|row| row.can_review);
+                can_review.find(|row| row.id == permission)?;
+                Wants::ReviewPermission(permission)
+            }
+            Said::DeclinePermission { permission } => {
+                let its = board.index.permissions.get(&permission);
+                if its.is_some_and(|its| its.thread == thread)
+                    && board.decline_permission(permission)
+                {
+                    self.shows(board);
+                }
                 return None;
             }
             Said::NeedEvents { after } => {

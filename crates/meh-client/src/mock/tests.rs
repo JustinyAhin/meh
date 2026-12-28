@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     board::{Board, Stores},
+    permissions::approval,
     usage::each_day_kept,
 };
 use meh_link::{
@@ -15,7 +16,13 @@ use meh_link::{
     },
     shared::Where,
 };
-use meh_proto::{event::SecretRequest, extension::Notes, id::ProfileId, ui::View};
+use meh_proto::{
+    event::{PermissionEnd, SecretRequest},
+    extension::Notes,
+    id::ProfileId,
+    thread::Needs,
+    ui::View,
+};
 use meh_testing::{hears, soon};
 use serde_json::json;
 
@@ -48,7 +55,8 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
             | Scenario::Long
             | Scenario::SignIns
             | Scenario::Accounts
-            | Scenario::Parts => {
+            | Scenario::Parts
+            | Scenario::Permissions => {
                 let Told::News(News::All { index }) = first else {
                     panic!("expected initial index for {scenario}");
                 };
@@ -498,4 +506,30 @@ async fn every_part_opens_from_one_list_and_only_in_its_scenario() {
             assert_eq!(looked.around, page.around, "{}", page.name);
         }
     }
+}
+
+#[tokio::test]
+async fn a_changed_permission_needs_a_second_yes_and_then_its_outcome_is_a_note() {
+    let mock = Mock::new(Scenario::Permissions, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let title = "Add Warehouse from acme/tools?";
+    let index = mock.lock().index.clone();
+    let found = index.permissions.iter().find(|(_, its)| its.title == title);
+    let (permission, thread) = found.map(|(id, its)| (*id, its.thread)).unwrap();
+    assert_eq!(index.threads[&thread].status.needs, Some(Needs::Answer));
+    let asked = link.ask(GetPermission { permission }).await.unwrap();
+    let yes = approval(permission, &asked).unwrap();
+    let changed = link.tell(yes).await.unwrap().expect("it changed");
+    assert_ne!(changed.now.hash, asked.hash);
+    let yes = approval(permission, &changed.now).unwrap();
+    assert_eq!(link.tell(yes).await.unwrap(), None);
+    let world = mock.lock();
+    assert!(!world.index.permissions.contains_key(&permission));
+    assert_eq!(world.index.threads[&thread].status.needs, None);
+    let last = &world.threads[&thread].events.last().unwrap().kind;
+    assert!(
+        matches!(last, EventKind::Note { text, permission: Some(its), .. }
+            if text.starts_with("You added Warehouse")
+                && (its.id, its.end) == (permission, Some(PermissionEnd::Done)))
+    );
 }

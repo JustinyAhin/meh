@@ -44,6 +44,8 @@ export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean, is_c
 export type Call =
   | { "call": "answer", question: Id, text: string, typed?: string }
   | { "call": "dismissQuestion", question: Id }
+  | { "call": "reviewPermission", permission: Id }
+  | { "call": "declinePermission", permission: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
   | { "call": "openPanel", name: Opens, detail: string, inTab?: boolean }
   | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind, inTab?: boolean }
@@ -302,6 +304,19 @@ export type PageRequest =
 
 export type PermissionEnd = "done" | "declined" | "over" | "unknown";
 
+export type PermissionRow = {
+  id: Id;
+  stage: PermissionStage;
+  title: string;
+  says: string;
+  trouble: string | null;
+  whereToAnswer: string | null;
+  canReview: boolean;
+  canDecline: boolean;
+};
+
+export type PermissionStage = "waiting" | "approved" | "done" | "declined" | "over" | "unknown";
+
 export type Place = { key: string, offset: number };
 
 export type PlanItem = { text: string, status: PlanStatus };
@@ -490,6 +505,7 @@ export type Tell =
   | { "tell": "subthreads", thread: Id, now: { [key in Id]: SubthreadNow } }
   | { "tell": "absent", thread: Id, absent: Absent | null }
   | { "tell": "held", thread: Id, held: Held | null }
+  | { "tell": "permissions", thread: Id, rows: Array<PermissionRow> }
   | { "tell": "look", look: Look }
   | { "tell": "names", names: Names }
   | { "tell": "computer", name: string | null, isOffline: boolean }
