@@ -71,7 +71,7 @@ pub(super) struct Link {
     pub(super) lent: Option<order::Lend>,
     pub(super) unreadable: BTreeSet<String>,
     aside: Aside,
-    pub(super) has_said_hello: bool,
+    pub(super) said_hello_ms: Option<u64>,
 }
 
 #[derive(Default)]
@@ -132,7 +132,7 @@ impl Links {
                 }
                 threads.append(&mut aside.threads);
                 there.append(&mut aside.there);
-                link.has_said_hello = true;
+                link.said_hello_ms = Some(now_ms());
             }
             _ => {}
         }
@@ -302,7 +302,7 @@ impl Gateway {
             lent: None,
             unreadable: BTreeSet::new(),
             aside: Aside::default(),
-            has_said_hello: false,
+            said_hello_ms: None,
         };
         core.links.all.insert(worker, link);
         follow::tell_settings(&mut core.view(), vec![worker]);

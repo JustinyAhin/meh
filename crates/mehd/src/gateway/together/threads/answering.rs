@@ -1,11 +1,12 @@
 use super::{
     delivering, reported,
     sending::{GIVES_UP_AFTER, hears_once, is_restarting, notes},
+    threads_changed,
 };
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, View, While,
-        components::{notifications, threads},
+        components::threads,
         shared::{
             access::Caller,
             api::{Reached, may_go_on, where_it_runs},
@@ -121,7 +122,7 @@ fn holds(
     };
     let turned = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         let turned = threads::hold_answer(step, thread, held)?;
-        notifications::threads_changed(step, turned.as_slice())?;
+        threads_changed(step, turned.as_slice())?;
         Ok(turned)
     })?;
     reported::have_changed(core, turned.as_slice());

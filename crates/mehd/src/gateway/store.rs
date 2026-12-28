@@ -17,7 +17,7 @@ use super::{
         agents, connectors, devices, exports, extensions, members, skills, threads, usage, views,
     },
     shared::{
-        repositories,
+        permissions, repositories,
         settings::{self, Settings, StagedSettings},
         sign_ins,
     },
@@ -43,7 +43,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 55] = [
+pub const STEPS: [Step; 56] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -161,6 +161,7 @@ pub const STEPS: [Step; 55] = [
     Step::Saves(&["ThreadCommand: set_parent"]),
     Step::Sql(repositories::READ_WITH_THE_SIGN_IN),
     Step::Sql(views::PAGE_SEEN),
+    Step::Sql(permissions::TABLES),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -419,6 +420,26 @@ mod tests {
                 assert_eq!(held(name).is_none(), is_known, "{name}, beside {fifth}");
             }
         }
+    }
+
+    #[test]
+    fn threads_that_were_below_another_are_known_as_subthreads() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..55]).unwrap();
+        let [below, alone, broken] = [1, 2, 3].map(ThreadId::made_at);
+        let rows = [
+            (below, json!({"summary": {"parent": alone}}).to_string()),
+            (alone, json!({"summary": {"parent": null}}).to_string()),
+            (broken, "{".to_owned()),
+        ];
+        for (id, listed) in rows {
+            let add = "INSERT INTO threads (id, listed) VALUES (?1, ?2)";
+            db.execute(add, [id.to_string(), listed]).unwrap();
+        }
+        migrate(&mut db, None, &STEPS).unwrap();
+        let are = [below, alone, broken].map(|id| permissions::is_subthread(&db, id).unwrap());
+        assert_eq!(are, [true, false, false]);
+        assert_eq!(permissions::open(&db).unwrap(), []);
     }
 
     #[test]
@@ -1284,7 +1305,7 @@ mod tests {
     #[test]
     fn migrating_from_step_54_adds_page_seen_table_preserving_existing_data() {
         let mut db = Connection::open_in_memory().unwrap();
-        migrate(&mut db, None, &STEPS[..54]).unwrap();
+        migrate(&mut db, None, &STEPS[..55]).unwrap();
         let project_id = meh_proto::id::ProjectId::made_at(1);
         let saved_project = meh_link::shared::Project {
             name: "calc".into(),

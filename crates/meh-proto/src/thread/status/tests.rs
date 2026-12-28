@@ -259,3 +259,53 @@ fn a_status_from_a_newer_gateway_can_be_read() {
     };
     assert_eq!(read, expected);
 }
+
+type Asks = (
+    &'static [Change],
+    AsksPermission,
+    State,
+    Does,
+    Option<Needs>,
+);
+
+#[test]
+fn a_thread_that_asks_for_permission_needs_you_until_you_said_yes() {
+    let waiting = AsksPermission::Waiting { since_ms: 7 };
+    let table: &[Asks] = &[
+        (&[], waiting, NeedsYou, Does::Waits, Some(Needs::Answer)),
+        (
+            &[UNREAD],
+            waiting,
+            NeedsYou,
+            Does::Waits,
+            Some(Needs::Answer),
+        ),
+        (&[RUNS], waiting, NeedsYou, Does::Turn, Some(Needs::Answer)),
+        (
+            &[SIGNED_OUT],
+            waiting,
+            NeedsYou,
+            Does::Waits,
+            Some(Needs::SignIn),
+        ),
+        (&[ARCHIVED], waiting, Quiet, Does::Archived, None),
+        (&[], AsksPermission::Answered, GoesOn, Does::Waits, None),
+        (
+            &[UNREAD],
+            AsksPermission::Answered,
+            GoesOn,
+            Does::Waits,
+            None,
+        ),
+        (&[RUNS], AsksPermission::Answered, Working, Does::Turn, None),
+    ];
+    for (changes, asks, is, does, needs) in table {
+        let status = status(HERE, changes).asks_permission(*asks);
+        assert_eq!((status.is, status.does, status.needs), (*is, *does, *needs));
+        assert!(!status.is_unread || *is == Quiet);
+        let since = needs.is_some().then_some(7);
+        if *needs != Some(Needs::SignIn) {
+            assert_eq!(status.needs_since_ms, since);
+        }
+    }
+}

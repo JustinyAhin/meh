@@ -252,6 +252,29 @@ fn is_zero_u32(it: &u32) -> bool {
     *it == 0
 }
 
+impl Index {
+    pub fn open_permission(&self, thread: ThreadId) -> Option<permissions::OpenPermission> {
+        let its = self
+            .permissions
+            .iter()
+            .filter(|(_, its)| its.thread == thread);
+        let open = its.map(|(id, its)| permissions::OpenPermission {
+            id: *id,
+            state: its.state,
+            asked_ms: its.asked_ms,
+        });
+        open.filter(|its| its.asks().is_some())
+            .max_by_key(|its| (its.state == permissions::PermissionState::Waiting, its.id))
+    }
+
+    fn has_permission_of(&mut self, thread: ThreadId) {
+        let open = self.open_permission(thread);
+        if let Some(listed) = self.threads.get_mut(&thread) {
+            listed.permission = open;
+        }
+    }
+}
+
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -427,6 +450,8 @@ pub struct Listed {
     pub status: Status,
     #[serde(default)]
     pub whats_new: Option<WhatsNew>,
+    #[serde(skip)]
+    pub permission: Option<permissions::OpenPermission>,
 }
 
 impl Listed {
@@ -438,6 +463,7 @@ impl Listed {
             there: There::default(),
             status: Status::default(),
             whats_new: Some(WhatsNew::default()),
+            permission: None,
         }
         .with(There::default(), false)
     }
@@ -457,6 +483,11 @@ impl Listed {
 
     pub fn changes(&mut self, change: impl FnOnce(&mut Summary)) {
         change(&mut self.summary);
+        self.says_how_it_is(self.status.is_away);
+    }
+
+    pub fn asks_permission(&mut self, open: Option<permissions::OpenPermission>) {
+        self.permission = open;
         self.says_how_it_is(self.status.is_away);
     }
 
@@ -494,7 +525,9 @@ impl Listed {
             is_away,
             has_left_something: !self.there.left.is_empty(),
         };
-        self.status = Status::of(&self.summary, there);
+        let status = Status::of(&self.summary, there);
+        let asks = self.permission.and_then(permissions::OpenPermission::asks);
+        self.status = asks.map_or(status, |asks| status.asks_permission(asks));
     }
 }
 
@@ -544,7 +577,13 @@ impl Index {
 
     pub fn apply(&mut self, news: News) {
         match news {
-            News::All { index: all } => *self = *all,
+            News::All { index: all } => {
+                *self = *all;
+                let whose = self.permissions.values().map(|its| its.thread);
+                for thread in whose.collect::<BTreeSet<_>>() {
+                    self.has_permission_of(thread);
+                }
+            }
             News::State {
                 state,
                 questions,
@@ -562,7 +601,10 @@ impl Index {
                 let profiles = &self.state.profiles;
                 self.quotas.retain(|id, _| profiles.contains_key(id));
             }
-            News::Thread { thread, listed } => drop(self.threads.insert(thread, *listed)),
+            News::Thread { thread, listed } => {
+                self.threads.insert(thread, *listed);
+                self.has_permission_of(thread);
+            }
             News::ThreadGone { thread } => {
                 self.threads.remove(&thread);
                 self.held_messages.remove(&thread);
@@ -580,10 +622,19 @@ impl Index {
             News::Permission {
                 permission,
                 request,
-            } => match request {
-                Some(request) => drop(self.permissions.insert(permission, *request)),
-                None => drop(self.permissions.remove(&permission)),
-            },
+            } => {
+                let was = match request {
+                    Some(request) => {
+                        let thread = request.thread;
+                        self.permissions.insert(permission, *request);
+                        Some(thread)
+                    }
+                    None => self.permissions.remove(&permission).map(|its| its.thread),
+                };
+                if let Some(thread) = was {
+                    self.has_permission_of(thread);
+                }
+            }
             News::Starting { thread, starting } => match starting {
                 Some(starting) => drop(self.starting.insert(thread, *starting)),
                 None => drop(self.starting.remove(&thread)),

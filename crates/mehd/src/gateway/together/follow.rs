@@ -1,4 +1,4 @@
-use super::{counting, lending, threads as its_threads, tidying};
+use super::{counting, lending, permissions, threads as its_threads, tidying};
 use crate::gateway::{
     Components, View,
     components::{agents, connectors, exports, extensions, github, programs, skills, updates},
@@ -58,6 +58,7 @@ pub fn settings(view: &mut View) {
     extensions::follow(view);
     tidying::follow_repositories(view);
     super::views::plan_glances(view);
+    permissions::follow(view);
 }
 
 pub fn who_they_were(view: &mut View) {
@@ -109,6 +110,7 @@ pub fn follow(view: &mut View) {
     lending::lend(view);
     counting::follow(view);
     super::views::plan_glances(view);
+    permissions::follow(view);
 }
 
 pub fn sign_ins(view: &mut View) {

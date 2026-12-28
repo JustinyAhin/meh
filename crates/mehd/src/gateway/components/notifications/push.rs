@@ -13,6 +13,7 @@ use meh_link::{
     api::{
         Index, News, Why,
         notifications::PushRegistration,
+        permissions::PermissionState,
         sign_ins::SignInTo,
         work::{Key, Kind},
     },
@@ -142,8 +143,10 @@ pub fn build_push_alert(index: &Index, news: &News) -> Option<(Vec<ThreadId>, St
                 .then(|| index.threads.get(thread))
                 .flatten();
             let title = listed.map(|it| it.summary.title.clone());
+            let open = index.open_permission(*thread);
+            let asks_permission = open.is_some_and(|its| its.state == PermissionState::Waiting);
             let (question, choices) = match (why, listed) {
-                (Why::NeedsYou, Some(it)) => (
+                (Why::NeedsYou, Some(it)) if !asks_permission => (
                     it.summary.question.map(|id| id.to_string()),
                     it.summary.choices.clone(),
                 ),
@@ -468,7 +471,7 @@ mod tests {
     use axum::{Json, Router, http::StatusCode, routing::post};
     use meh_link::{
         api::{
-            Report, Scope,
+            Listed, Report, Scope,
             notifications::{PushRegistration, RegisterPush},
             settings::Change,
         },
@@ -478,7 +481,7 @@ mod tests {
     use meh_proto::extension::{ExtensionId, Kept, Package};
     use meh_proto::{
         event::{Event, EventKind},
-        id::{ConnectorId, ProjectId, QuestionId},
+        id::{ConnectorId, PermissionId, ProfileId, ProjectId, QuestionId},
     };
     use serde_json::Value;
     use std::sync::{Arc, Mutex};
@@ -752,6 +755,43 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 3, "air-gap sends nothing");
 
         server.abort();
+    }
+
+    #[test]
+    fn a_permission_request_offers_no_answers_of_a_question_thats_open_too() {
+        let mut index = Index::default();
+        let (thread, permission) = (ThreadId::made_at(1), PermissionId::made_at(1));
+        let mut summary = meh_testing::summary("Fix it", ProfileId::made_at(1), 0);
+        summary.question = Some(QuestionId::made_at(1));
+        summary.choices = vec!["Yes".to_owned(), "No".to_owned()];
+        let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
+        let listed = Box::new(listed);
+        index.apply(News::Thread { thread, listed });
+        let words = "Claude needs your permission: Add Postgres";
+        let news = News::Alert {
+            thread,
+            why: Why::NeedsYou,
+            text: words.to_owned(),
+            threads: vec![],
+        };
+        let alert = |index: &Index| build_push_alert(index, &news).unwrap().2;
+        assert_eq!(alert(&index).choices, ["Yes", "No"]);
+        for (state, choices) in [
+            (PermissionState::Waiting, 0),
+            (PermissionState::Approved, 2),
+        ] {
+            let request = json!({"thread": thread, "state": state, "scopes": ["admin"],
+                "format": 1, "title": "Add Postgres"});
+            let request = Some(serde_json::from_value(request).unwrap());
+            index.apply(News::Permission {
+                permission,
+                request,
+            });
+            let alert = alert(&index);
+            assert_eq!(alert.text, words);
+            assert_eq!(alert.choices.len(), choices);
+            assert_eq!(alert.question.is_some(), choices > 0);
+        }
     }
 
     #[test]

@@ -1,16 +1,16 @@
 use super::{
     archiving::archives_along, catches_up, changing::changes_there, deleting::went, delivering,
-    follow, turned_off::stops_there, was_left,
+    follow, is_forgotten, threads_changed, turned_off::stops_there, was_left,
 };
 use crate::{
     gateway::{
         Core, GatewayError, Keep, Result, While,
         components::{
-            agents, github, notifications,
+            agents, github,
             threads::{self, Due, Left, Said},
         },
         shared::threads::Turned,
-        together::notifications::dispatch_due_alerts,
+        together::{notifications::dispatch_due_alerts, permissions},
     },
     log_error, now_ms,
 };
@@ -152,7 +152,7 @@ fn lists_together(core: &mut Core, all: &[Said]) -> Result<()> {
     core.save(While::ItMoves, Keep::Soon, |step| {
         all.iter()
             .try_for_each(|said| threads::is_listed(step, said))?;
-        notifications::threads_changed(step, &turned)
+        threads_changed(step, &turned)
     })?;
     have_changed(core, &turned);
     let mut view = core.view();
@@ -187,6 +187,7 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
     github::threads_changed(&mut core.view(), summaries);
     dispatch_due_alerts(core, now_ms());
     let mut view = core.view();
+    permissions::follow_threads(&mut view, all);
     agents::threads_changed(&mut view, all);
     for its in all {
         let Some(its) = has_stopped(view.index(), its.before.as_ref(), &its.now) else {
@@ -219,7 +220,7 @@ pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()
         threads::has_deleted(step, thread, worker)?;
         if before.is_some() {
             threads::forget(step, thread)?;
-            notifications::forget(step, thread)?;
+            is_forgotten(step, thread)?;
         }
         if has_begun {
             threads::forget(step, thread)?;

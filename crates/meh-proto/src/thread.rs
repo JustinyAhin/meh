@@ -7,7 +7,7 @@ mod trail;
 
 pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
 pub use pace::{Pace, Rest, UnderWay};
-pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
+pub use status::{AsksPermission, Does, Needs, OnItsDevice, State, Status, Went};
 pub use stored::Stored;
 pub use trail::{Ask, Did, Helper, Part, Span, Spent, Trail};
 

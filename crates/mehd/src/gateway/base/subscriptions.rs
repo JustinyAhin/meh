@@ -48,13 +48,52 @@ impl Subscriptions {
     }
 
     pub fn publish_all(&mut self, news: Vec<News>) {
-        for news in &news {
+        let mut all = vec![];
+        for mut news in news {
+            if let News::Thread { thread, listed } = &mut news {
+                self.asks_permission(*thread, listed);
+            }
+            let whose = self.whose_permission(&news);
             self.apply_and_broadcast(news.clone());
+            let changed = whose.and_then(|thread| self.asks_now(thread));
+            all.push(news);
+            if let Some(changed) = changed {
+                self.apply_and_broadcast(changed.clone());
+                all.push(changed);
+            }
         }
+        let news = all;
         let states = self.index.states_after(&news, now_ms());
         states
             .into_iter()
             .for_each(|state| self.apply_and_broadcast(state));
+    }
+
+    fn whose_permission(&self, news: &News) -> Option<ThreadId> {
+        let News::Permission {
+            permission,
+            request,
+        } = news
+        else {
+            return None;
+        };
+        let request = request.as_deref();
+        let its = request.or_else(|| self.index.permissions.get(permission))?;
+        Some(its.thread)
+    }
+
+    fn asks_permission(&self, thread: ThreadId, listed: &mut Listed) {
+        let open = self.index.open_permission(thread);
+        if listed.permission.is_some() || open.is_some() {
+            listed.asks_permission(open);
+        }
+    }
+
+    fn asks_now(&self, thread: ThreadId) -> Option<News> {
+        let was = self.index.threads.get(&thread)?;
+        let mut listed = Box::new(was.clone());
+        listed.asks_permission(self.index.open_permission(thread));
+        (*listed != *was).then_some(News::Thread { thread, listed })
     }
 
     pub fn publish_due(&mut self, now_ms: u64) {

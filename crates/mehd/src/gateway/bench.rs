@@ -38,6 +38,7 @@ use meh_link::{
         extensions::KeepExtension,
         mcp::Links,
         members::{FinishPairing, StartPairing},
+        permissions::PermissionRequest,
         settings::{Change, Grouped},
         tools::ConnectorTools,
     },
@@ -51,7 +52,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::Package,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, PermissionId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
     thread::Summary,
 };
@@ -515,6 +516,7 @@ struct Kept {
     receipts: BTreeMap<DeviceId, String>,
     starts: threads::Starts,
     held_messages: BTreeMap<ThreadId, Vec<HeldMessage>>,
+    permissions: BTreeMap<PermissionId, PermissionRequest>,
     listing: threads::Listing,
 }
 
@@ -540,6 +542,7 @@ impl Kept {
             receipts: core.parts.members.holds().1,
             starts: core.parts.threads.starts.clone(),
             held_messages: index.held_messages.clone(),
+            permissions: index.permissions.clone(),
             listing: threads::Listing {
                 copies: Default::default(),
                 ..core.parts.threads.listing.clone()

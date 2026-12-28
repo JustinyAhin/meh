@@ -3,14 +3,12 @@ use super::{
     changing::changes_there,
     delivering, reported,
     sending::is_too_old_to_send,
+    threads_changed,
 };
 use crate::{
     gateway::{
         Core, Keep, Result, Step, View,
-        components::{
-            notifications,
-            threads::{self, Changed, NewQueuedMessage},
-        },
+        components::threads::{self, Changed, NewQueuedMessage},
         shared::{
             access::Caller,
             account::refused,
@@ -196,7 +194,7 @@ pub fn does_whats_clicked(
             }
         }
         let turned: Vec<_> = turned.into_iter().collect();
-        notifications::threads_changed(step, &turned)?;
+        threads_changed(step, &turned)?;
         keeps(step, started)?;
         Ok((started, turned))
     })?;

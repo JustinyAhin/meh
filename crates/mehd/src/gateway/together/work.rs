@@ -3,7 +3,7 @@ use crate::{
         Gateway, View,
         base::work::{Begun, End, Failed},
         components::{skills, updates},
-        together::{follow, lending, threads::follow_their_pull_requests},
+        together::{follow, lending, permissions, threads::follow_their_pull_requests},
     },
     now_ms,
 };
@@ -65,6 +65,7 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun) {
                 Kind::Builds => updates::changed(&mut view),
                 Kind::Skills => updates::changed(&mut view),
                 Kind::SkillPacks => skills::shows(&mut view),
+                Kind::ExtensionRepositories => permissions::follow(&mut view),
                 Kind::PullRequests => follow_their_pull_requests(core),
                 _ => {}
             }

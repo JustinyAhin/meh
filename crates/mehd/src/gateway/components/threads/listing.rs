@@ -72,6 +72,7 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
         }
     }
     answers::shows(index, thread, &mut listed);
+    listed.asks_permission(index.open_permission(thread));
     let wanted = listing.wanted.get(&thread);
     let settles = wanted.is_some_and(|wanted| wanted.is_settled_by(&listed.summary));
     if let Some(wanted) = wanted.filter(|wanted| wanted.is_due(&listed.summary)) {
@@ -207,6 +208,7 @@ pub fn join(index: &mut Index) {
     } = index;
     for (thread, listed) in threads {
         listed.has_nothing_new_yet();
+        listed.permission = None;
         *listed = listed.clone().on(*thread, workers.get(&listed.worker));
     }
 }

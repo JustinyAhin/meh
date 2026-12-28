@@ -72,6 +72,12 @@ pub struct OnItsDevice {
     pub has_left_something: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsksPermission {
+    Waiting { since_ms: u64 },
+    Answered,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Status {
@@ -193,6 +199,35 @@ impl Status {
                 _ => None,
             },
             your_message_goes_out_ms: summary.your_message_goes_out_at_ms(),
+        }
+    }
+
+    #[must_use]
+    pub fn asks_permission(self, asks: AsksPermission) -> Self {
+        if self.does == Does::Archived {
+            return self;
+        }
+        let (needs, needs_since_ms) = match asks {
+            _ if self.needs.is_some() => (self.needs, self.needs_since_ms),
+            AsksPermission::Waiting { since_ms } => (Some(Needs::Answer), Some(since_ms)),
+            AsksPermission::Answered => (None, None),
+        };
+        let does = match self.does {
+            Does::Nothing => Does::Waits,
+            its => its,
+        };
+        let is = match self.is {
+            _ if needs.is_some() => State::NeedsYou,
+            State::Quiet | State::Unread => State::Later,
+            its => its,
+        };
+        Self {
+            is,
+            does,
+            needs,
+            needs_since_ms,
+            is_unread: false,
+            ..self
         }
     }
 

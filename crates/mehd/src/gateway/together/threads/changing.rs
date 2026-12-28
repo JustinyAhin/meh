@@ -1,10 +1,10 @@
-use super::{archiving, delivering, reported};
+use super::{archiving, delivering, reported, threads_changed};
 use crate::{
     gateway::{
         Core, Gateway, Keep, Result, View, While,
         base::work::Did,
         components::{
-            notifications,
+            notifications, permissions,
             threads::{self, Changed},
         },
         shared::{
@@ -198,12 +198,16 @@ async fn changes(
 pub(super) fn waits(core: &mut Core, thread: ThreadId, changed: Changed) -> Result<()> {
     let turned = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         let is_unread = changed.to == ThreadCommand::Unread;
+        let is_detached = changed.to == ThreadCommand::SetParent { parent: None };
         let turned = threads::changes(step, thread, changed)?;
         if is_unread && turned.is_some() {
             threads::owes_no_read(step, thread)?;
             notifications::is_marked_unread(step, turned.as_slice())?;
         } else {
-            notifications::threads_changed(step, turned.as_slice())?;
+            threads_changed(step, turned.as_slice())?;
+        }
+        if is_detached {
+            permissions::set_subthread(step, thread, false)?;
         }
         Ok(turned)
     })?;

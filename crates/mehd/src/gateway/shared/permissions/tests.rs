@@ -1,11 +1,12 @@
 use super::*;
 use crate::gateway::{
-    GatewayError,
+    Core, GatewayError, Keep, While,
     bench::{Bench, joins},
     components::notifications,
     shared::access::Moving,
 };
 use meh_link::{api::members::RemoveDevice, pairing::DeviceKind};
+use meh_proto::id::ThreadId;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -26,7 +27,17 @@ impl GuardedAction for Rename {
     }
 
     fn prompt(&self, _: &View) -> std::result::Result<Prompt, Moot> {
-        Err(Moot::Gone(ASKS.to_owned()))
+        Ok(Prompt {
+            title: format!("Rename it to {}", self.name),
+            doing: format!("Renaming it to {}", self.name),
+            done: format!("You renamed it to {}", self.name),
+            declined: "You didn't rename it".to_owned(),
+            question: Question {
+                title: ASKS.to_owned(),
+                ..Question::default()
+            },
+            basis: String::new(),
+        })
     }
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<String> {
@@ -54,6 +65,22 @@ fn rename() -> Rename {
     }
 }
 
+fn asked(view: &View) -> (StoredRequest, Prompt) {
+    let prompt = rename().prompt(view).unwrap();
+    let asked = Asked {
+        thread: ThreadId::made_at(1),
+        call: "1".to_owned(),
+        asked_ms: 1,
+    };
+    let request = StoredRequest::new(asked, AnyAction::new(&rename()), &prompt);
+    (request, prompt)
+}
+
+fn says_yes(view: &View, caller: &Caller) -> Result<ApprovedRequest> {
+    let (request, prompt) = asked(view);
+    approve::<Rename>(view, caller, &request, &prompt)
+}
+
 #[test]
 fn only_scopes_of_clients_can_guard_an_action() {
     use Scope::{Admin, App, Manage, Operate, Work};
@@ -74,27 +101,21 @@ fn only_scopes_of_clients_can_guard_an_action() {
 fn a_yes_needs_every_scope_of_its_action() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
-    let request = PermissionId::made_at(1);
     let phone = joins(gateway, 8, "phone", DeviceKind::Phone);
     let laptop = joins(gateway, 9, "laptop", DeviceKind::App);
     let approvals = |device| {
         let caller = gateway.lets_in(device, &[Scope::Manage]).unwrap();
         gateway.with(|core| {
             let view = core.view();
-            [
-                approve_by_hand(&view, &caller, rename()),
-                approve(&view, &caller, rename(), request),
-            ]
+            let by_hand = approve_by_hand(&view, &caller, rename()).map(|its| its.by());
+            [by_hand, says_yes(&view, &caller).map(|_| device)]
         })
     };
     for refused in approvals(phone) {
         let why = refused.unwrap_err().to_string();
         assert!(why.contains("a phone can't do that"), "{why}");
     }
-    let [by_hand, approved] = approvals(laptop).map(Result::unwrap);
-    assert_eq!((by_hand.by(), by_hand.request()), (laptop, None));
-    assert_eq!((approved.by(), approved.request()), (laptop, Some(request)));
-    assert_eq!(approved.action(), &rename());
+    assert_eq!(approvals(laptop).map(Result::unwrap), [laptop, laptop]);
 }
 
 #[tokio::test]
@@ -105,14 +126,17 @@ async fn whats_approved_is_done_in_the_name_of_who_said_yes() {
     let caller = gateway.lets_in(laptop, &[Scope::Admin]).unwrap();
     let approval = gateway.with(|core| {
         let view = core.view();
-        assert_eq!(rename().prompt(&view), Err(Moot::Gone(ASKS.to_owned())));
         approve_by_hand(&view, &caller, rename()).unwrap()
     });
     let look = Look::new(gateway.clone());
     let ready = Rename::prepare(&look, &approval).await.unwrap();
     assert_eq!(gateway.index().state.devices[&laptop].name, "laptop");
     let outcome = gateway.with(|core| core.apply_approved(approval, ready));
-    assert_eq!(outcome.unwrap().says, "laptop says Desk");
+    let done = Outcome {
+        says: "laptop says Desk".to_owned(),
+        renews_agent: false,
+    };
+    assert_eq!(outcome.unwrap(), Applied::Done(done));
     assert_eq!(gateway.index().state.devices[&laptop].name, "Desk");
     assert_eq!(
         (Rename::NAME, rename().subject()),
@@ -126,10 +150,10 @@ fn a_yes_isnt_taken_from_who_is_out_or_lacks_a_scope_or_during_a_move() {
     let gateway = &bench.gateway;
     let script = joins(gateway, 8, "script", DeviceKind::Script);
     let caller = gateway.lets_in(script, &[Scope::Manage]).unwrap();
-    let says_yes = || {
+    let yes = || {
         gateway.with(|core| {
             let view = core.view();
-            let approved = approve(&view, &caller, rename(), PermissionId::made_at(1));
+            let approved = says_yes(&view, &caller);
             let by_hand = approve_by_hand(&view, &caller, rename());
             assert_eq!(approved.is_ok(), by_hand.is_ok());
             approved.map(drop)
@@ -139,18 +163,18 @@ fn a_yes_isnt_taken_from_who_is_out_or_lacks_a_scope_or_during_a_move() {
         let edits = |state: &mut State| edit(state.devices.get_mut(&script).unwrap());
         bench.edits(edits).unwrap();
     };
-    says_yes().unwrap();
+    yes().unwrap();
 
     edits(|its| its.may = Some(["read", "operate", "manage"].map(str::to_owned).into()));
-    let why = says_yes().unwrap_err().to_string();
+    let why = yes().unwrap_err().to_string();
     assert!(why.contains("turned off for this device"), "{why}");
     edits(|its| its.may = None);
-    says_yes().unwrap();
+    yes().unwrap();
 
     edits(|its| its.suspended = Some(its.suspended_at(1)));
-    assert!(matches!(says_yes(), Err(GatewayError::Suspended)));
+    assert!(matches!(yes(), Err(GatewayError::Suspended)));
     edits(|its| its.suspended = None);
-    says_yes().unwrap();
+    yes().unwrap();
 
     let moves = |moving| gateway.core().moves(moving);
     for moving in [
@@ -159,15 +183,15 @@ fn a_yes_isnt_taken_from_who_is_out_or_lacks_a_scope_or_during_a_move() {
         Moving::To("desk".into()),
     ] {
         moves(moving);
-        assert!(matches!(says_yes(), Err(GatewayError::Moving(_))));
+        assert!(matches!(yes(), Err(GatewayError::Moving(_))));
     }
     moves(Moving::No);
-    says_yes().unwrap();
+    yes().unwrap();
 
     let nothing_named = gateway.with(|core| core.view().admits_all(&caller, &[]));
     nothing_named.unwrap_err();
     gateway.set(RemoveDevice { device: script }).unwrap();
-    assert!(matches!(says_yes(), Err(GatewayError::NotPaired)));
+    assert!(matches!(yes(), Err(GatewayError::NotPaired)));
 }
 
 #[test]
@@ -191,19 +215,88 @@ fn what_a_device_can_never_do_is_said_before_whats_turned_off() {
 
 #[test]
 fn only_a_yes_by_hand_counts_as_using_the_device_when_its_done() {
-    for request in [None, Some(PermissionId::made_at(1))] {
+    for is_by_hand in [true, false] {
         let bench = Bench::new();
         let gateway = &bench.gateway;
         let laptop = joins(gateway, 9, "laptop", DeviceKind::App);
         let caller = gateway.lets_in(laptop, &[Scope::Admin]).unwrap();
         gateway.with(|core| {
-            let approval = checked(&core.view(), &caller, rename(), request).unwrap();
-            core.apply_approved(approval, String::new()).unwrap();
+            let approval = if is_by_hand {
+                approve_by_hand(&core.view(), &caller, rename()).unwrap()
+            } else {
+                let its = says_yes(&core.view(), &caller).unwrap();
+                let id = its.id();
+                core.save(While::ItsTheGateway, Keep::ForSure, |step| its.save(step))
+                    .unwrap();
+                approved(&core.view(), id).unwrap().unwrap()
+            };
+            assert_eq!(approval.request().is_none(), is_by_hand);
+            let applied = core.apply_approved(approval, String::new()).unwrap();
+            assert!(matches!(applied, Applied::Done(_)), "{applied:?}");
             let was_used = core
                 .view()
                 .mine::<notifications::State>()
                 .has_heard_of(laptop);
-            assert_eq!(was_used, request.is_none());
+            assert_eq!(was_used, is_by_hand);
         });
     }
+}
+
+#[test]
+fn a_yes_comes_only_from_a_row_that_says_so_for_that_action() {
+    #[derive(Debug, Serialize, Deserialize)]
+    struct Other {
+        name: String,
+    }
+    impl GuardedAction for Other {
+        const NAME: &'static str = "other";
+        const SCOPES: &'static [Scope] = Rename::SCOPES;
+        type Prepared = ();
+
+        fn subject(&self) -> String {
+            self.name.clone()
+        }
+
+        fn prompt(&self, _: &View) -> std::result::Result<Prompt, Moot> {
+            Err(Moot::Gone(String::new()))
+        }
+
+        async fn prepare(_: &Look, _: &Approval<Self>) -> Result<()> {
+            Ok(())
+        }
+
+        fn apply(_: &mut Step, _: Approval<Self>, (): ()) -> Result<Outcome> {
+            unreachable!()
+        }
+    }
+    let bench = Bench::new();
+    let laptop = joins(&bench.gateway, 9, "laptop", DeviceKind::App);
+    let caller = bench.gateway.lets_in(laptop, &[Scope::Admin]).unwrap();
+    bench.gateway.with(|core| {
+        let (request, prompt) = asked(&core.view());
+        let id = request.id();
+        let saves = |core: &mut Core, its: &StoredRequest| {
+            let save = core.save(While::ItsTheGateway, Keep::ForSure, |step| its.save(step));
+            save.unwrap();
+        };
+        let yes = |core: &mut Core| approved::<Rename>(&core.view(), id).unwrap();
+        assert!(yes(core).is_none(), "nobody asked");
+        saves(core, &request);
+        assert!(yes(core).is_none(), "nobody said yes");
+        let wrong = approve::<Other>(&core.view(), &caller, &request, &prompt);
+        assert!(wrong.is_err(), "it asks for something else");
+        let its = approve::<Rename>(&core.view(), &caller, &request, &prompt).unwrap();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| its.save(step))
+            .unwrap();
+        assert_eq!(yes(core).unwrap().action(), &rename());
+        assert!(approved::<Other>(&core.view(), id).unwrap().is_none());
+        let mut its = core.view().read(|db| one(db, id)).unwrap().unwrap();
+        its.waits_again("it changed");
+        saves(core, &its);
+        assert!(yes(core).is_none(), "it asks again");
+        its.is_declined();
+        saves(core, &its);
+        assert!(yes(core).is_none(), "somebody said no");
+        assert!(approve::<Rename>(&core.view(), &caller, &its, &prompt).is_err());
+    });
 }

@@ -33,7 +33,6 @@ use meh_proto::{
 use rights::{may_ask, may_get, not_for_agents};
 use std::{collections::BTreeMap, time::Duration};
 
-const NOT_YET: &str = "your gateway can't ask for a permission yet";
 const WITHOUT_COMMITS: &str = "a thread on another device needs its parent's commits";
 
 fn usable_models(
@@ -106,9 +105,7 @@ pub async fn answers(agent: &AgentGateway, what: Ask) -> Answer {
             answer(tries, |its| agent.try_extension(its.thread, its.folder)).await
         }
         Ask::ReadPanel(read) => answer(read, |its| agent.read_panel(its.thread, its.panel)).await,
-        Ask::Permission(asked) => {
-            answer_now(asked, |_| Err(Failure::new(FailureKind::TooOld, NOT_YET)))
-        }
+        Ask::Permission(asked) => answer(asked, |its| agent.ask_permission(its)).await,
         Ask::Describe(describe) => agent.describe_thread(describe).await,
         Ask::Commits(commits) => agent.commits_of(commits).await,
         Ask::Finished(finished) => pass_on_news(agent, finished).await,

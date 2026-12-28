@@ -10,7 +10,10 @@ use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Failed,
-        components::threads::{self, NewQueuedMessage},
+        components::{
+            permissions,
+            threads::{self, NewQueuedMessage},
+        },
         shared::{
             access::Caller,
             api::{agent_is_on, isnt_expired, may_go_on},
@@ -122,6 +125,9 @@ fn places(
             may_get(index, device, parcel.as_ref())?;
             can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                if start.parent.is_some() {
+                    permissions::set_subthread(step, start.id, true)?;
+                }
                 threads::goes_to(step, start.id, device, (start.parent, habitat))?;
                 threads::start_goes(step, start.id, device, start.message)
             })?;

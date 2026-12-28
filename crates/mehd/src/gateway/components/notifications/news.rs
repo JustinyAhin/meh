@@ -5,7 +5,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     event::Archived,
-    id::ThreadId,
+    id::{PermissionId, ThreadId},
     thread::{Needs, Status, Went},
 };
 use meh_thread::waits_for_you;
@@ -19,7 +19,11 @@ struct Newest {
     what: Happened,
 }
 
-fn needs_you(text: Option<String>) -> Happened {
+pub(super) fn permission_row(thread: ThreadId, permission: PermissionId) -> String {
+    format!("{thread}-permission-{permission}")
+}
+
+pub(super) fn needs_you(text: Option<String>) -> Happened {
     Happened::NeedsYou {
         text: text.unwrap_or_default(),
         sign_in: false,

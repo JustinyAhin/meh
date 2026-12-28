@@ -7,7 +7,7 @@ use super::{
     *,
 };
 use crate::gateway::shared::permissions::{
-    Approval, GuardedAction, Look, Moot, Outcome, Prompt, approve_by_hand,
+    Applied, Approval, GuardedAction, Look, Moot, Outcome, Prompt, approve_by_hand,
 };
 use crate::gateway::{GatewayError, shared::access::Moving};
 use meh_link::api::{extensions::AddFromRepository, members::RemoveDevice};
@@ -44,8 +44,13 @@ impl Home {
         approval: Approval<InstallExtension>,
         checked: CheckedPackage,
     ) -> Result<Outcome> {
-        self.gateway()
-            .with(|core| core.apply_approved(approval, checked))
+        let applied = self
+            .gateway()
+            .with(|core| core.apply_approved(approval, checked))?;
+        match applied {
+            Applied::Done(outcome) => Ok(outcome),
+            other => panic!("{other:?}"),
+        }
     }
 }
 
@@ -55,12 +60,17 @@ async fn it_asks_with_the_words_of_settings() {
     let action = home.wants("toy");
     let prompt = home.prompts(&action).unwrap();
     assert_eq!(home.button("TOY").await.asks, Some(prompt.question));
-    assert_eq!((&*prompt.title, &*prompt.doing), ("Add TOY", "Adding TOY"));
+    let from = &action.source.repository;
+    assert_eq!(prompt.title, format!("Add TOY from {from}"));
+    assert_eq!(prompt.done, format!("You added TOY from {from}"));
+    let short = (&*prompt.doing, &*prompt.declined);
+    assert_eq!(short, ("Adding TOY", "You didn't add TOY"));
 
     home.gateway().keeps(TOY, toy(&json!({}), "mine"));
     let prompt = home.prompts(&action).unwrap();
     assert_eq!(home.button("TOY").await.asks, Some(prompt.question));
-    assert_eq!(prompt.doing, "Replacing TOY");
+    let short = (&*prompt.doing, &*prompt.declined);
+    assert_eq!(short, ("Replacing TOY", "You didn't replace TOY"));
 
     home.adds("TOY").await;
     let why = "you have it already".to_owned();
@@ -279,7 +289,9 @@ async fn a_name_is_said_as_it_was_shown() {
     let says = home.applies(approval, checked).unwrap().says;
     assert_eq!(
         Some(says.strip_suffix(" is on").unwrap()),
-        title.strip_prefix("Add ")
+        title
+            .strip_prefix("Add ")
+            .and_then(|its| its.strip_suffix(" from Acme/tools"))
     );
     assert!(!says.contains('\n') && says.len() < 200, "{says}");
 }

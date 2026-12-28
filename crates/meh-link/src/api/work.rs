@@ -35,6 +35,8 @@ pub enum Kind {
     InstallCount,
     ExpiringThreads,
     TurnedOff,
+    Permissions,
+    PermissionOutcomes,
     Push,
     Trails,
     #[strum(serialize = "")]

@@ -1,12 +1,9 @@
-use super::{delivering, reported::have_changed};
+use super::{delivering, reported::have_changed, threads_changed};
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Did,
-        components::{
-            notifications,
-            threads::{self, Wanted},
-        },
+        components::threads::{self, Wanted},
         shared::{
             access::Caller,
             api::{isnt_expired, tells, where_it_runs},
@@ -81,7 +78,8 @@ pub fn stays_open_at_the_gateway(view: &View, thread: ThreadId) -> Option<StaysO
             .any(|its| is_below(its.start.parent));
     let has_more = index.held_messages.contains_key(&thread)
         || index.held_answers.contains_key(&thread)
-        || threads::is_starting(view, thread);
+        || threads::is_starting(view, thread)
+        || index.permissions.values().any(|its| its.thread == thread);
     let is_reopened = threads::is_wanted(view, thread).is_some_and(|its| its.archived.is_none());
     let whys = [
         (is_reopened, StaysOpen::Restored),
@@ -175,7 +173,7 @@ fn wants(core: &mut Core, during: While, all: Vec<(ThreadId, Wanted)>) -> Result
         for (thread, wanted) in all {
             turned.extend(threads::wants(step, thread, wanted)?);
         }
-        notifications::threads_changed(step, &turned)?;
+        threads_changed(step, &turned)?;
         Ok(turned)
     })?;
     have_changed(core, &turned);

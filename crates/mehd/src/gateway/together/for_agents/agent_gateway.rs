@@ -8,7 +8,7 @@ use crate::{
         },
         shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
         together::{
-            notifications, reports,
+            notifications, permissions, reports,
             threads::{
                 GIVES_UP_AFTER, Sent, adopt_thread, passes, searches, send_or_queue, starts,
                 stays_open_at_the_gateway, waits_for_a_check,
@@ -29,6 +29,7 @@ use meh_link::{
         files::{About, GetEnclosed},
         order,
         parcels::Parcel,
+        permissions::PermissionAnswer,
         threads::SearchThreads,
     },
     search::Searched,
@@ -211,6 +212,10 @@ impl AgentGateway {
         let Self { gateway, device } = self;
         let by = gateway.admits_worker(*device)?;
         tries_extension(gateway.clone(), by, thread, folder).await
+    }
+
+    pub async fn ask_permission(&self, asked: ask::Permission) -> Result<PermissionAnswer> {
+        permissions::ask(&self.gateway, asked).await
     }
 
     pub async fn read_panel(&self, thread: ThreadId, panel: String) -> Result<String> {

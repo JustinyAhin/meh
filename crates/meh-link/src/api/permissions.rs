@@ -2,6 +2,7 @@ use super::{Scope, endpoint::endpoint};
 use meh_proto::{
     event::PermissionEnd,
     id::{PermissionId, ThreadId},
+    thread::AsksPermission,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -36,6 +37,28 @@ pub struct PermissionRequest {
     pub where_to_answer: String,
     #[serde(default)]
     pub asked_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenPermission {
+    pub id: PermissionId,
+    pub state: PermissionState,
+    pub asked_ms: u64,
+}
+
+impl OpenPermission {
+    pub fn asks(self) -> Option<AsksPermission> {
+        match self.state {
+            PermissionState::Waiting => Some(AsksPermission::Waiting {
+                since_ms: self.asked_ms,
+            }),
+            PermissionState::Approved
+            | PermissionState::Done
+            | PermissionState::Declined
+            | PermissionState::Over => Some(AsksPermission::Answered),
+            PermissionState::Unknown => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

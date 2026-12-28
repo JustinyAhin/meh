@@ -16,8 +16,8 @@ use meh_proto::{
     content::Block,
     extension,
     id::{
-        ClickId, ConnectorId, DeviceId, KeyId, MessageId, ProfileId, ProjectId, QuestionId,
-        ThreadId,
+        ClickId, ConnectorId, DeviceId, KeyId, MessageId, PermissionId, ProfileId, ProjectId,
+        QuestionId, ThreadId,
     },
     profile::{Account, Harness},
 };
@@ -309,6 +309,18 @@ fn threads(db: &Connection, its: &Those) {
         "row": {"is": is, "rang": true},
     });
     add(db, "notifications", news);
+    let id = PermissionId::made_at(its.number + 7);
+    let request = json!({
+        "id": id, "thread": its.thread, "call": "1", "action": "rename_device", "values": {},
+        "subject": "it", "scopes": ["admin"], "format": 1, "title": "Rename it",
+        "doing": "Renaming it", "done": "You renamed it", "declined": "You didn't rename it",
+        "asked_ms": 1, "trouble": null, "progress": {"is": "waiting"},
+    });
+    let row = json!({
+        "id": id, "thread": its.thread, "call": "1", "is_open": 1, "request": request,
+    });
+    add(db, "permissions", row);
+    add(db, "subthreads", json!({"thread": its.thread}));
     let was_deleted = ThreadId::made_at(its.number + 5);
     let deletion = json!({"thread": was_deleted, "worker": its.device});
     add(db, "deletions", deletion);

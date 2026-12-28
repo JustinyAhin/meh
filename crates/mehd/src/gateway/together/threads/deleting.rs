@@ -1,7 +1,10 @@
-use super::expiring::{ARCHIVED_AGAIN, MOVED, TOO_MANY};
+use super::{
+    expiring::{ARCHIVED_AGAIN, MOVED, TOO_MANY},
+    is_forgotten,
+};
 use crate::gateway::{
     Core, Gateway, Keep, Result, Step, View, While,
-    components::{github, notifications, threads},
+    components::{github, permissions, threads},
     shared::{
         access::Caller,
         api::{Words, where_it_runs, words},
@@ -119,7 +122,8 @@ pub fn goes(
     let listed: Vec<_> = listed.map(|(id, its)| (*id, its.clone())).collect();
     let delete = |step: &mut Step| {
         for (thread, _) in all {
-            notifications::forget(step, *thread)?;
+            is_forgotten(step, *thread)?;
+            permissions::set_subthread(step, *thread, false)?;
         }
         let devices = threads::delete(step, all)?;
         words.into_iter().for_each(|it| step.log_anyway(it.did));

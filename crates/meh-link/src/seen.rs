@@ -9,6 +9,10 @@ static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]").expect("it's written right")
 });
 
+pub fn has_unseen(text: &str) -> bool {
+    UNSEEN.is_match(text)
+}
+
 pub fn line(text: &str) -> String {
     let text = text.replace('\t', A_TAB);
     let text = ODD_SPACES.replace_all(&text, " ");

@@ -108,14 +108,17 @@ impl GuardedAction for InstallExtension {
         }
         let asks = install_prompt(view, self);
         let (name, question) = asks.ok_or_else(|| Moot::Gone(ISNT_THERE.to_owned()))?;
-        let doing = match &*question.button {
-            "Update" => "Updating",
-            "Replace" => "Replacing",
-            _ => "Adding",
+        let (does, doing, did) = match &*question.button {
+            "Update" => ("update", "Updating", "updated"),
+            "Replace" => ("replace", "Replacing", "replaced"),
+            _ => ("add", "Adding", "added"),
         };
+        let from = &self.source.repository;
         Ok(Prompt {
-            title: format!("{} {name}", question.button),
+            title: format!("{} {name} from {from}", question.button),
             doing: format!("{doing} {name}"),
+            done: format!("You {did} {name} from {from}"),
+            declined: format!("You didn't {does} {name}"),
             basis: self.basis(state, settings),
             question,
         })

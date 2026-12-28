@@ -1,4 +1,4 @@
-use super::{connectors_skills, counting, follow, tidying};
+use super::{connectors_skills, counting, follow, permissions, tidying};
 use crate::{
     agent_releases::ReleaseSources,
     gateway::{
@@ -109,6 +109,7 @@ pub fn show(view: &mut View) {
     counting::follow(view);
     programs::follow(view);
     updates::changed(view);
+    permissions::show(view);
     todos::follow(view, now_ms());
     views::show(view);
     super::views::plan_glances(view);

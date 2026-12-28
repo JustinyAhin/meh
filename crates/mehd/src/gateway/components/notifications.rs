@@ -35,12 +35,13 @@ use meh_link::{
             Happened, ListNotifications, Notification, NotificationPage, PushRegistration,
             SayWhatRings,
         },
+        permissions::PermissionState,
     },
     keys::DeviceKey,
 };
 use meh_proto::{
     event::Archived,
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, PermissionId, ThreadId},
 };
 use news::{Around, Next, next};
 use serde::{Deserialize, Serialize};
@@ -193,6 +194,73 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
     changed(step, turned, &put_back)
 }
 
+pub fn permission_changed(
+    step: &mut Step,
+    thread: ThreadId,
+    permission: PermissionId,
+    asks: Option<String>,
+) -> Result<()> {
+    let id = news::permission_row(thread, permission);
+    let unread = step.mine::<State>().unread.get(&thread).cloned();
+    let (row, other) = match unread {
+        Some(row) if row.is.id == id => (Some(row), None),
+        other => (None, other),
+    };
+    let Some(text) = asks else {
+        if row.is_some() {
+            drop_or_read(step, thread)?;
+        }
+        return asks_what_it_asked_meanwhile(step, thread, other.as_ref());
+    };
+    let what = news::needs_you(Some(text));
+    let now_ms = step.now_ms();
+    match row {
+        Some(row) if row.is.what == what => Ok(()),
+        Some(mut row) => {
+            row.is.what = what;
+            put(step, row)
+        }
+        None => put(
+            step,
+            Row {
+                rang: false,
+                is: Notification {
+                    id,
+                    thread,
+                    at_ms: now_ms,
+                    came_ms: now_ms,
+                    read_ms: None,
+                    what,
+                },
+            },
+        ),
+    }
+}
+
+fn asks_what_it_asked_meanwhile(
+    step: &mut Step,
+    thread: ThreadId,
+    row: Option<&Row>,
+) -> Result<()> {
+    let listed = step.index().threads.get(&thread);
+    let asks = |its: &&Listed| its.summary.asks_something() && its.summary.archived.is_none();
+    let Some(listed) = listed.filter(asks) else {
+        return Ok(());
+    };
+    let around = Around {
+        now_ms: step.now_ms(),
+        ..Around::default()
+    };
+    let Next::Put(row) = next(row, None, thread, listed, around) else {
+        return Ok(());
+    };
+    let known = store::one(step.tx(), &row.is.id)?;
+    match known.is_some_and(|known| known.is.read_ms.is_some()) {
+        true => Ok(()),
+        false => put(step, *row),
+    }
+}
+
 pub fn is_marked_unread(step: &mut Step, turned: &[Turned]) -> Result<()> {
     let put_back = turned.iter().map(|its| its.thread).collect();
     changed(step, turned, &put_back)
@@ -250,6 +318,11 @@ fn has_changed(
         is_put_back,
         is_put_away_by_you,
     };
+    let open = index.open_permission(thread);
+    let asks_permission = open.is_some_and(|its| its.state == PermissionState::Waiting);
+    if asks_permission && summary.archived.is_none() {
+        return Ok(());
+    }
     match next(row, before, thread, after, around) {
         Next::Stay => {}
         Next::Read => drop_or_read(step, thread)?,

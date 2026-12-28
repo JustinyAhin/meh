@@ -15,7 +15,7 @@ use crate::{
             },
             devices::is_up_to_date,
         },
-        together::devices::COMES_BACK_WITHIN,
+        together::{devices::COMES_BACK_WITHIN, permissions},
     },
     now_ms,
     thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
@@ -413,6 +413,7 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         asked_by: None,
         seen: asked.seen,
     };
+    gateway.with(|core| permissions::may_ask_again(core, asked.thread))?;
     let answer = send_or_queue(&gateway, Some(&caller), asked.thread, sent, None);
     answer.await.map(drop)
 }

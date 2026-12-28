@@ -41,16 +41,18 @@ pub use sending::{
 pub use starting::{is_below_another_project, start_thread, starts, waits_for_a_check};
 pub use turned_off::{refuses_what_waits, stops_there};
 
+use super::permissions;
 use crate::gateway::{
     Result, Step, View,
     components::{
         notifications,
+        permissions::thread_is_gone,
         threads::{self, Left},
     },
     shared::{api::Routes, threads::Turned},
 };
 use meh_link::api::threads::SearchThreads;
-use meh_proto::id::DeviceId;
+use meh_proto::id::{DeviceId, ThreadId};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -87,6 +89,16 @@ pub fn routes() -> Routes {
         .live::<SearchThreads, _, _, _>(search_threads)
 }
 
+pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
+    let settled = permissions::threads_changed(step, turned)?;
+    notifications::threads_changed(step, settled.as_deref().unwrap_or(turned))
+}
+
+fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
+    thread_is_gone(step, thread)?;
+    notifications::forget(step, thread)
+}
+
 fn catches_up(view: &mut View, device: DeviceId) {
     turned_off::stops_there(view, device);
     match threads::changes_on(view, device).is_empty() {
@@ -95,6 +107,7 @@ fn catches_up(view: &mut View, device: DeviceId) {
     }
     marking::hears_what_it_missed(view, device);
     delivering::delivers_there(view, device);
+    permissions::delivers_there(view, device);
 }
 
 pub fn follow(view: &mut View) {
@@ -125,8 +138,8 @@ fn was_left(step: &mut Step, left: &Left) -> Result<()> {
                 before: Some(before.clone()),
                 now: now.clone(),
             };
-            notifications::threads_changed(step, &[turned])
+            threads_changed(step, &[turned])
         }
-        None => notifications::forget(step, *thread),
+        None => is_forgotten(step, *thread),
     }
 }

@@ -1,6 +1,7 @@
 use meh_link::api::Listed;
 use meh_proto::{id::ThreadId, thread::Summary};
 
+#[derive(Clone)]
 pub struct Turned {
     pub thread: ThreadId,
     pub before: Option<Listed>,
