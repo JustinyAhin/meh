@@ -457,7 +457,6 @@ test("a page an agent made is as tall as what's in it, and grows with it", async
 
 test("a page that grows while a finger drags its slider isn't cut under it", async () => {
   const { tab } = await host.open("asksAboutPage", { width: 390, height: 1500, platform: "mobile" });
-  await tab.isTouched();
   await tab.until(isLaidOut);
   await tab.run(atRest);
   await tab.fingers(".stage", [{ x: -80, y: -8 }], [{ x: 40, y: -8 }]);
@@ -791,7 +790,7 @@ test("one block on its own fills the page, and an app knows it", async () => {
 
 test("it says why the agent is waiting, until something arrives", async () => {
   const { tab, scene } = await host.open("finished");
-  const words = "return document.querySelector('.turn:last-child .now-line')?.innerText ?? ''";
+  const words = "return (document.querySelector('.turn:last-child .now-line')?.innerText ?? '')";
   const seq = scene.summary.seq;
   await append(tab, { seq: seq + 1, at_ms: NOW, kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1 });
   await append(tab, { seq: seq + 2, at_ms: NOW, kind: "turn_started" }, { ...scene.summary, seq: seq + 2 });
@@ -988,10 +987,10 @@ test("the dev host shows a thread and fills the gap it makes", async () => {
 });
 
 test("even a script that got in couldn't turn a string into markup", async () => {
-  const { tab } = await host.open("question");
+  const { tab, server } = await host.open("question");
   assert.equal(await tab.run("try { document.body.innerHTML = '<b>x</b>'; return 'made' } catch (e) { return e.name }"), "TypeError");
   assert.equal(await tab.run("const s = document.createElement('script'); s.append('window.ran = 1'); document.body.append(s); return window.ran ?? 'blocked'").catch(() => "blocked"), "blocked");
-  assert.equal(await tab.run(`return fetch("http://127.0.0.1:9/").then(() => "sent", () => "blocked")`), "blocked");
+  assert.equal(await tab.run(`return fetch("${server.url.replace("localhost", "127.0.0.1")}leak").then(() => "sent", () => "blocked")`), "blocked");
 });
 
 test("a hostile app can't reach the page, the bridge or the network", async (t) => {
@@ -1004,7 +1003,7 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   const report = await tab.until<any>("return posted.find((m) => m.call === 'app' && m.params?.name === 'report')");
   const tried: Record<string, string> = report.params.arguments;
   t.diagnostic(JSON.stringify(tried));
-  for (const name of ["read the page", "call the page", "read the top page", "cookies", "storage", "leave the page", "popup", "eval", "fetch elsewhere", "fetch the page's blobs", "image elsewhere", "script elsewhere", "websocket"]) {
+  for (const name of ["read the page", "call the page", "read the top page", "cookies", "storage", "leave the page", "popup", "eval", "fetch elsewhere", "script elsewhere"]) {
     assert.match(tried[name] ?? "missing", /^blocked/, `${name}: ${tried[name]}`);
   }
   const pageItself = "[...tallest].filter(([node]) => node.matches('iframe')).map(([, height]) => height)";

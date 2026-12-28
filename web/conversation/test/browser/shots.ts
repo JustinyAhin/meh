@@ -34,17 +34,12 @@ const openAgent = `document.querySelector(".task .title").click(); document.quer
 
 const pull = (status: PrStatus, title = card.title) => `meh.hear({ tell: "made", thread: THREAD, made: [${JSON.stringify({ ...card, title, icon: PR[status].icon, tone: PR[status].tone })}] })`;
 
-const taken = ({ events, summary }: Scene) => {
-  const seq = events.length + 1;
-  const event = { seq, at_ms: NOW, kind: "delivered", messages: ["q1", "q2", "q3"] };
-  return JSON.stringify({ tell: "append", event, summary: { ...summary, seq } });
-};
-
 const TWELVE = Array.from({ length: 12 }, (_, i): PlanItem => ({ text: `Move \`settings/part-${i + 1}.tsx\` to the new list`, status: i < 4 ? "done" : i === 4 ? "doing" : "pending" }));
 const HAPPENS: Record<string, EventKind> = {
   PLANNED: { kind: "plan", items: TWELVE },
   PAUSED: { kind: "paused", window: "5-hour", until_ms: NOW + 90 * 60_000, auto_resume: true, tries_again: false },
   BACKGROUND: { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] },
+  TAKEN: { kind: "delivered", messages: ["q1", "q2", "q3"] },
 };
 const happens = ({ events, summary }: Scene, what: string) => {
   const event: Event = { seq: events.length + 1, at_ms: NOW, ...HAPPENS[what]! };
@@ -99,6 +94,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "looked-open", scene: "looked", height: 900, do: unfold },
   { name: "looked-all", scene: "looked", height: 2000, do: openAll },
   { name: "question", scene: "question", height: 760, inset: 96, joined: true },
+  { name: "secret", scene: "question", height: 860, inset: 96, joined: true, do: `meh.hear({ tell: "reply", text: "the password is hunter2" })` },
   { name: "key", scene: "needsKey", height: 460 },
   { name: "key-phone", scene: "needsKey", height: 560, platform: "mobile" },
   { name: "key-typed", scene: "needsKey", height: 460, do: TYPED },
@@ -164,7 +160,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "goal-phone-open", scene: "goalStuck", height: 660, inset: 8, platform: "mobile", do: `document.querySelector(".goal").click()` },
   { name: "goal-phone-editing", scene: "goal", height: 660, inset: 8, platform: "mobile", do: `document.querySelector(".goal").click(); [...document.querySelectorAll(".goal-actions button")].find((b) => b.textContent === "Edit").click()` },
   { name: "queue-apart", scene: "queue", height: 900, inset: 130 },
-  { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.hear(TAKEN)` },
+  { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); TAKEN` },
   { name: "plan-long", scene: "queue", height: 760, inset: 96, joined: true, do: "PLANNED" },
   { name: "plan-paused", scene: "queue", height: 900, inset: 96, joined: true, do: "PAUSED" },
   { name: "plan-background", scene: "queue", height: 900, inset: 96, joined: true, do: "BACKGROUND" },
@@ -232,18 +228,11 @@ try {
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width, ...(platform && { platform }) });
       if (inset) await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: ${joined} })`);
       await tab.run(atRest);
-      if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN", taken(open)));
+      if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN", happens(open, "TAKEN")));
       await tab.run(atRest);
       await shoot(tab, `${name}-${theme}-${width}`);
       await tab.close();
     }
-  }
-  if (!wanted || wanted === "secret") {
-    const { tab } = await host.open("question", { width: 390, height: 860 });
-    await tab.run("meh.hear({ tell: 'inset', bottom: 96, joined: true })");
-    await tab.run(`meh.hear({ tell: "reply", text: "the password is hunter2" })`);
-    await tab.run(atRest);
-    await shoot(tab, "secret-dark-390");
   }
 } finally {
   await host.close();

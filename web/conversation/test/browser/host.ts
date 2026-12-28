@@ -1,7 +1,7 @@
 import { after, afterEach } from "node:test";
 import type { Posted } from "../../src/bridge.ts";
 import { looks } from "../../dev/looks.ts";
-import type { Event, EventKind, Platform, Summary, Tell } from "../../src/proto.ts";
+import type { Comes, Event, EventKind, Platform, Summary, Tell } from "../../src/proto.ts";
 import { addressOf, appOn } from "../../dev/apps.ts";
 import { inBrief } from "../../dev/brief.ts";
 import { type Scene, names, scenes, summaryAfter } from "../../dev/scenes.ts";
@@ -76,7 +76,6 @@ export async function start() {
   }
 
   return {
-    server,
     open,
     closeTabs: chrome.closeTabs,
     async close() {
@@ -105,6 +104,15 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
 }
 
 export const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";
+
+export const said = <C extends string>(tab: Tab, call: C) =>
+  tab.run<Extract<Posted, { call: C }>[]>(`return posted.filter((said) => said.call === ${JSON.stringify(call)})`);
+export const comes = (tab: Tab, comes: Comes) =>
+  tab.run(`const { file } = posted.findLast((said) => said.call === "bringMedia"); meh.hear({ tell: "media", file, comes: ${JSON.stringify(comes)} }); ${frame}`);
+
+const CARD_PARTS = ".viewed, .stage, figcaption, .actions, .prose";
+export const cardRects = (tab: Tab) => tab.run<object[]>(`return [...document.querySelectorAll(${JSON.stringify(CARD_PARTS)})].map((node) => node.getBoundingClientRect().toJSON())`);
+export const isLive = "return !!document.querySelector('.viewed.live iframe')";
 
 export function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
   let summary = { ...scene.summary, seq: scene.events.length };

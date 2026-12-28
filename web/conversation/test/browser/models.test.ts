@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Posted } from "../../src/bridge.ts";
 import type { Scene } from "../../dev/scenes.ts";
-import type { Block, Comes } from "../../src/proto.ts";
+import type { Block } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
-import { HURRIES, frame, hostForTests } from "./host.ts";
+import { HURRIES, cardRects, comes, frame, hostForTests, isLive, said } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
@@ -20,14 +19,7 @@ const NOTES = `{
   HTMLCanvasElement.prototype.getContext = function (kind, options) { return got.call(this, kind, { ...options, preserveDrawingBuffer: true }) };
 }`;
 const PRESS = `document.querySelector(".opens-viewer").click();`;
-const all = ".viewed, .stage, figcaption, .actions, .prose";
-const places = (tab: Tab) => tab.run<object[]>(`return [...document.querySelectorAll(${JSON.stringify(all)})].map((node) => node.getBoundingClientRect().toJSON())`);
-const said = <C extends string>(tab: Tab, call: C) =>
-  tab.run<Extract<Posted, { call: C }>[]>(`return posted.filter((said) => said.call === ${JSON.stringify(call)})`);
-const comes = (tab: Tab, comes: Comes) =>
-  tab.run(`const { file } = posted.findLast((said) => said.call === "bringMedia"); meh.hear({ tell: "media", file, comes: ${JSON.stringify(comes)} }); ${frame}`);
 const line = (tab: Tab) => tab.run<string>("return document.querySelector('.media-line').textContent");
-const isLive = "return !!document.querySelector('.viewed.live iframe')";
 
 for (const platform of ["desktop", "mobile"] as const) {
   test(`a model is a still until it's pressed, and nothing moves on ${platform}`, async () => {
@@ -35,23 +27,23 @@ for (const platform of ["desktop", "mobile"] as const) {
     await tab.run(`window.brings = () => {}; ${atRest}`);
     assert.deepEqual(await tab.run("return fetched"), ["preview", "preview"]);
     assert.deepEqual(await said(tab, "bringMedia"), []);
-    const before = await places(tab);
+    const before = await cardRects(tab);
     await tab.run(PRESS);
     const [asked] = await said(tab, "bringMedia");
     assert.match(asked!.file, /^\/light\//);
     await comes(tab, { is: "coming", part: 0.3, words: "4 of 13 MB" });
     assert.equal(await line(tab), "4 of 13 MB");
-    assert.deepEqual(await places(tab), before);
+    assert.deepEqual(await cardRects(tab), before);
     await comes(tab, { is: "stalled", part: 0.3, words: "4 of 13 MB" });
     assert.equal(await line(tab), "Stalled at 4 of 13 MB. Try again");
-    assert.deepEqual(await places(tab), before);
+    assert.deepEqual(await cardRects(tab), before);
     await tab.run(`document.querySelector(".media-line .link").click(); ${frame}`);
     assert.deepEqual((await said(tab, "bringMedia")).map(({ again }) => again), [false, true]);
     await comes(tab, { is: "here" });
     await tab.until(isLive);
     await tab.run(atRest);
     assert.equal(await line(tab), "");
-    assert.deepEqual(await places(tab), before);
+    assert.deepEqual(await cardRects(tab), before);
     assert.equal(await tab.run("return document.querySelectorAll('.viewed.live').length"), 1, "the other stays a still");
     assert.deepEqual(tab.errors, []);
   });

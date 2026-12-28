@@ -177,9 +177,8 @@ export class Tab {
   }
 
   async #placeInFrame(button: string): Promise<Point> {
-    const middle = `const r = document.querySelector(${JSON.stringify(button)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }`;
     const frame = await this.run<Point>("const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.x, y: r.y }");
-    const inside = await this.run<Point>(middle, this.#onlyFrame);
+    const inside = await this.#middle(button, this.#onlyFrame);
     return { x: frame.x + inside.x, y: frame.y + inside.y };
   }
 
@@ -192,8 +191,8 @@ export class Tab {
     await this.send("Input.dispatchMouseEvent", { type, x, y, ...pressed });
   }
 
-  async #middle(on: string): Promise<Point> {
-    return this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }`);
+  async #middle(on: string, sessionId?: string): Promise<Point> {
+    return this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }`, sessionId);
   }
 
   async mouse(on: string, by: Point = { x: 0, y: 0 }): Promise<void> {
@@ -290,11 +289,11 @@ async function soon<T>(what: Promise<T>, why: () => string): Promise<T> {
   return Promise.race([what, never]).finally(() => clearTimeout(late));
 }
 
-async function until<T>(what: string, look: () => Promise<T>, isWanted: (seen: T) => boolean = Boolean): Promise<T> {
+async function until<T>(what: string, look: () => Promise<T>): Promise<T> {
   const end = Date.now() + IS_STUCK_MS;
   for (;;) {
     const seen = await look();
-    if (isWanted(seen)) return seen;
+    if (seen) return seen;
     if (Date.now() > end) throw new Error(`This never came: ${what}\nLast: ${JSON.stringify(seen)}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }

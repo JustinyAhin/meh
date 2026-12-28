@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { IS_STUCK_MS } from "./rest.ts";
+import { isThere } from "./temporary.ts";
 
 const LAUNCH = JSON.stringify(new URL("chrome.ts", import.meta.url).href);
 const HOST = JSON.stringify(new URL("host.ts", import.meta.url).href);
@@ -57,24 +58,16 @@ test("nothing of the browser is left when the browser isn't there", async () => 
   assert.deepEqual((await leftBehind("", { env: { CHROME: "/nowhere/chrome" } })).left, []);
 });
 
-const isGoing = (group: number) => {
-  try {
-    return process.kill(-group, 0);
-  } catch {
-    return false;
-  }
-};
-
 test("the next run clears away what a killed one left, and leaves one that's going alone", () =>
   inAFolder(async (base) => {
     const { left: killed } = await leftIn(base, WAIT, { signal: "SIGKILL" });
     assert.equal(killed.length, 1);
     const browser = Number(await readFile(join(base, killed[0]!, "used-by"), "utf8"));
-    assert.equal(isGoing(browser), true);
+    assert.equal(isThere(browser), true);
     const going = `meh-chrome-${process.pid}-going`;
     await mkdir(join(base, going));
     assert.deepEqual((await leftIn(base, "await chrome.close();")).left, [going]);
-    assert.equal(isGoing(browser), false);
+    assert.equal(isThere(browser), false);
   }));
 
 const STARTS_WHAT_OUTLIVES_IT = `#!${process.execPath}
@@ -92,7 +85,7 @@ test("a run ends though something the browser started goes on", () =>
     await writeFile(browser, STARTS_WHAT_OUTLIVES_IT, { mode: 0o755 });
     await leftIn(base, "await chrome.close();", { env: { CHROME: browser } });
     const outlives = Number(await readFile(join(base, "outlives"), "utf8"));
-    assert.equal(isGoing(outlives), true);
+    assert.equal(isThere(outlives), true);
     process.kill(-outlives, "SIGKILL");
   }));
 

@@ -43,19 +43,7 @@ function watch(longestSoon: number, isStuck: number) {
   later("requestAnimationFrame", "cancelAnimationFrame");
   later("requestIdleCallback", "cancelIdleCallback");
 
-  const fetches = window.fetch.bind(window);
   let asking = 0;
-  window.fetch = async (...given) => {
-    const id = `fetch${++asking}`;
-    waiting.set(id, { what: "fetch", ms: 0 });
-    try {
-      return await fetches(...given);
-    } finally {
-      steps++;
-      waiting.delete(id);
-    }
-  };
-
   const decodes = HTMLImageElement.prototype.decode;
   HTMLImageElement.prototype.decode = async function () {
     const id = `decode${++asking}`;

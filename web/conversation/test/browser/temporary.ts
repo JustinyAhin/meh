@@ -13,7 +13,7 @@ const stopped = (signal: NodeJS.Signals) => {
   process.kill(process.pid, signal);
 };
 
-const isThere = (group: number) => {
+export const isThere = (group: number) => {
   try {
     return process.kill(-group, 0);
   } catch {

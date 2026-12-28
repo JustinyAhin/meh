@@ -3,16 +3,12 @@ import { test } from "node:test";
 import type { Scene } from "../../dev/scenes.ts";
 import type { Block, Data } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
-import { HURRIES, frame, hostForTests } from "./host.ts";
+import { HURRIES, cardRects, frame, hostForTests, isLive, said } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
-const all = ".viewed, .stage, figcaption, .actions, .prose";
-const places = (tab: Tab) => tab.run<object[]>(`return [...document.querySelectorAll(${JSON.stringify(all)})].map((node) => node.getBoundingClientRect().toJSON())`);
-const isLive = "return !!document.querySelector('.viewed.live iframe')";
 const caption = (tab: Tab, at = 0) => tab.run<string>(`return document.querySelectorAll("figcaption")[${at}].innerText.trim().replace(/\\s+/g, " ")`);
-const calls = (tab: Tab, call: string) => tab.run<object[]>(`return posted.filter((said) => said.call === ${JSON.stringify(call)})`);
 const press = (at: number) => `document.querySelectorAll(".opens-viewer")[${at}].click();`;
 
 function shows(scene: Scene, change: (block: Extract<Block, { type: "app" }>) => void) {
@@ -25,19 +21,19 @@ for (const platform of ["desktop", "mobile"] as const) {
     await tab.run(`window.brings = () => {}; ${atRest}`);
     assert.equal(await caption(tab), "sensor-hub.kicad_pcb From Kicad");
     assert.equal(await tab.run("return document.querySelector('.opens-viewer').title"), "Interact");
-    assert.deepEqual([await calls(tab, "bringMedia"), await calls(tab, "app")], [[], []]);
-    const before = await places(tab);
+    assert.deepEqual([await said(tab, "bringMedia"), await said(tab, "app")], [[], []]);
+    const before = await cardRects(tab);
     await tab.run(press(0));
     await tab.run(`const { file } = posted.findLast((said) => said.call === "bringMedia"); meh.hear({ tell: "media", file, comes: { is: "coming", part: 0.3, words: "4 of 13 MB" } }); ${frame}`);
     assert.equal(await caption(tab), "sensor-hub.kicad_pcb 4 of 13 MB");
-    assert.deepEqual(await places(tab), before);
+    assert.deepEqual(await cardRects(tab), before);
     await tab.run(`const { file } = posted.findLast((said) => said.call === "bringMedia"); meh.hear({ tell: "media", file, comes: { is: "here" } })`);
     await tab.until(isLive);
     await tab.run(atRest);
     assert.equal(await tab.inFrame("return came"), "ArrayBuffer");
     assert.equal(await tab.inFrame("return document.querySelectorAll('nav button').length"), 3);
-    assert.deepEqual(await places(tab), before);
-    assert.deepEqual(await calls(tab, "app"), [], "nobody else is asked for the file");
+    assert.deepEqual(await cardRects(tab), before);
+    assert.deepEqual(await said(tab, "app"), [], "nobody else is asked for the file");
     assert.deepEqual(tab.errors, []);
   });
 }
@@ -48,7 +44,7 @@ test("a page that knows nothing of meh gets its file as MCP Apps has it", async 
   await tab.until(isLive);
   await tab.until("return document.querySelectorAll('iframe').length === 2");
   assert.equal(await caption(tab), "standard.kicad_pcb From Kicad");
-  assert.deepEqual(await calls(tab, "app"), []);
+  assert.deepEqual(await said(tab, "app"), []);
 });
 
 test("the guide's page gets its file and says that it has drawn", async () => {

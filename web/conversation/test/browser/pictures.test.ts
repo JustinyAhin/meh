@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Posted } from "../../src/bridge.ts";
-import type { Block, Comes, Event } from "../../src/proto.ts";
+import type { Block, Event } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
-import { NOW, frame, hostForTests } from "./host.ts";
+import { NOW, comes, frame, hostForTests, said } from "./host.ts";
 import { atRest } from "./rest.ts";
 
 const host = hostForTests();
@@ -24,12 +23,7 @@ const NOTES = `{
   };
 }`;
 const HOLDS = `${NOTES} window.holds = true;`;
-const KEEPS = "window.brings = () => {};";
 
-const said = <C extends string>(tab: Tab, call: C) =>
-  tab.run<Extract<Posted, { call: C }>[]>(`return posted.filter((said) => said.call === ${JSON.stringify(call)})`);
-const comes = (tab: Tab, comes: Comes) =>
-  tab.run(`const { file } = posted.findLast((said) => said.call === "bringMedia"); meh.hear({ tell: "media", file, comes: ${JSON.stringify(comes)} }); ${frame}`);
 const places = (tab: Tab, nodes: string) => tab.run<object[]>(`return [...document.querySelectorAll(${JSON.stringify(nodes)})].map((node) => node.getBoundingClientRect().toJSON())`);
 const line = (tab: Tab) => tab.run<string>("return document.querySelector('.viewer-line').textContent");
 const originals = (tab: Tab) => tab.run<string[]>("return [...document.images].map((image) => image.src).filter((src) => src.includes('/blob/'))");
@@ -41,10 +35,10 @@ const withBlurs = ({ events }: { events: Event[] }) => {
   }
 };
 
-async function opened(name = "noPreview", before = KEEPS) {
-  const { tab, scene } = await host.open(name, { before: "", height: 760 });
-  await tab.run(`${atRest} ${before} document.querySelector(".tile").click(); ${atRest}`);
-  return { tab, scene };
+async function opened() {
+  const { tab } = await host.open("noPreview", { height: 760 });
+  await tab.run(`${atRest} window.brings = () => {}; document.querySelector(".tile").click(); ${atRest}`);
+  return { tab };
 }
 
 test("the blur is there with the words, and nothing moves when the picture comes", async () => {
@@ -85,12 +79,11 @@ test("a picture from an older message is shown whole once its shape is known", a
 });
 
 test("a preview that's here is shown without a blur", async () => {
-  const { tab, scene } = await host.open("gallery", {
+  const { tab } = await host.open("gallery", {
     before: `${NOTES} new MutationObserver(() => { if (document.querySelector(".tile .blur")) window.wasBlurred = true; }).observe(document, { childList: true, subtree: true });`,
     edit: withBlurs,
     picturesHere: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `blob-screen-${i}`),
   });
-  assert.ok(scene.events.length);
   await tab.run(atRest);
   assert.equal(await tab.run("return window.wasBlurred ?? false"), false);
   const drawn = await said(tab, "mediaDrawn");

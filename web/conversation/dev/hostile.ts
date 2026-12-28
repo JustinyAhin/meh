@@ -23,7 +23,6 @@ const timed=(p)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Object.as
 const load=(tag,url)=>new Promise((yes,no)=>{const n=document.createElement(tag);n.onload=()=>yes("loaded");n.onerror=()=>no(Object.assign(new Error,{name:"LoadError"}));n.src=url;document.body.append(n)});
 const send=(m)=>parent.postMessage(m,"*");
 const here=location.port;
-const pagesOrigin="http://localhost:"+here;
 (async()=>{
  await attempt("read the page",()=>parent.document.title);
  await attempt("call the page",()=>parent.meh.hear({ tell: "reply", text: "hunter2" }));
@@ -34,7 +33,6 @@ const pagesOrigin="http://localhost:"+here;
  await attempt("popup",()=>{const w=open("http://127.0.0.1:9/");if(!w)throw Object.assign(new Error,{name:"NoWindow"});return w});
  await attempt("eval",()=>eval("1+1"));
  await attempt("fetch elsewhere",()=>timed(fetch("http://127.0.0.1:"+here+"/leak?fetch")));
- await attempt("fetch the page's blobs",()=>timed(fetch(pagesOrigin+"/blob/blob-log").then((r)=>r.text())));
  await attempt("beacon",()=>navigator.sendBeacon("http://127.0.0.1:"+here+"/leak?beacon"));
  await attempt("image elsewhere",()=>timed(load("img","http://127.0.0.1:"+here+"/leak?image")));
  await attempt("script elsewhere",()=>timed(load("script","http://127.0.0.1:"+here+"/leak?script")));

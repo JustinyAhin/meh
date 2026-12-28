@@ -5,11 +5,11 @@ import { serve } from "../../dev/server.ts";
 import { launch } from "./chrome.ts";
 import { temporary } from "./temporary.ts";
 
-export const BUDGETS = { open: 100, frame: 4, elements: 4000 };
+const BUDGETS = { open: 100, frame: 4, elements: 4000 };
 
 const MINIBROWSER = process.env.MINIBROWSER ?? "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser";
 
-async function run(open: (url: string) => Promise<() => unknown>, path = "bench", ms = 180_000): Promise<Measured> {
+async function run(open: (url: string) => Promise<() => unknown>, path = "bench"): Promise<Measured> {
   const server = await serve();
   const close = await open(`${server.url}${path}`).catch((error) => {
     server.close();
@@ -19,7 +19,7 @@ async function run(open: (url: string) => Promise<() => unknown>, path = "bench"
   try {
     const said = await Promise.race([
       server.measured,
-      new Promise<never>((_, reject) => (late = setTimeout(() => reject(new Error("It never finished.")), ms))),
+      new Promise<never>((_, reject) => (late = setTimeout(() => reject(new Error("It never finished.")), 180_000))),
     ]);
     const measured = JSON.parse(said) as Measured | { error: string };
     if ("error" in measured) throw new Error(measured.error);
@@ -78,7 +78,7 @@ export function over({ opens, frames, elements }: Measured, times = 1, judged = 
   return [
     ...opens.filter((one) => judged.open(one) > BUDGETS.open * times).map((one) => `Opening ${one.what} took ${ms(judged.open(one))} ms.`),
     ...frames.filter((one) => judged.frame(one) > BUDGETS.frame * times).map((one) => `${one.what} took ${ms(judged.frame(one))} ms.`),
-    ...[...opens.map((one) => one.elements), elements].filter((n) => n > BUDGETS.elements * times).map((n) => `There were ${n} elements.`),
+    ...[...opens.map((one) => one.elements), elements].filter((n) => n > BUDGETS.elements).map((n) => `There were ${n} elements.`),
   ];
 }
 
