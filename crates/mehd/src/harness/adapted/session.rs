@@ -714,14 +714,5 @@ impl Adapted {
     }
 }
 
-impl From<&ModelChoice> for wire::Choice {
-    fn from(choice: &ModelChoice) -> Self {
-        Self {
-            model: choice.model.clone(),
-            effort: choice.effort.clone(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests;

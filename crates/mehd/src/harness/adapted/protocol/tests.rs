@@ -1,5 +1,5 @@
 use super::*;
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Deserializer as Json, Value, json};
 use std::collections::BTreeSet;
 

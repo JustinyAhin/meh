@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+meh-acp.workspace = true
 meh-harness.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true

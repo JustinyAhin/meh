@@ -80,10 +80,14 @@ impl Process {
     }
 
     pub async fn end(&self) {
+        self.end_within(GRACE).await;
+    }
+
+    pub async fn end_within(&self, grace: Duration) {
         let group = self.0.lock().unwrap().take();
         if let Some(group) = group {
             group.signal(Signal::TERM);
-            let goes_on_without_us = tokio::spawn(group.insist());
+            let goes_on_without_us = tokio::spawn(group.insist_within(grace));
             let _ = goes_on_without_us.await;
         }
     }
@@ -131,8 +135,12 @@ impl Group {
         let _ = kill_process_group(self.id, signal);
     }
 
-    async fn insist(mut self) {
-        if timeout(GRACE, self.is_over()).await.is_err() {
+    async fn insist(self) {
+        self.insist_within(GRACE).await;
+    }
+
+    async fn insist_within(mut self, grace: Duration) {
+        if timeout(grace, self.is_over()).await.is_err() {
             self.signal(Signal::KILL);
             let _ = timeout(DYING, self.is_over()).await;
         }

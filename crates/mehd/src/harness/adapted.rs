@@ -1,4 +1,6 @@
 mod accounts;
+#[cfg(test)]
+mod acp_bridge_tests;
 mod checks;
 mod door;
 mod limits;

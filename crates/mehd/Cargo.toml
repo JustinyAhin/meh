@@ -65,6 +65,7 @@ semver.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
+meh-acp.workspace = true
 meh-client.workspace = true
 meh-harness = { workspace = true, features = ["test"] }
 meh-link = { workspace = true, features = ["typescript"] }

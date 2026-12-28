@@ -1,3 +1,4 @@
+pub mod adapter_protocol;
 pub mod background;
 pub mod elicitation;
 pub mod model_service;

@@ -2,21 +2,22 @@ mod steer_read_point;
 
 use super::{
     terms,
-    translator::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
+    translator::{CAPABILITIES, SIGN_IN_NEEDED, translator},
 };
+use meh_acp::{AgentCapabilities, ClientCapabilities, Translator, config_options, protocol as acp};
 use meh_harness::{
     Capabilities, Cloud, LiveAgent, NotSent, NotStarted, Output, Reply, SignInSpec,
     elicitation::{
         FormField, FormRequest, accept_result, cancel_result, decline_result, parse_form_request,
     },
-    models, now_ms,
+    now_ms,
     process::Process,
     processes::{Environment, runs_something_besides},
     rpc::{self, INTERNAL, INVALID_PARAMS, Incoming, NOT_FOUND, Peer, RpcError},
     skills::{BY_ITSELF, in_a_project, in_packs, may_name_one, own_names, spelled_in},
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::Block,
     event::{EventKind, ModelChoice},
     id::QuestionId,
     profile::{Account, Model},
@@ -38,8 +39,6 @@ use tokio::{
     time::Instant,
 };
 
-const MODEL: &str = "model";
-const EFFORT: &str = "thought_level";
 const MOST_MODELS: usize = 40;
 const SCHEDULE: &str = "schedule";
 const WORKFLOW: &str = "run_workflow";
@@ -145,15 +144,7 @@ pub fn spawn(
     Ok(child)
 }
 
-pub async fn initialize(peer: &Peer, sign_in: &SignInSpec) -> Result<Value> {
-    let client = json!({"name": "meh", "title": "meh", "version": meh_link::release::VERSION});
-    let can_do = json!({
-        "fs": {"readTextFile": false, "writeTextFile": false},
-        "terminal": false,
-        "elicitation": {"form": {}},
-    });
-    let hello = json!({"protocolVersion": 1, "clientInfo": client, "clientCapabilities": can_do});
-    let about = peer.request("initialize", hello).await?;
+pub async fn initialize(peer: &Peer, sign_in: &SignInSpec) -> Result<AgentCapabilities> {
     let way_in = match sign_in {
         SignInSpec {
             api_key: Some(_), ..
@@ -161,60 +152,11 @@ pub async fn initialize(peer: &Peer, sign_in: &SignInSpec) -> Result<Value> {
         SignInSpec { cloud: Some(_), .. } => Some("agent-platform"),
         _ => None,
     };
-    if let Some(way_in) = way_in {
-        let asked = json!({"methodId": way_in});
-        peer.request("authenticate", asked).await?;
-    }
-    Ok(about)
-}
-
-fn option<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
-    let mut options = options.as_array().into_iter().flatten();
-    options.find(|option| option["id"] == id)
-}
-
-fn values(option: &Value) -> Vec<&Value> {
-    let listed = option["options"].as_array().into_iter().flatten();
-    let flat = listed.flat_map(|entry| match entry["options"].as_array() {
-        Some(group) => group.iter().collect(),
-        None => vec![entry],
-    });
-    flat.collect()
-}
-
-fn current(options: &Value, id: &str) -> Option<String> {
-    let current = option(options, id)?["currentValue"].as_str()?;
-    Some(current.to_owned())
-}
-
-async fn set(peer: &Peer, session: &str, id: &str, value: &str) -> Result<Value> {
-    let asked = json!({"sessionId": session, "configId": id, "value": value});
-    let mut reply = peer.request("session/set_config_option", asked).await?;
-    Ok(reply["configOptions"].take())
-}
-
-async fn choose(
-    peer: &Peer,
-    session: &str,
-    options: &mut Value,
-    choice: &ModelChoice,
-) -> Result<()> {
-    let wanted = [
-        (MODEL, models::chosen(&choice.model)),
-        (EFFORT, choice.effort.as_deref()),
-    ];
-    for (id, wanted) in wanted {
-        let Some(wanted) = wanted.filter(|wanted| !wanted.is_empty()) else {
-            continue;
-        };
-        let is_there = option(options, id)
-            .is_some_and(|option| values(option).iter().any(|value| value["value"] == wanted));
-        let is_set = current(options, id).as_deref() == Some(wanted);
-        if (id == MODEL || is_there) && !is_set {
-            *options = set(peer, session, id, wanted).await?;
-        }
-    }
-    Ok(())
+    let capabilities = ClientCapabilities {
+        elicitation_form: true,
+        meta: None,
+    };
+    Ok(acp::initialize(peer, meh_link::release::VERSION, &capabilities, way_in).await?)
 }
 
 pub type Made = OnceLock<String>;
@@ -231,7 +173,7 @@ pub async fn inspect(
 ) -> Result<(Option<Account>, Vec<Model>)> {
     let folder = std::env::temp_dir();
     let asked = json!({"cwd": folder, "mcpServers": []});
-    let mut opened = match peer.request("session/new", asked).await {
+    let opened = match peer.request("session/new", asked).await {
         Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) if sign_in.cloud.is_none() => {
             return Ok((None, vec![]));
         }
@@ -251,61 +193,15 @@ pub async fn inspect(
             organization: None,
         },
     };
-    let options = opened["configOptions"].take();
-    let models = models(peer, &session, options).await?;
+    let models = config_options::list_models(peer, &session, &opened, MOST_MODELS).await?;
     let _ = peer
         .request("session/close", json!({"sessionId": session}))
         .await;
     Ok((Some(account), models))
 }
 
-async fn models(peer: &Peer, session: &str, options: Value) -> Result<Vec<Model>> {
-    let usual = current(&options, MODEL);
-    let Some(listed) = option(&options, MODEL).map(|option| values(option)) else {
-        return Ok(vec![]);
-    };
-    let mut models = vec![];
-    for model in listed.into_iter().take(MOST_MODELS) {
-        let text = |key: &str| model[key].as_str().map(str::to_owned);
-        let Some(id) = text("value") else { continue };
-        let is_default = usual.as_ref() == Some(&id);
-        let with_it = if is_default {
-            options.clone()
-        } else {
-            match set(peer, session, MODEL, &id).await {
-                Ok(with_it) => with_it,
-                Err(SessionError::Rpc(RpcError::Refused(code, ..))) if code != SIGN_IN_NEEDED => {
-                    continue;
-                }
-                Err(error) => return Err(error),
-            }
-        };
-        let efforts = option(&with_it, EFFORT).map(values).unwrap_or_default();
-        let efforts = efforts.iter().filter_map(|effort| effort["value"].as_str());
-        models.push(Model {
-            name: text("name").unwrap_or_else(|| id.clone()),
-            description: text("description").unwrap_or_default(),
-            efforts: efforts.map(str::to_owned).collect(),
-            default_effort: current(&with_it, EFFORT),
-            is_default,
-            id,
-            is_older: false,
-        });
-    }
-    Ok(models)
-}
-
 fn session_id(opened: &Value) -> Result<String> {
-    let id = opened["sessionId"].as_str().map(str::to_owned);
-    id.ok_or(SessionError::Unexpected("session/new"))
-}
-
-fn refuse(peer: &Peer, id: Value, method: &str) {
-    let _ = if method == "session/request_permission" {
-        peer.respond(id, json!({"outcome": {"outcome": "cancelled"}}))
-    } else {
-        peer.refuse(id, method)
-    };
+    acp::session_id(opened).ok_or(SessionError::Unexpected("session/new"))
 }
 
 async fn resume(peer: &Peer, session: Value) -> Result<Value> {
@@ -517,14 +413,7 @@ impl State {
 }
 
 fn works(update: &Value) -> bool {
-    let kind = update["sessionUpdate"].as_str();
-    let does = [
-        "agent_message_chunk",
-        "agent_thought_chunk",
-        "tool_call",
-        "plan",
-    ];
-    kind.is_some_and(|kind| does.contains(&kind))
+    acp::is_activity(update)
 }
 
 fn heard(handover: String) -> Output {
@@ -557,10 +446,12 @@ impl Session {
             "cwd": options.folder,
             "mcpServers": options.servers,
         });
-        let can_do = &about["agentCapabilities"]["sessionCapabilities"];
-        let takes_skills = !can_do["additionalDirectories"].is_null();
         let given = options.skills.as_slice();
-        let given = if takes_skills { given } else { &[] };
+        let given = if about.additional_directories {
+            given
+        } else {
+            &[]
+        };
         if !given.is_empty() {
             asked["additionalDirectories"] = json!(given);
         }
@@ -577,12 +468,12 @@ impl Session {
             }
         };
         let mut config = opened["configOptions"].take();
-        choose(&peer, &id, &mut config, &options.choice).await?;
+        config_options::apply_choice(&peer, &id, &mut config, &options.choice).await?;
         let (outputs, receiver) = mpsc::unbounded_channel();
         let state = Arc::new(Mutex::new(State::default()));
         let pump = Pump {
             peer: peer.clone(),
-            translator: Translator::new(options.folder.clone()),
+            translator: translator(options.folder.clone()),
             session: id.clone(),
             state: state.clone(),
             outputs,
@@ -619,7 +510,9 @@ impl Session {
 
     async fn send(&self, handover: &str, content: &[Block], choice: &ModelChoice) -> Result<()> {
         let mut options = self.options.lock().await;
-        let chosen = choose(&self.peer, &self.id, &mut options, choice).await;
+        let chosen = config_options::apply_choice(&self.peer, &self.id, &mut options, choice)
+            .await
+            .map_err(SessionError::from);
         chosen.map_err(before_it_got_this)?;
         let prompt = self.input(content);
         let mut state = self.state.lock().unwrap();
@@ -963,18 +856,7 @@ impl Pump {
             return;
         }
         let was_stopped = self.state.lock().unwrap().was_stopped;
-        let choices = params["options"].as_array().into_iter().flatten();
-        let mut allows = choices.filter(|choice| {
-            let kind = choice["kind"].as_str().unwrap_or_default();
-            kind.starts_with("allow")
-        });
-        match allows.next().filter(|_| !was_stopped) {
-            Some(choice) if method == "session/request_permission" => {
-                let yes = json!({"outcome": "selected", "optionId": choice["optionId"]});
-                let _ = self.peer.respond(id, json!({"outcome": yes}));
-            }
-            _ => refuse(&self.peer, id, method),
-        }
+        acp::respond_permission(&self.peer, id, method, params, !was_stopped);
     }
 }
 
@@ -1061,46 +943,7 @@ impl LiveAgent for Antigravity {
 }
 
 fn input(content: &[Block]) -> Vec<Value> {
-    let mut blocks = content.iter().peekable();
-    let mut prompt = vec![];
-    while let Some(block) = blocks.next() {
-        let part = match block {
-            Block::Text { text } => {
-                let mut joined = text.clone();
-                while let Some(Block::Text { text }) = blocks.peek() {
-                    joined.push_str("\n\n");
-                    joined.push_str(text);
-                    blocks.next();
-                }
-                json!({"type": "text", "text": joined})
-            }
-            Block::Image {
-                mime,
-                data: Data::Base64(data),
-                ..
-            } => json!({"type": "image", "mimeType": mime, "data": data}),
-            Block::Audio {
-                mime,
-                data: Data::Base64(data),
-                ..
-            } => json!({"type": "audio", "mimeType": mime, "data": data}),
-            Block::ResourceLink { uri, name, .. } => {
-                json!({"type": "resource_link", "uri": uri, "name": name})
-            }
-            Block::Resource {
-                uri,
-                mime,
-                data: Data::Text(text),
-                ..
-            } => {
-                let resource = json!({"uri": uri, "mimeType": mime, "text": text});
-                json!({"type": "resource", "resource": resource})
-            }
-            _ => continue,
-        };
-        prompt.push(part);
-    }
-    prompt
+    acp::encode_prompt(content, None).expect("unchecked prompt encoding")
 }
 
 const PLUGIN: &str = "config/plugins/meh";

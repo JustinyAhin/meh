@@ -1,0 +1,24 @@
+[package]
+name = "meh-acp"
+description = "Shared Agent Client Protocol client, translator and Protocol 2 adapter bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+meh-harness.workspace = true
+meh-link.workspace = true
+meh-proto.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+meh-harness = { workspace = true, features = ["test"] }
+meh-testing.workspace = true
+rand.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
