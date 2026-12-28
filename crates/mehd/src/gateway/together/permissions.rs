@@ -8,6 +8,8 @@ mod tests;
 pub use asking::ask;
 pub use delivering::{delivers_there, follow_threads};
 
+pub use crate::gateway::components::permissions::message_is_accepted;
+
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -18,31 +20,30 @@ use crate::{
         shared::{
             access::Caller,
             api::Routes,
-            permissions::{self, Moot, Prompt, StoredRequest, asker, hash},
+            permissions::{self, Approved, Moot, StoredRequest, asker},
             threads::Turned,
         },
     },
     log_error,
 };
 use carrying_out::carries_out;
-use changes::{ActionKind, action_called};
+use changes::{handler_of, is_unreadable};
 use delivering::delivers;
 use meh_link::{
     answer::Failure,
     api::{
         News,
         permissions::{
-            ApprovePermission, ChangedPermission, DeclinePermission, GetPermission,
+            ApprovalAnswer, ApprovePermission, ChangedPermission, DeclinePermission, GetPermission,
             PermissionQuestion, PermissionState,
         },
     },
     shared::setting::CantSet,
 };
-use meh_proto::id::{PermissionId, ThreadId};
+use meh_proto::id::{DeviceId, MessageId, PermissionId, ThreadId};
 
 const NEWER: &str = "This needs a newer meh on your gateway";
 const CHANGED: &str = "This changed since you looked at it";
-const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
 const IS_BEING_DONE: &str = "somebody said yes already, and it's being done";
 
 pub fn routes() -> Routes {
@@ -66,20 +67,10 @@ fn note(request: &StoredRequest) -> String {
     outcome.map_or_else(|| IS_BEING_DONE.to_owned(), |its| its.note.clone())
 }
 
-fn shown(
-    view: &View,
-    kind: &ActionKind,
-    request: &StoredRequest,
-    prompt: &Prompt,
-) -> PermissionQuestion {
-    let prompt = prompt
-        .clone()
-        .asked_by(asker(view.index(), request.thread()));
-    PermissionQuestion {
-        hash: hash(kind.name, kind.scopes, request.values(), &prompt),
-        format: prompt.format(),
-        question: prompt.question,
-    }
+fn who(view: &View, request: &StoredRequest, by: DeviceId) -> (String, String) {
+    let index = view.index();
+    let agent = asker(index, request.thread()).agent;
+    (agent, index.state.device_name(by))
 }
 
 fn is_told(step: &mut Step, request: &StoredRequest) -> Result<()> {
@@ -109,6 +100,17 @@ fn is_moot(core: &mut Core, mut request: StoredRequest, moot: &Moot) -> Result<(
     saves(core, &request)
 }
 
+fn waits_again(core: &mut Core, mut request: StoredRequest, why: &str) -> Result<()> {
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        requests::waits_again(step, &mut request, why)?;
+        save(step, &request)
+    })?;
+    if request.outcome().is_some() {
+        delivers(&mut core.view(), &request);
+    }
+    Ok(())
+}
+
 async fn get_permission(
     gateway: Gateway,
     _: Caller,
@@ -120,9 +122,9 @@ async fn get_permission(
         if request.state() != PermissionState::Waiting {
             return Err(refused(note(&request)));
         }
-        let kind = action_called(request.action()).ok_or_else(|| refused(NEWER))?;
-        match (kind.prompt)(request.values(), &view)? {
-            Ok(prompt) => Ok(shown(&view, kind, &request, &prompt)),
+        let kind = handler_of(&request).ok_or_else(|| refused(NEWER))?;
+        match (kind.question)(&view, &request)? {
+            Ok(question) => Ok(question),
             Err(moot) => {
                 let (Moot::Done(why) | Moot::Gone(why)) = &moot;
                 let why = refused(permissions::sentence(why));
@@ -137,47 +139,47 @@ async fn approve_permission(
     gateway: Gateway,
     caller: Caller,
     asked: ApprovePermission,
-) -> Result<Option<ChangedPermission>> {
+) -> Result<ApprovalAnswer> {
     gateway.with(|core| {
         let view = core.view();
         let request = found(&view, asked.permission)?;
         match request.state() {
+            _ if is_unreadable(&request) => return Err(refused(NEWER)),
             PermissionState::Waiting => {}
-            PermissionState::Approved | PermissionState::Done => return Ok(None),
+            PermissionState::Approved | PermissionState::Done => {
+                return Ok(ApprovalAnswer::default());
+            }
             PermissionState::Declined | PermissionState::Over | PermissionState::Unknown => {
                 return Err(refused(note(&request)));
             }
         }
-        let kind = action_called(request.action()).ok_or_else(|| refused(NEWER))?;
-        view.admits_all(&caller, kind.scopes)?;
-        let prompt = match (kind.prompt)(request.values(), &view)? {
-            Ok(prompt) => prompt,
-            Err(moot) => {
+        let kind = handler_of(&request).ok_or_else(|| refused(NEWER))?;
+        let approved = match (kind.approve)(&view, &caller, &request, &asked)? {
+            Approved::Is(approved) => approved,
+            Approved::Changed(now) => {
+                let why = CHANGED.to_owned();
+                let changed = Some(ChangedPermission { why, now });
+                return Ok(ApprovalAnswer { changed });
+            }
+            Approved::Moot(moot) => {
                 is_moot(core, request, &moot)?;
                 return match moot {
-                    Moot::Done(_) => Ok(None),
+                    Moot::Done(_) => Ok(ApprovalAnswer::default()),
                     Moot::Gone(why) => Err(refused(permissions::sentence(&why))),
                 };
             }
         };
-        let now = shown(&view, kind, &request, &prompt);
-        if asked.format < now.format {
-            return Err(refused(TOO_OLD_TO_SHOW));
-        }
-        if asked.hash != now.hash {
-            let why = CHANGED.to_owned();
-            return Ok(Some(ChangedPermission { why, now }));
-        }
-        let approved = (kind.approve)(&view, &caller, &request, &prompt)?;
-        let agent = asker(view.index(), request.thread()).agent;
+        let (agent, by) = who(&view, &request, caller.device());
+        let title = approved.title().to_owned();
         core.act(&caller, Keep::ForSure, |step| {
+            requests::is_answered(step, request.thread())?;
             approved.save(step)?;
             notifications::permission_changed(step, request.thread(), request.id(), None)?;
-            step.log_anyway(format!("let {agent} do this: {}", prompt.title));
+            step.log_anyway(format!("let {agent} do this from {by}: {title}"));
             Ok(())
         })?;
         carries_out(&mut core.view(), request.id());
-        Ok(None)
+        Ok(ApprovalAnswer::default())
     })
 }
 
@@ -191,14 +193,19 @@ async fn decline_permission(
         let mut request = found(&view, asked.permission)?;
         match request.state() {
             PermissionState::Waiting => {}
-            PermissionState::Approved => return Err(refused(IS_BEING_DONE)),
+            PermissionState::Approved if !is_unreadable(&request) => {
+                return Err(refused(IS_BEING_DONE));
+            }
+            PermissionState::Approved | PermissionState::Unknown => return Err(refused(NEWER)),
             _ => return Ok(()),
         }
-        let agent = asker(view.index(), request.thread()).agent;
+        let (agent, by) = who(&view, &request, caller.device());
         request.is_declined();
         core.act(&caller, Keep::ForSure, |step| {
+            requests::is_refused(step, request.thread())?;
             save(step, &request)?;
-            step.log_anyway(format!("didn't let {agent} do this: {}", request.title()));
+            let title = request.title();
+            step.log_anyway(format!("didn't let {agent} do this from {by}: {title}"));
             Ok(())
         })?;
         delivers(&mut core.view(), &request);
@@ -215,13 +222,18 @@ fn opened(core: &mut Core, action: &permissions::AnyAction, new: &StoredRequest)
     Ok(())
 }
 
-pub fn may_ask_again(core: &mut Core, thread: ThreadId) -> Result<()> {
-    let all = core.view().read(|db| permissions::of_thread(db, thread))?;
-    if !all.into_iter().any(|mut its| its.may_be_asked_again()) {
+pub fn message_arrives(core: &mut Core, thread: ThreadId, message: MessageId) -> Result<()> {
+    if requests::is_known_message(&core.view(), thread, message)? {
         return Ok(());
     }
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        requests::may_ask_again(step, thread)
+        requests::message_arrives(step, thread, message)
+    })
+}
+
+pub fn message_is_delivered(core: &mut Core, thread: ThreadId, message: MessageId) -> Result<()> {
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        requests::message_is_accepted(step, thread, message)
     })
 }
 
@@ -256,15 +268,15 @@ pub fn show(view: &mut View) {
         if its.state() == PermissionState::Approved {
             carries_out(view, its.id());
         }
-        if !view.index().threads.contains_key(&its.thread()) {
+        let is_shown = its.is_listed() && view.index().threads.contains_key(&its.thread());
+        if !is_shown {
             continue;
         }
         let agent = asker(view.index(), its.thread()).agent;
-        let mut request = its.shown(&agent);
-        if its.outcome().is_none() && action_called(its.action()).is_none() {
-            request.state = PermissionState::Unknown;
-            request.trouble = Some(permissions::sentence(NEWER));
-        }
+        let request = match is_unreadable(its) {
+            true => its.shown_as_unreadable(&agent, NEWER),
+            false => its.shown(&agent),
+        };
         view.show(News::Permission {
             permission: its.id(),
             request: Some(Box::new(request)),
@@ -290,7 +302,7 @@ fn look_again(core: &mut Core, id: PermissionId) -> Result<()> {
     let Some(mut request) = view.read(|db| permissions::one(db, id))? else {
         return Ok(());
     };
-    let kind = action_called(request.action());
+    let kind = handler_of(&request);
     let Some(kind) = kind.filter(|_| request.state() == PermissionState::Waiting) else {
         return Ok(());
     };

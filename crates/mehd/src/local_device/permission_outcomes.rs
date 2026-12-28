@@ -2,13 +2,16 @@ use super::LocalDevice;
 use crate::{
     gateway_client::GATEWAY_IS_OLDER,
     log_error,
-    store::SavedOutcome,
+    store::{Reads, SavedOutcome},
     tools::saved_call,
     worker::{AskedPermission, WorkerError},
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ask, permissions::PermissionOutcome},
+    api::{
+        ask,
+        permissions::{OutcomeReceipt, PermissionOutcome},
+    },
 };
 use meh_proto::id::{PermissionId, ThreadId};
 use serde_json::Value;
@@ -64,11 +67,17 @@ impl LocalDevice {
         thread: ThreadId,
         permission: PermissionId,
         outcome: PermissionOutcome,
-    ) -> Result<(), WorkerError> {
+    ) -> Result<OutcomeReceipt, WorkerError> {
         let outcome = SavedOutcome::new(permission, outcome);
         self.worker().save_outcome(thread, outcome).await?;
         self.0.permission_outcomes.notify_one();
-        Ok(())
+        let pending = |reads: Reads<'_>| reads.pending_outcomes();
+        let pending = self.worker().look_up(pending)?;
+        let mut pending = pending.iter();
+        let is_pending = pending.any(|(of, its)| *of == thread && its.permission == permission);
+        Ok(OutcomeReceipt {
+            is_noted: !is_pending,
+        })
     }
 
     pub async fn follow_permission_outcomes(self) {

@@ -4,9 +4,9 @@ use meh_link::{
     api::{
         Endpoint as _, News,
         permissions::{
-            ApprovePermission, Asked, Asker, ChangedPermission, DeclinePermission, FORMAT,
-            GetPermission, Line, PermissionQuestion, PermissionRequest, PermissionState, Question,
-            Source,
+            ApprovalAnswer, ApprovePermission, Asked, Asker, ChangedPermission, DeclinePermission,
+            FORMAT, GetPermission, Line, PermissionQuestion, PermissionRequest, PermissionState,
+            Question, Source,
         },
     },
     client::ClientError,
@@ -377,10 +377,11 @@ impl Mock {
                     asks.question = replaces(asks);
                 }
                 if hash != asks.question.hash || format < asks.question.format {
-                    return reply(&Some(ChangedPermission {
+                    let changed = Some(ChangedPermission {
                         why: CHANGED.into(),
                         now: asks.question.clone(),
-                    }));
+                    });
+                    return reply(&ApprovalAnswer { changed });
                 }
                 let what = asks.request.title.trim_end_matches('?').to_owned();
                 asks.request.state = PermissionState::Approved;
@@ -402,7 +403,7 @@ impl Mock {
                         });
                     }
                 }
-                reply(&None::<ChangedPermission>)
+                reply(&ApprovalAnswer::default())
             }
             DeclinePermission::NAME => {
                 let DeclinePermission { permission } = parse(body)?;

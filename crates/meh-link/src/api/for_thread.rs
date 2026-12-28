@@ -1,6 +1,6 @@
 use super::{
     Drew, Fetched, Hidden, InTurn, Input, Open, PutAway, Said, SuggestionAct,
-    permissions::PermissionOutcome,
+    permissions::{OutcomeReceipt, PermissionOutcome},
 };
 use crate::answer::{Request, requests};
 use meh_proto::{
@@ -313,7 +313,7 @@ requests! {
             #[serde(default)]
             call: String,
             outcome: PermissionOutcome,
-        } => ();
+        } => OutcomeReceipt;
         #[serde(untagged)]
         ThreadCommand;
     }

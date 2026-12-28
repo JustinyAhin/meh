@@ -314,12 +314,15 @@ fn threads(db: &Connection, its: &Those) {
         "id": id, "thread": its.thread, "call": "1", "action": "rename_device", "values": {},
         "subject": "it", "scopes": ["admin"], "format": 1, "title": "Rename it",
         "doing": "Renaming it", "done": "You renamed it", "declined": "You didn't rename it",
-        "asked_ms": 1, "trouble": null, "progress": {"is": "waiting"},
+        "asked_ms": 1, "trouble": null, "revision": 0, "is_unanswered": true, "is_replaced": false,
+        "progress": {"is": "waiting"},
     });
     let row = json!({
         "id": id, "thread": its.thread, "call": "1", "is_open": 1, "request": request,
     });
     add(db, "permissions", row);
+    let message = json!({"thread": its.thread, "id": held.id, "is_before_refusal": 0});
+    add(db, "client_messages", message);
     add(db, "subthreads", json!({"thread": its.thread}));
     let was_deleted = ThreadId::made_at(its.number + 5);
     let deletion = json!({"thread": was_deleted, "worker": its.device});

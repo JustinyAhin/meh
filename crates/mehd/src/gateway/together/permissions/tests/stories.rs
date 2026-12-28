@@ -2,19 +2,19 @@ use super::*;
 use crate::gateway::{
     shared::permissions::of_thread,
     together::{
-        permissions::action_called,
+        permissions::changes::action_called,
         threads::{archive_thread, detach_thread, pin_thread, rename_thread, send_message},
     },
 };
 use meh_link::api::{
-    ThreadCommand,
+    News, ThreadCommand,
     threads::{ArchiveThread, DetachThread, PinThread, RenameThread, SendMessage},
 };
 use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, Sender},
     id::{MessageId, QuestionId},
-    thread::{Does, Needs, State as Looks},
+    thread::{Does, Needs, State as Looks, WaitsForYou},
 };
 
 fn as_text(with: &Value) -> Value {
@@ -170,7 +170,9 @@ async fn a_yes_does_it_once_and_the_thread_hears_how_it_went() {
         .filter(|its| its.what.contains("let "))
         .collect();
     assert!(
-        who[0].what.ends_with("do this: Rename gpu-2 to Den"),
+        who[0]
+            .what
+            .ends_with("do this from laptop: Rename gpu-2 to Den"),
         "{who:?}"
     );
     let (order, over) = office.hears_outcome().await;
@@ -180,7 +182,7 @@ async fn a_yes_does_it_once_and_the_thread_hears_how_it_went() {
     let its = "They said yes, and it's done. It's called Den now.";
     assert_eq!(over.outcome.for_the_agent, its);
     assert!(over.outcome.renews_agent);
-    office.worker.answers(&office.gateway, order, &());
+    office.has_noted(order, true);
     office.until(id, None).await;
     let again = office.asks("1", "Den").await.unwrap();
     assert_eq!(again.outcome, Some(over.outcome), "the row stays");
@@ -223,7 +225,7 @@ async fn a_no_holds_until_the_person_writes() {
     assert_eq!(over.outcome.end, PermissionEnd::Declined);
     assert_eq!(over.outcome.note, "You didn't rename gpu-2");
     assert_eq!(office.shown(id).unwrap().says, over.outcome.note);
-    office.worker.answers(&office.gateway, order, &());
+    office.has_noted(order, true);
     office.until(id, None).await;
     for name in ["Den", "Shed"] {
         let why = office.asks("2", name).await.unwrap_err();
@@ -327,7 +329,9 @@ async fn a_newer_request_replaces_the_one_that_waits() {
     let office = Office::new();
     let first = office.asked("1", "Den").await;
     let second = office.asked("2", "Shed").await;
-    assert_eq!(office.state(first), Some(PermissionState::Over));
+    assert_eq!(office.shown(first), None, "it's over");
+    let outcome = office.asks("1", "Den").await.unwrap().outcome.unwrap();
+    assert_eq!(outcome.end, PermissionEnd::Over);
     assert_eq!(office.state(second), Some(PermissionState::Waiting));
     assert!(office.bell().unwrap().ends_with("Rename gpu-2 to Shed"));
 }
@@ -540,7 +544,8 @@ async fn each_write_counts_or_none_does() {
 async fn a_thread_can_only_ask_so_often() {
     let office = Office::new();
     for at in 0..500 {
-        office.asked(&at.to_string(), &format!("Den {at}")).await;
+        let id = office.asked(&at.to_string(), &format!("Den {at}")).await;
+        office.changes_row(id, |row| row["is_unanswered"] = json!(false));
     }
     let why = office.asks("next", "Den").await.unwrap_err();
     assert!(why.contains("too much"), "{why}");
@@ -548,7 +553,7 @@ async fn a_thread_can_only_ask_so_often() {
         .gateway
         .with(|core| core.view().read(|db| of_thread(db, office.thread)));
     assert_eq!(rows.unwrap().len(), 500);
-    assert_eq!(office.gateway.index().permissions.len(), 500);
+    assert_eq!(office.gateway.index().permissions.len(), 1);
 }
 
 #[tokio::test]
@@ -607,8 +612,192 @@ async fn no_worker_can_answer_a_request() {
     assert_eq!(office.state(id), Some(PermissionState::Waiting));
 }
 
+#[tokio::test]
+async fn asking_for_the_same_again_gives_back_the_request_that_waits() {
+    let office = Office::new();
+    let first = office.asks("1", "Den").await.unwrap();
+    let id = first.permission.unwrap();
+    for call in 2..20 {
+        assert_eq!(office.asks(&call.to_string(), "Den").await.unwrap(), first);
+    }
+    assert_eq!(office.state(id), Some(PermissionState::Waiting));
+    let rows = office
+        .gateway
+        .with(|core| core.view().read(|db| of_thread(db, office.thread)));
+    assert_eq!(rows.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_gets_no_answer_has_to_wait_after_five_requests() {
+    let mut office = Office::that_works();
+    let asks_five = async |office: &Office, round: &str| {
+        for at in 0..5 {
+            let call = format!("{round}{at}");
+            office.asked(&call, &format!("Den {call}")).await;
+        }
+        let why = office.asks(round, "Shed").await.unwrap_err();
+        assert!(why.contains("haven't answered yet"), "{why}");
+        let open = office.gateway.index().permissions;
+        let count = |state| open.values().filter(|its| its.state == state).count();
+        assert_eq!(count(PermissionState::Waiting), 1);
+        assert_eq!(count(PermissionState::Over), 0);
+    };
+    asks_five(&office, "a").await;
+    office.restarts();
+    office.asks("again", "Shed").await.unwrap_err();
+    office.works();
+    office.writes("One at a time").await;
+    asks_five(&office, "b").await;
+    let its = |its: &(PermissionId, PermissionRequest)| its.1.state == PermissionState::Waiting;
+    let mut all = office.gateway.index().permissions.into_iter();
+    let (id, _) = all.find(its).unwrap();
+    office.says_yes(id);
+    office.until(id, PermissionState::Done).await;
+    office.renames("gpu-2");
+    asks_five(&office, "c").await;
+}
+
+#[tokio::test]
+async fn replacing_a_request_doesnt_ring_again() {
+    let office = Office::that_rings();
+    let asks = async |at: u64| {
+        office.asked(&at.to_string(), &format!("Den {at}")).await;
+    };
+    assert_eq!(office.rings(asks(1)).await, 1);
+    for at in 2..5 {
+        assert_eq!(office.rings(asks(at)).await, 0);
+        assert!(office.bell().unwrap().ends_with(&format!("Den {at}")));
+    }
+}
+
+#[tokio::test]
+async fn what_was_held_back_comes_once_and_rings_only_if_it_didnt() {
+    let long_ago = crate::now_ms() - 3 * 24 * 60 * 60 * 1000;
+    let asked = |at_ms| {
+        let mut summary = later(|_| {});
+        let kind = EventKind::Asked {
+            id: QuestionId::made_at(1),
+            question: "Which one?".to_owned(),
+            choices: vec![],
+            pick: None,
+            blocks: false,
+            offer: None,
+        };
+        let seq = 10;
+        summary.apply(&Event { seq, at_ms, kind }).unwrap();
+        summary
+    };
+    let stuck = || {
+        later(|its| {
+            its.waits_for_you = Some(WaitsForYou::OutOfTurns);
+            its.waiting_since_ms = Some(crate::now_ms());
+        })
+    };
+    for (summary, came_first) in [
+        (asked(long_ago), false),
+        (asked(crate::now_ms()), true),
+        (stuck(), false),
+        (stuck(), true),
+    ] {
+        let office = Office::that_rings();
+        let comes = async || office.lists(office.thread, summary.clone());
+        if came_first {
+            assert_eq!(office.rings(comes()).await, 1);
+        }
+        let asks = async || {
+            office.asked("1", "Den").await;
+        };
+        assert_eq!(office.rings(asks()).await, 1);
+        assert_eq!(office.rings(comes()).await, 0, "it's held back");
+        assert!(office.bell().unwrap().contains("needs your permission"));
+        let id = *office.gateway.index().permissions.keys().next().unwrap();
+        let says_no = async || office.says_no(id).unwrap();
+        let rings = office.rings(says_no()).await;
+        assert_eq!(rings, usize::from(!came_first));
+        assert!(!office.bell().unwrap().contains("needs your permission"));
+    }
+}
+
+#[tokio::test]
+async fn whats_finished_rings_once_however_long_a_request_is_open() {
+    let mut office = Office::that_rings();
+    let finished = || {
+        let mut summary = later(|its| its.unread = Some(9));
+        summary.unread_because = Some("It ended.".to_owned());
+        summary
+    };
+    let comes = async || office.lists(office.thread, finished());
+    assert_eq!(office.rings(comes()).await, 1);
+    let id = office.asked("1", "Den").await;
+    office.says_no(id).unwrap();
+    office.works();
+    let (order, _) = office.hears_outcome().await;
+    let noted = async || {
+        office.has_noted(order, true);
+        office.until(id, None).await;
+    };
+    assert_eq!(office.rings(noted()).await, 0);
+    assert!(
+        office
+            .gateway
+            .index()
+            .notifications
+            .unread
+            .contains_key(&office.thread)
+    );
+}
+
+#[tokio::test]
+async fn only_a_message_written_after_the_no_lifts_it() {
+    let mut office = Office::that_works();
+    let first = MessageId::made_at(5);
+    office.sends(first, "Go on").await;
+    let id = office.asked("1", "Den").await;
+    office.says_no(id).unwrap();
+    office.sends(first, "Go on").await;
+    let why = office.asks("2", "Den").await.unwrap_err();
+    assert!(why.contains("they said no"), "a message from before: {why}");
+    let sent = tokio::spawn(office.message(MessageId::made_at(6), "Hm"));
+    let order = office.is_sent_a_message().await;
+    let why = Failure::from("it has no room");
+    office.worker.refuses(&office.gateway, order, why);
+    soon(sent).await.unwrap().unwrap_err();
+    let why = office.asks("2", "Den").await.unwrap_err();
+    assert!(why.contains("they said no"), "one that was refused: {why}");
+    office.sends(MessageId::made_at(3), "Try again").await;
+    let id = office.asked("2", "Den").await;
+    office.says_no(id).unwrap();
+    office.is_off();
+    let queued = MessageId::made_at(7);
+    soon(office.message(queued, "Once more")).await.unwrap();
+    let id = office.asked("3", "Den").await;
+    office.says_no(id).unwrap();
+    soon(office.message(queued, "Once more")).await.unwrap();
+    assert!(
+        office.asks("4", "Den").await.is_err(),
+        "it was queued before"
+    );
+}
+
+#[tokio::test]
+async fn the_log_keeps_the_name_a_device_had_when_it_said_yes() {
+    let office = Office::new();
+    let yes = office.asked("1", "Den").await;
+    office.says_yes(yes);
+    let laptop = office.laptop;
+    office.edits(|state| state.devices.get_mut(&laptop).unwrap().name = "attic".to_owned());
+    let lines = office.gateway.audited(20).unwrap();
+    let is_there = |words: &str| lines.iter().any(|its| its.what.contains(words));
+    assert!(is_there("do this from laptop: Rename gpu-2 to Den"));
+}
+
 impl Office {
     async fn takes_message(&mut self) {
+        let order = self.is_sent_a_message().await;
+        self.worker.answers(&self.gateway, order, &());
+    }
+
+    async fn is_sent_a_message(&mut self) -> u64 {
         let is_message = |what: &What| {
             matches!(
                 what,
@@ -618,21 +807,47 @@ impl Office {
                 })
             )
         };
-        let order = self.worker.is_asked(is_message).await;
-        self.worker.answers(&self.gateway, order, &());
+        self.worker.is_asked(is_message).await
     }
 
     async fn writes(&mut self, words: &str) {
+        self.sends(MessageId::made_at(1), words).await;
+    }
+
+    async fn sends(&mut self, id: MessageId, words: &str) {
+        let sent = tokio::spawn(self.message(id, words));
+        self.takes_message().await;
+        soon(sent).await.unwrap().unwrap();
+    }
+
+    fn message(&self, id: MessageId, words: &str) -> impl Future<Output = Result<()>> + use<> {
         let asked = SendMessage {
             thread: self.thread,
-            id: MessageId::made_at(1),
+            id,
             content: vec![Block::text(words)],
             seen: None,
         };
-        let sent = send_message(self.gateway.clone(), self.who(self.phone), asked);
-        let sent = tokio::spawn(sent);
-        self.takes_message().await;
-        soon(sent).await.unwrap().unwrap();
+        send_message(self.gateway.clone(), self.who(self.phone), asked)
+    }
+
+    fn that_rings() -> Self {
+        let office = Self::new();
+        office
+            .gateway
+            .core()
+            .view()
+            .devices_mut()
+            .opens(office.laptop);
+        office
+    }
+
+    async fn rings(&self, does: impl Future<Output = ()>) -> usize {
+        let (_, mut news) = self.gateway.news();
+        does.await;
+        self.gateway.tick(crate::now_ms());
+        let told = std::iter::from_fn(|| news.try_recv().ok());
+        told.filter(|(_, news)| matches!(news, News::Alert { .. }))
+            .count()
     }
 
     pub(super) async fn until_shown(

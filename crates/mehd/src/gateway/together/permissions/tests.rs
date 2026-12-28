@@ -27,7 +27,8 @@ use meh_link::{
         order,
         permissions::{
             ApprovePermission, ChangedPermission, DeclinePermission, FORMAT, GetPermission,
-            PermissionAnswer, PermissionQuestion, PermissionRequest, PermissionState, Question,
+            OutcomeReceipt, PermissionAnswer, PermissionQuestion, PermissionRequest,
+            PermissionState, Question,
         },
     },
     pairing::DeviceKind,
@@ -57,6 +58,8 @@ static PREPARED: AtomicUsize = AtomicUsize::new(0);
 struct RenameDevice {
     device: DeviceId,
     name: String,
+    #[serde(default)]
+    is_loud: bool,
 }
 
 impl GuardedAction for RenameDevice {
@@ -92,6 +95,10 @@ impl GuardedAction for RenameDevice {
         PREPARED.fetch_add(1, Ordering::SeqCst);
         match &*approval.action().name {
             "slow" => MAY_PREPARE.acquire().await.unwrap().forget(),
+            "fragile" => {
+                MAY_PREPARE.acquire().await.unwrap().forget();
+                return Err(Failure::from(BROKEN).into());
+            }
             "broken" => return Err(Failure::from(BROKEN).into()),
             _ => {}
         }
@@ -99,7 +106,7 @@ impl GuardedAction for RenameDevice {
     }
 
     fn apply(step: &mut Step, approval: Approval<Self>, (): ()) -> Result<Outcome> {
-        let Self { device, name } = approval.into_action();
+        let Self { device, name, .. } = approval.into_action();
         let says = format!("it's called {name} now");
         step.edit(|state| {
             state.devices.get_mut(&device).unwrap().name = name;
@@ -131,7 +138,13 @@ pub fn changes() -> Vec<Change> {
         if name == "?" {
             return Ok(Leads::Answers("Say which name.".to_owned()));
         }
-        Ok(Leads::Asks(AnyAction::new(&RenameDevice { device, name })))
+        let is_loud = false;
+        let action = RenameDevice {
+            device,
+            name,
+            is_loud,
+        };
+        Ok(Leads::Asks(AnyAction::new(&action)))
     };
     vec![Change::new::<RenameDevice, _, _>(
         ("rename_device", "Renames a device"),
@@ -237,6 +250,25 @@ impl Office {
         self.asks_with(self.thread, call, with).await
     }
 
+    fn changes_row(&self, id: PermissionId, change: impl FnOnce(&mut Value)) {
+        let id = id.to_string();
+        let saved = self.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                let its = "SELECT request FROM permissions WHERE id = ?1";
+                let row = step
+                    .tx()
+                    .query_row(its, [&id], |row| row.get::<_, String>(0));
+                let mut row: Value = serde_json::from_str(&row.unwrap()).unwrap();
+                change(&mut row);
+                let its = "UPDATE permissions SET request = ?2 WHERE id = ?1";
+                let changed = step.tx().execute(its, [&id, &row.to_string()]);
+                assert_eq!(changed.unwrap(), 1);
+                Ok(())
+            })
+        });
+        saved.unwrap();
+    }
+
     async fn asked(&self, call: &str, name: &str) -> PermissionId {
         self.asks(call, name).await.unwrap().permission.unwrap()
     }
@@ -280,7 +312,8 @@ impl Office {
             format,
         };
         let who = self.who(device);
-        at_once(approve_permission(self.gateway.clone(), who, asked))
+        let answer = at_once(approve_permission(self.gateway.clone(), who, asked))?;
+        Ok(answer.changed)
     }
 
     fn says_yes(&self, permission: PermissionId) {

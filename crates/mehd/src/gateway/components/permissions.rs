@@ -7,18 +7,20 @@ use crate::gateway::{
 };
 use meh_link::{
     answer::Failure,
-    api::{News, permissions::PermissionState},
+    api::permissions::{OutcomeReceipt, PermissionState},
 };
 use meh_proto::{
-    id::{PermissionId, ThreadId},
+    id::{MessageId, PermissionId, ThreadId},
     thread::Summary,
 };
 
 const MOST_FOR_A_THREAD: usize = 500;
-const REPLACED: &str = "a newer request replaced it";
+const MOST_UNANSWERED: usize = 5;
 const PUT_AWAY: &str = "the thread was archived first";
+const IS_GONE: &str = "the thread is gone";
 const A_SUBTHREAD: &str = "it became a subthread, and those can't ask";
 const TOO_MANY: &str = "this thread asked for too much already";
+const NO_ANSWER_YET: &str = "you asked for several things, and they haven't answered yet. Don't ask for anything else until they answer or write to you: do something else or end your turn";
 const IS_BEING_DONE: &str = "they said yes to your last request, and it's still being done. Ask again once you hear how it went";
 
 fn refused(why: impl Into<String>) -> GatewayError {
@@ -36,12 +38,16 @@ pub fn set_subthread(step: &mut Step, thread: ThreadId, is_one: bool) -> Result<
 }
 
 fn waiting_in(step: &Step, thread: ThreadId) -> Result<Option<StoredRequest>> {
-    let mut all = step.index().permissions.iter();
-    let its = all.find(|(_, its)| its.thread == thread && its.state == PermissionState::Waiting);
-    let Some((id, _)) = its else {
-        return Ok(None);
-    };
-    Ok(permissions::one(step.tx(), *id)?)
+    let all = step.index().permissions.iter();
+    let may_wait = [PermissionState::Waiting, PermissionState::Unknown];
+    let its = all.filter(|(_, its)| its.thread == thread && may_wait.contains(&its.state));
+    for (id, _) in its {
+        let its = permissions::one(step.tx(), *id)?;
+        if let Some(its) = its.filter(|its| its.state() == PermissionState::Waiting) {
+            return Ok(Some(its));
+        }
+    }
+    Ok(None)
 }
 
 pub fn opens(step: &mut Step, action: &AnyAction, new: &StoredRequest) -> Result<()> {
@@ -61,38 +67,96 @@ pub fn opens(step: &mut Step, action: &AnyAction, new: &StoredRequest) -> Result
             no.title()
         )));
     }
+    if all.iter().filter(|its| its.is_unanswered()).count() >= MOST_UNANSWERED {
+        return Err(refused(NO_ANSWER_YET));
+    }
     for mut its in all {
         if its.state() == PermissionState::Waiting {
-            its.is_over(REPLACED);
+            its.is_replaced();
             its.save(step)?;
         }
     }
     new.save(step)
 }
 
-pub fn may_ask_again(step: &mut Step, thread: ThreadId) -> Result<()> {
-    for mut its in permissions::of_thread(step.tx(), thread)? {
-        if its.may_be_asked_again() {
+fn changes_each(step: &mut Step, thread: ThreadId, change: fn(&mut StoredRequest)) -> Result<()> {
+    for before in permissions::of_thread(step.tx(), thread)? {
+        let mut its = before.clone();
+        change(&mut its);
+        if its != before {
             its.save(step)?;
         }
     }
     Ok(())
 }
 
+pub fn is_answered(step: &mut Step, thread: ThreadId) -> Result<()> {
+    changes_each(step, thread, StoredRequest::is_answered)
+}
+
+pub fn is_refused(step: &mut Step, thread: ThreadId) -> Result<()> {
+    is_answered(step, thread)?;
+    Ok(permissions::refuse_messages(step.tx(), thread)?)
+}
+
+pub fn is_known_message(view: &View, thread: ThreadId, message: MessageId) -> Result<bool> {
+    Ok(view
+        .read(|db| permissions::is_before_refusal(db, thread, message))?
+        .is_some())
+}
+
+pub fn message_arrives(step: &mut Step, thread: ThreadId, message: MessageId) -> Result<()> {
+    Ok(permissions::add_message(step.tx(), thread, message)?)
+}
+
+pub fn message_is_accepted(step: &mut Step, thread: ThreadId, message: MessageId) -> Result<()> {
+    message_arrives(step, thread, message)?;
+    match permissions::is_before_refusal(step.tx(), thread, message)? {
+        Some(false) => changes_each(step, thread, StoredRequest::may_be_asked_again),
+        Some(true) | None => Ok(()),
+    }
+}
+
+pub fn waits_again(step: &mut Step, request: &mut StoredRequest, why: &str) -> Result<()> {
+    request.waits_again(why);
+    let thread = request.thread();
+    let is_below = permissions::is_subthread(step.tx(), thread)?;
+    let ends = match step.index().threads.get(&thread) {
+        Some(listed) => cant_ask(&listed.summary, is_below),
+        None => Some(IS_GONE),
+    };
+    if let Some(why) = ends {
+        request.is_over(why);
+    }
+    Ok(())
+}
+
+fn cant_ask(summary: &Summary, is_below: bool) -> Option<&'static str> {
+    match summary.archived {
+        Some(_) => Some(PUT_AWAY),
+        None if is_below || summary.parent.is_some() => Some(A_SUBTHREAD),
+        None => None,
+    }
+}
+
 pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<Vec<StoredRequest>> {
     let mut changed = vec![];
-    for Turned { thread, now, .. } in turned {
+    for Turned {
+        thread,
+        before,
+        now,
+    } in turned
+    {
         let is_below = now.summary.parent.is_some();
         if is_below && !permissions::is_subthread(step.tx(), *thread)? {
             set_subthread(step, *thread, true)?;
         }
-        for id in settled_by(step, *thread, &now.summary) {
+        let named = before.as_ref().and_then(|its| its.summary.permission);
+        if let Some(id) = named.filter(|_| now.summary.permission != named) {
             changed.extend(is_settled(step, id)?);
         }
-        let why = match now.summary.archived {
-            Some(_) => PUT_AWAY,
-            None if is_below => A_SUBTHREAD,
-            None => continue,
+        let Some(why) = cant_ask(&now.summary, is_below) else {
+            continue;
         };
         if let Some(mut its) = waiting_in(step, *thread)? {
             its.is_over(why);
@@ -101,18 +165,6 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<Vec<StoredR
         }
     }
     Ok(changed)
-}
-
-fn settled_by(step: &Step, thread: ThreadId, summary: &Summary) -> Vec<PermissionId> {
-    let all = step.index().permissions.iter();
-    let its = all.filter(|(id, its)| {
-        let has_ended = !matches!(
-            its.state,
-            PermissionState::Waiting | PermissionState::Approved
-        );
-        its.thread == thread && has_ended && summary.permission != Some(**id)
-    });
-    its.map(|(id, _)| *id).collect()
 }
 
 fn is_settled(step: &mut Step, id: PermissionId) -> Result<Option<StoredRequest>> {
@@ -128,22 +180,24 @@ fn is_settled(step: &mut Step, id: PermissionId) -> Result<Option<StoredRequest>
 pub fn thread_is_gone(step: &mut Step, thread: ThreadId) -> Result<()> {
     for its in permissions::of_thread(step.tx(), thread)? {
         if its.state() != PermissionState::Approved {
-            permissions::forget(step.tx(), its.id())?;
+            its.goes(step)?;
         }
     }
-    Ok(())
+    Ok(permissions::forget_messages(step.tx(), thread)?)
 }
 
-pub fn is_delivered(step: &mut Step, id: PermissionId) -> Result<Option<StoredRequest>> {
+pub fn is_delivered(
+    step: &mut Step,
+    id: PermissionId,
+    receipt: OutcomeReceipt,
+) -> Result<Option<StoredRequest>> {
     let its = permissions::one(step.tx(), id)?;
     let Some(mut its) = its.filter(|its| its.outcome().is_some()) else {
         return Ok(None);
     };
-    let listed = step.index().threads.get(&its.thread());
-    let still_names_it = listed.is_some_and(|its| its.summary.permission == Some(id));
-    match still_names_it {
-        true => its.is_told(step.now_ms()),
-        false => its.is_settled(),
+    match receipt.is_noted {
+        true => its.is_settled(),
+        false => its.is_told(step.now_ms()),
     }
     its.save(step)?;
     Ok(Some(its))
@@ -154,10 +208,8 @@ pub fn gives_up(step: &mut Step, id: PermissionId) -> Result<Option<StoredReques
 }
 
 pub fn is_forgotten(step: &mut Step, id: PermissionId) -> Result<()> {
-    permissions::forget(step.tx(), id)?;
-    step.show(News::Permission {
-        permission: id,
-        request: None,
-    });
-    Ok(())
+    match permissions::one(step.tx(), id)? {
+        Some(its) => its.goes(step),
+        None => Ok(()),
+    }
 }

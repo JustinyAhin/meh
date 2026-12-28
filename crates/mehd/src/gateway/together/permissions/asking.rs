@@ -1,5 +1,5 @@
 use super::{
-    changes::{action_called, change_called},
+    changes::{action_called, change_called, is_unreadable},
     opened, refused,
 };
 use crate::{
@@ -7,7 +7,7 @@ use crate::{
         Core, Gateway, GatewayError, Result, View,
         components::permissions::is_subthread,
         shared::permissions::{
-            AnyAction, Asked, Leads, Look, Moot, StoredRequest, asker, by_call, sentence,
+            AnyAction, Asked, Leads, Look, Moot, StoredRequest, asker, by_call, of_thread, sentence,
         },
     },
     now_ms,
@@ -15,6 +15,7 @@ use crate::{
 use meh_link::api::{
     ask,
     permissions::{PermissionAnswer, PermissionState},
+    work::Kind,
 };
 use meh_proto::id::{ProjectId, ThreadId};
 
@@ -23,19 +24,20 @@ const NO_CALL: &str = "a request needs the ID of its tool call";
 const FROM_A_SUBTHREAD: &str = "a subthread can't ask for permission. Say in your result what's needed, and the thread above can ask";
 const IS_ARCHIVED: &str = "this thread is archived";
 const THEY_WERE_ASKED: &str = "They've been asked, and may answer much later. You'll hear how it went, so do something else or end your turn.";
+const NEEDS_A_NEWER_GATEWAY: &str = "An earlier request of yours is kept, but the gateway needs a newer meh to go on with it. Don't ask for anything else: do something else or end your turn.";
 const ITS_BEING_DONE: &str = "They said yes, and it's being done. You'll hear how it went.";
 
-fn answer(view: &View, request: &StoredRequest) -> PermissionAnswer {
+fn answer(view: &mut View, request: &StoredRequest) -> PermissionAnswer {
     let title = request.title();
     let agent = asker(view.index(), request.thread()).agent;
-    let outcome = request.outcome().cloned();
-    let for_the_agent = match request.state() {
-        PermissionState::Waiting => format!("{THEY_WERE_ASKED} What for: {title}."),
-        PermissionState::Approved => ITS_BEING_DONE.to_owned(),
-        _ => outcome
-            .as_ref()
-            .map(|its| its.for_the_agent.clone())
-            .unwrap_or_default(),
+    let can_be_taken_back = request.waits_for_its_delivery()
+        && view.work(|work| work.is_held(Kind::PermissionOutcomes));
+    let outcome = request.outcome().filter(|_| !can_be_taken_back).cloned();
+    let for_the_agent = match (&outcome, request.state()) {
+        (Some(outcome), _) => outcome.for_the_agent.clone(),
+        (None, _) if is_unreadable(request) => NEEDS_A_NEWER_GATEWAY.to_owned(),
+        (None, PermissionState::Approved) => ITS_BEING_DONE.to_owned(),
+        (None, _) => format!("{THEY_WERE_ASKED} What for: {title}."),
     };
     PermissionAnswer {
         permission: Some(request.id()),
@@ -54,7 +56,7 @@ fn answered(for_the_agent: String) -> PermissionAnswer {
     }
 }
 
-fn known(view: &View, thread: ThreadId, call: &str) -> Result<Option<PermissionAnswer>> {
+fn known(view: &mut View, thread: ThreadId, call: &str) -> Result<Option<PermissionAnswer>> {
     let request = view.read(|db| by_call(db, thread, call))?;
     Ok(request.map(|its| answer(view, &its)))
 }
@@ -83,8 +85,8 @@ pub async fn ask(gateway: &Gateway, asked: ask::Permission) -> Result<Permission
         return Err(refused(NO_CALL));
     }
     let project = gateway.with(|core| {
-        let view = core.view();
-        match known(&view, thread, &call)? {
+        let mut view = core.view();
+        match known(&mut view, thread, &call)? {
             Some(answer) => Ok(Err(answer)),
             None => may_ask(&view, thread).map(Ok),
         }
@@ -106,11 +108,22 @@ fn asks(
     (thread, call): (ThreadId, String),
     action: AnyAction,
 ) -> Result<PermissionAnswer> {
-    let view = core.view();
-    if let Some(answer) = known(&view, thread, &call)? {
+    let mut view = core.view();
+    if let Some(answer) = known(&mut view, thread, &call)? {
         return Ok(answer);
     }
     may_ask(&view, thread)?;
+    let mut open = view.read(|db| of_thread(db, thread))?;
+    open.retain(StoredRequest::is_open);
+    if open.iter().any(is_unreadable) {
+        return Err(refused(NEEDS_A_NEWER_GATEWAY));
+    }
+    let mut waiting = open
+        .iter()
+        .filter(|its| its.state() == PermissionState::Waiting);
+    if let Some(same) = waiting.find(|its| its.is_for(&action)) {
+        return Ok(answer(&mut view, same));
+    }
     let kind = action_called(action.name()).ok_or_else(|| refused("nothing does that"))?;
     let prompt = match (kind.prompt)(action.values(), &view)? {
         Ok(prompt) => prompt,
@@ -129,5 +142,5 @@ fn asks(
     };
     let request = StoredRequest::new(asked, action.clone(), &prompt);
     opened(core, &action, &request)?;
-    Ok(answer(&core.view(), &request))
+    Ok(answer(&mut core.view(), &request))
 }

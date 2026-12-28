@@ -9,7 +9,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     event::PermissionEnd,
-    id::{DeviceId, PermissionId, ThreadId},
+    id::{DeviceId, MessageId, PermissionId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
@@ -25,11 +25,19 @@ pub const TABLES: &str = "CREATE TABLE permissions (
      ) STRICT, WITHOUT ROWID;
      CREATE UNIQUE INDEX permissions_by_call ON permissions (thread, call);
      CREATE INDEX open_permissions ON permissions (id) WHERE is_open = 1;
+     CREATE TABLE client_messages (
+         thread TEXT NOT NULL,
+         id TEXT NOT NULL,
+         is_before_refusal INTEGER NOT NULL,
+         PRIMARY KEY (thread, id)
+     ) STRICT, WITHOUT ROWID;
      CREATE TABLE subthreads (thread TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
      INSERT INTO subthreads SELECT id FROM threads
          WHERE iif(json_valid(listed), listed ->> '$.summary.parent', NULL) IS NOT NULL;";
 
 const DO_IT_THERE: &str = "Review it in the desktop app.";
+const REPLACED: &str = "a newer request replaced it";
+const UNREADABLE: &str = "A request for your permission";
 const ALLOWED: &str = "You allowed this";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,6 +52,10 @@ enum Progress {
         outcome: PermissionOutcome,
         delivery: Delivery,
         is_refused: bool,
+    },
+    #[serde(skip)]
+    Unreadable {
+        is_open: bool,
     },
 }
 
@@ -71,6 +83,9 @@ struct Row {
     declined: String,
     asked_ms: u64,
     trouble: Option<String>,
+    revision: u32,
+    is_unanswered: bool,
+    is_replaced: bool,
     progress: Progress,
 }
 
@@ -123,6 +138,9 @@ impl StoredRequest {
             declined: String::new(),
             asked_ms,
             trouble: None,
+            revision: 0,
+            is_unanswered: true,
+            is_replaced: false,
             progress: Progress::Waiting,
         });
         its.is_now(prompt);
@@ -153,10 +171,23 @@ impl StoredRequest {
         &self.0.values
     }
 
+    pub fn revision(&self) -> u32 {
+        self.0.revision
+    }
+
+    pub fn is_unanswered(&self) -> bool {
+        self.0.is_unanswered
+    }
+
+    pub fn is_for(&self, action: &AnyAction) -> bool {
+        self.0.action == action.name && self.0.values == action.values
+    }
+
     pub fn state(&self) -> PermissionState {
         match &self.0.progress {
             Progress::Waiting => PermissionState::Waiting,
             Progress::Approved { .. } => PermissionState::Approved,
+            Progress::Unreadable { .. } => PermissionState::Unknown,
             Progress::Ended { outcome, .. } => match outcome.end {
                 PermissionEnd::Done => PermissionState::Done,
                 PermissionEnd::Declined => PermissionState::Declined,
@@ -168,13 +199,21 @@ impl StoredRequest {
     pub fn outcome(&self) -> Option<&PermissionOutcome> {
         match &self.0.progress {
             Progress::Ended { outcome, .. } => Some(outcome),
-            Progress::Waiting | Progress::Approved { .. } => None,
+            _ => None,
         }
     }
 
     pub fn is_open(&self) -> bool {
-        let over = Delivery::Over;
-        !matches!(self.0.progress, Progress::Ended { delivery, .. } if delivery == over)
+        match self.0.progress {
+            Progress::Ended { delivery, .. } => delivery != Delivery::Over,
+            Progress::Unreadable { is_open } => is_open,
+            Progress::Waiting | Progress::Approved { .. } => true,
+        }
+    }
+
+    pub fn waits_for_its_delivery(&self) -> bool {
+        let pending = Delivery::Pending;
+        matches!(self.0.progress, Progress::Ended { delivery, .. } if delivery == pending)
     }
 
     pub fn is_refusal_of(&self, action: &AnyAction) -> bool {
@@ -183,7 +222,7 @@ impl StoredRequest {
     }
 
     pub fn is_now(&mut self, prompt: &Prompt) {
-        self.0.format = prompt.format();
+        self.0.format = prompt.question.format();
         self.0.title.clone_from(&prompt.title);
         self.0.doing.clone_from(&prompt.doing);
         self.0.done.clone_from(&prompt.done);
@@ -210,7 +249,13 @@ impl StoredRequest {
                 ),
                 renews_agent: false,
             });
+            self.0.is_unanswered = false;
         }
+    }
+
+    pub fn is_replaced(&mut self) {
+        self.is_over(REPLACED);
+        self.0.is_replaced = true;
     }
 
     pub fn is_over(&mut self, why: &str) {
@@ -220,7 +265,8 @@ impl StoredRequest {
     }
 
     pub fn is_moot(&mut self, moot: &Moot) {
-        if self.outcome().is_some() {
+        let state = self.state();
+        if !matches!(state, PermissionState::Waiting | PermissionState::Approved) {
             return;
         }
         self.ends(match moot {
@@ -240,6 +286,7 @@ impl StoredRequest {
     pub fn waits_again(&mut self, why: &str) {
         if self.state() == PermissionState::Approved {
             self.0.trouble = Some(sentence(why));
+            self.0.revision += 1;
             self.0.progress = Progress::Waiting;
         }
     }
@@ -255,7 +302,9 @@ impl StoredRequest {
     }
 
     pub fn is_told(&mut self, now_ms: u64) {
-        if let Progress::Ended { delivery, .. } = &mut self.0.progress {
+        if let Progress::Ended { delivery, .. } = &mut self.0.progress
+            && *delivery == Delivery::Pending
+        {
             *delivery = Delivery::Told { at_ms: now_ms };
         }
     }
@@ -266,10 +315,14 @@ impl StoredRequest {
         }
     }
 
-    pub fn may_be_asked_again(&mut self) -> bool {
-        match &mut self.0.progress {
-            Progress::Ended { is_refused, .. } => std::mem::take(is_refused),
-            Progress::Waiting | Progress::Approved { .. } => false,
+    pub fn is_answered(&mut self) {
+        self.0.is_unanswered = false;
+    }
+
+    pub fn may_be_asked_again(&mut self) {
+        self.is_answered();
+        if let Progress::Ended { is_refused, .. } = &mut self.0.progress {
+            *is_refused = false;
         }
     }
 
@@ -301,7 +354,7 @@ impl StoredRequest {
     pub(super) fn approved_hash(&self) -> Option<&str> {
         match &self.0.progress {
             Progress::Approved { hash, .. } => Some(hash),
-            Progress::Waiting | Progress::Ended { .. } => None,
+            _ => None,
         }
     }
 
@@ -312,6 +365,7 @@ impl StoredRequest {
     ) -> ApprovedRequest {
         let by = approval.by;
         self.0.trouble = None;
+        self.0.is_unanswered = false;
         self.0.progress = Progress::Approved { by, hash };
         ApprovedRequest(self)
     }
@@ -325,6 +379,7 @@ impl StoredRequest {
             ),
             Progress::Approved { .. } => (row.doing.clone(), ALLOWED.to_owned()),
             Progress::Ended { outcome, .. } => (row.title.clone(), outcome.note.clone()),
+            Progress::Unreadable { .. } => (row.title.clone(), String::new()),
         };
         PermissionRequest {
             thread: row.thread,
@@ -339,8 +394,26 @@ impl StoredRequest {
         }
     }
 
+    pub fn shown_as_unreadable(&self, agent: &str, why: &str) -> PermissionRequest {
+        PermissionRequest {
+            state: PermissionState::Unknown,
+            title: self.0.title.clone(),
+            says: sentence(why),
+            trouble: None,
+            ..self.shown(agent)
+        }
+    }
+
     pub fn save(&self, step: &mut Step) -> Result<()> {
         let row = &self.0;
+        if self.state() == PermissionState::Unknown {
+            return Ok(());
+        }
+        let is_kept = self.state() == PermissionState::Approved
+            || step.index().threads.contains_key(&row.thread);
+        if !is_kept {
+            return self.goes(step);
+        }
         step.tx()
             .execute(
                 "INSERT INTO permissions (id, thread, call, is_open, request)
@@ -358,10 +431,23 @@ impl StoredRequest {
             .map_err(crate::gateway::StoreError::from)?;
         let listed = step.index().threads.get(&row.thread);
         let agent = listed.map(|its| super::prompted::agent_name(step.index(), its));
-        let request = agent.filter(|_| self.is_open());
+        let request = agent.filter(|_| self.is_listed());
         step.show(News::Permission {
             permission: row.id,
             request: request.map(|agent| Box::new(self.shown(&agent))),
+        });
+        Ok(())
+    }
+
+    pub fn is_listed(&self) -> bool {
+        self.is_open() && !self.0.is_replaced
+    }
+
+    pub fn goes(&self, step: &mut Step) -> Result<()> {
+        forget(step.tx(), self.id())?;
+        step.show(News::Permission {
+            permission: self.id(),
+            request: None,
         });
         Ok(())
     }
@@ -371,6 +457,10 @@ impl ApprovedRequest {
     #[cfg(test)]
     pub fn id(&self) -> PermissionId {
         self.0.id()
+    }
+
+    pub fn title(&self) -> &str {
+        self.0.title()
     }
 
     pub fn save(&self, step: &mut Step) -> Result<()> {
@@ -386,23 +476,67 @@ pub(super) fn is_done(step: &mut Step, id: PermissionId, outcome: &Outcome) -> R
     Ok(())
 }
 
-fn read(text: String) -> Option<StoredRequest> {
+struct Kept {
+    id: PermissionId,
+    thread: ThreadId,
+    call: String,
+    is_open: bool,
+    request: Option<String>,
+}
+
+fn read(kept: Kept) -> StoredRequest {
+    let text = kept.request.unwrap_or_default();
     match parse(&text) {
-        Ok(row) => Some(StoredRequest(row)),
+        Ok(row) => StoredRequest(row),
         Err(error) => {
-            tracing::warn!("exception.message" = %error, "left a permission request that can't be read");
-            None
+            tracing::warn!("exception.message" = %error, "kept a permission request that can't be read");
+            let known: Value = parse(&text).unwrap_or_default();
+            let text = |name: &str| known[name].as_str().map(str::to_owned);
+            StoredRequest(Row {
+                id: kept.id,
+                thread: kept.thread,
+                call: kept.call,
+                action: text("action").unwrap_or_default(),
+                values: Value::Null,
+                subject: text("subject").unwrap_or_default(),
+                scopes: BTreeSet::new(),
+                format: 0,
+                title: text("title").unwrap_or_else(|| UNREADABLE.to_owned()),
+                doing: String::new(),
+                done: String::new(),
+                declined: String::new(),
+                asked_ms: known["asked_ms"].as_u64().unwrap_or_default(),
+                trouble: None,
+                revision: 0,
+                is_unanswered: false,
+                is_replaced: false,
+                progress: Progress::Unreadable {
+                    is_open: kept.is_open,
+                },
+            })
         }
     }
 }
 
 fn all(db: &Connection, which: &str, of: &[&str]) -> Stored<Vec<StoredRequest>> {
-    let mut query = db.prepare(&format!("SELECT request FROM permissions WHERE {which}"))?;
+    let sql = format!("SELECT id, thread, call, is_open, request FROM permissions WHERE {which}");
+    let mut query = db.prepare(&sql)?;
     let rows = query.query_map(rusqlite::params_from_iter(of), |row| {
-        Ok(row.get_ref(0)?.as_str().map(str::to_owned).ok())
+        let (id, thread) = (row.get::<_, String>(0)?, row.get::<_, String>(1)?);
+        let its = id.parse().ok().zip(thread.parse().ok());
+        let Some((id, thread)) = its else {
+            return Ok(None);
+        };
+        Ok(Some(Kept {
+            id,
+            thread,
+            call: row.get(2)?,
+            is_open: row.get(3)?,
+            request: row.get_ref(4)?.as_str().map(str::to_owned).ok(),
+        }))
     })?;
-    let rows: Vec<Option<String>> = rows.collect::<rusqlite::Result<_>>()?;
-    Ok(rows.into_iter().flatten().filter_map(read).collect())
+    let rows: Vec<Option<Kept>> = rows.collect::<rusqlite::Result<_>>()?;
+    Ok(rows.into_iter().flatten().map(read).collect())
 }
 
 pub fn one(db: &Connection, id: PermissionId) -> Stored<Option<StoredRequest>> {
@@ -422,7 +556,7 @@ pub fn open(db: &Connection) -> Stored<Vec<StoredRequest>> {
     all(db, "is_open = 1 ORDER BY id", &[])
 }
 
-pub fn forget(db: &Connection, id: PermissionId) -> Stored<()> {
+fn forget(db: &Connection, id: PermissionId) -> Stored<()> {
     db.execute("DELETE FROM permissions WHERE id = ?1", [id.to_string()])?;
     Ok(())
 }
@@ -439,5 +573,34 @@ pub fn set_subthread(db: &Connection, thread: ThreadId, is_one: bool) -> Stored<
         false => "DELETE FROM subthreads WHERE thread = ?1",
     };
     db.execute(change, [thread.to_string()])?;
+    Ok(())
+}
+
+pub fn add_message(db: &Connection, thread: ThreadId, message: MessageId) -> Stored<()> {
+    let its = "INSERT INTO client_messages (thread, id, is_before_refusal) VALUES (?1, ?2, 0)
+         ON CONFLICT DO NOTHING";
+    db.execute(its, [thread.to_string(), message.to_string()])?;
+    Ok(())
+}
+
+pub fn is_before_refusal(
+    db: &Connection,
+    thread: ThreadId,
+    message: MessageId,
+) -> Stored<Option<bool>> {
+    let its = "SELECT is_before_refusal FROM client_messages WHERE thread = ?1 AND id = ?2";
+    let of = [thread.to_string(), message.to_string()];
+    Ok(db.query_row(its, of, |row| row.get(0)).optional()?)
+}
+
+pub fn refuse_messages(db: &Connection, thread: ThreadId) -> Stored<()> {
+    let its = "UPDATE client_messages SET is_before_refusal = 1 WHERE thread = ?1";
+    db.execute(its, [thread.to_string()])?;
+    Ok(())
+}
+
+pub fn forget_messages(db: &Connection, thread: ThreadId) -> Stored<()> {
+    let its = "DELETE FROM client_messages WHERE thread = ?1";
+    db.execute(its, [thread.to_string()])?;
     Ok(())
 }

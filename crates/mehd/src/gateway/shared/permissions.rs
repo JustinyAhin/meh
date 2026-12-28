@@ -3,24 +3,27 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
-pub use prompted::{asker, hash, sentence};
+pub use prompted::{asker, sentence};
 pub use stored::{
-    ApprovedRequest, Asked, StoredRequest, TABLES, by_call, forget, is_subthread, of_thread, one,
-    open, set_subthread,
+    ApprovedRequest, Asked, StoredRequest, TABLES, add_message, by_call, forget_messages,
+    is_before_refusal, is_subthread, of_thread, one, open, refuse_messages, set_subthread,
 };
 
 use super::access::Caller;
 use crate::gateway::{Gateway, Part, Result, Step, View};
 use meh_link::{
+    answer::Failure,
     api::{
         Scope,
-        permissions::{PermissionState, Question},
+        permissions::{ApprovePermission, PermissionQuestion, PermissionState, Question},
     },
     shared::{State, setting::CantSet},
 };
 use meh_proto::id::{DeviceId, PermissionId};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
+
+const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
 
 pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
     const NAME: &'static str;
@@ -95,6 +98,12 @@ impl AnyAction {
     }
 }
 
+pub enum Approved {
+    Is(ApprovedRequest),
+    Changed(PermissionQuestion),
+    Moot(Moot),
+}
+
 pub enum Leads {
     Asks(AnyAction),
     Answers(String),
@@ -160,18 +169,61 @@ fn checked<A: GuardedAction>(
     })
 }
 
+fn action_of<A: GuardedAction>(request: &StoredRequest) -> Result<A> {
+    let action = serde_json::from_value(request.values().clone()).ok();
+    let action = action.filter(|_| request.action() == A::NAME);
+    Ok(action.ok_or(CantSet::Gone("request"))?)
+}
+
+pub fn question<A: GuardedAction>(
+    view: &View,
+    request: &StoredRequest,
+) -> Result<std::result::Result<PermissionQuestion, Moot>> {
+    let action = action_of::<A>(request)?;
+    let prompt = action.prompt(view);
+    Ok(prompt.map(|its| shown(view, request, &action, its)))
+}
+
+fn shown<A: GuardedAction>(
+    view: &View,
+    request: &StoredRequest,
+    action: &A,
+    prompt: Prompt,
+) -> PermissionQuestion {
+    let prompt = prompt.asked_by(asker(view.index(), request.thread()));
+    PermissionQuestion {
+        hash: prompted::hash(action, request.revision(), &prompt),
+        format: prompt.question.format(),
+        question: prompt.question,
+    }
+}
+
 pub fn approve<A: GuardedAction>(
     view: &View,
     caller: &Caller,
     request: &StoredRequest,
-    prompt: &Prompt,
-) -> Result<ApprovedRequest> {
-    let is_it = request.action() == A::NAME && request.state() == PermissionState::Waiting;
-    let action = serde_json::from_value(request.values().clone()).ok();
-    let action: A = action.filter(|_| is_it).ok_or(CantSet::Gone("request"))?;
-    let approval = checked(view, caller, action, Some(request.id()))?;
-    let hash = prompted::hash_of::<A>(request.values(), prompt);
-    Ok(request.clone().with_approval(&approval, hash))
+    asked: &ApprovePermission,
+) -> Result<Approved> {
+    let is_it = asked.permission == request.id() && request.state() == PermissionState::Waiting;
+    if !is_it {
+        return Err(CantSet::Gone("request").into());
+    }
+    let approval = checked(view, caller, action_of::<A>(request)?, Some(request.id()))?;
+    let action = approval.action();
+    let prompt = match action.prompt(view) {
+        Ok(prompt) => prompt,
+        Err(moot) => return Ok(Approved::Moot(moot)),
+    };
+    let hash = prompted::hash(action, request.revision(), &prompt);
+    let now = shown(view, request, action, prompt);
+    if asked.format < now.format {
+        return Err(Failure::from(TOO_OLD_TO_SHOW).into());
+    }
+    if asked.hash != now.hash {
+        return Ok(Approved::Changed(now));
+    }
+    let request = request.clone().with_approval(&approval, hash);
+    Ok(Approved::Is(request))
 }
 
 pub fn approved<A: GuardedAction>(view: &View, id: PermissionId) -> Result<Option<Approval<A>>> {
@@ -195,12 +247,14 @@ pub fn no_longer_applies<A: GuardedAction>(
         return Ok(None);
     };
     let request = view.read(|db| one(db, id))?;
-    let approved = request.as_ref().and_then(StoredRequest::approved_hash);
     Ok(match approval.action.prompt(view) {
         Err(moot) => Some(Applied::Moot(moot)),
         Ok(now) => {
-            let now = prompted::hash_of::<A>(&serde_json::json!(approval.action), &now);
-            (approved != Some(&*now)).then_some(Applied::Changed)
+            let is_same = request.is_some_and(|its| {
+                let now = prompted::hash(&approval.action, its.revision(), &now);
+                its.approved_hash() == Some(&*now)
+            });
+            (!is_same).then_some(Applied::Changed)
         }
     })
 }

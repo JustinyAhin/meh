@@ -65,20 +65,41 @@ fn rename() -> Rename {
     }
 }
 
-fn asked(view: &View) -> (StoredRequest, Prompt) {
+fn asked(view: &View) -> StoredRequest {
     let prompt = rename().prompt(view).unwrap();
     let asked = Asked {
         thread: ThreadId::made_at(1),
         call: "1".to_owned(),
         asked_ms: 1,
     };
-    let request = StoredRequest::new(asked, AnyAction::new(&rename()), &prompt);
-    (request, prompt)
+    StoredRequest::new(asked, AnyAction::new(&rename()), &prompt)
 }
 
 fn says_yes(view: &View, caller: &Caller) -> Result<ApprovedRequest> {
-    let (request, prompt) = asked(view);
-    approve::<Rename>(view, caller, &request, &prompt)
+    let request = asked(view);
+    let looked = looked(view, &request);
+    says_yes_to(view, caller, &request, &looked)
+}
+
+fn says_yes_to(
+    view: &View,
+    caller: &Caller,
+    request: &StoredRequest,
+    looked: &ApprovePermission,
+) -> Result<ApprovedRequest> {
+    match approve::<Rename>(view, caller, request, looked)? {
+        Approved::Is(approved) => Ok(approved),
+        _ => panic!("it asks again"),
+    }
+}
+
+fn looked(view: &View, request: &StoredRequest) -> ApprovePermission {
+    let question = question::<Rename>(view, request).unwrap().unwrap();
+    ApprovePermission {
+        permission: request.id(),
+        hash: question.hash,
+        format: question.format,
+    }
 }
 
 #[test]
@@ -273,7 +294,8 @@ fn a_yes_comes_only_from_a_row_that_says_so_for_that_action() {
     let laptop = joins(&bench.gateway, 9, "laptop", DeviceKind::App);
     let caller = bench.gateway.lets_in(laptop, &[Scope::Admin]).unwrap();
     bench.gateway.with(|core| {
-        let (request, prompt) = asked(&core.view());
+        let request = asked(&core.view());
+        let looked = looked(&core.view(), &request);
         let id = request.id();
         let saves = |core: &mut Core, its: &StoredRequest| {
             let save = core.save(While::ItsTheGateway, Keep::ForSure, |step| its.save(step));
@@ -283,9 +305,9 @@ fn a_yes_comes_only_from_a_row_that_says_so_for_that_action() {
         assert!(yes(core).is_none(), "nobody asked");
         saves(core, &request);
         assert!(yes(core).is_none(), "nobody said yes");
-        let wrong = approve::<Other>(&core.view(), &caller, &request, &prompt);
+        let wrong = approve::<Other>(&core.view(), &caller, &request, &looked);
         assert!(wrong.is_err(), "it asks for something else");
-        let its = approve::<Rename>(&core.view(), &caller, &request, &prompt).unwrap();
+        let its = says_yes_to(&core.view(), &caller, &request, &looked).unwrap();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| its.save(step))
             .unwrap();
         assert_eq!(yes(core).unwrap().action(), &rename());
@@ -294,9 +316,27 @@ fn a_yes_comes_only_from_a_row_that_says_so_for_that_action() {
         its.waits_again("it changed");
         saves(core, &its);
         assert!(yes(core).is_none(), "it asks again");
+        let again = approve::<Rename>(&core.view(), &caller, &its, &looked).unwrap();
+        assert!(matches!(again, Approved::Changed(_)), "that yes was used");
         its.is_declined();
         saves(core, &its);
         assert!(yes(core).is_none(), "somebody said no");
-        assert!(approve::<Rename>(&core.view(), &caller, &its, &prompt).is_err());
+        assert!(approve::<Rename>(&core.view(), &caller, &its, &looked).is_err());
+    });
+}
+
+#[test]
+fn whats_done_for_a_thread_thats_gone_leaves_no_request_at_once() {
+    let bench = Bench::new();
+    let laptop = joins(&bench.gateway, 9, "laptop", DeviceKind::App);
+    let caller = bench.gateway.lets_in(laptop, &[Scope::Admin]).unwrap();
+    bench.gateway.with(|core| {
+        let its = says_yes(&core.view(), &caller).unwrap();
+        let id = its.id();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| its.save(step))
+            .unwrap();
+        let approval = approved::<Rename>(&core.view(), id).unwrap().unwrap();
+        core.apply_approved(approval, String::new()).unwrap();
+        assert_eq!(core.view().read(|db| one(db, id)).unwrap(), None);
     });
 }

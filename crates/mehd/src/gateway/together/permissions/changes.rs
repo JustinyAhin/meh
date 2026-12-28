@@ -4,11 +4,15 @@ use crate::gateway::{
     shared::{
         access::Caller,
         permissions::{
-            ApprovedRequest, GuardedAction, Leads, Look, Moot, Prompt, StoredRequest, approve,
+            Approved, GuardedAction, Leads, Look, Moot, Prompt, StoredRequest, approve, question,
         },
     },
 };
-use meh_link::{answer::Failure, api::Scope, seen};
+use meh_link::{
+    answer::Failure,
+    api::permissions::{ApprovePermission, PermissionQuestion, PermissionState},
+    seen,
+};
 use meh_proto::id::{PermissionId, ProjectId};
 use serde::{
     Deserialize, Deserializer,
@@ -25,9 +29,11 @@ type Finds = Box<dyn Fn(Look, ProjectId, Value) -> Running<Result<Leads>> + Send
 
 pub struct ActionKind {
     pub name: &'static str,
-    pub scopes: &'static [Scope],
+    pub reads: fn(&Value) -> bool,
     pub prompt: fn(&Value, &View) -> Result<std::result::Result<Prompt, Moot>>,
-    pub approve: fn(&View, &Caller, &StoredRequest, &Prompt) -> Result<ApprovedRequest>,
+    pub question:
+        fn(&View, &StoredRequest) -> Result<std::result::Result<PermissionQuestion, Moot>>,
+    pub approve: fn(&View, &Caller, &StoredRequest, &ApprovePermission) -> Result<Approved>,
     pub carry_out: fn(Gateway, PermissionId) -> Running<Result<CarriedOut>>,
 }
 
@@ -49,11 +55,12 @@ impl ActionKind {
     fn of<A: GuardedAction>() -> Self {
         Self {
             name: A::NAME,
-            scopes: A::SCOPES,
+            reads: |values| serde_json::from_value::<A>(values.clone()).is_ok(),
             prompt: |values, view| {
                 let action = serde_json::from_value::<A>(values.clone());
                 Ok(action.map_err(|error| unreadable(&error))?.prompt(view))
             },
+            question: question::<A>,
             approve: approve::<A>,
             carry_out: |gateway, id| Box::pin(carry_out::<A>(gateway, id)),
         }
@@ -114,6 +121,16 @@ pub fn change_called(name: &str) -> Option<&'static Change> {
 pub fn action_called(name: &str) -> Option<&'static ActionKind> {
     let its = CHANGES.iter().find(|its| its.kind.name == name);
     its.map(|its| &its.kind)
+}
+
+pub fn handler_of(request: &StoredRequest) -> Option<&'static ActionKind> {
+    let is_readable = request.state() != PermissionState::Unknown;
+    let kind = action_called(request.action()).filter(|_| is_readable);
+    kind.filter(|its| (its.reads)(request.values()))
+}
+
+pub fn is_unreadable(request: &StoredRequest) -> bool {
+    request.outcome().is_none() && handler_of(request).is_none()
 }
 
 fn read_strictly(with: Value) -> Result<Value> {

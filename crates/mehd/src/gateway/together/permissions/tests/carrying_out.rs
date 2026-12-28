@@ -4,6 +4,10 @@ use crate::gateway::{
     shared::{access::Moving, permissions::one},
 };
 use meh_link::api::members::RemoveDevice;
+use meh_proto::event::Archived;
+
+type ChangesSummary = fn(&mut Summary);
+type ChangesRow = fn(&mut Value);
 
 #[tokio::test]
 async fn every_state_survives_a_restart() {
@@ -182,5 +186,138 @@ impl Office {
     async fn until_prepared_after(&self, before: usize) {
         let prepared = async || PREPARED.load(Ordering::SeqCst);
         meh_testing::until(prepared, |its| *its > before).await;
+    }
+}
+
+#[tokio::test]
+async fn a_yes_counts_for_one_attempt() {
+    let office = Office::that_works();
+    let id = office.asked("1", "broken").await;
+    let looked = office.question(id).unwrap();
+    assert_eq!(office.yes_to(id, &looked).unwrap(), None);
+    office.until_trouble(id).await;
+    let changed = office.yes_to(id, &looked).unwrap().unwrap();
+    assert_eq!(office.state(id), Some(PermissionState::Waiting));
+    assert_eq!(PREPARED.load(Ordering::SeqCst), 1);
+    assert_eq!(office.yes_to(id, &changed.now).unwrap(), None);
+}
+
+#[tokio::test]
+async fn what_fails_once_its_thread_cant_ask_anymore_ends() {
+    let ends: [(ChangesSummary, &str); 2] = [
+        (|its| its.archived = Some(Archived::ByHand), "archived"),
+        (|its| its.parent = Some(ThreadId::made_at(7)), "subthread"),
+    ];
+    for (change, why) in ends {
+        let office = Office::that_works();
+        let id = office.fails_after(|office| {
+            let mut summary = its();
+            summary.seq = 9;
+            change(&mut summary);
+            office.lists(office.thread, summary);
+        });
+        let id = id.await;
+        office.until(id, PermissionState::Over).await;
+        assert_eq!(office.bell(), None);
+        let outcome = office.asks("1", "Den").await.unwrap().outcome.unwrap();
+        assert!(outcome.note.contains(why), "{outcome:?}");
+    }
+}
+
+#[tokio::test]
+async fn what_fails_once_its_thread_is_gone_leaves_nothing() {
+    let office = Office::that_works();
+    let gone = |office: &Office| {
+        let thread = office.thread;
+        office
+            .worker
+            .reports(&office.gateway, Report::ThreadGone { thread });
+    };
+    let id = office.fails_after(gone).await;
+    let row = async || {
+        let read = |core: &mut Core| core.view().read(|db| one(db, id));
+        office.gateway.with(read).unwrap()
+    };
+    meh_testing::until(row, Option::is_none).await;
+    assert_eq!(office.shown(id), None);
+    let rows = office.gateway.with(|core| {
+        core.view().read(|db| {
+            let all = "SELECT count(*) FROM notifications";
+            Ok(db.query_row(all, [], |row| row.get::<_, i64>(0))?)
+        })
+    });
+    assert_eq!(rows.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_newer_version_can_give_an_action_more_values() {
+    let mut office = Office::that_works();
+    let id = office.asked("1", "Den").await;
+    office.changes_row(id, |row| {
+        assert!(
+            row["values"]
+                .as_object_mut()
+                .unwrap()
+                .remove("is_loud")
+                .is_some()
+        );
+    });
+    office.restarts();
+    office.works();
+    office.says_yes(id);
+    office.until(id, PermissionState::Done).await;
+    assert_eq!(office.name(), "Den");
+}
+
+#[tokio::test]
+async fn a_request_this_version_cant_read_is_kept_and_nothing_goes_around_it() {
+    let newer: [(&str, ChangesRow); 3] = [
+        ("its values", |row| row["values"] = json!({"machine": 1})),
+        ("how far it is", |row| {
+            row["progress"] = json!({"is": "finishing", "on": []});
+        }),
+        ("everything", |row| *row = json!("moon")),
+    ];
+    for (what, change) in newer {
+        let mut office = Office::new();
+        let id = office.asked("1", "Den").await;
+        office.says_yes(id);
+        office.changes_row(id, change);
+        office.restarts();
+        office.works();
+        let shown = office.shown(id).unwrap();
+        assert_eq!(shown.state, PermissionState::Unknown, "{what}");
+        assert_eq!(shown.says, "This needs a newer meh on your gateway.");
+        assert!(!shown.title.contains("Renaming"), "{shown:?}");
+        let again = office.asks("1", "Den").await.unwrap();
+        assert_eq!((again.permission, &again.outcome), (Some(id), &None));
+        assert!(again.for_the_agent.contains("newer meh"), "{again:?}");
+        let why = office.asks("2", "Shed").await.unwrap_err();
+        assert!(why.contains("newer meh"), "{why}");
+        let looked = PermissionQuestion {
+            question: Question::default(),
+            hash: String::new(),
+            format: FORMAT,
+        };
+        assert!(office.question(id).is_err());
+        assert!(office.yes_to(id, &looked).is_err());
+        assert!(office.says_no(id).is_err());
+        meh_testing::comes_to_rest().await;
+        assert_eq!(office.name(), "gpu-2");
+        assert_eq!(office.shown(id), Some(shown), "{what} stays");
+        office.restarts();
+        assert!(office.shown(id).is_some());
+    }
+}
+
+impl Office {
+    async fn fails_after(&self, change: impl FnOnce(&Self)) -> PermissionId {
+        let id = self.asked("1", "fragile").await;
+        let before = PREPARED.load(Ordering::SeqCst);
+        self.says_yes(id);
+        self.until_prepared_after(before).await;
+        change(self);
+        MAY_PREPARE.add_permits(1);
+        id
     }
 }

@@ -521,10 +521,10 @@ async fn a_changed_permission_needs_a_second_yes_and_then_its_outcome_is_a_note(
     assert!(index.notifications.unread.contains_key(&thread));
     let asked = link.ask(GetPermission { permission }).await.unwrap();
     let yes = approval(permission, &asked).unwrap();
-    let changed = link.tell(yes).await.unwrap().expect("it changed");
+    let changed = link.tell(yes).await.unwrap().changed.expect("it changed");
     assert_ne!(changed.now.hash, asked.hash);
     let yes = approval(permission, &changed.now).unwrap();
-    assert_eq!(link.tell(yes).await.unwrap(), None);
+    assert_eq!(link.tell(yes).await.unwrap().changed, None);
     let world = mock.lock();
     assert!(!world.index.permissions.contains_key(&permission));
     assert!(!world.index.notifications.unread.contains_key(&thread));

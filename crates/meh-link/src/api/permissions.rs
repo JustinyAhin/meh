@@ -63,6 +63,13 @@ impl OpenPermission {
             PermissionState::Unknown => None,
         }
     }
+
+    pub fn was_allowed(self) -> bool {
+        matches!(
+            self.state,
+            PermissionState::Approved | PermissionState::Done
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +104,12 @@ pub struct PermissionOutcome {
     pub for_the_agent: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub renews_agent: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OutcomeReceipt {
+    pub is_noted: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,8 +147,15 @@ pub struct ApprovePermission {
 
 endpoint!(
     ApprovePermission: POST "/v2/permissions/{permission}/approve" (permission), Operate
-        => Option<ChangedPermission>
+        => ApprovalAnswer
 );
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ApprovalAnswer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed: Option<ChangedPermission>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedPermission {
@@ -384,6 +404,17 @@ mod tests {
         let yes: ApprovePermission = serde_json::from_value(yes).unwrap();
         assert_eq!(yes.format, 0);
         assert!(yes.format < Question::default().format());
+    }
+
+    #[test]
+    fn an_answer_to_a_yes_can_say_more_later() {
+        let yes = ApprovalAnswer::default();
+        assert_eq!(serde_json::to_value(&yes).unwrap(), json!({}));
+        let newer = json!({"changed": null, "opens": "https://example.com"});
+        assert_eq!(
+            serde_json::from_value::<ApprovalAnswer>(newer).unwrap(),
+            yes
+        );
     }
 
     #[test]

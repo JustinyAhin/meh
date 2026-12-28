@@ -1,5 +1,5 @@
 use super::{
-    changes::action_called, delivering, found, is_moot, look_again, looks_at_all_again, saves,
+    changes::handler_of, delivering::delivers, is_moot, look_again, looks_at_all_again, waits_again,
 };
 use crate::gateway::{
     Gateway, Result, View,
@@ -60,22 +60,23 @@ pub fn looks_again(view: &mut View) {
 
 async fn does(gateway: Gateway, id: PermissionId) -> Did {
     let request = gateway.with(|core| core.view().read(|db| one(db, id)))?;
-    let Some(kind) = request.and_then(|its| action_called(its.action())) else {
+    let Some(kind) = request.as_ref().and_then(handler_of) else {
         return Ok(Next::Never);
     };
     let did = (kind.carry_out)(gateway.clone(), id).await?;
     gateway.with(|core| {
-        let mut request = found(&core.view(), id)?;
+        let view = core.view();
+        let Some(request) = view.read(|db| one(db, id))? else {
+            return Ok(Next::Never);
+        };
         match did {
-            CarriedOut::Done => {}
+            CarriedOut::Done => delivers(&mut core.view(), &request),
             CarriedOut::IsMoot(moot) => is_moot(core, request, &moot)?,
             CarriedOut::WaitsAgain(why) => {
-                request.waits_again(&why);
-                saves(core, &request)?;
+                waits_again(core, request, &why)?;
                 look_again(core, id)?;
             }
         }
-        delivering::after_the_yes(core, id)?;
         Ok(Next::Never)
     })
 }

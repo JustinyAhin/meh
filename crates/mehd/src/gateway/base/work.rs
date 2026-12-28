@@ -607,7 +607,7 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    fn is_held(&self, of: Kind) -> bool {
+    pub fn is_held(&self, of: Kind) -> bool {
         let held = self.held_kinds.get(&of).into_iter().chain([&self.held]);
         held.into_iter().any(|held| Arc::strong_count(held) > 1)
     }

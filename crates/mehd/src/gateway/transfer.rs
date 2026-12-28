@@ -332,6 +332,7 @@ impl Gateway {
             Kind::InstallCount,
             Kind::ExpiringThreads,
             Kind::Permissions,
+            Kind::PermissionOutcomes,
         ];
         self.core().view().work(|work| work.hold(&kinds))
     }

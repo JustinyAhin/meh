@@ -1,5 +1,4 @@
 use super::*;
-use crate::gateway::shared::permissions::one;
 use meh_link::answer::FailureKind;
 
 impl Office {
@@ -14,6 +13,11 @@ impl Office {
                 return (its.id, over);
             }
         }
+    }
+
+    pub(super) fn has_noted(&self, order: u64, is_noted: bool) {
+        let receipt = OutcomeReceipt { is_noted };
+        self.worker.answers(&self.gateway, order, &receipt);
     }
 
     fn kept(&self) -> bool {
@@ -41,7 +45,7 @@ async fn an_outcome_waits_for_a_device_thats_away() {
     office.comes_back();
     let (order, over) = office.hears_outcome().await;
     assert_eq!(over.permission, id);
-    office.worker.answers(&office.gateway, order, &());
+    office.has_noted(order, true);
     office.until(id, None).await;
 }
 
@@ -54,7 +58,7 @@ async fn an_outcome_nobody_answered_goes_again() {
     office.comes_back();
     let (order, second) = office.hears_outcome().await;
     assert_eq!(first, second);
-    office.worker.answers(&office.gateway, order, &());
+    office.has_noted(order, true);
     office.until(id, None).await;
     assert!(office.kept());
 }
@@ -69,7 +73,7 @@ async fn an_older_device_hears_it_once_its_updated() {
     office.is_off();
     office.comes_back();
     let (order, _) = office.hears_outcome().await;
-    office.worker.answers(&office.gateway, order, &());
+    office.has_noted(order, true);
     office.until(id, None).await;
 }
 
@@ -127,7 +131,7 @@ impl Office {
         self.names(id, 8);
         self.says_no(id).unwrap();
         let (order, _) = self.hears_outcome().await;
-        self.worker.answers(&self.gateway, order, &());
+        self.has_noted(order, false);
         let told = async || {
             let row = |db: &_| by_call(db, self.thread, "1");
             let row = self.gateway.with(|core| core.view().read(row)).unwrap();
@@ -175,16 +179,7 @@ async fn an_archived_thread_waits_for_no_note() {
 async fn a_note_that_never_comes_is_waited_for_only_while_its_device_is_there() {
     let mut office = Office::that_works();
     let id = office.is_told().await;
-    let long_ago = |office: &Office| {
-        office.gateway.with(|core| {
-            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                let mut its = one(step.tx(), id)?.unwrap();
-                its.is_told(1);
-                its.save(step)
-            })
-        })
-    };
-    long_ago(&office).unwrap();
+    office.changes_row(id, |row| row["progress"]["delivery"]["at_ms"] = json!(1));
     office.is_off();
     office.worker.comes_back(&office.gateway);
     let mut summary = its();
@@ -197,4 +192,41 @@ async fn a_note_that_never_comes_is_waited_for_only_while_its_device_is_there() 
     });
     office.renames("Shed");
     office.until(id, None).await;
+}
+
+#[tokio::test]
+async fn an_outcome_stays_until_its_noted_also_if_the_thread_never_named_it() {
+    let mut office = Office::that_works();
+    let id = office.asked("1", "Den").await;
+    office.says_yes(id);
+    let (order, _) = office.hears_outcome().await;
+    office.has_noted(order, false);
+    meh_testing::comes_to_rest().await;
+    assert_eq!(office.state(id), Some(PermissionState::Done));
+    office.says_done(9);
+    let (order, _) = office.hears_outcome().await;
+    office.has_noted(order, true);
+    office.until(id, None).await;
+}
+
+#[tokio::test]
+async fn an_outcome_isnt_told_while_an_update_can_be_taken_back() {
+    let mut office = Office::that_works();
+    let held = office.gateway.holds_what_cant_go_back();
+    let id = declined(&office).await;
+    let again = office.asks("1", "Den").await.unwrap();
+    assert_eq!((again.permission, again.outcome), (Some(id), None));
+    assert!(again.for_the_agent.contains("They've been asked"));
+    meh_testing::comes_to_rest().await;
+    let is_outcome = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::PermissionOver(_)));
+    assert!(office.worker.wasnt_asked(is_outcome));
+    drop(held);
+    let (order, over) = office.hears_outcome().await;
+    assert_eq!(over.outcome.end, PermissionEnd::Declined);
+    office.has_noted(order, true);
+    office.until(id, None).await;
+    let held = office.gateway.holds_what_cant_go_back();
+    let again = office.asks("1", "Den").await.unwrap();
+    assert_eq!(again.outcome, Some(over.outcome), "its device has it");
+    drop(held);
 }

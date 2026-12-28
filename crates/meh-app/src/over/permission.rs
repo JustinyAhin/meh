@@ -215,14 +215,16 @@ impl Shell {
         self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
             let Some(dialog) = shell.dialog_of_review(opened) else {
                 let why = match answer {
-                    Ok(None) => return,
-                    Ok(Some(changed)) => changed.why,
-                    Err(why) => why,
+                    Ok(answer) => answer.changed.map(|its| its.why),
+                    Err(why) => Some(why),
+                };
+                let Some(why) = why else {
+                    return;
                 };
                 return shell.failed(COULDNT, &why, cx);
             };
             dialog.waits = false;
-            match answer {
+            match answer.map(|its| its.changed) {
                 Ok(None) => return shell.dismiss(window, cx),
                 Ok(Some(changed)) => {
                     dialog.shows_question(changed.now);

@@ -82,9 +82,10 @@ impl LocalDevice {
             ForThread::SayTried(said) => answer(said, async |_| fine(())).await,
             ForThread::PermissionOver(over) => {
                 answer(over, async |over| {
-                    self.take_outcome(thread, over.permission, over.outcome)
-                        .await?;
-                    fine(())
+                    fine(
+                        self.take_outcome(thread, over.permission, over.outcome)
+                            .await?,
+                    )
                 })
                 .await
             }

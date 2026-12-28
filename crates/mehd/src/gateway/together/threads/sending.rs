@@ -17,7 +17,7 @@ use crate::{
         },
         together::{devices::COMES_BACK_WITHIN, permissions},
     },
-    now_ms,
+    log_error, now_ms,
     thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
 };
 use meh_link::{
@@ -413,7 +413,6 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         asked_by: None,
         seen: asked.seen,
     };
-    gateway.with(|core| permissions::may_ask_again(core, asked.thread))?;
     let answer = send_or_queue(&gateway, Some(&caller), asked.thread, sent, None);
     answer.await.map(drop)
 }
@@ -426,9 +425,17 @@ pub async fn send_or_queue(
     parcel: Option<Parcel>,
 ) -> Result<Option<PutAway>> {
     let can_queue = parcel.is_none();
-    let goes = gateway.with(|core| match is_known(&core.view(), thread, sent.id) {
-        Some(answer) => Ok(Err(answer)),
-        None => goes(core, thread, &sent, parcel.as_ref()).map(Ok),
+    let message = sent.id;
+    let goes = gateway.with(|core| {
+        if let Some(answer) = is_known(&core.view(), thread, message) {
+            return Ok(Err(answer));
+        }
+        let goes = goes(core, thread, &sent, parcel.as_ref());
+        let is_queued = goes.as_ref().is_ok_and(|its| its.has_to_wait);
+        if by.is_some() && !is_queued {
+            permissions::message_arrives(core, thread, message)?;
+        }
+        goes.map(Ok)
     })?;
     let goes = match goes {
         Ok(goes) => goes,
@@ -437,7 +444,14 @@ pub async fn send_or_queue(
     if !goes.has_to_wait {
         let error = match sends(gateway, by, thread, sent.command(), parcel).await {
             Err(error) if can_queue && error.is_off() => error,
-            answer => return answer,
+            answer => {
+                if by.is_some() && answer.is_ok() {
+                    let lifts =
+                        |core: &mut Core| permissions::message_is_delivered(core, thread, message);
+                    log_error("couldn't note that the person wrote", gateway.with(lifts));
+                }
+                return answer;
+            }
         };
         let may_be_there = !matches!(error, GatewayError::Offline(_));
         let hears_once = gateway.with(|core| hears_once(&core.view(), goes.to));
@@ -471,6 +485,7 @@ pub async fn send_or_queue(
         match by {
             Some(by) => core.act(by, Keep::ForSure, |step| {
                 enqueue(step)?;
+                permissions::message_is_accepted(step, thread, message)?;
                 words.into_iter().for_each(|it| step.log_anyway(it.did));
                 Ok(())
             }),

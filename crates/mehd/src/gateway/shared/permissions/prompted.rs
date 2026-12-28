@@ -1,14 +1,14 @@
 use super::{GuardedAction, Prompt};
 use meh_link::{
     api::{
-        Index, Listed, Scope,
-        permissions::{Asked, Asker, FORMAT, Question, Source},
+        Index, Listed,
+        permissions::{Asker, Question},
     },
     build::hex,
     seen::on_one_line,
 };
 use meh_proto::id::ThreadId;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 const LONGEST_TITLE: usize = 120;
@@ -47,12 +47,8 @@ pub fn asker(index: &Index, thread: ThreadId) -> Asker {
     }
 }
 
-pub fn hash_of<A: GuardedAction>(values: &Value, prompt: &Prompt) -> String {
-    hash(A::NAME, A::SCOPES, values, prompt)
-}
-
-pub fn hash(name: &str, scopes: &[Scope], values: &Value, prompt: &Prompt) -> String {
-    let scopes: Vec<_> = scopes.iter().map(|its| its.name()).collect();
+pub fn hash<A: GuardedAction>(action: &A, revision: u32, prompt: &Prompt) -> String {
+    let scopes: Vec<_> = A::SCOPES.iter().map(|its| its.name()).collect();
     let Prompt {
         title,
         doing: _,
@@ -62,10 +58,11 @@ pub fn hash(name: &str, scopes: &[Scope], values: &Value, prompt: &Prompt) -> St
         basis,
     } = prompt;
     let all = json!([
-        name,
-        values,
+        A::NAME,
+        action,
         scopes,
-        prompt.format(),
+        revision,
+        question.format(),
         title,
         question,
         basis
@@ -81,34 +78,4 @@ impl Prompt {
         };
         Self { question, ..self }
     }
-
-    pub fn format(&self) -> u32 {
-        let Question {
-            title: _,
-            text: _,
-            is_experimental: _,
-            button: _,
-            adds_an_agent: _,
-            extensions,
-            source,
-            asker: _,
-        } = &self.question;
-        let extensions = extensions.iter().map(format_of_an_extension);
-        let source = source.as_ref().map(format_of_a_source);
-        extensions.chain(source).max().unwrap_or(FORMAT)
-    }
-}
-
-fn format_of_an_extension(asked: &Asked) -> u32 {
-    let Asked {
-        name: _,
-        brings: _,
-        may: _,
-        runs: _,
-    } = asked;
-    FORMAT
-}
-
-fn format_of_a_source(_: &Source) -> u32 {
-    FORMAT
 }
