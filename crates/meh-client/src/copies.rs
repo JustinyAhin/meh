@@ -498,7 +498,9 @@ impl Copies {
     }
 
     pub fn is_back(&self) {
-        self.lock().asked.clear();
+        let mut kept = self.lock();
+        kept.asked.clear();
+        kept.sends.reconnect();
     }
 
     pub fn keep_up(&self, link: &Link, index: &Index) {
@@ -750,7 +752,7 @@ mod tests {
         let copies = Copies::on(&local);
         assert_eq!(order(&copies), [newer, chat]);
         let mut changes = copies.send_changes();
-        copies.refresh_sends(&link, &bench.index, false);
+        copies.refresh_sends(&link, &bench.index, &BTreeSet::new(), false);
         changes.changed().await.unwrap();
         assert_eq!(order(&copies), [chat, newer]);
         assert_eq!(copies.sent_ms(chat), 200);
@@ -789,10 +791,20 @@ mod tests {
         local.waits();
         let again = Copies::on(&LocalStore::open(&folder));
         let mut changes = again.send_changes();
-        again.refresh_sends(&link, &bench.index, false);
+        again.refresh_sends(&link, &bench.index, &BTreeSet::new(), false);
         changes.changed().await.unwrap();
         assert_eq!(again.sent_ms(chat), 1100);
         assert_eq!(order(&again), [chat, newer]);
+
+        bench.index.threads.get_mut(&chat).unwrap().summary.archived =
+            Some(meh_proto::event::Archived::ByHand);
+        let archived = Copies::on(&LocalStore::open(&folder));
+        let mut restored = archived.send_changes();
+        archived.refresh_sends(&link, &bench.index, &[chat].into(), false);
+        archived.open(chat).1.adds(&talk(1..=2), vec![message(2)]);
+        restored.borrow_and_update();
+        restored.changed().await.unwrap();
+        assert_eq!(archived.sent_ms(chat), 1100);
     }
 
     #[tokio::test]
@@ -816,17 +828,22 @@ mod tests {
             None,
             vec![vec![note(1), message(6)]]
         ))));
-        copies.refresh_sends(&link, &bench.index, true);
+        copies.refresh_sends(&link, &bench.index, &BTreeSet::new(), true);
         changes.changed().await.unwrap();
         assert_eq!(copies.sent_ms(chat), 600);
         assert_eq!(gateway.asked_for()[1].1["before"], 7);
         bench.index.threads.get_mut(&chat).unwrap().summary.seq = 9;
+        let old = Arc::new(Says::default());
+        old.holds("ListTurns");
+        copies.refresh_sends(&old.link(), &bench.index, &BTreeSet::new(), true);
+        tokio::task::yield_now().await;
+        copies.is_back();
         gateway.will_say(Ok(serde_json::json!(page(
             9,
             Some(9),
             vec![vec![message(9)]]
         ))));
-        copies.refresh_sends(&link, &bench.index, true);
+        copies.refresh_sends(&link, &bench.index, &BTreeSet::new(), true);
         changes.changed().await.unwrap();
         assert_eq!(copies.sent_ms(chat), 900);
     }

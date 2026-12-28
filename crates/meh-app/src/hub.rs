@@ -523,7 +523,8 @@ impl Hub {
             }
         };
         let mut following = link.follow();
-        self.copies.refresh_sends(&link, &self.board.index, false);
+        self.copies
+            .refresh_sends(&link, &self.board.index, &self.not_sent(), false);
         self.board.connects(link);
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
@@ -729,7 +730,8 @@ impl Hub {
         }
         if let Some(link) = &self.board.link {
             self.copies.keep_up(link, &self.board.index);
-            self.copies.refresh_sends(link, &self.board.index, true);
+            self.copies
+                .refresh_sends(link, &self.board.index, &self.not_sent(), true);
         }
     }
 

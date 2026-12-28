@@ -1,5 +1,6 @@
 use super::{
-    AT_ONCE, Conversations, Copies, Copy, Index, Link, ListTurns, LogOf, NEWEST_TURNS, Packed,
+    AT_ONCE, BTreeSet, Conversations, Copies, Copy, Index, Link, ListTurns, LogOf, NEWEST_TURNS,
+    Packed,
 };
 use crate::local::{LocalStore, collections::ChatSends};
 use meh_proto::{
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{Semaphore, watch};
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
 pub struct LastSend {
     checked: u64,
     message: Option<(u64, u64)>,
@@ -50,12 +51,13 @@ impl LastSend {
 struct Chat {
     last: LastSend,
     loaded: bool,
-    running: bool,
+    running: Option<tokio::task::AbortHandle>,
     wanted: u64,
 }
 
 pub(super) struct Sends {
     chats: HashMap<ThreadId, Chat>,
+    round: u64,
     changed: watch::Sender<()>,
     slots: Arc<Semaphore>,
     reads: Arc<Semaphore>,
@@ -65,6 +67,7 @@ impl Default for Sends {
     fn default() -> Self {
         Self {
             chats: HashMap::new(),
+            round: 0,
             changed: watch::channel(()).0,
             slots: Arc::new(Semaphore::new(AT_ONCE)),
             reads: Arc::new(Semaphore::new(AT_ONCE)),
@@ -74,23 +77,41 @@ impl Default for Sends {
 
 impl Sends {
     pub(super) fn clear(&mut self) {
+        self.reconnect();
         self.chats.clear();
     }
 
-    fn merge(&mut self, thread: ThreadId, local: &LocalStore, last: LastSend) {
+    pub(super) fn reconnect(&mut self) {
+        self.round += 1;
+        for chat in self.chats.values_mut() {
+            if let Some(job) = chat.running.take() {
+                job.abort();
+            }
+            chat.wanted = 0;
+        }
+    }
+
+    fn merge(
+        &mut self,
+        thread: ThreadId,
+        local: &LocalStore,
+        last: LastSend,
+        restored: Option<LastSend>,
+    ) {
         let Some(chat) = self.chats.get_mut(&thread) else {
             return;
         };
         let old = chat.last;
         chat.last.message = old.message.max(last.message);
         chat.last.checked = old.checked.max(last.checked);
-        if old.message != chat.last.message {
+        chat.loaded |= restored.is_some();
+        if chat.loaded && restored.unwrap_or(old) != chat.last {
             local
                 .items::<ChatSends>()
                 .put(&(thread, String::new()), Packed(chat.last));
-            if old.time(thread) != chat.last.time(thread) {
-                self.changed.send_replace(());
-            }
+        }
+        if old.time(thread) != chat.last.time(thread) {
+            self.changed.send_replace(());
         }
     }
 }
@@ -117,32 +138,43 @@ impl Copies {
             let mut last = chat.last;
             if last.include(events) {
                 let local = kept.local.clone();
-                kept.sends.merge(thread, &local, last);
+                kept.sends.merge(thread, &local, last, None);
             }
         }
     }
 
-    pub fn refresh_sends(&self, link: &Link, index: &Index, online: bool) {
+    pub fn refresh_sends(
+        &self,
+        link: &Link,
+        index: &Index,
+        unsent: &BTreeSet<ThreadId>,
+        online: bool,
+    ) {
         let mut kept = self.lock();
-        let round = kept.round;
+        if !online {
+            kept.sends.reconnect();
+        }
+        let round = kept.sends.round;
         kept.sends
             .chats
             .retain(|id, _| index.threads.contains_key(id));
         for (&thread, listed) in &index.threads {
-            if !index.state.is_for_chats(listed.project) || listed.summary.archived.is_some() {
+            if !index.state.is_for_chats(listed.project)
+                || (listed.summary.archived.is_some() && !unsent.contains(&thread))
+            {
                 continue;
             }
+            let reads = kept.sends.reads.clone();
             let chat = kept.sends.chats.entry(thread).or_default();
             if online && index.device(listed.worker).is_online() {
                 chat.wanted = listed.summary.seq;
             }
-            if chat.running || (chat.loaded && chat.last.checked >= chat.wanted) {
+            if chat.running.is_some() || (chat.loaded && chat.last.checked >= chat.wanted) {
                 continue;
             }
-            chat.running = true;
-            let reads = kept.sends.reads.clone();
+
             let (copies, asks) = (self.clone(), link.clone());
-            link.spawn(async move {
+            chat.running = Some(link.starts(async move {
                 let _read = reads.acquire().await;
                 let Some((local, slots)) = copies.load_send(thread, round).await else {
                     return;
@@ -150,7 +182,7 @@ impl Copies {
                 drop(_read);
                 let _slot = slots.acquire().await;
                 copies.check_send(&asks, thread, round, local).await;
-            });
+            }));
         }
     }
 
@@ -161,7 +193,7 @@ impl Copies {
     ) -> Option<(LocalStore, Arc<Semaphore>)> {
         let (local, load) = {
             let kept = self.lock();
-            if kept.round != round {
+            if kept.sends.round != round {
                 return None;
             }
             let chat = kept.sends.chats.get(&thread)?;
@@ -169,23 +201,22 @@ impl Copies {
         };
         if load {
             let store = local.clone();
-            let last = tokio::task::spawn_blocking(move || cached(&store, thread))
+            let (saved, last) = tokio::task::spawn_blocking(move || cached(&store, thread))
                 .await
                 .unwrap_or_default();
             let mut kept = self.lock();
-            if kept.round != round {
+            if kept.sends.round != round {
                 return None;
             }
-            kept.sends.merge(thread, &local, last);
+            kept.sends.merge(thread, &local, last, Some(saved));
         }
         let mut kept = self.lock();
-        if kept.round != round {
+        if kept.sends.round != round {
             return None;
         }
         let chat = kept.sends.chats.get_mut(&thread)?;
-        chat.loaded = true;
         if chat.last.checked >= chat.wanted {
-            chat.running = false;
+            chat.running = None;
             return None;
         }
         Some((local, kept.sends.slots.clone()))
@@ -196,14 +227,14 @@ impl Copies {
         loop {
             let mut last = {
                 let mut kept = self.lock();
-                if kept.round != round {
+                if kept.sends.round != round {
                     return;
                 }
                 let Some(chat) = kept.sends.chats.get_mut(&thread) else {
                     return;
                 };
                 if failed || chat.last.checked >= chat.wanted {
-                    chat.running = false;
+                    chat.running = None;
                     return;
                 }
                 chat.last
@@ -217,11 +248,11 @@ impl Copies {
                     before,
                     limit: Some(NEWEST_TURNS),
                 };
-                let Ok(page) = link.ask(request).await else {
+                let Ok(page) = link.ask(request).while_its_wanted().await else {
                     failed = true;
                     break;
                 };
-                if self.lock().round != round {
+                if self.lock().sends.round != round {
                     return;
                 }
                 let next = page.before;
@@ -239,24 +270,48 @@ impl Copies {
             }
             failed |= last.checked <= checked;
             let mut kept = self.lock();
-            if kept.round != round {
+            if kept.sends.round != round {
                 return;
             }
-            kept.sends.merge(thread, &local, last);
+            kept.sends.merge(thread, &local, last, None);
         }
     }
 }
 
-fn cached(local: &LocalStore, thread: ThreadId) -> LastSend {
-    let Packed(mut last) = local
+fn cached(local: &LocalStore, thread: ThreadId) -> (LastSend, LastSend) {
+    let Packed(saved) = local
         .items::<ChatSends>()
         .get(&(thread, String::new()))
         .unwrap_or(Packed(LastSend::default()));
+    let mut last = saved;
     if let Some(copy) = local
         .log::<Conversations>()
         .read_after(thread, last.checked)
     {
         last.include(&Copy::from(copy).events);
     }
-    last
+    (saved, last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_completed_scan_without_a_send_survives_restart() {
+        let folder = meh_testing::Folder::new();
+        let local = LocalStore::open(&folder);
+        let thread = ThreadId::made_at(1);
+        let mut sends = Sends::default();
+        sends.chats.entry(thread).or_default();
+        let progress = LastSend {
+            checked: 60,
+            message: None,
+        };
+        sends.merge(thread, &local, progress, Some(LastSend::default()));
+        local.waits();
+        let (saved, _) = cached(&LocalStore::open(&folder), thread);
+        assert_eq!(saved.checked, 60);
+        assert_eq!(saved.time(thread), thread.created_ms());
+    }
 }
