@@ -426,6 +426,17 @@ impl Hub {
         })
     }
 
+    pub fn why_not_online(&self) -> Option<String> {
+        let name = self.gateway_name();
+        match self.status {
+            Status::Online => None,
+            Status::Connecting => Some(format!("Connecting to {name}")),
+            Status::Offline(_) | Status::Refused(_) | Status::Suspended | Status::TooOld => {
+                self.trouble().or(Some(format!("Can't reach {name}")))
+            }
+        }
+    }
+
     pub fn trouble_line(&self) -> Option<TroubleLine> {
         match &self.status {
             Status::Offline(_) if !self.is_gateway_updating() => Some(TroubleLine {

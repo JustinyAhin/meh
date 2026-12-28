@@ -1,14 +1,12 @@
-use super::{Dialog, Over, then};
+use super::{Dialog, Over, ReadingTime, then};
 use crate::{
-    hub::Status,
     page_keys::KeySource,
-    question::DrawnQuestion,
     shell::Shell,
     ui::{self, sentence},
 };
 use gpui_kit::*;
 use meh_client::permissions::{self, NEEDS_A_NEWER_APP, PermissionRow, PermissionStage};
-use meh_link::api::permissions::{GetPermission, PermissionQuestion};
+use meh_link::api::permissions::{GetPermission, PermissionQuestion, PermissionState};
 use meh_proto::id::{PermissionId, ThreadId};
 use std::time::Instant;
 
@@ -20,6 +18,7 @@ const COULDNT: &str = "Couldn't allow that";
 
 pub struct Review {
     permission: PermissionId,
+    load: usize,
     asked: Asked,
 }
 
@@ -28,23 +27,33 @@ enum Asked {
     Shown(Box<PermissionQuestion>),
     Failed,
     Away,
-    Over(String),
+    Over { words: String, has_ended: bool },
 }
 
 impl Review {
     pub(super) fn can_approve(&self) -> bool {
         match &self.asked {
             Asked::Shown(asked) => permissions::can_show(asked),
-            Asked::Loading | Asked::Failed | Asked::Away | Asked::Over(_) => false,
+            Asked::Loading | Asked::Failed | Asked::Away | Asked::Over { .. } => false,
         }
     }
 
     pub(super) fn is_over(&self) -> bool {
-        matches!(self.asked, Asked::Over(_))
+        matches!(self.asked, Asked::Over { .. })
     }
 
     pub(super) fn has_failed(&self) -> bool {
-        matches!(self.asked, Asked::Failed | Asked::Away)
+        matches!(self.asked, Asked::Failed)
+    }
+
+    fn has_ended(&self) -> bool {
+        matches!(
+            self.asked,
+            Asked::Over {
+                has_ended: true,
+                ..
+            }
+        )
     }
 
     pub(super) fn says(&self, cx: &App) -> Option<Div> {
@@ -52,14 +61,9 @@ impl Review {
             Asked::Loading => "Loading.".to_owned(),
             Asked::Shown(asked) if !permissions::can_show(asked) => NEEDS_A_NEWER_APP.to_owned(),
             Asked::Shown(_) | Asked::Failed | Asked::Away => return None,
-            Asked::Over(words) => words.clone(),
+            Asked::Over { words, .. } => words.clone(),
         };
         Some(ui::quiet(words, cx).flex_none().line_height(px(20.)))
-    }
-
-    pub(super) fn draws(&self, title: &str, window: &Window, cx: &App) -> Option<DrawnQuestion> {
-        let is_hidden = matches!(&self.asked, Asked::Shown(asked) if !permissions::can_show(asked));
-        is_hidden.then(|| DrawnQuestion::plain(title, "", "", window, cx))
     }
 }
 
@@ -88,13 +92,14 @@ impl Dialog {
     }
 
     fn needs_a_new_look(&mut self) {
-        self.read_first = Some(Instant::now());
+        self.read_first = Some(ReadingTime::default());
         self.scroll.set_offset(Point::default());
     }
 
     fn shows_question(&mut self, asked: PermissionQuestion) {
         self.title.clone_from(&asked.question.title);
-        self.question = Some(Box::new(asked.question.clone()));
+        let can_show = permissions::can_show(&asked);
+        self.question = can_show.then(|| Box::new(asked.question.clone()));
         self.waits = false;
         if let Some(review) = &mut self.review {
             review.asked = Asked::Shown(Box::new(asked));
@@ -133,12 +138,14 @@ impl Shell {
         };
         dialog.review = Some(Review {
             permission,
+            load: 0,
             asked: Asked::Loading,
         });
         dialog.trouble = row.trouble;
         dialog.needs_a_new_look();
         let opened = dialog.opened;
         self.load_permission(opened, window, cx);
+        self.follow_review(window, cx);
     }
 
     fn load_permission(&mut self, opened: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -151,20 +158,22 @@ impl Shell {
         };
         let Some(link) = link else {
             review.asked = Asked::Failed;
-            return;
+            return self.follow_review(window, cx);
         };
         review.asked = Asked::Loading;
+        review.load += 1;
+        let load = review.load;
         let permission = review.permission;
         cx.notify();
         let asked = link.ask(GetPermission { permission });
-        self.ask_either(asked, window, cx, move |shell, answer, _, _| {
+        self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
             let Some(dialog) = shell.dialog_of_review(opened) else {
                 return;
             };
             let Some(review) = dialog.review.as_mut() else {
                 return;
             };
-            if !matches!(review.asked, Asked::Loading) {
+            if review.load != load || !matches!(review.asked, Asked::Loading) {
                 return;
             }
             match answer {
@@ -172,6 +181,7 @@ impl Shell {
                 Err(why) => {
                     review.asked = Asked::Failed;
                     dialog.trouble = Some(sentence(&why));
+                    shell.follow_review(window, cx);
                 }
             }
         });
@@ -225,42 +235,47 @@ impl Shell {
         });
     }
 
-    pub fn follow_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Over::Dialog(dialog)) = &self.over else {
-            return;
-        };
-        let Some(review) = &dialog.review else {
-            return;
-        };
-        if dialog.waits {
-            return;
+    pub fn has_to_be_read_again(&mut self) {
+        if let Some(Over::Dialog(dialog)) = &mut self.over
+            && dialog.read_first.is_some()
+        {
+            dialog.read_first = Some(ReadingTime::default());
         }
+    }
+
+    pub fn follow_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Over::Dialog(dialog)) = &mut self.over else {
+            return;
+        };
+        let (opened, waits) = (dialog.opened, dialog.waits);
+        let Some(review) = dialog.review.as_mut().filter(|_| !waits) else {
+            return;
+        };
         let hub = self.hub.read(cx);
         let row = hub.board.permission(review.permission);
-        let is_online = hub.status == Status::Online;
-        let away = hub.trouble();
-        let opened = dialog.opened;
-        let is_back = matches!(review.asked, Asked::Over(_) | Asked::Away);
-        let Some(dialog) = self.dialog_of_review(opened) else {
-            return;
-        };
-        let can_review = row.as_ref().is_some_and(|row| row.can_review);
-        if !can_review {
-            if is_online && let Some(review) = &mut dialog.review {
-                review.asked = Asked::Over(why_over(row.as_ref()));
-                dialog.trouble = None;
-                cx.notify();
-            }
-        } else if !is_online {
-            if let (Some(away), Some(review)) = (away, &mut dialog.review) {
+        if let Some(away) = hub.why_not_online() {
+            if !review.is_over() {
                 review.asked = Asked::Away;
                 dialog.trouble = Some(sentence(&away));
                 cx.notify();
             }
-        } else if is_back {
-            dialog.trouble = row.and_then(|row| row.trouble);
-            dialog.needs_a_new_look();
-            self.load_permission(opened, window, cx);
+        } else if row.as_ref().is_some_and(|row| row.can_review) {
+            if matches!(review.asked, Asked::Over { .. } | Asked::Away) {
+                dialog.trouble = row.and_then(|row| row.trouble);
+                dialog.needs_a_new_look();
+                self.load_permission(opened, window, cx);
+            }
+        } else if row.is_some() || !review.has_ended() {
+            let its = hub.board.index.permissions.get(&review.permission);
+            let is_on_its_way = its
+                .is_some_and(|its| its.state == PermissionState::Declined && its.says.is_empty());
+            let row = row.filter(|_| !is_on_its_way);
+            review.asked = Asked::Over {
+                words: why_over(row.as_ref()),
+                has_ended: row.is_some_and(|row| row.stage.has_ended()),
+            };
+            dialog.trouble = None;
+            cx.notify();
         }
     }
 }

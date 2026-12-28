@@ -411,6 +411,7 @@ impl Shell {
                     shell.talk_key_lifted(cx);
                 } else {
                     shell.is_minimized = false;
+                    shell.has_to_be_read_again();
                     if let Some(link) = &shell.hub.read(cx).link {
                         link.look_again();
                     }

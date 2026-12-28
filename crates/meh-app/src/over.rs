@@ -37,6 +37,7 @@ use meh_proto::{
 };
 use permission::Review;
 use std::{
+    cell::Cell,
     cmp::Reverse,
     pin::Pin,
     rc::Rc,
@@ -389,7 +390,7 @@ pub struct Dialog {
     pub field: Option<Entity<InputState>>,
     other: Other,
     removes: bool,
-    read_first: Option<Instant>,
+    read_first: Option<ReadingTime>,
     pub button: String,
     pub then: Submit,
     trouble: Option<String>,
@@ -406,8 +407,26 @@ impl Dialog {
     }
 
     pub fn just_opened(&self) -> bool {
-        let opened = self.read_first;
-        opened.is_some_and(|opened| opened.elapsed() < TOO_SOON_TO_HAVE_READ)
+        let reading = self.read_first.as_ref();
+        reading.is_some_and(ReadingTime::is_too_short)
+    }
+}
+
+#[derive(Default)]
+struct ReadingTime {
+    drawn: Cell<Option<Instant>>,
+}
+
+impl ReadingTime {
+    fn is_drawn(&self) {
+        if self.drawn.get().is_none() {
+            self.drawn.set(Some(Instant::now()));
+        }
+    }
+
+    fn is_too_short(&self) -> bool {
+        let drawn = self.drawn.get();
+        drawn.is_none_or(|drawn| drawn.elapsed() < TOO_SOON_TO_HAVE_READ)
     }
 }
 
@@ -873,7 +892,7 @@ impl Shell {
 
     pub fn has_to_be_read_first(&mut self) {
         if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.read_first = Some(Instant::now());
+            dialog.read_first = Some(ReadingTime::default());
         }
     }
 
@@ -1816,6 +1835,9 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(reading) = &dialog.read_first {
+            reading.is_drawn();
+        }
         let review = dialog.review.as_ref();
         let width = match dialog.question.is_some() || review.is_some() {
             false => px(400.),
@@ -1829,9 +1851,6 @@ impl Shell {
             details,
             button,
         } = match dialog.question.as_deref() {
-            _ if let Some(drawn) = review.and_then(|it| it.draws(&dialog.title, window, cx)) => {
-                drawn
-            }
             Some(question) => DrawnQuestion::of(question, window, cx),
             None => DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx),
         };

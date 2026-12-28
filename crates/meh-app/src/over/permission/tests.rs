@@ -1,7 +1,8 @@
 use super::Asked;
 use crate::{
+    hub::Status,
     linux::mock_shell::{draws, runs_in_a_window, until},
-    over::Over,
+    over::{Over, ReadingTime},
     shell::Shell,
 };
 use gpui_kit::*;
@@ -11,13 +12,18 @@ use meh_client::{
 };
 use meh_link::api::{News, permissions::PermissionState};
 use meh_proto::id::{PermissionId, ThreadId};
-use std::{prelude::v1::test, time::Duration};
+use std::{
+    prelude::v1::test,
+    time::{Duration, Instant},
+};
 
 const YES: &str = "over::permission::tests::only_a_second_look_says_yes_to_a_changed_request";
 const PAGE: &str = "over::permission::tests::a_page_opens_the_dialog_and_answers_nothing";
 const ELSEWHERE: &str = "over::permission::tests::an_answer_from_elsewhere_takes_the_yes_away";
 const NEWER: &str = "over::permission::tests::what_it_cant_draw_gets_no_yes";
+const AWAY: &str = "over::permission::tests::without_the_gateway_theres_no_yes_until_its_back";
 const READ: Duration = Duration::from_millis(700);
+const IS_STILL_READING: Duration = Duration::from_secs(3600);
 
 fn title_of(shell: &Shell) -> Option<&str> {
     match &shell.over {
@@ -28,6 +34,13 @@ fn title_of(shell: &Shell) -> Option<&str> {
 
 fn can_approve(shell: &Shell) -> bool {
     matches!(&shell.over, Some(Over::Dialog(dialog)) if dialog.is_ready())
+}
+
+fn reading(shell: &Shell) -> Option<&ReadingTime> {
+    match &shell.over {
+        Some(Over::Dialog(dialog)) => dialog.read_first.as_ref(),
+        _ => None,
+    }
 }
 
 struct Its {
@@ -88,8 +101,20 @@ impl Its {
         self.does(cx, |shell, _, _| title_of(shell).map(str::to_owned))
     }
 
-    async fn has_read_it(&self, cx: &mut AsyncApp) {
-        cx.background_executor().timer(READ).await;
+    fn has_read_it(&self, cx: &mut AsyncApp) {
+        self.drew_it_at(Instant::now().checked_sub(READ).unwrap(), cx);
+    }
+
+    fn is_reading_it(&self, cx: &mut AsyncApp) {
+        self.drew_it_at(Instant::now() + IS_STILL_READING, cx);
+    }
+
+    fn drew_it_at(&self, at: Instant, cx: &mut AsyncApp) {
+        self.does(cx, |shell, _, _| {
+            let reading = reading(shell).expect("it has to be read");
+            assert!(reading.drawn.get().is_some(), "it's drawn");
+            reading.drawn.set(Some(at));
+        });
     }
 
     async fn presses(&self, key: &'static str, cx: &mut AsyncApp) {
@@ -97,7 +122,7 @@ impl Its {
         self.does(cx, |shell, _, _| {
             shell
                 .prompt_enter_guard
-                .release_enter(std::time::Instant::now() - READ);
+                .release_enter(Instant::now().checked_sub(READ).unwrap());
         });
         self.window
             .update(cx, |_, window, cx| window.dispatch_keystroke(pressed, cx))
@@ -121,19 +146,33 @@ fn only_a_second_look_says_yes_to_a_changed_request() {
         draws(2, window, cx).await;
         let permission = its.reviews("Warehouse", cx).await;
         assert!(!its.can_approve(cx), "it isn't loaded");
-        its.shows("Add Warehouse?", cx).await;
-        its.presses("enter", cx).await;
         let stage = |cx: &mut AsyncApp| its.row(permission, cx).map(|row| row.stage);
+        its.shows("Add Warehouse?", cx).await;
+        its.is_reading_it(cx);
+        its.presses("enter", cx).await;
         assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's too soon");
 
-        its.has_read_it(cx).await;
+        its.has_read_it(cx);
+        let before = Instant::now();
         its.presses("enter", cx).await;
         its.shows("Replace Warehouse?", cx).await;
+        let starts_over = its.does(cx, |shell, _, _| reading(shell).unwrap().drawn.get());
+        assert!(starts_over.unwrap() >= before, "it's new");
+        its.is_reading_it(cx);
         its.presses("enter", cx).await;
-        assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's new");
+        assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's too soon");
         assert!(its.is_asking(cx));
 
-        its.has_read_it(cx).await;
+        its.has_read_it(cx);
+        its.does(cx, |shell, _, _| {
+            shell.has_to_be_read_again();
+            let Some(Over::Dialog(dialog)) = &shell.over else {
+                panic!("it's open");
+            };
+            assert!(dialog.just_opened(), "you came back, and it isn't drawn");
+        });
+        draws(2, window, cx).await;
+        its.has_read_it(cx);
         its.presses("enter", cx).await;
         its.waits("it closes", cx, |shell, _| shell.over.is_none())
             .await;
@@ -148,7 +187,7 @@ fn a_page_opens_the_dialog_and_answers_nothing() {
         draws(2, window, cx).await;
         let permission = its.reviews("Postgres", cx).await;
         its.shows("Add Postgres?", cx).await;
-        its.has_read_it(cx).await;
+        its.has_read_it(cx);
         let (thread, other) = its.request("Calendar", cx);
         for key in ["Enter", " ", "Escape"] {
             its.does(cx, |shell, window, cx| {
@@ -180,7 +219,7 @@ fn an_answer_from_elsewhere_takes_the_yes_away() {
             draws(2, window, cx).await;
             let permission = its.reviews("Postgres", cx).await;
             its.shows("Add Postgres?", cx).await;
-            its.has_read_it(cx).await;
+            its.has_read_it(cx);
             let says = |state: Option<PermissionState>, cx: &mut AsyncApp| {
                 its.does(cx, |shell, _, cx| {
                     shell.hub.update(cx, |hub, cx| {
@@ -210,16 +249,40 @@ fn an_answer_from_elsewhere_takes_the_yes_away() {
             its.shows("Add Postgres?", cx).await;
             its.waits("it can be read", cx, |shell, _| can_approve(shell))
                 .await;
+            let words = |cx: &mut AsyncApp| {
+                its.does(cx, |shell, _, _| match &shell.over {
+                    Some(Over::Dialog(dialog)) => match &dialog.review.as_ref()?.asked {
+                        Asked::Over { words, .. } => Some(words.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            };
+            says(Some(PermissionState::Done), cx);
+            draws(3, window, cx).await;
+            let ended = words(cx).expect("it's over");
+            assert_ne!(ended, super::IS_ANSWERED);
             says(None, cx);
             draws(3, window, cx).await;
-            let is_over = its.does(cx, |shell, _, _| match &shell.over {
-                Some(Over::Dialog(dialog)) => {
-                    let review = dialog.review.as_ref().unwrap();
-                    matches!(&review.asked, Asked::Over(words) if words == super::IS_ANSWERED)
-                }
-                _ => false,
+            assert_eq!(words(cx), Some(ended), "it still says how that went");
+
+            its.presses("escape", cx).await;
+            let permission = its.reviews("Everything", cx).await;
+            its.waits("its question", cx, |shell, _| can_approve(shell))
+                .await;
+            its.does(cx, |shell, _, cx| {
+                shell.hub.update(cx, |hub, cx| {
+                    let request = None;
+                    let news = News::Permission {
+                        permission,
+                        request,
+                    };
+                    hub.board.index.beneath(|index| index.apply(news));
+                    cx.notify();
+                });
             });
-            assert!(is_over);
+            draws(3, window, cx).await;
+            assert_eq!(words(cx).as_deref(), Some(super::IS_ANSWERED));
         },
     );
 }
@@ -242,10 +305,60 @@ fn what_it_cant_draw_gets_no_yes() {
                 asked.format += 1;
             }
         });
-        its.has_read_it(cx).await;
+        its.has_read_it(cx);
         assert!(!its.can_approve(cx));
         its.presses("enter", cx).await;
         let row = its.row(permission, cx).unwrap();
         assert_eq!(row.stage, PermissionStage::Waiting);
+    });
+}
+
+#[test]
+fn without_the_gateway_theres_no_yes_until_its_back() {
+    runs_in_a_window(AWAY, Scenario::Permissions, async |shell, window, cx| {
+        let its = Its { shell, window };
+        draws(2, window, cx).await;
+        let becomes = |status: Status, cx: &mut AsyncApp| {
+            its.does(cx, |shell, _, cx| {
+                shell.hub.update(cx, |hub, cx| {
+                    hub.status = status;
+                    cx.notify();
+                });
+            });
+        };
+        let is_away = |shell: &Shell, _: &App| match &shell.over {
+            Some(Over::Dialog(dialog)) => {
+                let review = dialog.review.as_ref().unwrap();
+                matches!(review.asked, Asked::Away) && dialog.trouble.is_some()
+            }
+            _ => false,
+        };
+        let permission = its.reviews("Postgres", cx).await;
+        its.shows("Add Postgres?", cx).await;
+        for status in [
+            Status::Connecting,
+            Status::Offline("gone".into()),
+            Status::TooOld,
+        ] {
+            becomes(status, cx);
+            its.waits("it's away", cx, is_away).await;
+            its.has_read_it(cx);
+            assert!(!its.can_approve(cx));
+            its.presses("enter", cx).await;
+            let row = its.row(permission, cx).unwrap();
+            assert_eq!(row.stage, PermissionStage::Waiting);
+        }
+        becomes(Status::Online, cx);
+        its.waits("it's back", cx, |shell, _| can_approve(shell))
+            .await;
+
+        its.presses("escape", cx).await;
+        becomes(Status::Connecting, cx);
+        draws(2, window, cx).await;
+        let _ = its.reviews("Postgres", cx).await;
+        its.waits("it opens without an answer", cx, is_away).await;
+        becomes(Status::Online, cx);
+        its.waits("it loads by itself", cx, |shell, _| can_approve(shell))
+            .await;
     });
 }
