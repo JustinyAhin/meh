@@ -65,6 +65,12 @@ pub(super) fn one(db: &Connection, id: &str) -> Stored<Option<Row>> {
     Ok(found.into_iter().next())
 }
 
+pub(super) fn rang_before(db: &Connection, thread: ThreadId, id: &str) -> Stored<bool> {
+    let its = "SELECT EXISTS (SELECT 1 FROM notifications WHERE thread = ?1
+                   AND CASE WHEN json_valid(row) THEN json_extract(row, '$.held_back') = ?2 END)";
+    Ok(db.query_row(its, [thread.to_string(), id.to_owned()], |row| row.get(0))?)
+}
+
 fn last_about<T: DeserializeOwned>(db: &Connection, about: &str) -> Stored<Option<T>> {
     let sql = "SELECT row FROM notifications WHERE thread = ?1
                ORDER BY at_ms DESC, id DESC";

@@ -23,6 +23,11 @@ pub(super) fn permission_row(thread: ThreadId, permission: PermissionId) -> Stri
     format!("{thread}-permission-{permission}")
 }
 
+pub(super) fn is_permission(row: &Row) -> bool {
+    let prefix = format!("{}-permission-", row.is.thread);
+    row.is.id.starts_with(&prefix)
+}
+
 pub(super) fn needs_you(text: Option<String>) -> Happened {
     Happened::NeedsYou {
         text: text.unwrap_or_default(),
@@ -105,6 +110,7 @@ pub(super) struct Around {
     pub(super) is_away: bool,
     pub(super) is_put_back: bool,
     pub(super) is_put_away_by_you: bool,
+    pub(super) was_held_back: bool,
 }
 
 pub(super) fn next(
@@ -135,6 +141,7 @@ pub(super) fn next(
     }
     let was_there = match before {
         Some(before) => newest(thread, before).is_some_and(|old| old.id == new.id),
+        None if around.was_held_back => false,
         None => around.now_ms.saturating_sub(new.at_ms) > NEWS_FOR_MS,
     };
     if was_there {
@@ -157,6 +164,7 @@ pub(super) fn next(
     let is_silent = matches!(new.what, Happened::Archived { .. });
     Next::Put(Box::new(Row {
         rang: around.is_put_back || rang_for_this || is_silent,
+        held_back: None,
         is: Notification {
             id: new.id,
             thread,

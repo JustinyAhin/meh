@@ -26,6 +26,7 @@ use std::iter::repeat_with;
 fn read_at(id: &str, at_ms: u64) -> Row {
     Row {
         rang: false,
+        held_back: None,
         is: Notification {
             id: id.into(),
             thread: ThreadId::made_at(at_ms),

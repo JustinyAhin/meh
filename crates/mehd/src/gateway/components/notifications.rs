@@ -64,6 +64,8 @@ const CLEARED: &str = "cleared";
 struct Row {
     is: Notification,
     rang: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held_back: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -219,10 +221,16 @@ pub fn permission_changed(
             row.is.what = what;
             put(step, row)
         }
-        None => put(
-            step,
-            Row {
-                rang: false,
+        None => {
+            let replaced = other.as_ref().filter(|row| news::is_permission(row));
+            let held_back = match (replaced, &other) {
+                (Some(replaced), _) => replaced.held_back.clone(),
+                (None, Some(other)) if other.rang => Some(other.is.id.clone()),
+                _ => store::one(step.tx(), &id)?.and_then(|known| known.held_back),
+            };
+            let row = Row {
+                rang: replaced.is_some_and(|row| row.rang),
+                held_back,
                 is: Notification {
                     id,
                     thread,
@@ -231,8 +239,9 @@ pub fn permission_changed(
                     read_ms: None,
                     what,
                 },
-            },
-        ),
+            };
+            put(step, row)
+        }
     }
 }
 
@@ -242,22 +251,24 @@ fn asks_what_it_asked_meanwhile(
     row: Option<&Row>,
 ) -> Result<()> {
     let listed = step.index().threads.get(&thread);
-    let asks = |its: &&Listed| its.summary.asks_something() && its.summary.archived.is_none();
-    let Some(listed) = listed.filter(asks) else {
+    let Some(listed) = listed.filter(|its| its.summary.archived.is_none()) else {
         return Ok(());
     };
     let around = Around {
         now_ms: step.now_ms(),
+        was_held_back: true,
         ..Around::default()
     };
-    let Next::Put(row) = next(row, None, thread, listed, around) else {
+    let Next::Put(mut row) = next(row, None, thread, listed, around) else {
         return Ok(());
     };
     let known = store::one(step.tx(), &row.is.id)?;
-    match known.is_some_and(|known| known.is.read_ms.is_some()) {
-        true => Ok(()),
-        false => put(step, *row),
+    let was_read = known.is_some_and(|known| known.is.read_ms.is_some());
+    if was_read || !row.is.what.needs_you() {
+        return Ok(());
     }
+    row.rang |= store::rang_before(step.tx(), thread, &row.is.id)?;
+    put(step, *row)
 }
 
 pub fn is_marked_unread(step: &mut Step, turned: &[Turned]) -> Result<()> {
@@ -316,6 +327,7 @@ fn has_changed(
         is_away: is_away(last_used_ms(state, index), now_ms),
         is_put_back,
         is_put_away_by_you,
+        was_held_back: false,
     };
     let asks_permission = index.waiting_permission(thread).is_some();
     if asks_permission && summary.archived.is_none() {
@@ -324,7 +336,8 @@ fn has_changed(
     match next(row, before, thread, after, around) {
         Next::Stay => {}
         Next::Read => drop_or_read(step, thread)?,
-        Next::Put(row) => {
+        Next::Put(mut row) => {
+            row.rang |= store::rang_before(step.tx(), thread, &row.is.id)?;
             let known = store::one(step.tx(), &row.is.id)?;
             let was_read = known.is_some_and(|known| known.is.read_ms.is_some());
             let asks_again = summary.asks_something()
