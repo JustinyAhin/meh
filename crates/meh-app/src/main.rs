@@ -84,6 +84,8 @@ actions!(
         FindFile,
         OpenSettings,
         ToggleSidebar,
+        ToggleSidePanel,
+        MoveTab,
         Dismiss,
         NextWaiting,
         NextThread,

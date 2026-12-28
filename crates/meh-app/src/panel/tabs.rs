@@ -318,6 +318,23 @@ impl Shell {
         self.see_if_its_front(window, cx);
     }
 
+    pub fn move_tab_to_side(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.side.thread else {
+            return;
+        };
+        let Some(tab) = self.side.tabs.move_main_to_side(key) else {
+            return;
+        };
+        self.side.clicked = None;
+        self.side.subthreads = AllSubthreads::default();
+        self.side.is_brief = false;
+        self.ensure_card(&CardId::new(thread, tab.key), None, false, window, cx);
+        self.let_go_of_page(cx);
+        self.show_side(window, cx);
+        self.see_if_its_front(window, cx);
+        self.read_open(window, cx);
+    }
+
     pub fn select_tab(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = !self.widths(window).has_room_for_both();
         if narrow && self.kept.panel_open {

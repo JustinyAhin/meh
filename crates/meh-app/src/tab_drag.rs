@@ -684,17 +684,7 @@ impl Shell {
                 let DragKind::Tab { tab, .. } = &drag.kind else {
                     return;
                 };
-                let Some(tab) = self.side.tabs.move_main_to_side(&tab.key) else {
-                    return;
-                };
-                self.side.clicked = None;
-                self.side.subthreads = AllSubthreads::default();
-                self.side.is_brief = false;
-                self.ensure_card(&CardId::new(drag.thread, tab.key), None, false, window, cx);
-                self.let_go_of_page(cx);
-                self.show_side(window, cx);
-                self.see_if_its_front(window, cx);
-                self.read_open(window, cx);
+                self.move_tab_to_side(&tab.key, window, cx);
             }
             DropTarget::Composer => {
                 if !self.is_side_alone(window) && self.expired(cx).is_none() {

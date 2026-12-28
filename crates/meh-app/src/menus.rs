@@ -1,8 +1,8 @@
 use crate::{
     About, ActualSize, CloseAll, CloseTabOrWindow, FindFile, Hide, HideOthers, Jump, Minimize,
-    MinimizeAll, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings, PreviousTab,
-    PreviousThread, Quit, ShowAll, ShowKeys, ThreadAbove, ThreadBelow, ToggleSidebar,
-    ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
+    MinimizeAll, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings,
+    PreviousTab, PreviousThread, Quit, ShowAll, ShowKeys, ThreadAbove, ThreadBelow,
+    ToggleSidePanel, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
     shell::{At, come_back},
 };
 #[cfg(target_os = "macos")]
@@ -129,6 +129,7 @@ fn menus() -> Vec<Menu> {
             item("Thread below", Box::new(ThreadBelow)),
             item("Previous tab", Box::new(PreviousTab)),
             item("Next tab", Box::new(NextTab)),
+            item("Move between the side panel and a tab", Box::new(MoveTab)),
             MenuItem::submenu(Menu::new("Open").items(nth)),
             MenuItem::Separator,
             item("Close tab or window", Box::new(CloseTabOrWindow)),
@@ -144,6 +145,7 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             item("Show or hide the sidebar", Box::new(ToggleSidebar)),
+            item("Show or hide the side panel", Box::new(ToggleSidePanel)),
             item("Show or hide the terminal", Box::new(ToggleTerminal)),
             MenuItem::Separator,
             item("Zoom in", Box::new(ZoomIn)),

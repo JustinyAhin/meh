@@ -913,6 +913,40 @@ impl Shell {
         }
     }
 
+    pub fn toggle_side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_change_panels(cx) || self.has_active_tab() {
+            return;
+        }
+        if self.is_side_open() {
+            return self.close_side(window, cx);
+        }
+        match self.side_news(cx).pop() {
+            Some(tab) => match &tab.key {
+                Key::Tool(id) => self.open_tool(id, Value::Null, window, cx),
+                _ => self.open_tab(tab, window, cx),
+            },
+            None if !self.widths(window).has_room_for_both() => self.open_overview(window, cx),
+            None => self.show_side(window, cx),
+        }
+    }
+
+    pub fn move_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_change_panels(cx) {
+            return;
+        }
+        if let Some(key) = self.side.tabs.main_at.clone() {
+            if self.widths(window).has_room_for_both() {
+                self.move_tab_to_side(&key, window, cx);
+            }
+        } else if self.is_side_open() && !self.side.subthreads.open {
+            self.move_side_to_tab(window, cx);
+        }
+    }
+
+    fn can_change_panels(&self, cx: &App) -> bool {
+        self.side.thread.is_some() && self.over.is_none() && !self.is_covered(cx)
+    }
+
     pub fn is_side_open(&self) -> bool {
         self.kept.panel_open && self.side.thread.is_some() && self.side.tabs.main_at.is_none()
     }
@@ -935,7 +969,7 @@ impl Shell {
                 cx,
             )
             .occlude()
-            .on_click(cx.listener(|shell, _, window, cx| shell.close_side(window, cx)));
+            .on_click(cx.listener(|shell, _, window, cx| shell.toggle_side_panel(window, cx)));
             return Some(hide.into_any_element());
         }
         self.side.newest.are_drawn();
@@ -958,16 +992,7 @@ impl Shell {
                         .right(px(2.)),
                 )
             })
-            .on_click(cx.listener(move |shell, _, window, cx| match &news {
-                Some(tab) => match &tab.key {
-                    Key::Tool(id) => shell.open_tool(id, Value::Null, window, cx),
-                    _ => shell.open_tab(tab.clone(), window, cx),
-                },
-                None if !shell.widths(window).has_room_for_both() => {
-                    shell.open_overview(window, cx);
-                }
-                None => shell.show_side(window, cx),
-            }));
+            .on_click(cx.listener(|shell, _, window, cx| shell.toggle_side_panel(window, cx)));
         Some(open.into_any_element())
     }
 

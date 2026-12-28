@@ -2,9 +2,9 @@
 use crate::CloseWindow;
 use crate::{
     ActualSize, ClearTerminal, CloseTabOrWindow, Complete, Confirm, Dismiss, Down, FindFile,
-    FullScreen, GoIn, GoOut, Jump, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
+    FullScreen, GoIn, GoOut, Jump, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
     OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys, Talk, ThreadAbove,
-    ThreadBelow, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
+    ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -193,6 +193,8 @@ shortcuts! {
     alone "escape" => Dismiss, "Close whatever's open. Press twice to stop the agent";
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
     main "b" => ToggleSidebar, "Show or hide the sidebar";
+    anywhere "shift-b" => ToggleSidePanel, "Show or hide the side panel";
+    anywhere "shift-m" => MoveTab, "Move between the side panel and a tab";
     anywhere "+" => ZoomIn, "Zoom in";
     anywhere "-" => ZoomOut, "Zoom out";
     anywhere "0" => ActualSize, "Actual size";
@@ -212,7 +214,7 @@ pub fn shortcut(pressed: &Keystroke) -> Option<Box<dyn Action>> {
 }
 
 pub fn is_allowed_from_extensions(action: &dyn Action) -> bool {
-    let allowed: [&dyn Action; 17] = [
+    let allowed: [&dyn Action; 19] = [
         &NewThread,
         &Jump,
         &FindFile,
@@ -224,6 +226,8 @@ pub fn is_allowed_from_extensions(action: &dyn Action) -> bool {
         &PreviousTab,
         &NextTab,
         &ToggleSidebar,
+        &ToggleSidePanel,
+        &MoveTab,
         &ZoomIn,
         &ZoomOut,
         &ActualSize,
@@ -438,6 +442,20 @@ mod tests {
         assert_eq!(runs("ctrl-`", &terminal), ["meh::ToggleTerminal"]);
         assert_eq!(runs("ctrl-tab", &terminal), ["meh::NextThread"]);
         assert_eq!(runs("ctrl-shift-tab", &terminal), ["meh::PreviousThread"]);
+    }
+
+    #[test]
+    fn the_side_panel_opens_and_moves_from_wherever_someone_types() {
+        for inside in [
+            &["Root", "Shell"][..],
+            &["Root", "Shell", "Input"],
+            &["Root", "Shell", "Terminal"],
+        ] {
+            let toggle = runs(pressed!(main "shift-b"), inside);
+            assert_eq!(toggle[0], "meh::ToggleSidePanel", "{inside:?}");
+            let moves = runs(pressed!(main "shift-m"), inside);
+            assert_eq!(moves[0], "meh::MoveTab", "{inside:?}");
+        }
     }
 
     #[cfg(target_os = "macos")]

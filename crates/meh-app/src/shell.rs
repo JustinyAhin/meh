@@ -5,9 +5,9 @@ mod top_row;
 
 use crate::{
     CloseTabOrWindow, CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen, GoIn,
-    GoOut, Jump, Minimize, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings,
-    Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove, ThreadBelow,
-    ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
+    GoOut, Jump, Minimize, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
+    OpenSettings, Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove,
+    ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
     cards::OpenCard,
     composer::{Composer, PromptEnterGuard, is_plain_enter},
     door::LettingIn,
@@ -2501,6 +2501,10 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|shell, _: &ToggleSidebar, window, cx| shell.turn_sidebar(window, cx)),
             )
+            .on_action(cx.listener(|shell, _: &ToggleSidePanel, window, cx| {
+                shell.toggle_side_panel(window, cx)
+            }))
+            .on_action(cx.listener(|shell, _: &MoveTab, window, cx| shell.move_tab(window, cx)))
             .on_action(
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
             )
