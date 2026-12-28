@@ -122,11 +122,9 @@ function serve() {
         throw new Error('could not find default credentials');
       }
       method = methodId;
-      return {};
     },
     'session/new': open,
     'session/resume': open,
-    'session/close': () => ({}),
     'session/set_config_option'({ sessionId, configId, value }) {
       const session = sessions.get(sessionId);
       if (configId === 'model') Object.assign(session, { model: value, level: levels[value].at(-1) });

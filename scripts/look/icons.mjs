@@ -24,7 +24,7 @@ function drawn(side, shape, colour, behind = NOTHING) {
 }
 
 const icon = (body) => ({ body });
-const page = (href) => ({ body: `<!doctype html><title>Pretend</title><link rel="icon" sizes="64x64" href="${href}">` });
+const PAGE = { body: '<!doctype html><title>Pretend</title><link rel="icon" sizes="64x64" href="/named.png">' };
 
 const LINEARS = icon(drawn(64, 'disc', [94, 106, 210, 255]));
 
@@ -34,14 +34,14 @@ const PAGES = {
   'leadstolinear.example/favicon.ico': { status: 302, headers: { location: 'https://linear.app/favicon.ico' } },
   'githubcopilot.com/favicon.ico': icon(drawn(64, 'ring', INK)),
   'context7.com/favicon.ico': icon(drawn(64, 'bars', WHITE)),
-  'notion.com/': page('/named.png'),
+  'notion.com/': PAGE,
   'notion.com/named.png': icon(drawn(64, 'square', INK, WHITE)),
   'datadoghq.com/favicon.ico': icon(drawn(256, 'disc', [99, 44, 166, 255], WHITE)),
   'supabase.com/favicon.ico': { ...icon(drawn(64, 'diamond', [62, 207, 142, 255])), after: 3000 },
   'cloudflare.com/favicon.ico': icon(drawn(64, 'square', INK)),
   'neon.com/favicon.ico': icon(drawn(64, 'square', NOTHING)),
   'planetscale.com/favicon.ico': icon(drawn(16, 'disc', [240, 130, 40, 255])),
-  'planetscale.com/': page('/named.png'),
+  'planetscale.com/': PAGE,
   'planetscale.com/named.png': icon(drawn(64, 'disc', [240, 130, 40, 255])),
   'resend.com/favicon.ico': icon(drawn(64, 'square', INK, WHITE)),
   'deepwiki.com/favicon.ico': { status: 429 },

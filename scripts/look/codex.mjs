@@ -74,7 +74,6 @@ const open = ({ cwd, ephemeral, threadId }) => {
   return { thread: { id } };
 };
 const methods = {
-  initialize: () => ({}),
   'hooks/list': () => ({ data: [] }),
   'account/read': () => ({ account: isSignedIn() ? { type: 'chatgpt', email: 'you@example.com', planType: 'plus' } : null }),
   'model/list': () => ({
@@ -85,7 +84,6 @@ const methods = {
   }),
   'skills/extraRoots/set'({ extraRoots }) {
     packs = extraRoots.map(dirname);
-    return {};
   },
   'skills/list': ({ cwds: [folder] }) => ({
     data: [{ skills: skills(folder, packs).map(({ name, about }) => ({ name, description: about, scope: 'user', enabled: true })) }],
@@ -104,7 +102,6 @@ const methods = {
   'turn/interrupt'({ turnId }) {
     interrupted.add(turnId);
     steered = [];
-    return {};
   },
   'turn/start'({ threadId, input, clientUserMessageId }) {
     const id = `turn_${++made}`;

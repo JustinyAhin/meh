@@ -53,12 +53,12 @@ const blockedOn = (model, ago, turn) => Object.fromEntries(Object.entries({ ...B
 const steady = (all) => all.map((it) => Object.fromEntries(Object.entries(it).map(([key, value]) => [key, typeof value === 'function' ? () => value(GOES_BACK) : value])));
 const now = (value, ago) => (typeof value === 'function' ? value(ago) : (value ?? 0));
 
-function history({ days = GOES_BACK, isSteady = false, user = ME, models = MODELS, commands = COMMANDS }) {
+function history({ days = GOES_BACK, isSteady = false, user = ME, models = MODELS }) {
   const random = randomly(20_261 + Number(user));
   const about = (value) => value * Math.exp(0.5 * (random() + random() + random() - 1.5));
   const all = [];
   const today = Math.floor(Date.now() / DAY) * DAY;
-  const [its, runs] = isSteady ? [steady(models), steady(commands)] : [models, commands];
+  const [its, runs] = isSteady ? [steady(models), steady(COMMANDS)] : [models, COMMANDS];
   for (let ago = days; ago >= 0; ago -= 1) {
     const isBusy = ago % 7 < 5 || ago < 14 ? 1 : 0.7;
     const kept = ago > KEPT_WHOLE ? 0.2 : 1;

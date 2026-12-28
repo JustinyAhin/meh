@@ -11,7 +11,7 @@ mkdir -p "$agents"
 tar -xf - -C "$agents"
 program node_modules/@anthropic-ai/claude/claude claude.mjs
 mkdir -p "$agents/node_modules/@anthropic-ai/claude-agent-sdk"
-claude=$(sed -n "s/.*claudeCodeVersion: process.env.LOOK_CLAUDE ?? '\(.*\)'.*/\1/p" "$agents/scripts/look/look.mjs")
+claude=$(sed -n "s/.*claudeCodeVersion: '\(.*\)'.*/\1/p" "$agents/scripts/look/look.mjs")
 [ -n "$claude" ] || { echo "scripts/look/look.mjs says no version of Claude any more" >&2; exit 1; }
 echo "{\"claudeCodeVersion\":\"$claude\"}" > "$agents/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
 echo "import '$agents/scripts/look/claude.mjs';" > "$agents/claude.mjs"

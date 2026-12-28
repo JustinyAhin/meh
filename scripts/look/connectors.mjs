@@ -82,7 +82,6 @@ export function certify(folder) {
   openssl('req', '-x509', ...key, '-subj', '/CN=meh look', '-keyout', at('ca.key'), '-out', at('ca.pem'));
   const names = `subjectAltName=${[...hosts(), ...github.hosts(), ...icons.sites()].map((host) => `DNS:${host}`).join()}`;
   openssl('req', '-x509', ...key, '-subj', '/CN=pretend', '-addext', names, '-addext', 'basicConstraints=critical,CA:FALSE', '-CA', at('ca.pem'), '-CAkey', at('ca.key'), '-keyout', at('site.key'), '-out', at('site.pem'));
-  return at('ca.pem');
 }
 
 const encoded = (it) => Buffer.from(JSON.stringify(it)).toString('base64url');

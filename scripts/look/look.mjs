@@ -158,7 +158,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   program('node_modules/@anthropic-ai/claude/claude', 'claude.mjs');
   program(join('node_modules/@openai/codex', whereCodexIs()), 'codex.mjs');
   const about = (folder, content) => put(join(base, 'agents/node_modules', folder, 'package.json'), JSON.stringify(content));
-  about('@anthropic-ai/claude-agent-sdk', { claudeCodeVersion: process.env.LOOK_CLAUDE ?? '2.1.348' });
+  about('@anthropic-ai/claude-agent-sdk', { claudeCodeVersion: '2.1.348' });
   about('@openai/codex', { version: '0.178.0' });
   program('antigravity/antigravity', 'antigravity.mjs');
   put(join(base, 'agents/antigravity/version'), '1.5.32');

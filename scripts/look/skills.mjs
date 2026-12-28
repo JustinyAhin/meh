@@ -10,12 +10,9 @@ const FEW = {
   'write-tests': 'Writes tests the way we do, with one helper for each kind of wait. Use when a change has none, or a test only fails sometimes.',
 };
 const MANY = Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`runbook-${at + 1}`, `What to do when service ${at + 1} is down.`]));
-const ONE = {
-  'ship-it': 'Checks, commits and pushes what you finished.',
-};
 const TOO_BIG = 33 * 1024 * 1024;
 const SLOW_MS = 8_000;
-const repositories = { 'acme/skills': FEW, 'acme/runbooks': MANY, 'acme/one': ONE, 'dana/dotfiles': null, 'acme/monorepo': null, 'acme/slow': FEW };
+const repositories = { 'acme/skills': FEW, 'acme/runbooks': MANY, 'dana/dotfiles': null, 'acme/monorepo': null, 'acme/slow': FEW };
 const WHO = 'T <t@example.com> 1700000000 +0000';
 const STRIP = ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_WORK_TREE'];
 
