@@ -66,10 +66,9 @@ internal class Glass(private val asks: (JSONObject) -> JSONObject?) {
 
 internal fun JSONObject.float(key: String) = getDouble(key).toFloat()
 
-internal fun JSONObject.outlines(key: String, by: Float, into: Path = Path()): Path {
-    val shapes = optJSONArray(key) ?: return into
-    for (at in 0 until shapes.length()) into.adds(shapes.getJSONArray(at), by)
-    return into
+internal fun JSONObject.outlines(key: String, by: Float) = Path().apply {
+    val shapes = getJSONArray(key)
+    for (at in 0 until shapes.length()) adds(shapes.getJSONArray(at), by)
 }
 
 internal fun Path.adds(shape: JSONArray, by: Float) {

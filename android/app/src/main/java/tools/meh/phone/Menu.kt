@@ -110,8 +110,6 @@ fun MenuChoices(all: List<JSONObject>, pick: (JSONObject) -> Unit) {
         SearchField(typed, "Search", Modifier.padding(horizontal = 8.dp)) { typed = it }
     }
     val shown = if (all.size > 8) all.filter { it.str("name").contains(typed, ignoreCase = true) } else all
-    if (all.isNotEmpty() && shown.isEmpty()) MenuTitle("No matches")
-    shown.forEach { row ->
-        MenuChoice(row.str("name"), row.str("about"), row.bool("chosen"), !row.bool("refused")) { pick(row) }
-    }
+    if (shown.isEmpty()) MenuTitle("No matches")
+    shown.forEach { row -> MenuChoice(row.str("name")) { pick(row) } }
 }

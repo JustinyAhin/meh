@@ -101,11 +101,6 @@ internal class LivePicture(context: Context, asks: (JSONObject) -> JSONObject?, 
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = drawsTheMap()
 
-    private val mapping = Runnable {
-        if (wide < 1 || high < 1 || latest != null) return@Runnable
-        val by = minOf(MAP_WIDE.value / wide, MAP_HIGH.value / high) * density
-        small = video.getBitmap((wide * by).roundToInt().coerceAtLeast(1), (high * by).roundToInt().coerceAtLeast(1))
-    }
     private var isMapping = false
 
     private fun drawsTheMap() {
@@ -113,7 +108,9 @@ internal class LivePicture(context: Context, asks: (JSONObject) -> JSONObject?, 
         isMapping = true
         postDelayed({
             isMapping = false
-            mapping.run()
+            if (wide < 1 || high < 1 || latest != null) return@postDelayed
+            val by = minOf(MAP_WIDE.value / wide, MAP_HIGH.value / high) * density
+            small = video.getBitmap((wide * by).roundToInt().coerceAtLeast(1), (high * by).roundToInt().coerceAtLeast(1))
         }, if (small == null) 0 else MAP_AGAIN_AFTER)
     }
 
@@ -132,7 +129,7 @@ internal class LivePicture(context: Context, asks: (JSONObject) -> JSONObject?, 
     }
 
     private fun showsLatest() {
-        if (picture.drawable == null || kept !== latest) presents(latest)
+        if (kept !== latest) presents(latest)
         if (latestSize != wide to high) {
             wide = latestSize.first
             high = latestSize.second

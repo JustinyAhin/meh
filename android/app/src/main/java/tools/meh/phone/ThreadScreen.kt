@@ -172,9 +172,8 @@ private fun TopBar(
                     Box(Modifier.weight(1f, fill = false)) { BesideTitle(info.str("project_icon"), info.str("project_name")) }
                 }
                 val profileName = info.str("profile_name")
-                val profileIcon = info.str("profile_icon")
-                if (profileName.isNotEmpty() && profileIcon.isNotEmpty()) {
-                    BesideTitle(profileIcon, profileName.takeUnless { isElsewhere })
+                if (profileName.isNotEmpty()) {
+                    BesideTitle(info.str("profile_icon"), profileName.takeUnless { isElsewhere })
                 }
                 if (gateway.state.optInt("workers") > 1 || !info.bool("online")) {
                     val name = info.str("worker_name")

@@ -131,13 +131,12 @@ private fun Card(content: @Composable BoxWithConstraintsScope.() -> Unit) {
 
 @Composable
 private fun Cell(
-    words: String, style: TextStyle, height: Dp, modifier: Modifier = Modifier, says: String? = null,
-    align: TextAlign = TextAlign.Start, color: Color = LocalLook.current.text
+    words: String, style: TextStyle, height: Dp, says: String? = null, align: TextAlign = TextAlign.Start
 ) {
     val said = if (says == null) Modifier.clearAndSetSemantics {} else Modifier.clearAndSetSemantics { contentDescription = says }
-    Box(modifier.height(height).then(said), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.height(height).then(said), contentAlignment = Alignment.CenterStart) {
         Text(
-            words, Modifier.fillMaxWidth(), style = style, color = color, textAlign = align,
+            words, Modifier.fillMaxWidth(), style = style, color = LocalLook.current.text, textAlign = align,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
     }

@@ -182,12 +182,10 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         "chart" -> PanelChart(node)
         "table" -> PanelTable(node)
         "facts" -> SettingsGroup {
-            val all = node.optJSONArray("rows")
-            val code = node.optJSONArray("code")
-            val keys = List(code?.length() ?: 0) { code?.optString(it) }
-            for (i in 0 until (all?.length() ?: 0)) {
-                val pair = all?.optJSONArray(i) ?: continue
-                if (pair.length() < 2) continue
+            val all = node.getJSONArray("rows")
+            val keys = node.strings("code")
+            for (i in 0 until all.length()) {
+                val pair = all.getJSONArray(i)
                 Panel {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val key = pair.getString(0)

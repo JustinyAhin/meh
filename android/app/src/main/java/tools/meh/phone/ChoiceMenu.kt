@@ -202,7 +202,7 @@ private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int, 
     val smaller by animateFloatAsState(1f - behind * 0.05f, moves)
     val darker by animateFloatAsState((behind * 0.3f).coerceAtMost(0.6f), moves)
     val isBehind = if (behind > 0) Modifier.clearAndSetSemantics {} else Modifier.semantics {
-        paneTitle = card.name.ifEmpty { "New thread" }
+        paneTitle = card.name
     }
     val focuses = if (behind > 0) Modifier.leadsTo(focus) else Modifier.holdsFocus(focus, choosing::back)
     Box(

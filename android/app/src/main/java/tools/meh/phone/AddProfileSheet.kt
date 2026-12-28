@@ -28,7 +28,6 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class SignInStep { Choose, Installing, Checking, Agent, ChatGpt, Keys, Key, Provider, Models, Cloud }
@@ -174,7 +173,6 @@ internal class SignIn(
             }
             "key" -> step = SignInStep.Key
             "cloud" -> step = SignInStep.Cloud
-            else -> choose()
         }
     }
 
@@ -187,7 +185,7 @@ internal class SignIn(
     suspend fun submitProvider(key: String, name: String, agents: Set<String>) {
         val asked = json(
             "ask" to "add_provider_profile", "provider" to (existing?.str("provider") ?: from?.str("id")),
-            "key" to key.trim(), "name" to name.trim().ifEmpty { null }, "agents" to JSONArray(agents.toList()),
+            "key" to key.trim(), "name" to name.trim().ifEmpty { null }, "agents" to agents,
             "profile" to existing?.str("id"), "group" to group.ifBlank { null }
         )
         val profile = (gateway.request(asked) as JSONObject).getString("profile")
@@ -479,9 +477,7 @@ private fun PlanSignIn(signIn: SignIn, submit: (String) -> Unit) {
     )
     OpenSignIn(signIn.gateway, "ChatGPT", signIn.reply.str("url"))
     ProfileField("Callback URL", "http://127.0.0.1:…", back) { back = it }
-    SubmitButton(if (signIn.busy) "Checking" else "Continue", back.isNotBlank() && !signIn.busy) {
-        submit(back)
-    }
+    SubmitButton("Continue", back.isNotBlank()) { submit(back) }
 }
 
 @Composable

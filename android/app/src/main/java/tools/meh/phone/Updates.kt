@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -90,7 +89,7 @@ internal fun UpdateRow(update: JSONObject) {
     ) {
         Icon(update.str("logo"), color = look.quiet)
         SharesItsRoom(Modifier.weight(1f), atTheEnd = true) {
-            NameAndVersion(update, "name", Type.control, look.text)
+            NameAndVersion(update, "name", look.text)
             Text(update.str("status"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (stage == "done") Icon("circle-check", color = look.quiet)
@@ -99,10 +98,10 @@ internal fun UpdateRow(update: JSONObject) {
 }
 
 @Composable
-internal fun NameAndVersion(its: JSONObject, name: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+internal fun NameAndVersion(its: JSONObject, name: String, color: Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(
-            its.str(name), Modifier.weight(1f, fill = false).alignByBaseline(), style = style, color = color,
+            its.str(name), Modifier.weight(1f, fill = false).alignByBaseline(), style = Type.control, color = color,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (!its.isNull("version")) Text(

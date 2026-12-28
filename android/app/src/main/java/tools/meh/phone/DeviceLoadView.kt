@@ -22,7 +22,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
@@ -32,7 +31,8 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
     if (meters.isEmpty()) return
     val deviceId = load.str("device")
     var chosen by remember(deviceId) { mutableStateOf<String?>(null) }
-    val selectedKind = chosen ?: load.str("opens_on").ifEmpty { "memory" }
+    val selectedKind = chosen ?: load.str("opens_on")
+    val pane = load.obj(selectedKind)
     val hasReport = !load.isNull("cpu") || !load.isNull("memory") || !load.isNull("disk")
 
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -72,11 +72,7 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
                 }
                 if (hasReport) {
                     Box(Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 8.dp)) {
-                        when (selectedKind) {
-                            "cpu" -> load.obj("cpu")?.let { DayPaneView(it) }
-                            "disk" -> load.obj("disk")?.let { DiskPaneView(it) }
-                            else -> load.obj("memory")?.let { DayPaneView(it) }
-                        }
+                        pane?.let { if (selectedKind == "disk") DiskPaneView(it) else DayPaneView(it) }
                     }
                 } else if (!load.isNull("why_none")) {
                     Text(
@@ -88,21 +84,14 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
                 }
             }
         }
-        if (load.bool("has_threads")) {
-            val pane = when (selectedKind) {
-                "cpu" -> load.obj("cpu")
-                "disk" -> load.obj("disk")
-                else -> load.obj("memory")
-            }
-            if (pane != null) {
-                val lines = pane.rows("threads")
-                RowGroup(pane.str("heading")) {
-                    if (lines.isEmpty()) {
-                        Panel { Text(pane.str("none"), style = Type.control, color = look.quiet) }
-                    } else {
-                        for (line in lines) {
-                            LoadThreadRow(line) { openThread(line.str("thread")) }
-                        }
+        if (load.bool("has_threads") && pane != null) {
+            val lines = pane.rows("threads")
+            RowGroup(pane.str("heading")) {
+                if (lines.isEmpty()) {
+                    Panel { Text(pane.str("none"), style = Type.control, color = look.quiet) }
+                } else {
+                    for (line in lines) {
+                        LoadThreadRow(line) { openThread(line.str("thread")) }
                     }
                 }
             }
@@ -227,16 +216,14 @@ private fun DayPaneView(pane: JSONObject) {
         }
         val scale = pane.strings("scale")
         val times = pane.strings("times")
-        val steps = pane.optJSONArray("steps") ?: JSONArray()
+        val steps = pane.getJSONArray("steps")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(
                 Modifier.width(40.dp).height(104.dp),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(scale.getOrElse(0) { "" }, style = Type.note, color = look.quiet)
-                Text(scale.getOrElse(1) { "" }, style = Type.note, color = look.quiet)
-                Text(scale.getOrElse(2) { "0" }, style = Type.note, color = look.quiet)
+                for (label in scale) Text(label, style = Type.note, color = look.quiet)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Canvas(Modifier.fillMaxWidth().height(104.dp)) {
@@ -244,13 +231,11 @@ private fun DayPaneView(pane: JSONObject) {
                     for (y in listOf(0f, size.height / 2f, size.height - lineH)) {
                         drawRect(look.line, Offset(0f, y), DrawSize(size.width, lineH))
                     }
-                    val count = steps.length().coerceAtLeast(1)
-                    val slot = size.width / count
+                    val slot = size.width / steps.length()
                     val barW = (slot - 1.dp.toPx()).coerceAtLeast(1f)
                     val gap = 1.dp.toPx()
                     for (i in 0 until steps.length()) {
                         val pair = steps.optJSONArray(i) ?: continue
-                        if (pair.length() < 2) continue
                         val threadsH = (pair.optDouble(0, 0.0).toFloat() * size.height)
                         val othersH = (pair.optDouble(1, 0.0).toFloat() * size.height)
                         val x = i * slot

@@ -133,7 +133,7 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
         val isUpdate = !line.isNull("logo")
         if (isUpdate) Icon(line.str("logo"), color = look.quiet) else Icon(line.str("icon"), color = tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (isUpdate) NameAndVersion(line, "title", Type.control, look.thread)
+            if (isUpdate) NameAndVersion(line, "title", look.thread)
             else Text(
                 line.str("title"), style = if (unread) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
                 color = if (unread) look.text else look.thread, maxLines = if (security == null) 1 else 2, overflow = TextOverflow.Ellipsis
