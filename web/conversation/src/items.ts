@@ -211,6 +211,7 @@ export function stretches(turn: Turn): Stretch[] {
   const goesOn = fromYou(last) || (isAsk(last) && isTold(last));
   if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done", steered }, found);
   bringDownPlan(turn, found);
+  bringDownRunning(found);
   return found;
 }
 
@@ -273,6 +274,45 @@ function bringDownPlan({ plan }: Turn, all: Stretch[]) {
     stretch.work.delete(plan);
   }
   going.plan = plan;
+}
+
+function bringDownRunning(all: Stretch[]) {
+  const going = all.at(-1);
+  if (!going || going.settled) return;
+  const running: PlacedStep[] = [];
+  let rev = 0;
+  for (const stretch of all.slice(0, -1)) {
+    const next: Item[] = [];
+    for (const item of stretch.items) {
+      if (item.is !== "steps" || item.helper !== null || !item.steps.some(isRunning)) {
+        next.push(item);
+        continue;
+      }
+      const stayed = item.steps.filter((step) => !isRunning(step));
+      for (const step of item.steps) if (isRunning(step)) running.push(step);
+      rev += item.rev + item.steps.length;
+      stretch.work.delete(item);
+      if (stayed.length) {
+        const rest: ItemOf<"steps"> = { ...item, steps: stayed };
+        next.push(rest);
+        stretch.work.add(rest);
+      }
+    }
+    stretch.items = next;
+  }
+  if (!running.length) return;
+  const live: ItemOf<"steps"> = {
+    key: `${going.key} running`,
+    is: "steps",
+    at: running[0]!.began ?? 0,
+    rev,
+    workedMs: 0,
+    helper: null,
+    name: "",
+    steps: running,
+  };
+  going.items = [live, ...going.items];
+  going.work.add(live);
 }
 
 function inOrder(turn: Turn, items: Item[]): Item[] {

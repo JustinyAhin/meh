@@ -2910,6 +2910,24 @@ test("live thoughts stay across tool gaps below the work line while muted status
   assert.equal(await inlineStatus(), undefined);
 });
 
+test("a command still running after an interim message stays expandable under Working for", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tell(said("m-mid", "Still waiting on the login tests."));
+  const lastFold = await tab.run<{ disabled: boolean; status: string }>(
+    `const fold = [...document.querySelectorAll(".turn:last-child .fold")].at(-1);
+     return { disabled: fold.querySelector(".act").disabled, status: fold.querySelector(".fold-status").innerText.trim() };`,
+  );
+  assert.deepEqual(lastFold, { disabled: false, status: "Running a command" });
+  await tab.run(`[...document.querySelectorAll(".turn:last-child .fold .act")].at(-1).click(); ${frame}`);
+  assert.match(await tab.run(`return ${goingOn}.innerText.replace(/\\s+/g, " ").trim()`), /^Running npm test -- login \d\ds$/);
+  assert.equal(await tab.run("return document.querySelectorAll('.now-line').length"), 0);
+  await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
+  await tell(said("m-end", "All login tests pass."));
+  await tell(finished);
+  assert.equal(await tab.run("return [...document.querySelectorAll('.turn:last-child .fold')].at(-1).querySelector('.fold-status').hidden"), true);
+});
+
 test("a finished subthread's shown delivery chip opens that thing directly without opening only the thread", async () => {
   const { tab, scene } = await host.open("heardBack");
   const tell = teller(tab, scene);
