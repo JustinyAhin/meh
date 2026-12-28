@@ -358,6 +358,13 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         assert_eq!(use_tool("thread_send", sent).await.unwrap(), "Sent.");
         settled(local_device.worker()).await;
         if on == "this" {
+            meh_testing::until(told, |told| {
+                told.iter().filter(|its| *its == "Beside").count() == 2
+            })
+            .await;
+            let no_waits = async || two.own.worker().summary(parent).unwrap().waits.is_empty();
+            meh_testing::until(no_waits, |done| *done).await;
+            settled(two.own.worker()).await;
             two.remote.send(parent, "So far").await.unwrap();
             let has_heard =
                 |said: &Option<String>| said.as_ref().is_some_and(|said| said.contains("So far"));
