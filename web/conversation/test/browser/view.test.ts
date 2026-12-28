@@ -98,13 +98,14 @@ test("a click in one page isn't one in the next", async () => {
 
 test("while something is over the page, a real press goes to the page around it", async () => {
   const code = "window.presses = 0; addEventListener('pointerdown', () => { window.presses += 1; });";
-  const page = await pages.open({ code, html: '<button id="real">Real</button>' });
+  const page = await pages.open({ code: "" });
   const covers = () => page.tab.run("return posted.filter((it) => it.type === 'cover_pressed').length");
+  await page.reload();
   await page.tab.run("document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   await page.command({ type: "set_covered", is_covered: true });
+  await page.load({ code, html: '<button id="real">Real</button>' });
   await page.tab.run("document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   assert.equal(await covers(), 0);
-  await page.tab.until("return document.elementFromPoint(20, 20) === document.documentElement || document.elementFromPoint(20, 20) === document.body");
   await page.tab.pressHost({ x: 20, y: 20 });
   await page.tab.until("return posted.some((it) => it.type === 'cover_pressed')");
   assert.equal(await page.tab.inFrame("return window.presses"), 0);
