@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.caverock.androidsvg.SVG
 import kotlin.math.PI
@@ -189,6 +191,65 @@ object ProjectIcons {
 
     fun clear() {
         brought = emptyMap()
+    }
+}
+
+@Composable
+fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile) {
+    val look = LocalLook.current
+    val radius = (size.value * 0.25f).coerceIn(3f, 8f).dp
+    val shape = RoundedCornerShape(radius)
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        if (icon != null && icon.str("kind") == "monogram" && icon.str("label").isNotEmpty()) {
+            val imageSum = icon.str("image_sum")
+            val bitmap = imageSum.takeIf { it.isNotEmpty() }?.let { ProjectIcons.brought[it] }
+            if (bitmap != null) {
+                val fades = if (look.isDark) icon.bool("fades_on_dark") else icon.bool("fades_on_light")
+                if (fades) {
+                    Box(
+                        Modifier.fillMaxSize().background(look.text, shape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(size * 0.72f)
+                        )
+                    }
+                } else {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(shape)
+                    )
+                }
+            } else {
+                val label = icon.str("label")
+                val (bg, fg) = look.projectTint(icon.optInt("tint", 0))
+                val fontSize = (size.value * if (label.length == 1) 0.54f else 0.46f)
+                    .coerceAtLeast(if (label.length == 1) 7.5f else 6.5f).sp
+                Box(
+                    Modifier.fillMaxSize().background(bg, shape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        color = fg,
+                        style = Type.sans(fontSize, FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            Box(
+                Modifier.fillMaxSize().background(look.raise2, shape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon("message-circle", size * 0.58f, look.quiet)
+            }
+        }
     }
 }
 

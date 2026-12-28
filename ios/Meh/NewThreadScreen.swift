@@ -268,6 +268,7 @@ private struct StartingAt: View {
 
     private var heading: some View {
         HStack(spacing: 7) {
+            if let mark = title?.mark { ChoiceMarkView(mark: mark, size: 18) }
             Text(title?.name ?? name).font(.barTitle).foregroundStyle(look.text)
             if hasChoices { Icon(name: "chevron-down", size: 13).foregroundStyle(look.quiet) }
         }

@@ -166,10 +166,20 @@ private fun TopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f, fill = false)) {
-                    if (opensParent) Within(within) else BesideTitle(info.str("project_icon"), info.str("project_name"))
+                    if (opensParent) Within(within) else BesideProject(
+                        info.obj("project_tile"),
+                        info.str("project_icon"),
+                        info.str("project_name")
+                    )
                 }
                 if (isElsewhere) {
-                    Box(Modifier.weight(1f, fill = false)) { BesideTitle(info.str("project_icon"), info.str("project_name")) }
+                    Box(Modifier.weight(1f, fill = false)) {
+                        BesideProject(
+                            info.obj("project_tile"),
+                            info.str("project_icon"),
+                            info.str("project_name")
+                        )
+                    }
                 }
                 val profileName = info.str("profile_name")
                 if (profileName.isNotEmpty()) {
@@ -197,6 +207,19 @@ private fun TopBar(
                 card.open(thread)
             }
         }
+    }
+}
+
+@Composable
+private fun BesideProject(tile: JSONObject?, fallbackIcon: String, words: String) {
+    val look = LocalLook.current
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tile != null) {
+            ProjectIconView(tile, 14.dp)
+        } else {
+            Icon(fallbackIcon, 12.dp, look.faint)
+        }
+        Text(words, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

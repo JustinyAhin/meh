@@ -231,10 +231,10 @@ impl Shell {
             None if has_image => {
                 "Using an image icon. Pick a colour or Reset to switch back to letters.".to_owned()
             }
-            None => "Shown beside this project's threads.".to_owned(),
+            None => "Shown wherever this project appears.".to_owned(),
         };
         let _ = window;
-        let row = Row::new("Sidebar icon")
+        let row = Row::new("Icon")
             .lead(preview)
             .detail(detail)
             .control(controls);

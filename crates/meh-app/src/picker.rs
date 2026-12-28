@@ -4,7 +4,10 @@ use crate::{
     ui,
 };
 use gpui_kit::*;
-use meh_client::picker::{self, Choice, Picker};
+use meh_client::{
+    picker::{self, Choice, Picker},
+    project_icon,
+};
 use meh_link::api::extensions::shown::Where;
 use meh_proto::extension::ExtensionId;
 use std::rc::Rc;
@@ -64,11 +67,17 @@ impl Shell {
 
     pub fn picker_lines(&self, its: &Picking, is_searching: bool, cx: &App) -> Vec<Line> {
         let index = &self.hub.read(cx).index;
+        let icons = project_icon::all(&index.state.projects);
         let lines = its.picker.lines(index, is_searching);
         let line = |line: picker::Line| {
             let pick = line.pick;
+            let project_icon = match pick {
+                picker::Pick::Project(id) => icons.get(&id).cloned(),
+                _ => None,
+            };
             Line {
-                icon: Some(line.icon),
+                icon: project_icon.is_none().then_some(line.icon),
+                project_icon,
                 right: line.says,
                 off: !line.could_be_on,
                 ticks: Some(line.is_on),

@@ -1,10 +1,11 @@
-use meh_client::find::is_many;
+use meh_client::{find::is_many, project_icon::ProjectIcon};
 use meh_link::find::score;
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, KeyId, ProfileId, ProjectId},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::cmp::Reverse;
 
 const FRONT: usize = 5;
@@ -12,6 +13,7 @@ const FRONT: usize = 5;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Mark {
+    Project { project_icon: Value },
     Icon { icon: String },
     Bars { full: usize, of: usize },
     Nothing {},
@@ -20,6 +22,12 @@ pub enum Mark {
 impl Mark {
     pub fn icon(name: impl Into<String>) -> Self {
         Self::Icon { icon: name.into() }
+    }
+
+    pub fn project(icon: &ProjectIcon) -> Self {
+        Self::Project {
+            project_icon: crate::view::project_icon_json(icon),
+        }
     }
 }
 

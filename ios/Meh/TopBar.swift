@@ -8,6 +8,7 @@ struct TopBarParent {
 
 struct TopBarProject {
     let icon: String
+    let tile: ProjectIconInfo?
     let name: String
 }
 
@@ -47,6 +48,7 @@ struct TopBar<Trailing: View>: View {
     let title: String
     var note: String?
     var noteIcon: String?
+    var noteProjectIcon: ProjectIconInfo?
     var parent: TopBarParent?
     var profile: TopBarItem?
     var device: TopBarItem?
@@ -89,9 +91,14 @@ struct TopBar<Trailing: View>: View {
                         .accessibilityLabel("In \(parent.title)")
                         .accessibilityHint("Opens \(parent.title)")
                         .named("Back to \(parent.title)")
-                        if let project = parent.project { BesideItem(icon: project.icon, name: project.name) }
+                        if let project = parent.project {
+                            BesideProject(tile: project.tile, icon: project.icon, name: project.name)
+                        }
                     } else if let note {
-                        Text(note).lineLimit(1)
+                        HStack(spacing: 5) {
+                            if let noteProjectIcon { ProjectIconView(icon: noteProjectIcon, size: 14) }
+                            Text(note).lineLimit(1)
+                        }
                     }
                     if let profile { BesideItem(icon: profile.icon, name: isElsewhere ? nil : profile.name).fixedSize() }
                     if let device { BesideItem(icon: device.icon, name: isElsewhere ? nil : device.name).fixedSize() }
@@ -139,10 +146,16 @@ struct TopBar<Trailing: View>: View {
                 InALine(spacing: 10) {
                     if let parent {
                         Within(title: parent.title)
-                        if let project = parent.project { BesideItem(icon: project.icon, name: project.name) }
+                        if let project = parent.project {
+                            BesideProject(tile: project.tile, icon: project.icon, name: project.name)
+                        }
                     } else if let note {
                         HStack(spacing: 5) {
-                            if let noteIcon { Icon(name: noteIcon, size: 12).foregroundStyle(look.faint) }
+                            if let noteProjectIcon {
+                                ProjectIconView(icon: noteProjectIcon, size: 14)
+                            } else if let noteIcon {
+                                Icon(name: noteIcon, size: 12).foregroundStyle(look.faint)
+                            }
                             Text(note).lineLimit(1)
                         }
                     }
@@ -157,6 +170,24 @@ struct TopBar<Trailing: View>: View {
                 .font(.besideTitle)
                 .foregroundStyle(look.quiet)
             }
+        }
+    }
+}
+
+private struct BesideProject: View {
+    let tile: ProjectIconInfo?
+    let icon: String
+    let name: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let tile {
+                ProjectIconView(icon: tile, size: 14)
+            } else {
+                Icon(name: icon, size: 12).foregroundStyle(look.faint)
+            }
+            Text(name).lineLimit(1)
         }
     }
 }

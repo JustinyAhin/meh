@@ -5,7 +5,9 @@ struct ChoiceMarkView: View {
     var size: CGFloat = 18
 
     var body: some View {
-        if let icon = mark.icon {
+        if let projectIcon = mark.projectIcon {
+            ProjectIconView(icon: projectIcon, size: size)
+        } else if let icon = mark.icon {
             Icon(name: icon, size: size)
         } else if let full = mark.full, let of = mark.of {
             Bars(full: full, of: of).frame(width: size, height: size)
@@ -64,7 +66,7 @@ struct ChoiceRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 11) {
-                if keepsMark || mark.icon != nil || mark.full != nil {
+                if keepsMark || mark.projectIcon != nil || mark.icon != nil || mark.full != nil {
                     ChoiceMarkView(mark: mark)
                         .foregroundStyle(isChosen ? look.text : look.quiet)
                         .opacity(isRefused ? 0.6 : 1)
@@ -98,7 +100,7 @@ struct ChoiceLine: View {
     }
 
     init(icon: String, name: String, says: String, inset: CGFloat = 12, action: @escaping () -> Void) {
-        self.init(mark: ChoiceMark(icon: icon, full: nil, of: nil), name: name, says: says, inset: inset, action: action)
+        self.init(mark: ChoiceMark(projectIcon: nil, icon: icon, full: nil, of: nil), name: name, says: says, inset: inset, action: action)
     }
 
     var body: some View {

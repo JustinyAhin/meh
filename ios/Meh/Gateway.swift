@@ -90,6 +90,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let project: String
     let projectName: String
     let projectIcon: String
+    let projectTile: ProjectIconInfo?
     let worker: String
     let workerName: String
     let workerIcon: String

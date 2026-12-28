@@ -241,12 +241,20 @@ impl Shell {
 
     fn found_line(&self, found: Found, cx: &App) -> Line {
         let place = found.place;
+        let project_icon = match place {
+            Place::Project(id) | Place::ProjectSettings(id) => {
+                meh_client::project_icon::of(&self.hub.read(cx).index.state.projects, id)
+            }
+            _ => None,
+        };
         let icon = match place {
             Place::Device(id) => Some(logos::device(self.hub.read(cx), id)),
+            _ if project_icon.is_some() => None,
             _ => found.icon.as_deref().map(ui::known_icon),
         };
         let line = Line {
             icon,
+            project_icon,
             place: Some(place),
             ..Line::new(found.title, move |shell, window, cx| {
                 shell.go_to_found(place, window, cx);

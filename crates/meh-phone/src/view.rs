@@ -84,12 +84,13 @@ pub fn found(
         false => Pages::of(index, None),
     };
     let opens = |of| place(of).is_some();
+    let project_icons = meh_client::project_icon::all(&index.state.projects);
     let groups = search::groups_of(index, typed, looking, &pages, now, opens);
     let groups = groups.into_iter().map(|group| {
         let found = group
             .found
             .into_iter()
-            .map(|item| one_found(item, connected));
+            .map(|item| one_found(item, &project_icons, connected));
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
     });
     groups.collect()
@@ -117,11 +118,46 @@ fn place(of: sidebar::Place) -> Option<Value> {
     })
 }
 
-fn one_found(found: search::Found, connected: bool) -> Value {
+pub(crate) fn project_icon_json(icon: &ProjectIcon) -> Value {
+    match icon {
+        ProjectIcon::Monogram { label, tint, image } => {
+            let mut obj = json!({
+                "kind": "monogram",
+                "label": label,
+                "tint": tint,
+            });
+            if let Some(image) = image {
+                obj["image_sum"] = json!(image.sum);
+                obj["fades_on_dark"] = json!(image.fades_on_dark);
+                obj["fades_on_light"] = json!(image.fades_on_light);
+            }
+            obj
+        }
+        ProjectIcon::Chat => json!({
+            "kind": "chat",
+        }),
+    }
+}
+
+fn one_found(
+    found: search::Found,
+    project_icons: &std::collections::BTreeMap<meh_proto::id::ProjectId, ProjectIcon>,
+    connected: bool,
+) -> Value {
+    let project_tile = match found.place {
+        sidebar::Place::Project(id) | sidebar::Place::ProjectSettings(id) => {
+            project_icons.get(&id).map(project_icon_json)
+        }
+        _ => None,
+    };
     let place = place(found.place);
-    let icon = found.icon.as_deref().map(icon_or_puzzle);
+    let icon = if project_tile.is_some() {
+        None
+    } else {
+        found.icon.as_deref().map(icon_or_puzzle)
+    };
     let title = found.title;
-    match found.is {
+    let mut row = match found.is {
         search::Is::Elsewhere { kind } => {
             json!({"place": place, "title": title, "icon": icon, "detail": kind})
         }
@@ -135,7 +171,11 @@ fn one_found(found: search::Found, connected: bool) -> Value {
             "state": state(its.mark.0),
             "working": its.mark.1 && connected,
         }),
+    };
+    if let Some(tile) = project_tile {
+        row["project_icon"] = tile;
     }
+    row
 }
 
 fn marks(marks: sidebar::Marks) -> Value {
@@ -254,24 +294,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                 .rows
                 .into_iter()
                 .map(|row| {
-                    let project_icon = match row.project_icon {
-                        ProjectIcon::Monogram { label, tint, image } => {
-                            let mut obj = json!({
-                                "kind": "monogram",
-                                "label": label,
-                                "tint": tint,
-                            });
-                            if let Some(image) = image {
-                                obj["image_sum"] = json!(image.sum);
-                                obj["fades_on_dark"] = json!(image.fades_on_dark);
-                                obj["fades_on_light"] = json!(image.fades_on_light);
-                            }
-                            obj
-                        }
-                        ProjectIcon::Chat => json!({
-                            "kind": "chat",
-                        }),
-                    };
+                    let project_icon = project_icon_json(&row.project_icon);
                     json!({
                         "thread": row.thread,
                         "title": row.title,
@@ -299,6 +322,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
         })
         .collect();
     let asks_to_archive = questions::before_archiving_each(index);
+    let project_icons = meh_client::project_icon::all(&index.state.projects);
     let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
     let threads: serde_json::Map<String, Value> = index
         .threads
@@ -324,6 +348,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                     "project": listed.project,
                     "project_name": project_name(index, listed.project),
                     "project_icon": meh_client::icon_within(index, *id),
+                    "project_tile": project_icons.get(&listed.project).map(project_icon_json),
                     "worker": listed.worker,
                     "worker_name": device_name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),

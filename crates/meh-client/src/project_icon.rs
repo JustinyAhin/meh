@@ -49,6 +49,10 @@ fn custom_label(project: &Project) -> Option<String> {
     (!upper.is_empty()).then_some(upper)
 }
 
+pub fn of(projects: &BTreeMap<ProjectId, Project>, id: ProjectId) -> Option<ProjectIcon> {
+    all(projects).remove(&id)
+}
+
 pub fn all(projects: &BTreeMap<ProjectId, Project>) -> BTreeMap<ProjectId, ProjectIcon> {
     let mut out = BTreeMap::new();
     let mut used = BTreeSet::new();

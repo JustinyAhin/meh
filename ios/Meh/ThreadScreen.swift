@@ -36,7 +36,8 @@ struct ThreadScreen: View {
     private var page: some View {
         VStack(spacing: 0) {
             TopBar(
-                title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
+                title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon,
+                noteProjectIcon: info?.projectTile, parent: parent,
                 profile: profile, device: device, pr: info?.pr, back: back, backToThreads: true
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
@@ -98,7 +99,8 @@ struct ThreadScreen: View {
 
     private var parent: TopBarParent? {
         guard let info, let parent = info.parent, let title = info.parentTitle else { return nil }
-        let project = info.inAnotherProject ? TopBarProject(icon: info.projectIcon, name: info.projectName) : nil
+        let project = info.inAnotherProject
+            ? TopBarProject(icon: info.projectIcon, tile: info.projectTile, name: info.projectName) : nil
         return TopBarParent(title: title, project: project) { go(parent) }
     }
 

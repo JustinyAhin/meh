@@ -1,4 +1,5 @@
 use crate::{
+    emblem,
     jump::{self, Search},
     keys,
     look::look,
@@ -23,6 +24,7 @@ use meh_client::acts::{Act, NotDone};
 use meh_client::find::is_many;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
+use meh_client::project_icon::ProjectIcon;
 use meh_client::query::LiveQuery;
 use meh_client::skills::Usage;
 use meh_client::usage::EachDayKept;
@@ -187,6 +189,7 @@ enum Shape {
 pub struct Line {
     pub icon: Option<&'static str>,
     pub unread: Option<meh_proto::ui::PageUnread>,
+    pub project_icon: Option<ProjectIcon>,
     pub harness: Option<Harness>,
     pub mark: Option<(State, bool)>,
     pub pr: Option<(&'static str, Tone)>,
@@ -1552,21 +1555,28 @@ impl Shell {
             && connected
             && rings.is_some()
             && line.icon.is_none()
+            && line.project_icon.is_none()
             && line.harness.is_none()
             && line.mark == Some((State::Working, true)))
         .then(|| ElementId::from(("list-row", at)));
         let lead = line
-            .icon
-            .map(|name| {
-                let ground = if chosen { look.raise_3 } else { look.pop };
-                ui::icon_with_dot(
-                    name,
-                    px(15.),
-                    look.quiet,
-                    line.unread,
-                    (ground, None),
-                    &look,
-                )
+            .project_icon
+            .as_ref()
+            .map(|icon| {
+                emblem::project_tile_sized(icon, px(16.), self.hub.read(cx), cx).into_any_element()
+            })
+            .or_else(|| {
+                line.icon.map(|name| {
+                    let ground = if chosen { look.raise_3 } else { look.pop };
+                    ui::icon_with_dot(
+                        name,
+                        px(15.),
+                        look.quiet,
+                        line.unread,
+                        (ground, None),
+                        &look,
+                    )
+                })
             })
             .or_else(|| {
                 line.harness

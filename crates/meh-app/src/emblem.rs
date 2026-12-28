@@ -48,6 +48,14 @@ fn drawn_with_radius(icon: &Picture, size: Pixels, radius: Pixels, cx: &App) -> 
         .child(picture)
 }
 
+pub fn project_tile_sized(icon: &ProjectIcon, size: Pixels, hub: &Hub, cx: &App) -> Div {
+    let px_size = f32::from(size);
+    let radius = px((px_size * 0.25).clamp(3., 8.));
+    let single_font = px((px_size * 0.56).max(7.5));
+    let pair_font = px((px_size * 0.47).max(6.5));
+    project_tile(icon, size, radius, single_font, pair_font, hub, cx)
+}
+
 pub fn project_tile(
     icon: &ProjectIcon,
     size: Pixels,

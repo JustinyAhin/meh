@@ -1,7 +1,7 @@
 mod glance;
 
 use crate::{
-    logos,
+    emblem, logos,
     look::look,
     names::Named as _,
     over::{Kind, Line, Over},
@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
+    project_icon::{self, ProjectIcon},
     usage::EachDayKept,
     words,
 };
@@ -28,10 +29,11 @@ const PADDING: f32 = 8.;
 pub const NO_AGENTS: &str = "No agents";
 const GETTING_READY: &str = "Getting your agents ready";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Lead {
     None,
     Icon(&'static str),
+    Project(ProjectIcon),
     Agent(Harness),
 }
 
@@ -86,9 +88,10 @@ impl Chip {
         }
         let gap = 7.;
         let mut parts = vec![];
-        match self.lead {
+        match &self.lead {
             Lead::None => {}
             Lead::Icon(_) => parts.push(13.),
+            Lead::Project(_) => parts.push(15.),
             Lead::Agent(_) => parts.push(f32::from(ui::AGENT)),
         }
         if !self.words.is_empty() {
@@ -143,10 +146,12 @@ impl Shell {
                 let ask = Chip::new("project", Lead::Icon("folder"), "Choose a project".into());
                 return vec![ask.opens(Kind::Projects)];
             }
-            At::New(Some(project)) => Some((
-                meh_client::project_icon(&hub.index, project),
-                compose::starts_in(&hub.index, project),
-            )),
+            At::New(Some(project)) => {
+                let lead = project_icon::of(&hub.index.state.projects, project)
+                    .map(Lead::Project)
+                    .unwrap_or_else(|| Lead::Icon(meh_client::project_icon(&hub.index, project)));
+                Some((lead, compose::starts_in(&hub.index, project)))
+            }
             _ => None,
         };
 
@@ -173,8 +178,8 @@ impl Shell {
         }
 
         let mut chips = vec![];
-        if let Some((icon, name)) = project {
-            chips.push(Chip::new("project", Lead::Icon(icon), name).opens(Kind::Projects));
+        if let Some((lead, name)) = project {
+            chips.push(Chip::new("project", lead, name).opens(Kind::Projects));
         }
         let place = match (self.at, &self.composer.start().on) {
             (At::New(_), Some(on)) => Some(compose::where_name(&hub.index, on)),
@@ -282,6 +287,13 @@ impl Shell {
                     .text_color(look.quiet)
                     .into_any_element(),
             ),
+            Lead::Project(icon) => {
+                let size = if is_only_an_icon { ui::AGENT } else { px(15.) };
+                Some(
+                    emblem::project_tile_sized(&icon, size, self.hub.read(cx), cx)
+                        .into_any_element(),
+                )
+            }
             Lead::Agent(harness) => Some(ui::agent(harness, &look).into_any_element()),
         };
         let shortened = chip.name != chip.words;
@@ -373,10 +385,11 @@ impl Shell {
                     "profile" => "Profile",
                     _ => "Model",
                 };
-                let (icon, harness) = match chip.lead {
-                    Lead::Icon(name) => (Some(name), None),
-                    Lead::Agent(harness) => (None, Some(harness)),
-                    Lead::None => (Some("cpu"), None),
+                let (icon, project_icon, harness) = match chip.lead {
+                    Lead::Icon(name) => (Some(name), None, None),
+                    Lead::Project(icon) => (None, Some(icon), None),
+                    Lead::Agent(harness) => (None, None, Some(harness)),
+                    Lead::None => (Some("cpu"), None, None),
                 };
                 let words = if chip.words.is_empty() {
                     chip.name
@@ -386,6 +399,7 @@ impl Shell {
                 let words = [Some(words), chip.aside];
                 let line = Line {
                     icon,
+                    project_icon,
                     harness,
                     title: about.into(),
                     right: words.into_iter().flatten().collect::<Vec<_>>().join(", "),

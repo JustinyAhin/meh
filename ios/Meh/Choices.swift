@@ -29,6 +29,7 @@ struct ChoicePick: Codable, Equatable, Hashable, Sendable {
 }
 
 struct ChoiceMark: Codable, Equatable, Sendable {
+    let projectIcon: ProjectIconInfo?
     let icon: String?
     let full: Int?
     let of: Int?
@@ -76,6 +77,7 @@ struct StartUnder: Codable, Equatable, Sendable {
 
 struct StartTitle: Codable, Equatable, Sendable {
     let name: String
+    let mark: ChoiceMark?
     let under: [StartUnder]
     let said: String
 }

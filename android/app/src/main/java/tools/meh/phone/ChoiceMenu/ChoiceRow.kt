@@ -30,7 +30,10 @@ fun choiceRowHeight() = 46.dp.grown
 
 @Composable
 fun ChoiceMarkView(mark: JSONObject?, size: Dp = 18.dp, color: Color = LocalLook.current.quiet) {
-    if (mark?.has("of") == true) {
+    val projectIcon = mark?.obj("project_icon")
+    if (projectIcon != null) {
+        ProjectIconView(projectIcon, size)
+    } else if (mark?.has("of") == true) {
         Bars(mark.getInt("full"), mark.getInt("of"), color, Modifier.size(size))
     } else {
         Icon(mark?.str("icon").orEmpty(), size, color)
@@ -96,7 +99,7 @@ fun ChoiceRow(
     ) {
         val mark = if (isChosen) look.text else look.quiet
         val its = choice.obj("mark")
-        if (its != null && (inThread || its.has("of") || !its.isNull("icon"))) {
+        if (its != null && (inThread || its.has("project_icon") || its.has("of") || !its.isNull("icon"))) {
             ChoiceMarkView(its, color = if (isRefused) mark.copy(alpha = 0.6f) else mark)
         }
         NameAndMore(name, says, if (isRefused) look.quiet else look.text, Modifier.weight(1f), wraps = inThread)

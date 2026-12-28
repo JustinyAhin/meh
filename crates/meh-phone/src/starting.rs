@@ -145,6 +145,7 @@ impl Starting {
             .map(|its| its.says.clone());
         json!({
             "name": name.says,
+            "mark": &name.mark,
             "under": under.collect::<Vec<_>>(),
             "said": said.chain(model).collect::<Vec<_>>().join(", "),
         })
@@ -163,8 +164,15 @@ impl Starting {
 
     fn projects(&self, index: &Index, project: Option<ProjectId>) -> List {
         let state = &index.state;
+        let icons = meh_client::project_icon::all(&state.projects);
+        let mark_of = |id: ProjectId| {
+            icons
+                .get(&id)
+                .map(Mark::project)
+                .unwrap_or_else(|| Mark::icon(project_icon(index, id)))
+        };
         let row = |id: ProjectId, name: String, is_chosen: bool| Row {
-            mark: Mark::icon(project_icon(index, id)),
+            mark: mark_of(id),
             name,
             says: String::new(),
             is_refused: false,
@@ -187,10 +195,7 @@ impl Starting {
             last_used: recent::each(index, |its| used(its.project)),
         };
         let (mark, says) = match project {
-            Some(project) => (
-                Mark::icon(project_icon(index, project)),
-                compose::starts_in(index, project),
-            ),
+            Some(project) => (mark_of(project), compose::starts_in(index, project)),
             None => (Mark::icon("folder"), "Choose a project".to_owned()),
         };
         List::new("Project", mark, says, rows).shortened(&many)
@@ -565,7 +570,10 @@ mod tests {
         let said = starting.news(&bench.index).expect("it's new");
         let projects = rows(&said, "Project");
         assert_eq!(names(projects), ["Chat", "chop"], "not one a group");
-        assert_eq!(projects[0]["mark"], json!({"icon": "message-circle"}));
+        assert_eq!(
+            projects[0]["mark"],
+            json!({"project_icon": {"kind": "chat"}})
+        );
 
         starting.pick(&bench.index, pick(&projects[0]));
         let said = starting.news(&bench.index).expect("it changed");

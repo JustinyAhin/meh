@@ -2,7 +2,6 @@ package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,7 +25,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -36,7 +34,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -390,56 +387,8 @@ private fun ProjectTile(
 ) {
     val look = LocalLook.current
     val cutout = if (active) look.pick else look.rail
-    val shape = RoundedCornerShape(6.dp)
     Box(Modifier.size(Size.projectTile)) {
-        if (icon != null && icon.str("kind") == "monogram" && icon.str("label").isNotEmpty()) {
-            val imageSum = icon.str("image_sum")
-            val bitmap = imageSum.takeIf { it.isNotEmpty() }?.let { ProjectIcons.brought[it] }
-            if (bitmap != null) {
-                val fades = if (look.isDark) icon.bool("fades_on_dark") else icon.bool("fades_on_light")
-                if (fades) {
-                    Box(
-                        Modifier.fillMaxSize().background(look.text, shape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(Size.projectTile * 0.72f)
-                        )
-                    }
-                } else {
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().clip(shape)
-                    )
-                }
-            } else {
-                val label = icon.str("label")
-                val (bg, fg) = look.projectTint(icon.optInt("tint", 0))
-                Box(
-                    Modifier.fillMaxSize().background(bg, shape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        label,
-                        color = fg,
-                        style = Type.sans(if (label.length == 1) 12.sp else 10.5.sp, FontWeight.SemiBold),
-                        maxLines = 1
-                    )
-                }
-            }
-        } else {
-            Box(
-                Modifier.fillMaxSize().background(look.raise2, shape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon("message-circle", 13.dp, look.quiet)
-            }
-        }
+        ProjectIconView(icon, Size.projectTile)
         if (state != "quiet") {
             val isRing = state == "working" || state == "later"
             val badgeSize = if (isRing) 14.dp else 13.dp
@@ -594,7 +543,12 @@ private fun Result(row: JSONObject, turnIndex: Int, turnCount: Int, choose: () -
         Modifier.fillMaxWidth().heightIn(min = Size.thread.grown).press(action = choose).padding(horizontal = Edge.icon),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
     ) {
-        if (!row.isNull("icon")) {
+        val projectIcon = row.obj("project_icon")
+        if (projectIcon != null) {
+            Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
+                ProjectIconView(projectIcon, 18.dp)
+            }
+        } else if (!row.isNull("icon")) {
             Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
                 Icon(row.str("icon"))
             }

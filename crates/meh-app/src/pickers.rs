@@ -12,6 +12,7 @@ use meh_client::{
     compose::{self, Place, ProjectChoice},
     harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
+    project_icon,
     provider_keys::no_model_is_on,
     sidebar::Page,
     sign_ins::{self, key_refused},
@@ -36,13 +37,19 @@ impl Shell {
         page: Option<PageId>,
         cx: &App,
     ) -> Vec<Line> {
-        let projects = compose::projects(&self.hub.read(cx).index).into_iter();
-        let line = |project: ProjectChoice| Line {
-            icon: Some("folder"),
-            on: project.id == chosen,
-            ..Line::new(project.name, move |shell, window, cx| {
-                shell.go(At::Extension(project.id, id, page), window, cx);
-            })
+        let index = &self.hub.read(cx).index;
+        let icons = project_icon::all(&index.state.projects);
+        let projects = compose::projects(index).into_iter();
+        let line = |project: ProjectChoice| {
+            let tile = icons.get(&project.id).cloned();
+            Line {
+                icon: tile.is_none().then_some("folder"),
+                project_icon: tile,
+                on: project.id == chosen,
+                ..Line::new(project.name, move |shell, window, cx| {
+                    shell.go(At::Extension(project.id, id, page), window, cx);
+                })
+            }
         };
         projects.map(line).collect()
     }
@@ -55,20 +62,27 @@ impl Shell {
             return vec![];
         };
         let index = &self.hub.read(cx).index;
+        let icons = project_icon::all(&index.state.projects);
         let is_chat = chosen.is_some_and(|project| index.state.is_for_chats(project));
-        let chat = index.state.chats().next().map(|id| Line {
-            icon: Some(meh_client::project_icon(index, id)),
-            on: is_chat,
-            ..Line::new(compose::starts_in(index, id), |shell, window, cx| {
-                shell.new_chat(window, cx)
-            })
+        let chat = index.state.chats().next().map(|id| {
+            let tile = icons.get(&id).cloned();
+            Line {
+                icon: tile.is_none().then(|| meh_client::project_icon(index, id)),
+                project_icon: tile,
+                on: is_chat,
+                ..Line::new(compose::starts_in(index, id), |shell, window, cx| {
+                    shell.new_chat(window, cx)
+                })
+            }
         });
         let lines = compose::projects(index)
             .into_iter()
             .map(|project| {
                 let id = project.id;
+                let tile = icons.get(&id).cloned();
                 Line {
-                    icon: Some("folder"),
+                    icon: tile.is_none().then_some("folder"),
+                    project_icon: tile,
                     on: Some(id) == chosen,
                     ..Line::new(project.name, move |shell, window, cx| {
                         shell.change_project(id, window, cx)

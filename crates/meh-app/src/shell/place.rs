@@ -1,13 +1,13 @@
 use super::{At, Shell};
 use crate::{
-    logos,
+    emblem, logos,
     look::look,
     names::Named as _,
     over::{Kind, Line},
     ui::{self, Ring as _},
 };
 use gpui_kit::*;
-use meh_client::pull_request::Together;
+use meh_client::{project_icon, pull_request::Together};
 use meh_link::habitat::HabitatKind;
 use meh_proto::id::ThreadId;
 
@@ -58,10 +58,17 @@ impl Shell {
         let listed = index.threads.get(&thread)?;
         let project = listed.project;
         let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
+        let project_mark = |project| {
+            project_icon::of(&index.state.projects, project)
+                .map(|icon| emblem::project_tile_sized(&icon, px(14.), hub, cx).into_any_element())
+                .unwrap_or_else(|| {
+                    small(meh_client::project_icon(index, project)).into_any_element()
+                })
+        };
         let (within, opens) = match meh_client::parent(index, thread) {
             Some((parent, title)) if meh_client::tabs::root_of(index, thread) == thread => {
                 let aloud = format!("Back to {title}");
-                let within = part("within", small("corner-left-up"), title, aloud);
+                let within = part("within", small("corner-left-up").flex_none(), title, aloud);
                 (Some(within), Some(At::Thread(parent)))
             }
             Some(_) => (None, None),
@@ -69,16 +76,14 @@ impl Shell {
                 let name = meh_client::project_name(index, project);
                 let aloud = format!("{name} settings");
                 let is_chat = index.state.is_for_chats(project);
-                let icon = small(meh_client::project_icon(index, project));
-                let within = part("within", icon, name, aloud);
+                let within = part("within", project_mark(project), name, aloud);
                 (Some(within), (!is_chat).then_some(At::Project(project)))
             }
         };
         let elsewhere = meh_client::project_elsewhere(index, thread).map(|project| {
             let name = meh_client::project_name(index, project);
             let aloud = format!("{name} settings");
-            let icon = small(meh_client::project_icon(index, project));
-            let part = part("project", icon, name, aloud);
+            let part = part("project", project_mark(project), name, aloud);
             (part.flex_none().max_w(relative(0.35)), At::Project(project))
         });
         let is_in_one = index.lives_in(thread) == Some(HabitatKind::Sandbox);
@@ -95,12 +100,12 @@ impl Shell {
             let device = listed.worker;
             let name = hub.device_name(device);
             let aloud = format!("{name} settings");
-            let icon = small(logos::device(hub, device));
+            let icon = small(logos::device(hub, device)).flex_none();
             let part = part("on", icon, name, aloud);
             (part.flex_none().max_w(relative(0.35)), At::Device(device))
         });
         let pr = self.pull_requests(thread, cx).map(|pr| {
-            let icon = ui::pr(pr.icon, pr.tone, &look).size(px(ICON));
+            let icon = ui::pr(pr.icon, pr.tone, &look).size(px(ICON)).flex_none();
             let has_several = pr.has_several();
             let part = part(PULL_REQUESTS, icon, pr.words, pr.says)
                 .flex_none()
@@ -176,9 +181,13 @@ impl Shell {
             _ => return None,
         };
         let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
-        let name = meh_client::project_name(&self.hub.read(cx).index, project);
+        let hub = self.hub.read(cx);
+        let name = meh_client::project_name(&hub.index, project);
         let aloud = format!("Project: {name}");
-        let whose = part("project", small("folder"), name, aloud)
+        let icon = project_icon::of(&hub.index.state.projects, project)
+            .map(|icon| emblem::project_tile_sized(&icon, px(14.), hub, cx).into_any_element())
+            .unwrap_or_else(|| small("folder").flex_none().into_any_element());
+        let whose = part("project", icon, name, aloud)
             .relative()
             .child(small("chevron-down"))
             .child(self.spots.record("project".into()));
@@ -199,7 +208,7 @@ impl Shell {
     }
 }
 
-fn part(id: &'static str, icon: Svg, name: String, aloud: String) -> Stateful<Div> {
+fn part(id: &'static str, icon: impl IntoElement, name: String, aloud: String) -> Stateful<Div> {
     div()
         .id(id)
         .named(aloud)
@@ -210,6 +219,6 @@ fn part(id: &'static str, icon: Svg, name: String, aloud: String) -> Stateful<Di
         .gap(px(5.))
         .px(px(AROUND))
         .rounded(px(5.))
-        .child(icon.flex_none())
+        .child(icon)
         .child(div().min_w_0().truncate().child(name))
 }

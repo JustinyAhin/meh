@@ -297,6 +297,62 @@ final class ProjectIcons {
     }
 }
 
+struct ProjectIconView: View {
+    let icon: ProjectIconInfo?
+    var size: CGFloat = Size.projectTile
+    @Environment(\.look) private var look
+
+    private var radius: CGFloat { min(max(size * 0.25, 3), 8) }
+
+    var body: some View {
+        Group {
+            if let icon, icon.kind == "monogram", let label = icon.label {
+                if let sum = icon.imageSum, let uiImage = ProjectIcons.shared.image(sum) {
+                    let fades = look.isDark ? (icon.fadesOnDark ?? false) : (icon.fadesOnLight ?? false)
+                    if fades {
+                        RoundedRectangle(cornerRadius: radius)
+                            .fill(look.text)
+                            .overlay {
+                                Image(uiImage: uiImage)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFit()
+                                    .frame(width: size * 0.72, height: size * 0.72)
+                            }
+                    } else {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                            .frame(width: size, height: size)
+                            .clipShape(RoundedRectangle(cornerRadius: radius))
+                    }
+                } else {
+                    let tint = look.projectTint(icon.tint ?? 0)
+                    let fontSize = max(size * (label.count == 1 ? 0.54 : 0.46), label.count == 1 ? 7.5 : 6.5)
+                    RoundedRectangle(cornerRadius: radius)
+                        .fill(tint.bg)
+                        .overlay {
+                            Text(label)
+                                .font(.sans(fontSize, .semibold))
+                                .foregroundStyle(tint.fg)
+                                .lineLimit(1)
+                        }
+                }
+            } else {
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(look.raise2)
+                    .overlay {
+                        Icon(name: "message-circle", size: size * 0.58)
+                            .foregroundStyle(look.quiet)
+                    }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 struct Icon: View {
     let name: String
     var size: CGFloat = Size.icon

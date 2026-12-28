@@ -17,6 +17,7 @@ struct Found: Identifiable, Equatable, Sendable {
     let detail: String
     let age: String
     let icon: String?
+    let projectIcon: ProjectIconInfo?
     let isArchived: Bool
     let state: RowState
     let working: Bool
@@ -348,12 +349,24 @@ struct Sidebar: View {
             }
             else if place["notifications"] != nil { .notifications }
             else { nil }
+        let projectIcon: ProjectIconInfo? = (one["project_icon"] as? [String: Any]).flatMap { raw in
+            guard let kind = raw["kind"] as? String else { return nil }
+            return ProjectIconInfo(
+                kind: kind,
+                label: raw["label"] as? String,
+                tint: raw["tint"] as? Int,
+                imageSum: raw["image_sum"] as? String,
+                fadesOnDark: raw["fades_on_dark"] as? Bool,
+                fadesOnLight: raw["fades_on_light"] as? Bool
+            )
+        }
         return Found(
             id: at,
             title: one["title"] as? String ?? "",
             detail: one["detail"] as? String ?? "",
             age: one["age"] as? String ?? "",
             icon: one["icon"] as? String,
+            projectIcon: projectIcon,
             isArchived: one["archived"] as? Bool ?? false,
             state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
             working: one["working"] as? Bool ?? false,
@@ -740,7 +753,7 @@ private struct ProjectTile: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            tile
+            ProjectIconView(icon: icon, size: Size.projectTile)
             if state != .quiet {
                 let isRing = state == .working || state == .later
                 let badgeSize: CGFloat = isRing ? 14 : 13
@@ -769,50 +782,6 @@ private struct ProjectTile: View {
             }
         }
         .frame(width: Size.projectTile, height: Size.projectTile)
-    }
-
-    @ViewBuilder
-    private var tile: some View {
-        if let icon, icon.kind == "monogram", let label = icon.label {
-            if let sum = icon.imageSum, let uiImage = ProjectIcons.shared.image(sum) {
-                let fades = look.isDark ? (icon.fadesOnDark ?? false) : (icon.fadesOnLight ?? false)
-                if fades {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(look.text)
-                        .overlay {
-                            Image(uiImage: uiImage)
-                                .resizable()
-                                .interpolation(.high)
-                                .scaledToFit()
-                                .frame(width: Size.projectTile * 0.72, height: Size.projectTile * 0.72)
-                        }
-                } else {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                        .frame(width: Size.projectTile, height: Size.projectTile)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-            } else {
-                let tint = look.projectTint(icon.tint ?? 0)
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(tint.bg)
-                    .overlay {
-                        Text(label)
-                            .font(.sans(label.count == 1 ? 12 : 10.5, .semibold))
-                            .foregroundStyle(tint.fg)
-                            .lineLimit(1)
-                    }
-            }
-        } else {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(look.raise2)
-                .overlay {
-                    Icon(name: "message-circle", size: 13)
-                        .foregroundStyle(look.quiet)
-                }
-        }
     }
 }
 
@@ -912,7 +881,10 @@ private struct FoundRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Sidebar.markGap) {
-                if let icon = found.icon {
+                if let projectIcon = found.projectIcon {
+                    ProjectIconView(icon: projectIcon, size: 18)
+                        .frame(width: Size.markColumn)
+                } else if let icon = found.icon {
                     Icon(name: icon).foregroundStyle(look.quiet)
                         .frame(width: Size.markColumn)
                 } else {

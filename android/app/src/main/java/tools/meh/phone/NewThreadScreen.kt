@@ -210,6 +210,7 @@ private fun StartingAt(name: String, choices: JSONObject?, choosing: Choosing) {
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            title?.obj("mark")?.let { ChoiceMarkView(it, 18.dp) }
             Text(
                 title?.str("name") ?: name, Modifier.weight(1f, fill = false),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = Type.barTitle, color = look.text
