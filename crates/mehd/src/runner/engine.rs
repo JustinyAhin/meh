@@ -66,6 +66,8 @@ struct AttachedLink {
     says_may_go_on: bool,
     form_questions: bool,
     said_were_open: Vec<TerminalInventory>,
+    closed_before_begin: BTreeSet<String>,
+    said_closed: BTreeSet<String>,
 }
 
 struct SessionState {
@@ -296,17 +298,18 @@ impl Engine {
             let term_out_engine = weak.clone();
             let on_term_out = Arc::new(move |id, at, bytes: meh_link::pairing::Bytes| {
                 if let Some(engine) = term_out_engine.upgrade() {
-                    let has_ended = bytes.0.is_empty();
-                    engine.push_if_began(&RunnerPush::TerminalOutput { id, at, bytes });
-                    if has_ended {
-                        engine.something_ended.notify_one();
+                    match bytes.0.is_empty() {
+                        true => engine.terminal_closed(id, at),
+                        false => {
+                            engine.push_if_began(&RunnerPush::TerminalOutput { id, at, bytes });
+                        }
                     }
                 }
             });
             let term_ok_engine = weak.clone();
             let on_term_ok = Arc::new(move |id| {
                 if let Some(engine) = term_ok_engine.upgrade() {
-                    engine.push_if_began(&RunnerPush::TerminalSucceeded { id });
+                    engine.terminal_succeeded(id);
                 }
             });
             let tools_engine = weak.clone();
@@ -379,6 +382,27 @@ impl Engine {
         if let Some(link) = attached.as_ref().filter(|link| link.began) {
             let _ = link.conn.send_push(push);
         }
+    }
+
+    fn terminal_succeeded(&self, id: String) {
+        let attached = self.attached.lock().unwrap();
+        let link = attached.as_ref().filter(|link| link.began);
+        if let Some(link) = link.filter(|link| !link.said_closed.contains(&id)) {
+            let _ = link.conn.send_push(&RunnerPush::TerminalSucceeded { id });
+        }
+    }
+
+    fn terminal_closed(&self, id: String, at: u64) {
+        if let Some(link) = self.attached.lock().unwrap().as_mut() {
+            if !link.began {
+                link.closed_before_begin.insert(id);
+            } else if !link.said_closed.remove(&id) {
+                let bytes = Bytes(vec![]);
+                let closed = RunnerPush::TerminalOutput { id, at, bytes };
+                let _ = link.conn.send_push(&closed);
+            }
+        }
+        self.something_ended.notify_one();
     }
 
     pub fn shutdown_rx(&self) -> watch::Receiver<Option<Leaves>> {
@@ -863,6 +887,8 @@ impl Engine {
                 says_may_go_on: req.says_may_go_on,
                 form_questions: req.form_questions,
                 said_were_open: vec![],
+                closed_before_begin: BTreeSet::new(),
+                said_closed: BTreeSet::new(),
             })
         };
         if let Some(previous) = previous {
@@ -886,7 +912,7 @@ impl Engine {
         acked: BTreeMap<RunId, u64>,
     ) -> RunnerReply {
         *self.tokens.lock().unwrap() = tokens;
-        let (conn, replays, paths_changed, were_open) = {
+        let (conn, replays, paths_changed) = {
             let mut attached = self.attached.lock().unwrap();
             let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) else {
                 return RunnerReply::Error {
@@ -896,7 +922,7 @@ impl Engine {
             link.began = true;
             link.detaching = false;
             let conn = link.conn.clone();
-            let were_open = std::mem::take(&mut link.said_were_open);
+            self.says_which_closed(link);
 
             let mut removed_any = false;
             {
@@ -963,9 +989,8 @@ impl Engine {
                 })
                 .collect();
 
-            (conn, replays, removed_any, were_open)
+            (conn, replays, removed_any)
         };
-        self.says_which_closed(&conn, were_open);
 
         if paths_changed {
             self.push_using_paths();
@@ -976,7 +1001,10 @@ impl Engine {
         RunnerReply::Ok
     }
 
-    fn says_which_closed(&self, conn: &Connection, were_open: Vec<TerminalInventory>) {
+    fn says_which_closed(&self, link: &mut AttachedLink) {
+        let were_open = std::mem::take(&mut link.said_were_open);
+        let closed_before = std::mem::take(&mut link.closed_before_begin);
+        let conn = &link.conn;
         let (open, succeeded) = self.services.terminal_inventories();
         for TerminalInventory { id, end } in were_open {
             if open.iter().any(|its| its.id == id) {
@@ -984,6 +1012,9 @@ impl Engine {
             }
             if succeeded.contains(&id) {
                 let _ = conn.send_push(&RunnerPush::TerminalSucceeded { id: id.clone() });
+            }
+            if !closed_before.contains(&id) {
+                link.said_closed.insert(id.clone());
             }
             let _ = conn.send_push(&RunnerPush::TerminalOutput {
                 id,
@@ -2182,6 +2213,11 @@ mod tests {
             mehd
         }
 
+        fn were_open(&self, terminals: Vec<TerminalInventory>) {
+            let mut attached = self.engine.attached.lock().unwrap();
+            attached.as_mut().unwrap().said_were_open = terminals;
+        }
+
         fn begins(&self) {
             self.engine.begin(1, BTreeMap::new(), BTreeMap::new());
         }
@@ -2244,6 +2280,44 @@ mod tests {
                     if id == "t" && bytes.0.is_empty()),
                 "{closed:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_terminal_that_closes_while_mehd_attaches_is_said_to_close_once() {
+        for is_heard_first in [true, false] {
+            let bench = Bench::new();
+            let (push, mut pushed) = mpsc::unbounded_channel();
+            let _mehd = bench.attaches(
+                || Value::Null,
+                move |body| push.send(serde_json::from_value(body).unwrap()).unwrap(),
+            );
+            let was_open = TerminalInventory {
+                id: "t".to_owned(),
+                end: 7,
+            };
+            bench.were_open(vec![was_open]);
+            let closes = |at| {
+                bench.engine.terminal_succeeded("t".to_owned());
+                bench.engine.terminal_closed("t".to_owned(), at);
+            };
+            if is_heard_first {
+                closes(1);
+            }
+            bench.begins();
+            if !is_heard_first {
+                closes(1);
+            }
+            closes(2);
+            let closed = |at| RunnerPush::TerminalOutput {
+                id: "t".to_owned(),
+                at,
+                bytes: Bytes(vec![]),
+            };
+            let succeeded = RunnerPush::TerminalSucceeded { id: "t".to_owned() };
+            for said in [closed(7), succeeded, closed(2)] {
+                assert_eq!(soon(pushed.recv()).await, Some(said), "{is_heard_first}");
+            }
         }
     }
 
