@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,10 +17,7 @@ const linux = { skip: SYSTEM !== "linux" && "the app's archive is for Linux" };
 
 let folder, release, home, server, key;
 
-const writeProgram = async (at, does) => {
-  await writeFile(at, `#!/bin/sh\n${does}\n`);
-  await chmod(at, 0o755);
-};
+const writeProgram = (at, does) => writeFile(at, `#!/bin/sh\n${does}\n`, { mode: 0o755 });
 
 const install = (...asked) =>
   new Promise((done) => {

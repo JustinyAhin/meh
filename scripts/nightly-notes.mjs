@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { commits } from './nightly-notes/commits.mjs';
 
 const PARTS = { new: 'New', changed: 'Changed for you', fixed: 'Fixed' };
@@ -86,7 +85,7 @@ export function write({ from, found }, since, tag, answer) {
   return { page: `${all}\n`, phone: phone(lines), isDropped: Boolean(answer) && !written };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] === import.meta.filename) {
   try {
     const [since, tag, to, from] = process.argv.slice(2);
     const notes = write(commits(since), since, tag, from && existsSync(from) && readFileSync(from, 'utf8'));

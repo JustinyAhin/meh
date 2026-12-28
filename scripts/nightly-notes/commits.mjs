@@ -23,7 +23,7 @@ export function commits(since, cwd) {
     const changed = numbers.trim().split('\n').filter(Boolean).map((line) => line.split('\t')).filter(([, , file]) => IN_A_NIGHTLY.test(file) && !ONLY_FOR_US.test(file));
     const lines = changed.filter(([, , file]) => !NOT_WEIGHED.test(file)).reduce((sum, [added, removed]) => sum + (Number(added) || 0) + (Number(removed) || 0), 0);
     const text = body.replace(/^[A-Z][A-Za-z-]+-By: .*$/gim, '').trim();
-    return { hash, subject, kind, scope, breaks: Boolean(breaks), title, text, lines, isInIt: changed.length > 0, isOnPhones: changed.some(([, , file]) => PHONE_APP.test(file) || (scope !== 'app' && CONVERSATION.test(file))) };
+    return { hash, subject, kind, breaks: Boolean(breaks), title, text, lines, isInIt: changed.length > 0, isOnPhones: changed.some(([, , file]) => PHONE_APP.test(file) || (scope !== 'app' && CONVERSATION.test(file))) };
   });
   const undone = new Set();
   for (const one of all.filter((it) => it.kind === 'revert')) {

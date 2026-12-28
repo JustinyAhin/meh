@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -12,10 +12,7 @@ const linux = { skip: process.platform !== "linux" && "it's for Linux" };
 
 let folder, home, programs;
 
-const writeProgram = async (at, does) => {
-  await writeFile(at, `#!/bin/sh\n${does}\n`);
-  await chmod(at, 0o755);
-};
+const writeProgram = (at, does) => writeFile(at, `#!/bin/sh\n${does}\n`, { mode: 0o755 });
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "meh-install-built-"));

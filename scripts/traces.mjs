@@ -20,7 +20,7 @@ const root = resolve(import.meta.dirname, '..');
 const ROUTINE = /\/v[12]\/(tokens?|challenges?|news|index)|\/link\/|\/events$|^update panel| (thread\/(panels|look_in_folder|watch_folder)|worker\/take_part|ListPanels|LookInFolder|WatchFolder|ListScreens)$/;
 const PREVIOUS = 'sentry.previous_trace';
 const PORTS = [8969, 8970, 8971, 8972, 8973];
-const addressOf = (folder) => join(folder, 'target/traces-to');
+const TRACES_TO = join(root, 'target/traces-to');
 
 function sentry(...args) {
   const { status, stdout, stderr, error } = spawnSync('sentry', ['local', ...args, '--json'], { encoding: 'utf8', timeout: 20_000 });
@@ -28,10 +28,9 @@ function sentry(...args) {
   return JSON.parse(stdout.slice(stdout.indexOf('{')));
 }
 
-export function receive(folder = root) {
-  const file = addressOf(folder);
+export function receive() {
   const without = (problem) => {
-    fs.rmSync(file, { force: true });
+    fs.rmSync(TRACES_TO, { force: true });
     console.log(`not tracing: ${problem}`);
   };
   if (spawnSync('sh', ['-c', 'command -v sentry'], { stdio: 'ignore' }).status !== 0) return without("sentry isn't installed. mise install gets it");
@@ -44,11 +43,11 @@ export function receive(folder = root) {
     problem = tried.problem;
   }
   if (!started) return without(problem);
-  const id = createHash('sha256').update(folder).digest('hex').slice(0, 12);
-  const session = sentry('session', 'create', `meh ${basename(folder)}`, '--client-id', `meh-${id}`, '--port', String(started.port), '--max-envelopes', '5000');
+  const id = createHash('sha256').update(root).digest('hex').slice(0, 12);
+  const session = sentry('session', 'create', `meh ${basename(root)}`, '--client-id', `meh-${id}`, '--port', String(started.port), '--max-envelopes', '5000');
   if (!session.dsn) return without(session.problem ?? 'sentry local gave no address');
-  fs.mkdirSync(dirname(file), { recursive: true });
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== session.dsn) fs.writeFileSync(file, session.dsn);
+  fs.mkdirSync(dirname(TRACES_TO), { recursive: true });
+  if (!fs.existsSync(TRACES_TO) || fs.readFileSync(TRACES_TO, 'utf8') !== session.dsn) fs.writeFileSync(TRACES_TO, session.dsn);
 }
 
 const at = (time) => (typeof time === 'number' ? time * 1000 : Date.parse(time));
@@ -95,8 +94,8 @@ export function collect(envelopes) {
     return { ...trace, after, name: about && !first.name.endsWith(about) ? `${first.name} ${about}` : first.name, begin: first.begin, end: Math.max(...trace.spans.map(({ end }) => end)) };
   });
   const known = new Map(byTrace.map((trace) => [trace.id, trace]));
-  const alone = logs.filter((log) => !known.get(log.trace)?.logs.push(log));
-  return { traces: byTrace.sort((one, other) => one.begin - other.begin), logs, alone };
+  for (const log of logs) known.get(log.trace)?.logs.push(log);
+  return { traces: byTrace.sort((one, other) => one.begin - other.begin), logs };
 }
 
 const HIDDEN = /^(code|sentry|otel|thread|os|server|network|url|device|service|telemetry|meh\.home$|meh\.way$|http\.request\.method|http\.route|process\.executable|rpc\.system|log\.|parent_span_id$)/;
@@ -192,8 +191,8 @@ async function main(args) {
   if (args[0] === '--receive') return receive();
   if (args.some((arg) => ['--help', '-h'].includes(arg))) return console.log(USAGE);
   const wanted = read(args);
-  if (!fs.existsSync(addressOf(root))) throw new Error('nothing has been traced here yet. mise run and look start it');
-  const address = fs.readFileSync(addressOf(root), 'utf8').trim();
+  if (!fs.existsSync(TRACES_TO)) throw new Error('nothing has been traced here yet. mise run and look start it');
+  const address = fs.readFileSync(TRACES_TO, 'utf8').trim();
   if (wanted.open) return console.log(`https://local.sentry.dev/?url=${encodeURIComponent(address.replace(/\/\/[^@]*@/, '//').replace(/\/[^/]*$/, ''))}`);
   const stream = await received(address).catch((error) => {
     throw new Error(`couldn't read the traces: ${(error.cause?.code ?? error.message).replace(/^Error: |\.$/g, '')}. If sentry local stopped, they're gone, and mise run and look start it again`);

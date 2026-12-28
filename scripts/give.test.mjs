@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -15,8 +15,7 @@ let folder;
 const writes = async (at, text, mode = 0o644) => {
   const path = join(folder, at);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-  await chmod(path, mode);
+  await writeFile(path, text, { mode });
 };
 const program = (at, does) => writes(at, `#!/bin/sh\n${does}\n`, 0o755);
 

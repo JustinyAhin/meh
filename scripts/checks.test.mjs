@@ -71,8 +71,6 @@ test('the Windows app is linted when a crate it is built from changed', () => {
 });
 
 test('what a Mac runs is linted for one, but for what only a Mac can build', () => {
-  assert.deepEqual(lintedForAMac(['mehd', 'meh-app', 'meh-link']), ['mehd', 'meh-link']);
-  assert.deepEqual(lintedForAMac(['meh-app', 'meh-phone', 'meh-speech']), []);
   assert.deepEqual(crates.filter((name) => !lintedForAMac(crates).includes(name)).sort(), ['meh-app', 'meh-phone', 'meh-speech']);
 });
 

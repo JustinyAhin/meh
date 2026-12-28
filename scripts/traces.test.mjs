@@ -67,7 +67,7 @@ test('a turn says which trace it came after', () => {
 });
 
 test('a log line outside any trace is kept', () => {
-  assert.deepEqual(collect([logged('cc33', undefined, 'ready')]).alone.map(({ text }) => text), ['ready']);
+  assert.deepEqual(collect([logged('cc33', undefined, 'ready')]).logs.map(({ text }) => text), ['ready']);
 });
 
 test('only whole envelopes are read from the stream', () => {
@@ -75,15 +75,14 @@ test('only whole envelopes are read from the stream', () => {
   assert.deepEqual(parse(stream), [[{}, []]]);
 });
 
-test('a slow stream is read to its last envelope, and half of one is never taken for all', async () => {
-  async function* slowly() {
+test('a split stream is read to its last envelope, and half of one is never taken for all', async () => {
+  async function* parts() {
     for (const part of ['data: 1\nid: a\n\n', 'data: 2\ni', 'd: b\n\n']) {
-      await new Promise((done) => setTimeout(done, 400));
       yield new TextEncoder().encode(part);
     }
   }
-  assert.equal(await readUntil(slowly(), 'b'), 'data: 1\nid: a\n\ndata: 2\n');
-  await assert.rejects(readUntil(slowly(), 'c'), /before the end/);
+  assert.equal(await readUntil(parts(), 'b'), 'data: 1\nid: a\n\ndata: 2\n');
+  await assert.rejects(readUntil(parts(), 'c'), /before the end/);
 });
 
 test('an option that makes no sense is refused', () => {

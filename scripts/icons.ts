@@ -10,7 +10,7 @@ const NIGHT = { kind: "moon", ground: "#161719", ink: "#eceae6" };
 const DAY = { kind: "sun", ground: "#f0b341", ink: "#1b1c1e" };
 const { ground: INK, ink: TEXT } = NIGHT;
 const BOLD = { rays: { count: 16, straight: 1.34, wavy: 1.26 }, rim: 0.012 };
-const DESKTOP = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
+const DESKTOP = [16, 24, 32, 48, 64, 128, 256, 512];
 const STARS = [[0.055, 0.14, 7], [0.2, 0.09, 4], [0.36, 0.2, 9], [0.09, 0.86, 9], [0.29, 0.92, 5], [0.47, 0.84, 6], [0.5, 0.1, 5], [0.965, 0.12, 8], [0.955, 0.9, 5]];
 
 const save = async (path: string, data: string | Buffer) => {
@@ -76,11 +76,11 @@ const page = `
 ${face}
 const blank = (width, height = width) => Object.assign(document.createElement("canvas"), { width, height });
 const read = (canvas) => canvas.toDataURL("image/png").split(",")[1];
-async function engrave(width, height, look, place, stars) {
+async function engrave(width, height, place, stars) {
   const canvas = document.createElement("canvas");
   canvas.style = \`position:fixed;left:0;top:0;width:\${width}px;height:\${height}px\`;
   document.body.append(canvas);
-  const drawn = draw(canvas, { ...look, place: () => place, stars: stars && (() => stars) });
+  const drawn = draw(canvas, { ...${JSON.stringify(NIGHT)}, place: () => place, stars: stars && (() => stars) });
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   drawn.stop();
   canvas.remove();
@@ -99,7 +99,7 @@ function shrink(canvas, size) {
   c.drawImage(shrunk, 0, 0, size, size);
   return small;
 }
-const moon = async (size, r = 400) => shrink(await engrave(1024, 1024, ${JSON.stringify(NIGHT)}, [512, 512, r]), size);
+const moon = async (size, r = 400) => shrink(await engrave(1024, 1024, [512, 512, r]), size);
 window.tile = async (size, inset, simple) => {
   const scale = simple ? 8 : 1;
   const canvas = blank(size * scale);
@@ -136,7 +136,7 @@ window.banner = async (width, height) => {
   c.fillStyle = "${INK}";
   c.fillRect(0, 0, width, height);
   const r = height * 0.41;
-  c.drawImage(await engrave(width, height, ${JSON.stringify(NIGHT)}, [width - r - height * 0.13, height / 2, r], ${JSON.stringify(STARS)}), 0, 0);
+  c.drawImage(await engrave(width, height, [width - r - height * 0.13, height / 2, r], ${JSON.stringify(STARS)}), 0, 0);
   const scale = (width * 0.36) / ${word.width};
   c.translate(width * 0.075, (height - ${word.height} * scale) / 2);
   c.scale(scale, scale);
@@ -158,7 +158,7 @@ try {
   const drawn = new Map<number, Buffer>();
   for (const size of DESKTOP) drawn.set(size, await tile(size));
   const some = (sizes: number[]) => sizes.map((size): [number, Buffer] => [size, drawn.get(size)!]);
-  for (const [size, image] of some([48, 128, 256, 512])) await save(`crates/meh-app/icons/${size}.png`, image);
+  for (const [size, image] of some([48, 128, 512])) await save(`crates/meh-app/icons/${size}.png`, image);
   await save("crates/meh-app/icons/meh.ico", ico(some([16, 24, 32, 48, 64, 256])));
   const mac: [string, number][] = [["icp4", 16], ["icp5", 32], ["ic07", 128], ["ic08", 256], ["ic09", 512], ["ic10", 1024], ["ic11", 32], ["ic12", 64], ["ic13", 256], ["ic14", 512]];
   const parts: [string, Buffer][] = [];

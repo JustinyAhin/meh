@@ -1,5 +1,4 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { commits } from './commits.mjs';
 
 const MODEL = 'gpt-6-luna';
@@ -73,7 +72,7 @@ export async function ask(found, key, call = fetch) {
   return { answer: JSON.stringify(JSON.parse(text)), cost: `${sent} tokens sent and ${back} back, for ${cents.toFixed(2)} cents` };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] === import.meta.filename) {
   const [since, to] = process.argv.slice(2);
   const key = process.env.OPENAI_API_KEY?.trim();
   try {

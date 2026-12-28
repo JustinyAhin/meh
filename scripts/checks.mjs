@@ -274,7 +274,7 @@ async function buildTests(crates) {
 }
 
 async function linkForAMac(changes) {
-  if (!succeeds('zig', 'version') || (process.platform !== 'darwin' && !succeeds('rcodesign', '--version'))) {
+  if (!succeeds('zig', 'version') || !succeeds('rcodesign', '--version')) {
     console.log('skipped building mehd for a Mac, which needs the tools in mise.toml');
     return;
   }
