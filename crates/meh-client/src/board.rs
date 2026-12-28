@@ -1062,14 +1062,20 @@ impl Board {
         }
     }
 
+    pub fn can_interrupt(&self, thread: ThreadId) -> bool {
+        self.is_up_to_date()
+            && !self.stopping.contains(&thread)
+            && self.index.threads.get(&thread).is_some_and(|listed| {
+                listed.status.is_in_a_turn()
+                    && !listed.status.is_away
+                    && listed.summary.question.is_none()
+                    && listed.summary.secret.is_none()
+            })
+    }
+
     fn interrupt_request(&self, id: MessageId) -> Option<InterruptThread> {
         let thread = self.outbox.get(id)?.thread();
-        let listed = self.index.threads.get(&thread)?;
-        if !self.is_up_to_date()
-            || self.stopping.contains(&thread)
-            || !listed.status.is_in_a_turn()
-            || listed.status.is_away
-        {
+        if !self.can_interrupt(thread) {
             return None;
         }
         Some(InterruptThread {

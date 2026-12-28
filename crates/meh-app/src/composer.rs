@@ -463,7 +463,7 @@ impl Shell {
             Ok(written) => written,
             Err(why) => return self.cant(sentence(&why), cx),
         };
-        self.say_to(thread, written, now && !is_goal && !asks, cx);
+        self.say_to(thread, written, now && !is_goal, cx);
         self.remember_project(project, cx);
         self.composer.focus(window, cx);
         self.follow_draft(window, cx);
@@ -914,6 +914,8 @@ impl Shell {
             self.escape.forget_to_ask();
         }
         let hub = self.hub.read(cx);
+        let offers_send_now = cfg!(target_os = "macos")
+            && running.is_some_and(|thread| hub.board.can_interrupt(thread));
         let is_missing_a_choice = match self.at {
             At::New(project) => project.is_none() || self.profile(cx).is_none(),
             _ => false,
@@ -969,7 +971,7 @@ impl Shell {
             .when(!empty, |button| button.cursor_pointer())
             .children(names::off(empty))
             .tooltip(ui::tip(
-                if cfg!(target_os = "macos") && running.is_some() {
+                if offers_send_now {
                     "Send. Control-Return sends all queued messages and this one now. Command-Return for a new line".to_owned()
                 } else {
                     format!("Send. {} for a new line", shortcut("Enter"))
