@@ -99,10 +99,11 @@ pub fn is_refused(step: &mut Step, thread: ThreadId) -> Result<()> {
     Ok(permissions::refuse_messages(step.tx(), thread)?)
 }
 
-pub fn is_known_message(view: &View, thread: ThreadId, message: MessageId) -> Result<bool> {
-    Ok(view
-        .read(|db| permissions::is_before_refusal(db, thread, message))?
-        .is_some())
+pub fn has_to_mark(view: &View, thread: ThreadId, message: MessageId) -> Result<bool> {
+    view.read(|db| {
+        Ok(permissions::has_asked(db, thread)?
+            && permissions::can_lift(db, thread, message)?.is_none())
+    })
 }
 
 pub fn message_arrives(step: &mut Step, thread: ThreadId, message: MessageId) -> Result<()> {
@@ -110,11 +111,15 @@ pub fn message_arrives(step: &mut Step, thread: ThreadId, message: MessageId) ->
 }
 
 pub fn message_is_accepted(step: &mut Step, thread: ThreadId, message: MessageId) -> Result<()> {
-    message_arrives(step, thread, message)?;
-    match permissions::is_before_refusal(step.tx(), thread, message)? {
-        Some(false) => changes_each(step, thread, StoredRequest::may_be_asked_again),
-        Some(true) | None => Ok(()),
+    if permissions::can_lift(step.tx(), thread, message)? != Some(true) {
+        return Ok(());
     }
+    changes_each(step, thread, StoredRequest::may_be_asked_again)?;
+    Ok(permissions::has_lifted(step.tx(), thread, message)?)
+}
+
+pub fn asks_the_same_again(step: &mut Step, request: &StoredRequest, call: &str) -> Result<()> {
+    Ok(permissions::add_call(step.tx(), request, call)?)
 }
 
 pub fn waits_again(step: &mut Step, request: &mut StoredRequest, why: &str) -> Result<()> {
@@ -154,6 +159,14 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<Vec<StoredR
         let named = before.as_ref().and_then(|its| its.summary.permission);
         if let Some(id) = named.filter(|_| now.summary.permission != named) {
             changed.extend(is_settled(step, id)?);
+        }
+        let was_archived = before
+            .as_ref()
+            .is_some_and(|its| its.summary.archived.is_some());
+        if now.summary.archived.is_some() && !was_archived {
+            for its in permissions::of_thread(step.tx(), *thread)? {
+                changed.extend(is_settled(step, its.id())?);
+            }
         }
         let Some(why) = cant_ask(&now.summary, is_below) else {
             continue;
@@ -195,7 +208,9 @@ pub fn is_delivered(
     let Some(mut its) = its.filter(|its| its.outcome().is_some()) else {
         return Ok(None);
     };
-    match receipt.is_noted {
+    let listed = step.index().threads.get(&its.thread());
+    let is_archived = listed.is_some_and(|its| its.summary.archived.is_some());
+    match receipt.is_noted || is_archived {
         true => its.is_settled(),
         false => its.is_told(step.now_ms()),
     }

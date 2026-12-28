@@ -26,10 +26,17 @@ pub const TABLES: &str = "CREATE TABLE permissions (
      CREATE UNIQUE INDEX permissions_by_call ON permissions (thread, call);
      CREATE INDEX open_permissions ON permissions (id) WHERE is_open = 1;
      CREATE TABLE client_messages (
+         number INTEGER PRIMARY KEY,
          thread TEXT NOT NULL,
          id TEXT NOT NULL,
-         is_before_refusal INTEGER NOT NULL,
-         PRIMARY KEY (thread, id)
+         can_lift INTEGER NOT NULL
+     ) STRICT;
+     CREATE UNIQUE INDEX client_messages_by_id ON client_messages (thread, id);
+     CREATE TABLE repeated_calls (
+         thread TEXT NOT NULL,
+         call TEXT NOT NULL,
+         permission TEXT NOT NULL,
+         PRIMARY KEY (thread, call)
      ) STRICT, WITHOUT ROWID;
      CREATE TABLE subthreads (thread TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
      INSERT INTO subthreads SELECT id FROM threads
@@ -38,6 +45,9 @@ pub const TABLES: &str = "CREATE TABLE permissions (
 const DO_IT_THERE: &str = "Review it in the desktop app.";
 const REPLACED: &str = "a newer request replaced it";
 const UNREADABLE: &str = "A request for your permission";
+const DAMAGED: &str = "meh can't read it any more";
+const MOST_MESSAGES: u32 = 50;
+const MOST_REPEATED_CALLS: u32 = 500;
 const ALLOWED: &str = "You allowed this";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -176,7 +186,8 @@ impl StoredRequest {
     }
 
     pub fn is_unanswered(&self) -> bool {
-        self.0.is_unanswered
+        let still_counts = self.0.is_replaced || self.state() == PermissionState::Waiting;
+        self.0.is_unanswered && still_counts
     }
 
     pub fn is_for(&self, action: &AnyAction) -> bool {
@@ -484,13 +495,37 @@ struct Kept {
     request: Option<String>,
 }
 
+fn damaged(is_open: bool) -> Progress {
+    let outcome = PermissionOutcome {
+        end: PermissionEnd::Over,
+        note: sentence(DAMAGED),
+        for_the_agent: "That request is over, because meh can't read it any more. Look if it was done before you ask again.".to_owned(),
+        renews_agent: false,
+    };
+    Progress::Ended {
+        outcome,
+        delivery: match is_open {
+            true => Delivery::Pending,
+            false => Delivery::Over,
+        },
+        is_refused: false,
+    }
+}
+
 fn read(kept: Kept) -> StoredRequest {
     let text = kept.request.unwrap_or_default();
     match parse(&text) {
         Ok(row) => StoredRequest(row),
         Err(error) => {
             tracing::warn!("exception.message" = %error, "kept a permission request that can't be read");
-            let known: Value = parse(&text).unwrap_or_default();
+            let known: Option<Value> = parse(&text).ok();
+            let progress = match known {
+                Some(_) => Progress::Unreadable {
+                    is_open: kept.is_open,
+                },
+                None => damaged(kept.is_open),
+            };
+            let known = known.unwrap_or_default();
             let text = |name: &str| known[name].as_str().map(str::to_owned);
             StoredRequest(Row {
                 id: kept.id,
@@ -510,9 +545,7 @@ fn read(kept: Kept) -> StoredRequest {
                 revision: 0,
                 is_unanswered: false,
                 is_replaced: false,
-                progress: Progress::Unreadable {
-                    is_open: kept.is_open,
-                },
+                progress,
             })
         }
     }
@@ -544,7 +577,8 @@ pub fn one(db: &Connection, id: PermissionId) -> Stored<Option<StoredRequest>> {
 }
 
 pub fn by_call(db: &Connection, thread: ThreadId, call: &str) -> Stored<Option<StoredRequest>> {
-    let which = "thread = ?1 AND call = ?2";
+    let which = "thread = ?1 AND (call = ?2 OR id IN
+         (SELECT permission FROM repeated_calls WHERE thread = ?1 AND call = ?2))";
     Ok(all(db, which, &[&thread.to_string(), call])?.pop())
 }
 
@@ -557,8 +591,26 @@ pub fn open(db: &Connection) -> Stored<Vec<StoredRequest>> {
 }
 
 fn forget(db: &Connection, id: PermissionId) -> Stored<()> {
-    db.execute("DELETE FROM permissions WHERE id = ?1", [id.to_string()])?;
+    let id = id.to_string();
+    let calls = "DELETE FROM repeated_calls WHERE permission = ?1
+         AND thread = (SELECT thread FROM permissions WHERE id = ?1)";
+    db.execute(calls, [&id])?;
+    db.execute("DELETE FROM permissions WHERE id = ?1", [&id])?;
     Ok(())
+}
+
+pub fn add_call(db: &Connection, request: &StoredRequest, call: &str) -> Stored<()> {
+    let its = "INSERT INTO repeated_calls (thread, call, permission) SELECT ?1, ?2, ?3
+         WHERE (SELECT count(*) FROM repeated_calls WHERE thread = ?1) < ?4
+         ON CONFLICT DO NOTHING";
+    let (thread, id) = (request.thread().to_string(), request.id().to_string());
+    db.execute(its, params![thread, call, id, MOST_REPEATED_CALLS])?;
+    Ok(())
+}
+
+pub fn has_asked(db: &Connection, thread: ThreadId) -> Stored<bool> {
+    let its = "SELECT EXISTS (SELECT 1 FROM permissions WHERE thread = ?1)";
+    Ok(db.query_row(its, [thread.to_string()], |row| row.get(0))?)
 }
 
 pub fn is_subthread(db: &Connection, thread: ThreadId) -> Stored<bool> {
@@ -577,24 +629,30 @@ pub fn set_subthread(db: &Connection, thread: ThreadId, is_one: bool) -> Stored<
 }
 
 pub fn add_message(db: &Connection, thread: ThreadId, message: MessageId) -> Stored<()> {
-    let its = "INSERT INTO client_messages (thread, id, is_before_refusal) VALUES (?1, ?2, 0)
+    let thread = thread.to_string();
+    let its = "INSERT INTO client_messages (thread, id, can_lift) VALUES (?1, ?2, 1)
          ON CONFLICT DO NOTHING";
-    db.execute(its, [thread.to_string(), message.to_string()])?;
+    db.execute(its, [&thread, &message.to_string()])?;
+    let old = "DELETE FROM client_messages WHERE thread = ?1 AND number NOT IN
+         (SELECT number FROM client_messages WHERE thread = ?1 ORDER BY number DESC LIMIT ?2)";
+    db.execute(old, params![thread, MOST_MESSAGES])?;
     Ok(())
 }
 
-pub fn is_before_refusal(
-    db: &Connection,
-    thread: ThreadId,
-    message: MessageId,
-) -> Stored<Option<bool>> {
-    let its = "SELECT is_before_refusal FROM client_messages WHERE thread = ?1 AND id = ?2";
+pub fn can_lift(db: &Connection, thread: ThreadId, message: MessageId) -> Stored<Option<bool>> {
+    let its = "SELECT can_lift FROM client_messages WHERE thread = ?1 AND id = ?2";
     let of = [thread.to_string(), message.to_string()];
     Ok(db.query_row(its, of, |row| row.get(0)).optional()?)
 }
 
+pub fn has_lifted(db: &Connection, thread: ThreadId, message: MessageId) -> Stored<()> {
+    let its = "UPDATE client_messages SET can_lift = 0 WHERE thread = ?1 AND id = ?2";
+    db.execute(its, [thread.to_string(), message.to_string()])?;
+    Ok(())
+}
+
 pub fn refuse_messages(db: &Connection, thread: ThreadId) -> Stored<()> {
-    let its = "UPDATE client_messages SET is_before_refusal = 1 WHERE thread = ?1";
+    let its = "UPDATE client_messages SET can_lift = 0 WHERE thread = ?1";
     db.execute(its, [thread.to_string()])?;
     Ok(())
 }

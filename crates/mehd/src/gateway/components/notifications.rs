@@ -200,6 +200,7 @@ pub fn permission_changed(
     thread: ThreadId,
     permission: PermissionId,
     asks: Option<String>,
+    now: Option<&Listed>,
 ) -> Result<()> {
     let id = news::permission_row(thread, permission);
     let unread = step.mine::<State>().unread.get(&thread).cloned();
@@ -211,7 +212,7 @@ pub fn permission_changed(
         if row.is_some() {
             drop_or_read(step, thread)?;
         }
-        return asks_what_it_asked_meanwhile(step, thread, other.as_ref());
+        return asks_what_it_asked_meanwhile(step, thread, other.as_ref(), now);
     };
     let what = news::needs_you(Some(text));
     let now_ms = step.now_ms();
@@ -249,17 +250,20 @@ fn asks_what_it_asked_meanwhile(
     step: &mut Step,
     thread: ThreadId,
     row: Option<&Row>,
+    now: Option<&Listed>,
 ) -> Result<()> {
-    let listed = step.index().threads.get(&thread);
-    let Some(listed) = listed.filter(|its| its.summary.archived.is_none()) else {
+    let listed = now.or_else(|| step.index().threads.get(&thread));
+    let listed = listed.filter(|its| its.summary.archived.is_none());
+    let Some(mut listed) = listed.cloned() else {
         return Ok(());
     };
+    listed.asks_permission(None);
     let around = Around {
         now_ms: step.now_ms(),
         was_held_back: true,
         ..Around::default()
     };
-    let Next::Put(mut row) = next(row, None, thread, listed, around) else {
+    let Next::Put(mut row) = next(row, None, thread, &listed, around) else {
         return Ok(());
     };
     let known = store::one(step.tx(), &row.is.id)?;

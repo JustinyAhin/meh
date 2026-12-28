@@ -6,7 +6,7 @@ mod delivering;
 mod tests;
 
 pub use asking::ask;
-pub use delivering::{delivers_there, follow_threads};
+pub use delivering::delivers_there;
 
 pub use crate::gateway::components::permissions::message_is_accepted;
 
@@ -32,7 +32,7 @@ use delivering::delivers;
 use meh_link::{
     answer::Failure,
     api::{
-        News,
+        Listed, News,
         permissions::{
             ApprovalAnswer, ApprovePermission, ChangedPermission, DeclinePermission, GetPermission,
             PermissionQuestion, PermissionState,
@@ -73,16 +73,16 @@ fn who(view: &View, request: &StoredRequest, by: DeviceId) -> (String, String) {
     (agent, index.state.device_name(by))
 }
 
-fn is_told(step: &mut Step, request: &StoredRequest) -> Result<()> {
+fn is_told(step: &mut Step, request: &StoredRequest, now: Option<&Listed>) -> Result<()> {
     let waits = request.state() == PermissionState::Waiting;
     let agent = asker(step.index(), request.thread()).agent;
     let text = waits.then(|| format!("{agent} needs your permission: {}", request.title()));
-    notifications::permission_changed(step, request.thread(), request.id(), text)
+    notifications::permission_changed(step, request.thread(), request.id(), text, now)
 }
 
 fn save(step: &mut Step, request: &StoredRequest) -> Result<()> {
     request.save(step)?;
-    is_told(step, request)
+    is_told(step, request, None)
 }
 
 fn saves(core: &mut Core, request: &StoredRequest) -> Result<()> {
@@ -174,7 +174,7 @@ async fn approve_permission(
         core.act(&caller, Keep::ForSure, |step| {
             requests::is_answered(step, request.thread())?;
             approved.save(step)?;
-            notifications::permission_changed(step, request.thread(), request.id(), None)?;
+            notifications::permission_changed(step, request.thread(), request.id(), None, None)?;
             step.log_anyway(format!("let {agent} do this from {by}: {title}"));
             Ok(())
         })?;
@@ -216,18 +216,24 @@ async fn decline_permission(
 fn opened(core: &mut Core, action: &permissions::AnyAction, new: &StoredRequest) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         opens(step, action, new)?;
-        is_told(step, new)
+        is_told(step, new, None)
     })?;
     follow(&mut core.view());
     Ok(())
 }
 
 pub fn message_arrives(core: &mut Core, thread: ThreadId, message: MessageId) -> Result<()> {
-    if requests::is_known_message(&core.view(), thread, message)? {
+    if !requests::has_to_mark(&core.view(), thread, message)? {
         return Ok(());
     }
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         requests::message_arrives(step, thread, message)
+    })
+}
+
+pub fn asks_the_same_again(core: &mut Core, request: &StoredRequest, call: &str) -> Result<()> {
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        requests::asks_the_same_again(step, request, call)
     })
 }
 
@@ -240,7 +246,8 @@ pub fn message_is_delivered(core: &mut Core, thread: ThreadId, message: MessageI
 pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<Option<Vec<Turned>>> {
     let changed = requests::threads_changed(step, turned)?;
     for request in &changed {
-        is_told(step, request)?;
+        let its = turned.iter().find(|its| its.thread == request.thread());
+        is_told(step, request, its.map(|its| &its.now))?;
     }
     if changed.iter().all(StoredRequest::is_open) {
         return Ok(None);
@@ -294,7 +301,6 @@ pub fn follow(view: &mut View) {
     {
         carrying_out::looks_again(view);
     }
-    delivering::follow(view);
 }
 
 fn look_again(core: &mut Core, id: PermissionId) -> Result<()> {

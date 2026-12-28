@@ -431,8 +431,7 @@ pub async fn send_or_queue(
             return Ok(Err(answer));
         }
         let goes = goes(core, thread, &sent, parcel.as_ref());
-        let is_queued = goes.as_ref().is_ok_and(|its| its.has_to_wait);
-        if by.is_some() && !is_queued {
+        if by.is_some() && goes.is_ok() {
             permissions::message_arrives(core, thread, message)?;
         }
         goes.map(Ok)

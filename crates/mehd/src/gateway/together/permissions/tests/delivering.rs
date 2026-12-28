@@ -1,5 +1,7 @@
 use super::*;
+use crate::gateway::together::permissions::delivering::{NOTED_WITHIN, outcome};
 use meh_link::answer::FailureKind;
+use std::time::Duration;
 
 impl Office {
     pub(super) async fn hears_outcome(&mut self) -> (u64, for_thread::PermissionOver) {
@@ -176,37 +178,86 @@ async fn an_archived_thread_waits_for_no_note() {
 }
 
 #[tokio::test]
-async fn a_note_that_never_comes_is_waited_for_only_while_its_device_is_there() {
+async fn an_archived_thread_that_still_names_a_request_waits_for_no_note() {
+    for is_told_first in [true, false] {
+        let mut office = Office::that_works();
+        let mut away = its();
+        (away.seq, away.archived) = (9, Some(meh_proto::event::Archived::ByHand));
+        let id = match is_told_first {
+            true => office.is_told().await,
+            false => declined(&office).await,
+        };
+        away.permission = Some(id);
+        office.lists(office.thread, away);
+        if !is_told_first {
+            let (order, _) = office.hears_outcome().await;
+            office.has_noted(order, false);
+        }
+        office.until(id, None).await;
+    }
+}
+
+#[tokio::test]
+async fn a_note_that_never_comes_isnt_waited_for_longer_because_its_device_came_back() {
     let mut office = Office::that_works();
     let id = office.is_told().await;
-    office.changes_row(id, |row| row["progress"]["delivery"]["at_ms"] = json!(1));
+    let long_ago = crate::now_ms() - 12 * 60 * 1000;
+    office.changes_row(id, |row| {
+        row["progress"]["delivery"]["at_ms"] = json!(long_ago);
+    });
     office.is_off();
     office.worker.comes_back(&office.gateway);
     let mut summary = its();
     (summary.seq, summary.permission) = (8, Some(id));
     office.says_hello(&[(office.thread, summary)]);
-    meh_testing::comes_to_rest().await;
-    assert_eq!(office.state(id), Some(PermissionState::Declined));
-    office.gateway.with(|core| {
-        core.links.get_mut(office.worker.id).unwrap().said_hello_ms = Some(1);
-    });
-    office.renames("Shed");
     office.until(id, None).await;
 }
 
 #[tokio::test]
-async fn an_outcome_stays_until_its_noted_also_if_the_thread_never_named_it() {
+async fn asking_for_a_receipt_ends_when_the_wait_for_it_does() {
+    let office = Office::new();
+    let id = declined(&office).await;
+    let within = || outcome(&office.gateway, id).unwrap().unwrap().2;
+    assert_eq!(within(), NOTED_WITHIN);
+    let told_ms = crate::now_ms() - NOTED_WITHIN.as_millis() as u64 + 60_000;
+    office.changes_row(id, |row| {
+        row["progress"]["delivery"] = json!({"is": "told", "at_ms": told_ms});
+    });
+    assert!(within() <= Duration::from_secs(60));
+    assert!(within() > Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn an_outcome_stays_until_its_noted_and_nothing_else_asks_for_it_sooner() {
     let mut office = Office::that_works();
     let id = office.asked("1", "Den").await;
     office.says_yes(id);
     let (order, _) = office.hears_outcome().await;
     office.has_noted(order, false);
-    meh_testing::comes_to_rest().await;
+    let told = async || {
+        let row = |db: &_| by_call(db, office.thread, "1");
+        let row = office.gateway.with(|core| core.view().read(row)).unwrap();
+        row.unwrap().told_ms()
+    };
+    meh_testing::until(told, Option::is_some).await;
     assert_eq!(office.state(id), Some(PermissionState::Done));
     office.says_done(9);
+    office.renames("Shed");
+    meh_testing::comes_to_rest().await;
+    assert!(office.worker.wasnt_asked(is_outcome), "it waits 30 seconds");
+    assert_eq!(office.state(id), Some(PermissionState::Done));
+    office.is_off();
+    office.comes_back();
     let (order, _) = office.hears_outcome().await;
     office.has_noted(order, true);
     office.until(id, None).await;
+}
+
+fn is_outcome(what: &What) -> bool {
+    let What::Thread(its) = what else {
+        return false;
+    };
+    matches!(its.command, ForThread::PermissionOver(_))
 }
 
 #[tokio::test]
@@ -218,7 +269,6 @@ async fn an_outcome_isnt_told_while_an_update_can_be_taken_back() {
     assert_eq!((again.permission, again.outcome), (Some(id), None));
     assert!(again.for_the_agent.contains("They've been asked"));
     meh_testing::comes_to_rest().await;
-    let is_outcome = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::PermissionOver(_)));
     assert!(office.worker.wasnt_asked(is_outcome));
     drop(held);
     let (order, over) = office.hears_outcome().await;

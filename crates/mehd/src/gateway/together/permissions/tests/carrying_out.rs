@@ -310,6 +310,38 @@ async fn a_request_this_version_cant_read_is_kept_and_nothing_goes_around_it() {
     }
 }
 
+#[tokio::test]
+async fn a_damaged_request_is_over_and_blocks_nothing() {
+    let mut office = Office::new();
+    let id = office.asked("1", "Den").await;
+    let rows = |sql: &'static str| {
+        let save = |step: &mut Step| {
+            Ok(step
+                .tx()
+                .execute(sql, [])
+                .map_err(crate::gateway::StoreError::from)?)
+        };
+        let changed = office
+            .gateway
+            .with(|core| core.save(While::ItsTheGateway, Keep::ForSure, save));
+        assert_eq!(changed.unwrap(), 1);
+    };
+    rows("UPDATE permissions SET request = '{\"id\": '");
+    office.restarts();
+    office.works();
+    let (order, over) = office.hears_outcome().await;
+    assert_eq!(
+        (over.permission, over.outcome.end),
+        (id, PermissionEnd::Over)
+    );
+    assert!(over.outcome.for_the_agent.contains("can't read it"));
+    office.has_noted(order, true);
+    office.until(id, None).await;
+    assert_eq!(office.name(), "gpu-2");
+    let next = office.asked("2", "Shed").await;
+    assert_eq!(office.state(next), Some(PermissionState::Waiting));
+}
+
 impl Office {
     async fn fails_after(&self, change: impl FnOnce(&Self)) -> PermissionId {
         let id = self.asked("1", "fragile").await;

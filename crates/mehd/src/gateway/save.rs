@@ -649,13 +649,9 @@ impl View<'_> {
         self.links.contains_key(&worker)
     }
 
-    pub fn said_hello_ms(&self, worker: DeviceId) -> Option<u64> {
-        self.links.get(&worker)?.said_hello_ms
-    }
-
     pub fn has_said_hello(&self, worker: DeviceId) -> bool {
         let link = self.links.get(&worker);
-        link.is_some_and(|link| link.said_hello_ms.is_some())
+        link.is_some_and(|link| link.has_said_hello)
     }
 
     pub fn linked(&self) -> Vec<DeviceId> {

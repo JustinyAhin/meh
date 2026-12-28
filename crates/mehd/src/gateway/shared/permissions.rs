@@ -5,8 +5,9 @@ mod tests;
 
 pub use prompted::{asker, sentence};
 pub use stored::{
-    ApprovedRequest, Asked, StoredRequest, TABLES, add_message, by_call, forget_messages,
-    is_before_refusal, is_subthread, of_thread, one, open, refuse_messages, set_subthread,
+    ApprovedRequest, Asked, StoredRequest, TABLES, add_call, add_message, by_call, can_lift,
+    forget_messages, has_asked, has_lifted, is_subthread, of_thread, one, open, refuse_messages,
+    set_subthread,
 };
 
 use super::access::Caller;

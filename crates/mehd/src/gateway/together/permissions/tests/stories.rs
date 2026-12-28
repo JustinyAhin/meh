@@ -3,18 +3,20 @@ use crate::gateway::{
     shared::permissions::of_thread,
     together::{
         permissions::changes::action_called,
-        threads::{archive_thread, detach_thread, pin_thread, rename_thread, send_message},
+        threads::{
+            answer_question, archive_thread, detach_thread, pin_thread, rename_thread, send_message,
+        },
     },
 };
 use meh_link::api::{
     News, ThreadCommand,
-    threads::{ArchiveThread, DetachThread, PinThread, RenameThread, SendMessage},
+    threads::{AnswerQuestion, ArchiveThread, DetachThread, PinThread, RenameThread, SendMessage},
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, Data, INLINE_LIMIT, Looks},
     event::{Archived, Event, EventKind, Sender},
     id::{MessageId, QuestionId},
-    thread::{Does, Needs, State as Looks, WaitsForYou},
+    thread::{Does, Needs, State as Shown, WaitsForYou},
 };
 
 fn as_text(with: &Value) -> Value {
@@ -350,14 +352,14 @@ async fn a_newer_request_replaces_the_one_that_waits() {
 async fn a_thread_that_asks_needs_you_and_then_waits() {
     let office = Office::new();
     let listed = || office.listed();
-    assert_eq!(listed().status.is, Looks::Quiet);
+    assert_eq!(listed().status.is, Shown::Quiet);
     let id = office.asked("1", "Den").await;
     let asked_ms = office.shown(id).unwrap().asked_ms;
     let needs_you = || {
         let status = listed().status;
         assert_eq!(
             (status.is, status.needs),
-            (Looks::NeedsYou, Some(Needs::Answer))
+            (Shown::NeedsYou, Some(Needs::Answer))
         );
         assert_eq!(status.needs_since_ms, Some(asked_ms));
     };
@@ -367,7 +369,7 @@ async fn a_thread_that_asks_needs_you_and_then_waits() {
     assert!(office.bell().is_some());
     office.says_yes(id);
     let status = listed().status;
-    assert_eq!((status.is, status.needs), (Looks::Later, None));
+    assert_eq!((status.is, status.needs), (Shown::Later, None));
     assert_eq!(status.does, Does::Waits);
     assert_eq!(office.bell(), None);
 }
@@ -381,8 +383,8 @@ async fn whatever_else_happens_a_thread_still_says_that_it_asks() {
             office.says_yes(id);
         }
         let expected = match is_approved {
-            false => (Looks::NeedsYou, Some(Needs::Answer)),
-            true => (Looks::Later, None),
+            false => (Shown::NeedsYou, Some(Needs::Answer)),
+            true => (Shown::Later, None),
         };
         let is_right = |office: &Office, after: &str| {
             let status = office.listed().status;
@@ -457,12 +459,53 @@ async fn a_question_asked_meanwhile_is_in_the_bell_once_the_request_is_answered(
 }
 
 #[tokio::test]
+async fn a_question_thats_answered_or_archived_meanwhile_stays_out_of_the_bell() {
+    for is_archived in [false, true] {
+        let mut office = Office::new();
+        let id = office.asked("1", "Den").await;
+        let mut summary = later(|_| {});
+        let question = QuestionId::made_at(1);
+        let kind = EventKind::Asked {
+            id: question,
+            question: "Which one?".to_owned(),
+            choices: vec![],
+            pick: None,
+            blocks: false,
+            offer: None,
+        };
+        let (seq, at_ms) = (10, crate::now_ms());
+        summary.apply(&Event { seq, at_ms, kind }).unwrap();
+        office.lists(office.thread, summary.clone());
+        if is_archived {
+            (summary.seq, summary.archived) = (11, Some(Archived::ByHand));
+            office.lists(office.thread, summary);
+            assert_eq!(office.state(id), Some(PermissionState::Over));
+        } else {
+            office.is_off();
+            let asked = AnswerQuestion {
+                thread: office.thread,
+                question,
+                answer: "This one".to_owned(),
+            };
+            let who = office.who(office.phone);
+            soon(answer_question(office.gateway.clone(), who, asked))
+                .await
+                .unwrap();
+            office.says_no(id).unwrap();
+        }
+        assert_eq!(office.bell(), None);
+        office.gateway = office.bench.opened_again();
+        assert_eq!(office.bell(), None, "after a restart");
+    }
+}
+
+#[tokio::test]
 async fn a_thread_that_was_told_no_doesnt_need_you() {
     let office = Office::new();
     let id = office.asked("1", "Den").await;
     office.says_no(id).unwrap();
     let status = office.listed().status;
-    assert_eq!((status.is, status.needs), (Looks::Later, None));
+    assert_eq!((status.is, status.needs), (Shown::Later, None));
     assert_eq!(office.bell(), None);
 }
 
@@ -668,6 +711,110 @@ async fn an_agent_that_gets_no_answer_has_to_wait_after_five_requests() {
 }
 
 #[tokio::test]
+async fn only_whats_left_unanswered_counts_toward_the_limit() {
+    let mut office = Office::that_works();
+    for at in 0..6 {
+        let name = format!("Den {at}");
+        let id = office.asked(&format!("done {at}"), &name).await;
+        office.renames(&name);
+        office.until(id, PermissionState::Done).await;
+        office.renames("gpu-2");
+    }
+    for at in 0..6 {
+        office.asked(&format!("away {at}"), "Den").await;
+        let mut away = its();
+        (away.seq, away.archived) = (20 + 2 * at, Some(Archived::ByHand));
+        office.lists(office.thread, away);
+        let mut back = its();
+        back.seq = 21 + 2 * at;
+        office.lists(office.thread, back);
+    }
+    let message = MessageId::made_at(1);
+    office.sends(message, "Go on").await;
+    for at in 0..5 {
+        office.asked(&at.to_string(), &format!("Shed {at}")).await;
+    }
+    office.asks("5", "Attic").await.unwrap_err();
+    office.sends(message, "Go on").await;
+    let why = office.asks("5", "Attic").await.unwrap_err();
+    assert!(why.contains("haven't answered yet"), "it's the same: {why}");
+    office.sends(MessageId::made_at(2), "Ask me").await;
+    office.asked("5", "Attic").await;
+}
+
+#[tokio::test]
+async fn a_call_that_asked_for_the_same_belongs_to_that_request() {
+    let office = Office::new();
+    let id = office.asked("1", "Den").await;
+    assert_eq!(office.asked("2", "Den").await, id);
+    let newer = office.asked("3", "Shed").await;
+    let again = office.asks("2", "Den").await.unwrap();
+    assert_eq!(again.permission, Some(id));
+    assert_eq!(again.outcome.unwrap().end, PermissionEnd::Over);
+    assert_eq!(office.state(newer), Some(PermissionState::Waiting));
+    let gone = Report::ThreadGone {
+        thread: office.thread,
+    };
+    office.worker.reports(&office.gateway, gone);
+    assert_eq!(office.count_of("repeated_calls"), 0);
+}
+
+#[tokio::test]
+async fn only_messages_a_request_can_depend_on_are_noted_and_only_the_last() {
+    let mut office = Office::that_works();
+    office.sends(MessageId::made_at(1), "Hi").await;
+    assert_eq!(office.count_of("client_messages"), 0, "nobody asked yet");
+    let id = office.asked("1", "Den").await;
+    let asked = SendMessage {
+        thread: ThreadId::made_at(9),
+        id: MessageId::made_at(2),
+        content: vec![Block::text("Hi")],
+        seen: None,
+    };
+    let sent = send_message(office.gateway.clone(), office.who(office.phone), asked);
+    soon(sent).await.unwrap_err();
+    assert_eq!(office.count_of("client_messages"), 0, "no such thread");
+    let all: Vec<_> = (10..70).map(MessageId::made_at).collect();
+    for message in &all {
+        office.sends(*message, "Hi").await;
+    }
+    assert_eq!(office.count_of("client_messages"), 50);
+    office.says_no(id).unwrap();
+    office.sends(all[59], "Hi").await;
+    office.asks("2", "Den").await.unwrap_err();
+    office.sends(MessageId::made_at(70), "Go on").await;
+    office.asked("2", "Den").await;
+}
+
+#[tokio::test]
+async fn a_message_queued_before_a_no_doesnt_lift_it_however_long_its_files_take() {
+    let office = Office::new();
+    let id = office.asked("1", "Den").await;
+    office.is_off();
+    let picture = Block::Image {
+        mime: "image/png".to_owned(),
+        data: Data::Base64("A".repeat(16 * INLINE_LIMIT)),
+        name: None,
+        looks: Looks::default(),
+    };
+    let asked = SendMessage {
+        thread: office.thread,
+        id: MessageId::made_at(5),
+        content: vec![picture],
+        seen: None,
+    };
+    let sent = send_message(office.gateway.clone(), office.who(office.phone), asked);
+    let mut sent = std::pin::pin!(sent);
+    let first =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(sent.as_mut().poll(cx).is_pending()));
+    assert!(first.await, "its picture is looked at first");
+    office.says_no(id).unwrap();
+    soon(sent).await.unwrap();
+    let why = office.asks("2", "Den").await.unwrap_err();
+    assert!(why.contains("they said no"), "{why}");
+}
+
+#[tokio::test]
 async fn replacing_a_request_doesnt_ring_again() {
     let office = Office::that_rings();
     let asks = async |at: u64| {
@@ -761,8 +908,8 @@ async fn whats_finished_rings_once_however_long_a_request_is_open() {
 async fn only_a_message_written_after_the_no_lifts_it() {
     let mut office = Office::that_works();
     let first = MessageId::made_at(5);
-    office.sends(first, "Go on").await;
     let id = office.asked("1", "Den").await;
+    office.sends(first, "Go on").await;
     office.says_no(id).unwrap();
     office.sends(first, "Go on").await;
     let why = office.asks("2", "Den").await.unwrap_err();
@@ -802,6 +949,12 @@ async fn the_log_keeps_the_name_a_device_had_when_it_said_yes() {
 }
 
 impl Office {
+    fn count_of(&self, table: &str) -> i64 {
+        let sql = format!("SELECT count(*) FROM {table}");
+        let count = |db: &rusqlite::Connection| Ok(db.query_row(&sql, [], |row| row.get(0))?);
+        self.gateway.with(|core| core.view().read(count)).unwrap()
+    }
+
     async fn takes_message(&mut self) {
         let order = self.is_sent_a_message().await;
         self.worker.answers(&self.gateway, order, &());

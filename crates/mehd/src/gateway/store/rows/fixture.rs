@@ -321,8 +321,12 @@ fn threads(db: &Connection, its: &Those) {
         "id": id, "thread": its.thread, "call": "1", "is_open": 1, "request": request,
     });
     add(db, "permissions", row);
-    let message = json!({"thread": its.thread, "id": held.id, "is_before_refusal": 0});
+    let message = json!({
+        "number": its.number, "thread": its.thread, "id": held.id, "can_lift": 1,
+    });
     add(db, "client_messages", message);
+    let repeated = json!({"thread": its.thread, "call": "2", "permission": id});
+    add(db, "repeated_calls", repeated);
     add(db, "subthreads", json!({"thread": its.thread}));
     let was_deleted = ThreadId::made_at(its.number + 5);
     let deletion = json!({"thread": was_deleted, "worker": its.device});

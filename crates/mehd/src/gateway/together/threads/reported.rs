@@ -10,7 +10,7 @@ use crate::{
             threads::{self, Due, Left, Said},
         },
         shared::threads::Turned,
-        together::{notifications::dispatch_due_alerts, permissions},
+        together::notifications::dispatch_due_alerts,
     },
     log_error, now_ms,
 };
@@ -187,7 +187,6 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
     github::threads_changed(&mut core.view(), summaries);
     dispatch_due_alerts(core, now_ms());
     let mut view = core.view();
-    permissions::follow_threads(&mut view, all);
     agents::threads_changed(&mut view, all);
     for its in all {
         let Some(its) = has_stopped(view.index(), its.before.as_ref(), &its.now) else {

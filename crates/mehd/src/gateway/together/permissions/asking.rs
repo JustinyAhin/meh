@@ -1,4 +1,5 @@
 use super::{
+    asks_the_same_again,
     changes::{action_called, change_called, is_unreadable},
     opened, refused,
 };
@@ -122,7 +123,8 @@ fn asks(
         .iter()
         .filter(|its| its.state() == PermissionState::Waiting);
     if let Some(same) = waiting.find(|its| its.is_for(&action)) {
-        return Ok(answer(&mut view, same));
+        asks_the_same_again(core, same, &call)?;
+        return Ok(answer(&mut core.view(), same));
     }
     let kind = action_called(action.name()).ok_or_else(|| refused("nothing does that"))?;
     let prompt = match (kind.prompt)(action.values(), &view)? {

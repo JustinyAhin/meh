@@ -12,7 +12,6 @@ use crate::{
             permissions::{StoredRequest, one, open},
             threads::Turned,
         },
-        together::threads::GIVES_UP_AFTER,
     },
     now_ms,
 };
@@ -20,14 +19,14 @@ use meh_link::{
     answer::{FailureKind, read},
     api::{
         What, for_thread, order,
-        permissions::{OutcomeReceipt, PermissionState},
+        permissions::OutcomeReceipt,
         work::{Key, Kind},
     },
 };
 use meh_proto::id::{DeviceId, PermissionId, ThreadId};
 use std::time::Duration;
 
-const NOTED_WITHIN: Duration = Duration::from_secs(11 * 60);
+pub(super) const NOTED_WITHIN: Duration = Duration::from_secs(11 * 60);
 const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
 fn ended(view: &View) -> Vec<StoredRequest> {
@@ -37,27 +36,6 @@ fn ended(view: &View) -> Vec<StoredRequest> {
     });
     let ended = all.into_iter().filter(|its| its.outcome().is_some());
     ended.collect()
-}
-
-pub fn follow(view: &mut View) {
-    for its in ended(view) {
-        delivers(view, &its);
-    }
-}
-
-pub fn follow_threads(view: &mut View, turned: &[Turned]) {
-    let all = view.index().permissions.iter();
-    let ended = all.filter(|(_, its)| {
-        matches!(
-            its.state,
-            PermissionState::Done | PermissionState::Declined | PermissionState::Over
-        )
-    });
-    let there = ended.filter(|(_, its)| turned.iter().any(|one| one.thread == its.thread));
-    let there: Vec<_> = there.map(|(id, its)| (*id, its.thread)).collect();
-    for (id, thread) in there {
-        schedule(view, id, thread);
-    }
 }
 
 pub fn delivers_there(view: &mut View, device: DeviceId) {
@@ -80,7 +58,10 @@ fn schedule(view: &mut View, id: PermissionId, thread: ThreadId) {
     }
 }
 
-fn outcome(gateway: &Gateway, id: PermissionId) -> Result<Option<(DeviceId, What)>> {
+pub(super) fn outcome(
+    gateway: &Gateway,
+    id: PermissionId,
+) -> Result<Option<(DeviceId, What, Duration)>> {
     gateway.with(|core| {
         let view = core.view();
         let request = view.read(|db| one(db, id))?;
@@ -97,7 +78,9 @@ fn outcome(gateway: &Gateway, id: PermissionId) -> Result<Option<(DeviceId, What
             outcome,
         };
         let what = order::Thread::new(request.thread(), command).into();
-        Ok(Some((device, what)))
+        let left_ms = noted_until_ms(&request).map(|until| until.saturating_sub(now_ms()));
+        let within = left_ms.map_or(NOTED_WITHIN, Duration::from_millis);
+        Ok(Some((device, what, within)))
     })
 }
 
@@ -123,10 +106,9 @@ fn settles(
     })
 }
 
-fn note_is_due_ms(view: &View, request: &StoredRequest) -> Result<Option<u64>> {
-    let device = where_it_runs(view, request.thread())?;
-    let since_ms = request.told_ms().zip(view.said_hello_ms(device));
-    Ok(since_ms.map(|(told, hello)| told.max(hello) + NOTED_WITHIN.as_millis() as u64))
+fn noted_until_ms(request: &StoredRequest) -> Option<u64> {
+    let told_ms = request.told_ms()?;
+    Some(told_ms + NOTED_WITHIN.as_millis() as u64)
 }
 
 fn waits_for_its_note(gateway: &Gateway, id: PermissionId) -> Result<Option<Next>> {
@@ -135,11 +117,8 @@ fn waits_for_its_note(gateway: &Gateway, id: PermissionId) -> Result<Option<Next
         let Some(request) = view.read(|db| one(db, id))? else {
             return Ok(Some(Next::Never));
         };
-        if request.told_ms().is_none() {
+        let Some(until_ms) = noted_until_ms(&request) else {
             return Ok(None);
-        }
-        let Some(until_ms) = note_is_due_ms(&view, &request)? else {
-            return Ok(Some(Next::Never));
         };
         if now_ms() >= until_ms {
             settles(core, |step| gives_up(step, id))?;
@@ -158,9 +137,8 @@ fn is_received(gateway: &Gateway, id: PermissionId, receipt: OutcomeReceipt) -> 
         let Some(request) = view.read(|db| one(db, id))? else {
             return Ok(Next::Never);
         };
-        let until_ms = note_is_due_ms(&view, &request)?;
         let again_ms = now_ms() + ASKS_AGAIN_AFTER.as_millis() as u64;
-        Ok(until_ms.map_or(Next::Never, |until| Next::At(until.min(again_ms))))
+        Ok(noted_until_ms(&request).map_or(Next::Never, |until| Next::At(until.min(again_ms))))
     })
 }
 
@@ -189,10 +167,10 @@ async fn deliver(gateway: Gateway, id: PermissionId) -> Did {
     if let Some(next) = waits_for_its_note(&gateway, id)? {
         return Ok(next);
     }
-    let Some((device, what)) = outcome(&gateway, id)? else {
+    let Some((device, what, within)) = outcome(&gateway, id)? else {
         return Ok(Next::Never);
     };
-    match gateway.reaches(None, device, what, GIVES_UP_AFTER).await {
+    match gateway.reaches(None, device, what, within).await {
         Reached::Not | Reached::Lost => {}
         Reached::Answered(Err(error)) if is_too_old(&error) => {}
         Reached::Answered(Err(error)) if is_thread_missing(&error) => {
