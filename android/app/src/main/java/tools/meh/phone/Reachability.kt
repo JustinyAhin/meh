@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +42,7 @@ internal fun Gateway.cutOff(device: String) = when (standing) {
 internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
     val look = LocalLook.current
     val context = LocalContext.current
-    val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    val device = deviceKind()
     val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
     val headline = when {
         isNoInternet -> "No internet connection"

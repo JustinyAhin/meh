@@ -16,7 +16,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -149,7 +148,7 @@ private fun Spinner() {
 @Composable
 fun OfferSpeech(speech: Speech, dismiss: () -> Unit) {
     val look = LocalLook.current
-    val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    val device = deviceKind()
     LaunchedEffect(speech.state) { if (speech.state == "here") dismiss() }
     val (title, about) = when (speech.state) {
         "waits" -> "Speech to text waits for Wi-Fi" to "It's ${speech.size}."

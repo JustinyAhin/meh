@@ -172,7 +172,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
             var typed by rememberSaveable { mutableStateOf("") }
             val find = node.str("find")
             if (find.isNotEmpty()) FilterField(find, typed) { typed = it }
-            PanelGroup {
+            SettingsGroup {
                 for (row in node.filtered(typed)) PanelRow(on, row)
             }
         }
@@ -181,7 +181,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         "stats" -> PanelStats(node)
         "chart" -> PanelChart(node)
         "table" -> PanelTable(node)
-        "facts" -> PanelGroup {
+        "facts" -> SettingsGroup {
             val all = node.optJSONArray("rows")
             val code = node.optJSONArray("code")
             val keys = List(code?.length() ?: 0) { code?.optString(it) }
@@ -201,7 +201,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                 }
             }
         }
-        "bars" -> PanelGroup {
+        "bars" -> SettingsGroup {
             Panel {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(label, style = Type.control, color = look.text)
@@ -227,7 +227,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                 }
             }
         }
-        "meter" -> PanelGroup {
+        "meter" -> SettingsGroup {
             Panel {
                 val percent = node.optDouble("percent", 0.0)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -285,14 +285,6 @@ private fun between(before: String, next: String): Dp = when {
     before == "heading" -> 12.dp
     next == "quiet" -> 10.dp
     else -> 14.dp
-}
-
-@Composable
-private fun PanelGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(Rounded.popup)), verticalArrangement = Arrangement.spacedBy(2.dp),
-        content = content
-    )
 }
 
 private val inline = Regex("""\*\*(.+?)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^]]+)]\(([^)]+)\)""")

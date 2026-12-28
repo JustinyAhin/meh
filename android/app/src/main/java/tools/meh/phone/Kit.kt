@@ -40,6 +40,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -56,6 +57,9 @@ import kotlin.math.cos
 import org.json.JSONObject
 
 val LocalStill = staticCompositionLocalOf { false }
+
+@Composable
+internal fun deviceKind() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
 
 object Motion {
     val curve = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
@@ -339,14 +343,19 @@ fun StopButton(hasQueue: Boolean, isOff: Boolean, isWithin: Boolean = false, act
 }
 
 @Composable
+internal fun SettingsGroup(rows: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(Rounded.popup)),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        content = rows
+    )
+}
+
+@Composable
 fun RowGroup(title: String, rows: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, Modifier.semantics { heading() }, style = Type.heading, color = LocalLook.current.text)
-        Column(
-            Modifier.clip(RoundedCornerShape(Rounded.popup)),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            content = rows
-        )
+        SettingsGroup(rows)
     }
 }
 

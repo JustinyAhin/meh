@@ -13,8 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -44,7 +42,7 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
     val page = path.last()
     val profiles = gateway.state.rows("profiles")
     val devices = gateway.state.rows("devices")
-    val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    val device = deviceKind()
     fun open(name: String) {
         gateway.trouble = null
         path = path + name
@@ -139,15 +137,6 @@ fun SettingsPage(
             )
         }
     }
-}
-
-@Composable
-internal fun SettingsGroup(rows: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(Rounded.popup)),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        content = rows
-    )
 }
 
 @Composable
@@ -301,7 +290,7 @@ private fun DevicesScreen(
             one.str("name"), if (isThis && one.isNull("mark")) "This $device" else one.str("says"),
             isFaint = areOld && !isThis, isEmphasized = one.bool("is_short") && !areOld,
             tag = if (one.bool("gateway")) "Gateway" else "",
-            leading = { Icon(if (isThis) "smartphone" else one.str("icon")) },
+            leading = { Icon(one.str("icon")) },
             trailing = { if (!one.isNull("mark")) StateMark(one.str("mark")) }
         ) { open(one.str("id")) }
     }

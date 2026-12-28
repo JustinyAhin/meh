@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -52,7 +51,6 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private const val outOfViewAfter = 1000L
@@ -62,7 +60,7 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
     val look = LocalLook.current
     val context = LocalContext.current
     val focus = LocalFocusManager.current
-    val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    val device = deviceKind()
     val camera = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
     val still = LocalStill.current
     var pasting by rememberSaveable { mutableStateOf(!camera || still || gateway.invited != null) }
@@ -89,16 +87,14 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
         pairing = true
         gateway.scope.launch {
             try {
-                val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
-                    ?.takeIf { it.isNotBlank() } ?: Build.MODEL
-                gateway.request(json(
-                    "ask" to "pair", "link" to trimmed, "code" to "",
-                    "name" to name, "model" to Build.MODEL
-                ))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                gateway.trouble = error.message
+                gateway.reportTrouble {
+                    val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+                        ?.takeIf { it.isNotBlank() } ?: Build.MODEL
+                    gateway.request(json(
+                        "ask" to "pair", "link" to trimmed, "code" to "",
+                        "name" to name, "model" to Build.MODEL
+                    ))
+                }
             } finally {
                 pairing = false
             }

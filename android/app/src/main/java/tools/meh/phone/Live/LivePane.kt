@@ -134,13 +134,7 @@ fun LivePane(
             }
             glass.note?.let { line ->
                 Note(line, picture, Modifier.align(Alignment.BottomCenter)) { text ->
-                    try {
-                        gateway.request(json("ask" to "send_note", "thread" to thread, "text" to text))
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        gateway.trouble = error.message
-                    }
+                    gateway.reportTrouble { gateway.request(json("ask" to "send_note", "thread" to thread, "text" to text)) }
                 }
             }
         }
@@ -149,7 +143,7 @@ fun LivePane(
     }
 }
 
-private fun Bitmap.asJpeg(cache: File): File {
+internal fun Bitmap.asJpeg(cache: File): File {
     val file = File.createTempFile("attached-", null, cache)
     try {
         file.outputStream().use { check(compress(Bitmap.CompressFormat.JPEG, 85, it)) }

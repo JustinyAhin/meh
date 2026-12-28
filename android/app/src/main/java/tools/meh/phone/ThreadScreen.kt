@@ -20,7 +20,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -96,11 +95,9 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
         }
         gateway.scope.launch {
             try {
-                gateway.send(thread, json("ask" to "say", "thread" to thread))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                gateway.trouble = error.message
+                gateway.reportTrouble {
+                    gateway.send(thread, json("ask" to "say", "thread" to thread))
+                }
             } finally {
                 sending = false
                 gateway.shotAnswered = true

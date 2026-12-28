@@ -22,7 +22,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -117,15 +116,13 @@ private fun NewThread(
         starting = true
         gateway.scope.launch {
             try {
-                val thread = gateway.send(draft, json("ask" to "start", "project" to project))
-                if (thread is String) {
-                    gateway.lastProject = project
-                    started(thread)
+                gateway.reportTrouble {
+                    val thread = gateway.send(draft, json("ask" to "start", "project" to project))
+                    if (thread is String) {
+                        gateway.lastProject = project
+                        started(thread)
+                    }
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                gateway.trouble = error.message
             } finally {
                 starting = false
             }

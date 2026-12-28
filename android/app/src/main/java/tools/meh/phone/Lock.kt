@@ -17,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -195,7 +194,7 @@ private fun LockButton(words: String, lock: PhoneLock, action: () -> Unit) {
 @Composable
 fun LockOffer(gateway: Gateway) {
     val look = LocalLook.current
-    val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    val device = deviceKind()
     Column(
         Modifier.widthIn(max = 440.dp).fillMaxSize().safeDrawingPadding()
             .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),

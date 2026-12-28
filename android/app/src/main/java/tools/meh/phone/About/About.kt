@@ -1,16 +1,12 @@
 package tools.meh.phone
 
-import android.content.ActivityNotFoundException
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
 import org.json.JSONObject
 
 @Composable
 internal fun AboutScreen(gateway: Gateway, back: () -> Unit, openCredits: () -> Unit) {
-    val context = LocalContext.current
     val about = remember { Native.credits(JSONObject().put("for", "about")) }
-    var trouble by remember { mutableStateOf<String?>(null) }
     SettingsPage("About meh", back) {
         SettingsGroup {
             Fact("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
@@ -19,16 +15,12 @@ internal fun AboutScreen(gateway: Gateway, back: () -> Unit, openCredits: () -> 
         }
         SettingsGroup {
             HubRow("globe", "Changelog", "GitHub") {
-                trouble = try {
-                    context.openLink(about.str("changelog"))
-                    null
-                } catch (_: ActivityNotFoundException) {
-                    "Couldn't open that link."
-                }
+                gateway.trouble = null
+                gateway.ask("open_link", "url" to about.str("changelog"))
             }
             HubRow("file", "Credits", open = openCredits)
         }
-        trouble?.let { FailedLine(it) }
+        gateway.trouble?.let { FailedLine(it) }
         SettingsGroup {
             Panel {
                 Text(

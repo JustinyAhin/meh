@@ -69,23 +69,19 @@ private fun ContentResolver.attachment(uri: Uri, media: Boolean, cache: File): B
         jpeg -> name.substringBeforeLast('.') + ".jpg"
         else -> name
     }
+    if (jpeg) return Brought(title, small(ImageDecoder.createSource(this, uri), 2048).asJpeg(cache))
     val file = File.createTempFile("attached-", null, cache)
     try {
         file.outputStream().use { output ->
-            if (jpeg) {
-                val photo = small(ImageDecoder.createSource(this, uri), 2048)
-                check(photo.compress(Bitmap.CompressFormat.JPEG, 85, output))
-            } else {
-                checkNotNull(openInputStream(uri)).use { input ->
-                    var size = 0
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        size += read
-                        if (size > mostBytes) error("Couldn't attach $title. The limit is 20 MB.")
-                        output.write(buffer, 0, read)
-                    }
+            checkNotNull(openInputStream(uri)).use { input ->
+                var size = 0
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    size += read
+                    if (size > mostBytes) error("Couldn't attach $title. The limit is 20 MB.")
+                    output.write(buffer, 0, read)
                 }
             }
         }

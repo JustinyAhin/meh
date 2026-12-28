@@ -250,11 +250,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("mock", "scenario" to scenario, "instant" to instant)
     }
 
-    val needsYou: List<String>
-        get() {
-            val waiting = state.optJSONArray("waiting") ?: return emptyList()
-            return List(waiting.length()) { waiting.getString(it) }.filter { info(it) != null }
-        }
+    val needsYou get() = state.strings("waiting").filter { info(it) != null }
 
     val last get() = state.obj("last").takeIf { shot == null }
 
@@ -396,15 +392,21 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun canSend(key: String) = if (speech.talks(key)) speech.talk?.sends == null else !isEmpty(key) && !isArriving(key)
 
+    suspend fun reportTrouble(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            trouble = error.message
+        }
+    }
+
     fun clicks(click: JSONObject, taken: () -> Unit) {
         scope.launch {
-            try {
+            reportTrouble {
                 request(click)
                 taken()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                trouble = error.message
             }
         }
     }
