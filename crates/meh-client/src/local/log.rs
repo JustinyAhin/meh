@@ -220,6 +220,18 @@ impl<L: Log> LogOf<L> {
     }
 
     pub fn read(&self, thread: ThreadId) -> Option<Logged<L::Head, L::Entry>> {
+        self.read_after(thread, 0)
+    }
+
+    pub(crate) fn belongs_to(&self, local: &LocalStore) -> bool {
+        std::sync::Arc::ptr_eq(&self.store.db, &local.db) && !self.is_past()
+    }
+
+    pub(crate) fn read_after(
+        &self,
+        thread: ThreadId,
+        checked: u64,
+    ) -> Option<Logged<L::Head, L::Entry>> {
         self.store.catches_up();
         let at = at::<L>(thread);
         let (used_ms, is_from_this_app, head, entries) =
@@ -228,9 +240,9 @@ impl<L: Log> LogOf<L> {
                 let found = tx
                     .prepare_cached(
                         "SELECT id, used_ms, app, body FROM item
-                     WHERE collection = ?1 AND thread = ?2 AND name = ?3",
+                     WHERE collection = ?1 AND thread = ?2 AND name = ?3 AND (?4 = 0 OR cursor > ?4)",
                     )?
-                    .query_row(params![at.collection, at.thread, at.name], |row| {
+                    .query_row(params![at.collection, at.thread, at.name, checked as i64], |row| {
                         Ok((
                             row.get::<_, i64>(0)?,
                             row.get::<_, i64>(1)?,

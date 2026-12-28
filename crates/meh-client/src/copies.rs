@@ -28,6 +28,9 @@ use std::{
 use tokio::sync::Semaphore;
 
 mod downloads;
+mod sends;
+
+pub use sends::LastSend;
 
 use downloads::Downloads;
 pub use downloads::{Holds, Mark, Now, Which};
@@ -240,6 +243,7 @@ pub struct Saves {
 impl Saves {
     pub fn starts_over(&self, copy: &Copy) {
         if !copy.events.is_empty() {
+            self.copies.record(self.thread, &self.log, &copy.events);
             self.log
                 .replace(self.thread, copy.seq(), copy.clone().into());
         }
@@ -247,6 +251,7 @@ impl Saves {
 
     pub fn adds(&self, copy: &Copy, events: Vec<Event>) {
         if !events.is_empty() {
+            self.copies.record(self.thread, &self.log, &events);
             let head = Packed(copy.summary.clone());
             let events = packed(events);
             self.log.join(self.thread, copy.seq(), head, events);
@@ -334,6 +339,7 @@ impl Stores {
 
 struct Kept {
     local: LocalStore,
+    sends: sends::Sends,
     downloads: Downloads,
     early: usize,
     round: u64,
@@ -556,6 +562,7 @@ impl Copies {
 
     fn came(&self, thread: ThreadId, log: &LogOf<Conversations>, copy: Copy) {
         if !copy.events.is_empty() {
+            self.record(thread, log, &copy.events);
             self.lock().wants_previews(thread, &copy.events);
             log.replace(thread, copy.seq(), copy.into());
         }
@@ -572,6 +579,7 @@ impl Kept {
     fn on(local: &LocalStore, early: usize) -> Self {
         Self {
             local: local.clone(),
+            sends: sends::Sends::default(),
             downloads: Downloads::default(),
             early,
             round: 0,
@@ -588,6 +596,7 @@ impl Kept {
     fn leaves(&mut self) {
         self.downloads = Downloads::default();
         self.round += 1;
+        self.sends.clear();
         self.asking = 0;
         self.asked.clear();
         self.next.clear();
@@ -695,6 +704,131 @@ mod tests {
             turns: turns.into_iter().map(turn).collect(),
             before,
         }
+    }
+
+    fn message(seq: u64) -> Event {
+        Event {
+            at_ms: seq * 100,
+            kind: EventKind::UserMessage {
+                id: meh_proto::id::MessageId::made_at(seq),
+                device: Some(DeviceId::made_at(1)),
+                from: None,
+                queued: true,
+                content: vec![],
+            },
+            ..note(seq)
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_order_survives_activity_a_partial_copy_and_restart() {
+        use crate::{
+            link::says::Says,
+            sidebar::{Showing, sections_by, tests::Bench},
+        };
+        let mut bench = Bench::new();
+        let project = bench.chats_in(None);
+        let chat = bench.chat(project, "Old");
+        let newer = bench.chat(project, "New");
+        let order = |copies: &Copies| {
+            let sections = sections_by(&bench.index, &Showing::default(), |id| copies.sent_ms(id));
+            sections
+                .last()
+                .unwrap()
+                .rows
+                .iter()
+                .map(|row| row.thread)
+                .collect::<Vec<_>>()
+        };
+        let folder = meh_testing::Folder::new();
+        let local = LocalStore::open(&folder);
+        let mut old = Copy::from(page(3, None, vec![vec![note(1), message(2), note(3)]]));
+        old.is_another_apps = true;
+        local.log::<Conversations>().replace(chat, 3, old.into());
+        local.waits();
+        let link = Arc::new(Says::default()).link();
+        let copies = Copies::on(&local);
+        assert_eq!(order(&copies), [newer, chat]);
+        let mut changes = copies.send_changes();
+        copies.refresh_sends(&link, &bench.index, false);
+        changes.changed().await.unwrap();
+        assert_eq!(order(&copies), [chat, newer]);
+        assert_eq!(copies.sent_ms(chat), 200);
+        let (_, saves) = copies.open(chat);
+        let mut auto = message(4);
+        if let EventKind::UserMessage { device, .. } = &mut auto.kind {
+            *device = None;
+        }
+        let mut child = message(5);
+        if let EventKind::UserMessage { from, .. } = &mut child.kind {
+            *from = Some(meh_proto::event::Sender {
+                thread: newer,
+                title: "Child".into(),
+            });
+        }
+        let plan = Event {
+            kind: EventKind::Plan { items: vec![] },
+            ..note(6)
+        };
+        let reply = Event {
+            kind: EventKind::AgentMessage {
+                id: meh_proto::id::MessageId::made_at(7),
+                content: vec![],
+            },
+            ..note(7)
+        };
+        let activity = vec![auto, child, plan, reply, skipped(8, 10)];
+        let copy = Copy::from(page(10, Some(4), vec![activity]));
+        saves.starts_over(&copy);
+        assert_eq!(copies.sent_ms(chat), 200);
+        assert!(!changes.has_changed().unwrap());
+        saves.adds(&talk(1..=11), vec![message(11)]);
+        assert_eq!(copies.sent_ms(chat), 1100);
+        saves.adds(&talk(1..=11), vec![message(2)]);
+        saves.closes(Some(talk(12..=15)));
+        local.waits();
+        let again = Copies::on(&LocalStore::open(&folder));
+        let mut changes = again.send_changes();
+        again.refresh_sends(&link, &bench.index, false);
+        changes.changed().await.unwrap();
+        assert_eq!(again.sent_ms(chat), 1100);
+        assert_eq!(order(&again), [chat, newer]);
+    }
+
+    #[tokio::test]
+    async fn a_closed_chat_checks_older_turns_and_new_sends_outside_prefetch() {
+        use crate::{link::says::Says, sidebar::tests::Bench};
+        let mut bench = Bench::new();
+        let project = bench.chats_in(None);
+        let chat = bench.chat(project, "Old");
+        bench.index.threads.get_mut(&chat).unwrap().summary.seq = 8;
+        let gateway = Arc::new(Says::default());
+        let link = gateway.link();
+        let copies = Copies::ahead(&LocalStore::memory(), 0);
+        let mut changes = copies.send_changes();
+        gateway.will_say(Ok(serde_json::json!(page(
+            8,
+            Some(7),
+            vec![vec![note(7), note(8)]]
+        ))));
+        gateway.will_say(Ok(serde_json::json!(page(
+            8,
+            None,
+            vec![vec![note(1), message(6)]]
+        ))));
+        copies.refresh_sends(&link, &bench.index, true);
+        changes.changed().await.unwrap();
+        assert_eq!(copies.sent_ms(chat), 600);
+        assert_eq!(gateway.asked_for()[1].1["before"], 7);
+        bench.index.threads.get_mut(&chat).unwrap().summary.seq = 9;
+        gateway.will_say(Ok(serde_json::json!(page(
+            9,
+            Some(9),
+            vec![vec![message(9)]]
+        ))));
+        copies.refresh_sends(&link, &bench.index, true);
+        changes.changed().await.unwrap();
+        assert_eq!(copies.sent_ms(chat), 900);
     }
 
     fn seqs(copy: &Copy) -> Vec<u64> {

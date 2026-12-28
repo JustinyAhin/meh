@@ -6,6 +6,7 @@ const MB: u64 = 1_000_000;
 
 pub const ALL: &[Limit] = &[
     Limit::of::<TheList>(),
+    Limit::of::<ChatSends>(),
     Limit::of_log::<Conversations>(),
     Limit::of::<ThreadAnswers>(),
     Limit::of::<OtherAnswers>(),
@@ -23,6 +24,16 @@ impl Collection for TheList {
 
     type Key = ();
     type Item = Packed<(u64, Index)>;
+}
+
+pub struct ChatSends;
+
+impl Collection for ChatSends {
+    const NAME: &'static str = "chat sends";
+    const MOST: Most = Most::Bytes(MB);
+
+    type Key = (ThreadId, String);
+    type Item = Packed<crate::copies::LastSend>;
 }
 
 pub struct Conversations;

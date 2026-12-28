@@ -146,7 +146,9 @@ impl Shell {
         let hub = self.hub.read(cx);
         self.showing.open = self.at.thread();
         self.showing.unsent = hub.not_sent();
-        sidebar::sections(&hub.index, &self.showing)
+        sidebar::sections_by(&hub.index, &self.showing, |thread| {
+            hub.copies.sent_ms(thread)
+        })
     }
 
     pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

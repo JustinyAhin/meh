@@ -220,6 +220,7 @@ impl Hub {
         });
         cx.set_global(Shared(hub.clone()));
         hub.update(cx, |hub, cx| {
+            hub.watch_sends(cx);
             hub.hearing = Some(cx.spawn(async move |hub, cx| {
                 while let Some(it) = happened.recv().await {
                     if hub.update(cx, |hub, cx| hub.happened(it, cx)).is_err() {
@@ -304,6 +305,7 @@ impl Hub {
         });
         cx.set_global(Shared(hub.clone()));
         hub.update(cx, |hub, cx| {
+            hub.watch_sends(cx);
             hub.hearing = Some(cx.spawn(async move |hub, cx| {
                 while let Some(it) = happened.recv().await {
                     if hub.update(cx, |hub, cx| hub.happened(it, cx)).is_err() {
@@ -521,6 +523,7 @@ impl Hub {
             }
         };
         let mut following = link.follow();
+        self.copies.refresh_sends(&link, &self.board.index, false);
         self.board.connects(link);
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
@@ -708,12 +711,25 @@ impl Hub {
         self.board.local().set_most(most);
     }
 
+    fn watch_sends(&self, cx: &mut Context<Self>) {
+        let mut changes = self.copies.send_changes();
+        cx.spawn(async move |hub, cx| {
+            while changes.changed().await.is_ok() {
+                if hub.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn keep_copies(&self, is_back: bool) {
         if is_back {
             self.copies.is_back();
         }
         if let Some(link) = &self.board.link {
             self.copies.keep_up(link, &self.board.index);
+            self.copies.refresh_sends(link, &self.board.index, true);
         }
     }
 

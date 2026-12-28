@@ -156,6 +156,16 @@ impl Showing {
 }
 
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
+    sections_by(index, showing, |thread| {
+        index.threads[&thread].summary.last_active_ms
+    })
+}
+
+pub fn sections_by(
+    index: &Index,
+    showing: &Showing,
+    chat_time: impl Fn(ThreadId) -> u64,
+) -> Vec<Section> {
     let families = families(index, showing);
     let (mut pinned, mut pinned_in) = (vec![], BTreeSet::new());
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
@@ -202,7 +212,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     if threads.is_empty() {
         return sections;
     }
-    threads.sort_unstable_by_key(|top| Reverse((index.threads[top].summary.last_active_ms, *top)));
+    threads.sort_by_cached_key(|top| Reverse((chat_time(*top), *top)));
     let section = Section::new(Group::Chats, "Chats".to_owned(), rows(threads));
     sections.push(match chats.iter().any(|id| showing.folded.contains(id)) {
         true => section.folded(showing.open),
@@ -760,7 +770,16 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let (own, work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
         bench.thread("Fix race", |_| {});
-        let listed = |bench: &Bench, showing: &Showing| lines(&sections(&bench.index, showing));
+        let sent = std::cell::Cell::new(None);
+        let listed = |bench: &Bench, showing: &Showing| {
+            lines(&sections_by(&bench.index, showing, |thread| {
+                if Some(thread) == sent.get() {
+                    999
+                } else {
+                    thread.created_ms()
+                }
+            }))
+        };
         let mut showing = Showing::default();
         assert_eq!(listed(&bench, &showing), ["api-server", "  Fix race"]);
 
@@ -775,7 +794,9 @@ pub(crate) mod tests {
         ];
         assert_eq!(listed(&bench, &showing), all);
         let older = bench.index.threads.get_mut(&phones).unwrap();
-        older.summary.last_active_ms += 1;
+        older.summary.last_active_ms = 1000;
+        assert_eq!(listed(&bench, &showing), all);
+        sent.set(Some(phones));
         let mut after_message = all;
         after_message.swap(3, 4);
         assert_eq!(listed(&bench, &showing), after_message);
