@@ -10,6 +10,7 @@ use meh_link::{
         agents::Presence,
         devices::GetLoad,
         notifications::ListNotifications,
+        permissions::PermissionState,
         profiles::{AddProfile, ProfileSource},
         settings::{Change, ChangeSettings, Named},
         views::{LookAtPage, LookAtPanel, PageOf, PageScope, ReadThreadDetails, Saw},
@@ -564,4 +565,24 @@ async fn a_permission_stays_online_until_you_ask_to_go_offline() {
     mock.go_online();
     let index = link.index().await.unwrap();
     assert!(index.notifications.unread.contains_key(&thread));
+}
+
+#[tokio::test]
+async fn one_permission_waits_in_a_thread_whose_computer_is_away() {
+    let mock = Mock::new(Scenario::Permissions, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let index = link.index().await.unwrap();
+    let mut requests = index.permissions.iter();
+    let title = "Add Photos from acme/tools?";
+    let (&permission, asking) = requests.find(|(_, it)| it.title == title).unwrap();
+    let thread = asking.thread;
+    assert!(!index.device(index.threads[&thread].worker).is_there());
+    let mut news = link.follow_thread(thread, Since::Start);
+    assert_eq!(news.news.recv().await, Some(ThreadNews::Offline));
+    link.tell(DeclinePermission { permission }).await.unwrap();
+    let index = link.index().await.unwrap();
+    assert_ne!(index.threads[&thread].status.needs, Some(Needs::Answer));
+    let kept = &index.permissions[&permission];
+    assert_eq!(kept.state, PermissionState::Declined);
+    assert_eq!(kept.says, "You didn't add Photos from acme/tools");
 }

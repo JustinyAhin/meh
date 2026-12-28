@@ -1370,17 +1370,14 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
     let mut permissions = Permissions::new();
     if scenario == Scenario::Permissions {
         let choice = &primary_choice;
-        let starts = |title: &str, at_ms| {
+        let starts = |title: &str, at_ms, is_away| {
             let choice = choice.clone();
-            start_log(
-                gateway_id,
-                web_id,
-                title,
-                primary_profile,
-                choice,
-                None,
-                at_ms,
-            )
+            let (worker, project) = if is_away {
+                (home_id, calc_id)
+            } else {
+                (gateway_id, web_id)
+            };
+            start_log(worker, project, title, primary_profile, choice, None, at_ms)
         };
         for (thread, log, permission, asks) in super::permissions::threads(app_id, now, starts) {
             if let Some(asks) = asks {

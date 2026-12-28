@@ -1368,7 +1368,8 @@ impl Fake for Mock {
     fn follow_thread(&self, thread: ThreadId, since: Since) -> UnboundedReceiver<ThreadNews> {
         let (tx, rx) = unbounded_channel();
         let mut world = self.lock();
-        if Self::check_online(&world).is_err() {
+        let mut asks = world.permissions.values();
+        if Self::check_online(&world).is_err() || asks.any(|it| it.is_out_of_reach(thread)) {
             let _ = tx.send(ThreadNews::Offline);
         } else if let Some(log) = world.threads.get(&thread) {
             match since {

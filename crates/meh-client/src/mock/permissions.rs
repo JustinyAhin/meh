@@ -29,6 +29,7 @@ enum Goes {
     Well,
     Changes,
     Stays,
+    Away,
     Ended(PermissionEnd, &'static str),
 }
 
@@ -47,7 +48,7 @@ struct Sample {
     change: fn(&mut PermissionRequest, &mut PermissionQuestion),
 }
 
-const SAMPLES: [Sample; 11] = [
+const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Fix the slow query",
         name: "Postgres",
@@ -139,18 +140,24 @@ const SAMPLES: [Sample; 11] = [
         goes: Goes::Ended(PermissionEnd::Over, "The request to add Events expired"),
         change: |_, _| {},
     },
+    Sample {
+        title: "Back up the photos",
+        name: "Photos",
+        goes: Goes::Away,
+        change: |_, _| {},
+    },
 ];
 
 pub(super) fn threads(
     app: DeviceId,
     now: u64,
-    starts: impl Fn(&str, u64) -> ThreadLog,
+    starts: impl Fn(&str, u64, bool) -> ThreadLog,
 ) -> Vec<(ThreadId, ThreadLog, PermissionId, Option<Asks>)> {
     let samples = (1..).zip(SAMPLES);
     let thread = |(ago, sample): (u64, Sample)| {
         let at = now.saturating_sub(ago * 2 * MINUTE);
         let (thread, permission) = (ThreadId::made_at(at), PermissionId::made_at(at));
-        let mut log = starts(sample.title, at);
+        let mut log = starts(sample.title, at, sample.goes == Goes::Away);
         let asks = sample.asks(thread, at);
         let says = |text: &str| vec![Block::text(text)];
         let name = sample.name;
@@ -252,6 +259,10 @@ impl Sample {
 impl Asks {
     pub(super) fn request(&self) -> &PermissionRequest {
         &self.request
+    }
+
+    pub(super) fn is_out_of_reach(&self, thread: ThreadId) -> bool {
+        self.goes == Goes::Away && self.request.thread == thread
     }
 
     pub(super) fn is_waiting(&self) -> bool {
@@ -428,10 +439,21 @@ impl Mock {
     }
 
     fn ends_permission(&self, permission: PermissionId, end: PermissionEnd, says: &str) {
-        let Some(asks) = self.lock().permissions.remove(&permission) else {
+        let mut world = self.lock();
+        let Some(asks) = world.permissions.get_mut(&permission) else {
             return;
         };
         let thread = asks.request.thread;
+        if asks.goes == Goes::Away {
+            asks.request.state = match end {
+                PermissionEnd::Declined => PermissionState::Declined,
+                _ => PermissionState::Done,
+            };
+            asks.request.says = says.into();
+            return changes(&mut world, thread, permission);
+        }
+        world.permissions.remove(&permission);
+        drop(world);
         self.append_event(thread, note(permission, Some(end), says.into()));
         changes(&mut self.lock(), thread, permission);
     }
