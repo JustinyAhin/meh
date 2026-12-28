@@ -411,3 +411,38 @@ fn tail_and_before_read_only_their_window_and_replace_keeps_earlier_entries() {
     talks.replace(thread(1), 30, talk("Jumped", &[(25, 30)]));
     assert_eq!(talks.read(thread(1)), Some(talk("Jumped", &[(25, 30)])));
 }
+
+#[test]
+fn head_span_read_at_and_lacking_tail_repair_behave_safely() {
+    let talks = LocalStore::memory().log::<Talks>();
+    assert_eq!(talks.head_span(thread(1)), None);
+    assert_eq!(talks.read_at(thread(1), 5), None);
+
+    talks.replace(thread(1), 10, talk("Full", &[(1, 3), (4, 6), (7, 10)]));
+    assert_eq!(talks.head_span(thread(1)), Some((1, 10, true)));
+    assert_eq!(
+        talks.read_at(thread(1), 5),
+        Some(Packed(Line { first: 4, last: 6 }))
+    );
+    assert_eq!(talks.read_at(thread(1), 11), None);
+
+    talks.join(thread(1), 12, titled("Gap"), lines(&[(12, 12)]));
+    assert!(talks.lacks(thread(1)));
+
+    talks.replace(thread(1), 10, talk("Unfit tail", &[(8, 10)]));
+    assert!(
+        talks.lacks(thread(1)),
+        "a tail that cannot join must not clear lacking"
+    );
+    assert_eq!(
+        talks.read(thread(1)),
+        Some(talk("Full", &[(1, 3), (4, 6), (7, 10)]))
+    );
+
+    talks.replace(thread(1), 10, talk("Repaired tail", &[(7, 8), (9, 10)]));
+    assert!(!talks.lacks(thread(1)));
+    assert_eq!(
+        talks.read(thread(1)),
+        Some(talk("Repaired tail", &[(1, 3), (4, 6), (7, 8), (9, 10)]))
+    );
+}

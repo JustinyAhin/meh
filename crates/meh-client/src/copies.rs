@@ -17,8 +17,8 @@ use meh_proto::{
     cards::Kind,
     content::Data,
     event::{Event, EventKind},
-    id::ThreadId,
-    outline::Turn,
+    id::{MessageId, ThreadId},
+    outline::{Turn, outline},
     thread::{ApplyError, Summary},
 };
 use std::{
@@ -38,22 +38,171 @@ pub const TURNS_AT_FIRST: usize = 30;
 pub const OLDER_TURNS: usize = 100;
 pub const INITIAL_EVENTS: usize = 250;
 const LOCAL_OLDER_EVENTS: usize = 300;
+const MAX_RAW_READ_ON_OPEN: usize = 1_500;
+const MAX_RAW_READ_PER_OLDER: usize = 1_500;
 const EARLY: usize = 200;
 const PREVIEWS_AT_ONCE: usize = 6;
 const THREADS_WITH_PREVIEWS: usize = 20;
 const PREVIEWS_OF_EACH: usize = 8;
 
-fn trim_leading_partial_turn(events: &mut Vec<Event>, hit_limit: bool) {
-    if !hit_limit || events.first().is_none_or(|event| event.seq <= 1) {
-        return;
+fn flatten_chunks(mut chunks: Vec<Vec<Event>>) -> Vec<Event> {
+    chunks.reverse();
+    let total: usize = chunks.iter().map(Vec::len).sum();
+    let mut out = Vec::with_capacity(total);
+    for mut chunk in chunks {
+        out.append(&mut chunk);
     }
-    let half = events.len() / 2;
-    if let Some(end) = events[..half]
+    out
+}
+
+fn estimated_outlined_len(chunks: &[Vec<Event>]) -> usize {
+    let mut count = 0usize;
+    let mut seen_finished = false;
+    let mut in_steps = false;
+    for event in chunks.iter().flat_map(|chunk| chunk.iter().rev()) {
+        if !seen_finished {
+            count += 1;
+            if matches!(event.kind, EventKind::TurnFinished { .. }) {
+                seen_finished = true;
+            }
+            continue;
+        }
+        if matches!(event.kind, EventKind::Step(_)) {
+            if !in_steps {
+                count += 1;
+                in_steps = true;
+            }
+        } else {
+            in_steps = false;
+            count += 1;
+        }
+    }
+    count
+}
+
+fn outline_finished_turns(events: Vec<Event>, starts_mid_turn: bool) -> Vec<Event> {
+    if !events
+        .iter()
+        .any(|event| matches!(event.kind, EventKind::TurnFinished { .. }))
+    {
+        return events;
+    }
+    let mut out = Vec::with_capacity(events.len());
+    let mut turn = Vec::new();
+    let mut is_first_turn = starts_mid_turn;
+    for event in events {
+        let finished = matches!(event.kind, EventKind::TurnFinished { .. });
+        turn.push(event);
+        if finished {
+            let should_outline = !is_first_turn
+                && turn
+                    .iter()
+                    .any(|event| matches!(event.kind, EventKind::Step(_)))
+                && !turn
+                    .iter()
+                    .any(|event| matches!(event.kind, EventKind::Skipped(_)));
+            is_first_turn = false;
+            if should_outline {
+                out.extend(outline(std::mem::take(&mut turn)));
+            } else {
+                out.append(&mut turn);
+            }
+        }
+    }
+    out.append(&mut turn);
+    out
+}
+
+fn missing_required_state(chunks: &[Vec<Event>], summary: &Summary) -> bool {
+    let first = chunks
+        .last()
+        .and_then(|chunk| chunk.first())
+        .map_or(1, |event| event.seq);
+    if first <= 1 {
+        return false;
+    }
+    let mut seen_finished = false;
+    let mut need_question = summary.question;
+    let mut need_secret = summary.secret.as_ref().map(|req| req.id);
+    let mut need_delivered: Vec<MessageId> = Vec::new();
+    for event in chunks.iter().flat_map(|chunk| chunk.iter().rev()) {
+        match &event.kind {
+            EventKind::TurnFinished { .. } => {
+                seen_finished = true;
+            }
+            EventKind::Delivered { messages, .. } if !seen_finished => {
+                for mid in messages {
+                    if !need_delivered.contains(mid) {
+                        need_delivered.push(*mid);
+                    }
+                }
+            }
+            EventKind::Asked { id, .. } if need_question == Some(*id) => {
+                need_question = None;
+            }
+            EventKind::SecretAsked(req) if need_secret == Some(req.id) => {
+                need_secret = None;
+            }
+            EventKind::UserMessage { id, .. } => {
+                need_delivered.retain(|mid| mid != id);
+            }
+            _ => {}
+        }
+    }
+    !seen_finished || need_question.is_some() || need_secret.is_some() || !need_delivered.is_empty()
+}
+
+fn earliest_required_index(events: &[Event], summary: &Summary) -> usize {
+    let active_start = events
+        .iter()
+        .rposition(|event| matches!(event.kind, EventKind::TurnFinished { .. }))
+        .map_or(0, |at| at + 1);
+    let mut earliest = active_start;
+    if let Some(qid) = summary.question
+        && let Some(at) = events
+            .iter()
+            .position(|event| matches!(&event.kind, EventKind::Asked { id, .. } if *id == qid))
+    {
+        earliest = earliest.min(at);
+    }
+    if let Some(secret) = &summary.secret
+        && let Some(at) = events.iter().position(
+            |event| matches!(&event.kind, EventKind::SecretAsked(req) if req.id == secret.id),
+        )
+    {
+        earliest = earliest.min(at);
+    }
+    for event in &events[active_start..] {
+        if let EventKind::Delivered { messages, .. } = &event.kind {
+            for mid in messages {
+                if let Some(at) = events.iter().position(
+                    |event| matches!(&event.kind, EventKind::UserMessage { id, .. } if id == mid),
+                ) {
+                    earliest = earliest.min(at);
+                }
+            }
+        }
+    }
+    earliest
+}
+
+fn trim_leading_partial_turn(
+    events: &mut Vec<Event>,
+    hit_limit: bool,
+    before_index: usize,
+) -> bool {
+    if !hit_limit || events.first().is_none_or(|event| event.seq <= 1) {
+        return false;
+    }
+    let bound = before_index.min(events.len() / 2);
+    if let Some(end) = events[..bound]
         .iter()
         .position(|event| matches!(event.kind, EventKind::TurnFinished { .. }))
     {
         events.drain(..=end);
+        return true;
     }
+    false
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -187,27 +336,6 @@ impl Copy {
         }
         self.events.splice(0..0, older.iter().cloned());
         older
-    }
-
-    fn put_newest(&mut self, page: TurnPage) -> bool {
-        let newest = Self::from(page);
-        let Some(first) = newest.events.first().map(|event| event.seq) else {
-            return false;
-        };
-        let known_from = self.events.first().map(|event| event.seq);
-        let joins = first <= self.seq() + 1 && known_from.is_some_and(|known| known < first);
-        if !joins {
-            let is_whole = newest.before().is_none();
-            if is_whole {
-                *self = newest;
-            }
-            return is_whole;
-        }
-        let before_it = |event: &Event| event.seq < first;
-        self.events.truncate(self.events.partition_point(before_it));
-        self.events.extend(newest.events);
-        self.summary = newest.summary;
-        true
     }
 
     pub fn put_turn(&mut self, turn: Turn) -> Vec<Event> {
@@ -412,12 +540,58 @@ impl Copies {
     }
 
     pub fn open(&self, thread: ThreadId) -> (Option<Copy>, Saves) {
-        let log = self.local().log();
+        let log = self.local().log::<Conversations>();
         self.lock().open.push(thread);
         let copy = log.read_tail(thread, INITIAL_EVENTS).map(|logged| {
-            let hit_limit = logged.entries.len() == INITIAL_EVENTS;
+            let mut hit_limit = logged.entries.len() == INITIAL_EVENTS;
+            let mut raw_read = logged.entries.len();
             let mut copy = Copy::from(logged);
-            trim_leading_partial_turn(&mut copy.events, hit_limit);
+            let mut chunks = if copy.events.is_empty() {
+                vec![]
+            } else {
+                vec![std::mem::take(&mut copy.events)]
+            };
+            loop {
+                let first = chunks
+                    .last()
+                    .and_then(|chunk| chunk.first())
+                    .map_or(1, |event| event.seq);
+                if first <= 1 {
+                    hit_limit = false;
+                    break;
+                }
+                let need_state = missing_required_state(&chunks, &copy.summary);
+                let need_more_outlined = hit_limit
+                    && raw_read < MAX_RAW_READ_ON_OPEN
+                    && estimated_outlined_len(&chunks) < INITIAL_EVENTS;
+                if !need_state && !need_more_outlined {
+                    break;
+                }
+                let Some(entries) = log.read_before(thread, first, LOCAL_OLDER_EVENTS) else {
+                    break;
+                };
+                if entries.is_empty() {
+                    hit_limit = false;
+                    break;
+                }
+                hit_limit = entries.len() == LOCAL_OLDER_EVENTS;
+                raw_read += entries.len();
+                let chunk: Vec<Event> = entries.into_iter().map(|Packed(event)| event).collect();
+                if !chunk
+                    .last()
+                    .is_some_and(|event| event.last_seq() + 1 == first)
+                {
+                    hit_limit = false;
+                    break;
+                }
+                chunks.push(chunk);
+            }
+            let mut events = flatten_chunks(chunks);
+            let earliest = earliest_required_index(&events, &copy.summary);
+            let trimmed = trim_leading_partial_turn(&mut events, hit_limit, earliest);
+            let starts_mid_turn =
+                hit_limit && !trimmed && events.first().is_some_and(|event| event.seq > 1);
+            copy.events = outline_finished_turns(events, starts_mid_turn);
             copy
         });
         let saves = Saves {
@@ -438,20 +612,57 @@ impl Copies {
         }
     }
 
-    pub fn older(&self, thread: ThreadId, before: u64) -> Option<Vec<Event>> {
-        let entries =
-            self.local()
-                .log::<Conversations>()
-                .read_before(thread, before, LOCAL_OLDER_EVENTS)?;
-        let hit_limit = entries.len() == LOCAL_OLDER_EVENTS;
-        let mut events: Vec<Event> = entries.into_iter().map(|Packed(event)| event).collect();
-        if !events
-            .last()
-            .is_some_and(|event| event.last_seq() + 1 == before)
-        {
-            return None;
+    pub fn event_at(&self, thread: ThreadId, seq: u64) -> Option<Event> {
+        let Packed(event) = self.local().log::<Conversations>().read_at(thread, seq)?;
+        (event.seq == seq).then_some(event)
+    }
+
+    pub fn older(&self, thread: ThreadId, before: u64, until: Option<u64>) -> Option<Vec<Event>> {
+        let log = self.local().log::<Conversations>();
+        let mut chunks: Vec<Vec<Event>> = Vec::new();
+        let mut cursor = before;
+        let mut raw_read = 0usize;
+        let mut hit_limit;
+        loop {
+            let entries = log.read_before(thread, cursor, LOCAL_OLDER_EVENTS)?;
+            if entries.is_empty() {
+                hit_limit = false;
+                break;
+            }
+            hit_limit = entries.len() == LOCAL_OLDER_EVENTS;
+            raw_read += entries.len();
+            let chunk: Vec<Event> = entries.into_iter().map(|Packed(event)| event).collect();
+            if !chunk
+                .last()
+                .is_some_and(|event| event.last_seq() + 1 == cursor)
+            {
+                hit_limit = false;
+                break;
+            }
+            cursor = chunk[0].seq;
+            chunks.push(chunk);
+            if cursor <= 1 {
+                hit_limit = false;
+                break;
+            }
+            if let Some(target) = until {
+                if cursor <= target {
+                    break;
+                }
+            } else if raw_read >= MAX_RAW_READ_PER_OLDER
+                || estimated_outlined_len(&chunks) >= LOCAL_OLDER_EVENTS
+            {
+                break;
+            }
         }
-        trim_leading_partial_turn(&mut events, hit_limit);
+        let mut events = flatten_chunks(chunks);
+        let target_index = until
+            .and_then(|target| events.iter().position(|event| event.last_seq() >= target))
+            .unwrap_or(events.len());
+        let trimmed = trim_leading_partial_turn(&mut events, hit_limit, target_index);
+        let starts_mid_turn =
+            hit_limit && !trimmed && events.first().is_some_and(|event| event.seq > 1);
+        let events = outline_finished_turns(events, starts_mid_turn);
         (!events.is_empty()).then_some(events)
     }
 
@@ -584,15 +795,22 @@ impl Copies {
     }
 
     async fn bring(&self, link: &Link, thread: ThreadId, log: LogOf<Conversations>) {
-        let kept = log
-            .read_tail(thread, INITIAL_EVENTS)
-            .filter(|kept| kept.is_from_this_app);
-        if let Some(mut copy) = kept.map(Copy::from) {
+        if let Some((held_first, held_cursor, true)) = log.head_span(thread) {
             let Ok(newest) = link.ask(newest(thread, NEWEST_TURNS)).await else {
                 return;
             };
-            if copy.put_newest(newest) {
-                return self.came(thread, &log, copy);
+            let copy = Copy::from(newest);
+            if let Some(first) = copy.events.first().map(|event| event.seq) {
+                if first <= held_cursor + 1 && held_first <= first {
+                    self.lock().wants_previews(thread, &copy.events);
+                    let seq = copy.seq();
+                    let head = Packed(copy.summary);
+                    log.join(thread, seq, head, packed(copy.events));
+                    return;
+                }
+                if copy.before().is_none() {
+                    return self.came(thread, &log, copy);
+                }
             }
         }
         if let Ok(page) = link.ask(newest(thread, TURNS_AT_FIRST)).await {
@@ -828,24 +1046,33 @@ mod tests {
         assert_eq!(kept.wanted(&index), [thread(1), thread(2)]);
     }
 
-    #[test]
-    fn the_newest_turns_join_what_was_kept() {
-        let kept = Copy::from(page(8, None, vec![vec![note(1)], vec![skipped(2, 8)]]));
-        let newest = |turns| page(12, Some(9), turns);
+    #[tokio::test]
+    async fn bringing_newest_turns_joins_cache_beyond_initial_window_in_one_request() {
+        let copies = Copies::default();
+        let events: Vec<Event> = (1..=400).map(note).collect();
+        let mut head = summary("Long thread");
+        head.seq = 400;
+        copies.saves(thread(1)).closes(Some(Copy {
+            summary: head,
+            events,
+            is_another_apps: false,
+        }));
 
-        let mut next_to_it = kept.clone();
-        assert!(next_to_it.put_newest(newest(vec![vec![skipped(9, 12)]])));
-        assert_eq!(seqs(&next_to_it), [1, 2, 9]);
-        assert_eq!((next_to_it.seq(), next_to_it.summary.seq), (12, 12));
-        assert_eq!(next_to_it.before(), None);
+        let says = Arc::new(crate::link::says::Says::default());
+        let newest_page = page(420, Some(101), vec![(101..=420).map(note).collect()]);
+        says.will_say(Ok(serde_json::to_value(newest_page).unwrap()));
+        let log = copies.local().log::<Conversations>();
+        copies.bring(&says.link(), thread(1), log).await;
 
-        let mut over_it = kept.clone();
-        assert!(over_it.put_newest(newest(vec![vec![skipped(2, 12)]])));
-        assert_eq!(seqs(&over_it), [1, 2]);
-
-        let mut after_a_gap = kept.clone();
-        assert!(!after_a_gap.put_newest(newest(vec![vec![skipped(10, 12)]])));
-        assert_eq!(after_a_gap, kept);
+        assert_eq!(says.asked().len(), 1);
+        let full = copies
+            .local()
+            .log::<Conversations>()
+            .read(thread(1))
+            .expect("saved");
+        assert_eq!(full.entries.len(), 420);
+        assert_eq!(full.entries.first().unwrap().0.seq, 1);
+        assert_eq!(full.entries.last().unwrap().0.seq, 420);
     }
 
     #[test]
@@ -1088,7 +1315,7 @@ mod tests {
         assert_eq!(paged.seq(), 1001);
         while let Some(before) = paged.before() {
             let chunk = copies
-                .older(thread(1), before)
+                .older(thread(1), before, None)
                 .expect("older chunk from local store");
             assert!(chunk.len() <= LOCAL_OLDER_EVENTS);
             assert!(!paged.put_older_events(chunk).is_empty());
@@ -1096,5 +1323,274 @@ mod tests {
         assert_eq!(paged.events.len(), 1001);
         assert_eq!(paged.events.first().unwrap().seq, 1);
         assert_eq!(paged.events.last().unwrap().seq, 1001);
+        assert_eq!(copies.event_at(thread(1), 42).map(|e| e.seq), Some(42));
+    }
+
+    #[test]
+    fn opening_a_cached_thread_preserves_long_active_turn_question_secret_and_delivered_message() {
+        use meh_proto::{
+            content::Block,
+            event::{SecretRequest, TurnEnd, Usage},
+            id::{QuestionId, SecretRequestId},
+        };
+
+        let finish = |seq| Event {
+            seq,
+            at_ms: seq,
+            kind: EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+        };
+
+        let copies = Copies::default();
+        let mut events: Vec<Event> = (1..=100).map(note).collect();
+        events.push(finish(101));
+        events.push(Event {
+            seq: 102,
+            at_ms: 102,
+            kind: EventKind::TurnStarted,
+        });
+        events.extend((103..=450).map(note));
+        let mut head = summary("Long active turn");
+        head.seq = 450;
+        copies.saves(thread(1)).closes(Some(Copy {
+            summary: head,
+            events,
+            is_another_apps: false,
+        }));
+        let (opened, _) = copies.open(thread(1));
+        let opened = opened.unwrap();
+        assert!(
+            opened
+                .events
+                .iter()
+                .any(|event| event.seq == 102 && matches!(event.kind, EventKind::TurnStarted)),
+            "active turn start must stay in initial window, first seq was {}",
+            opened.events[0].seq
+        );
+
+        let qid = QuestionId::made_at(7);
+        let mut events = vec![];
+        for seq in 1..=500 {
+            if seq == 150 {
+                events.push(Event {
+                    seq,
+                    at_ms: seq,
+                    kind: EventKind::Asked {
+                        id: qid,
+                        question: "Proceed?".into(),
+                        choices: vec!["Yes".into()],
+                        pick: None,
+                        blocks: false,
+                        offer: None,
+                    },
+                });
+            } else if seq % 50 == 0 {
+                events.push(finish(seq));
+            } else {
+                events.push(note(seq));
+            }
+        }
+        let mut head = summary("Open question");
+        head.seq = 500;
+        head.question = Some(qid);
+        copies.saves(thread(2)).closes(Some(Copy {
+            summary: head,
+            events,
+            is_another_apps: false,
+        }));
+        let (opened, _) = copies.open(thread(2));
+        let opened = opened.unwrap();
+        assert!(
+            opened
+                .events
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::Asked { id, .. } if id == qid)),
+            "open question must stay in initial window, first seq was {}",
+            opened.events[0].seq
+        );
+
+        let sid = SecretRequestId::made_at(9);
+        let req = SecretRequest {
+            id: sid,
+            name: "API_KEY".into(),
+            why: "test".into(),
+            minutes: 60,
+        };
+        let mut events = vec![];
+        for seq in 1..=500 {
+            if seq == 120 {
+                events.push(Event {
+                    seq,
+                    at_ms: seq,
+                    kind: EventKind::SecretAsked(req.clone()),
+                });
+            } else if seq % 50 == 0 {
+                events.push(finish(seq));
+            } else {
+                events.push(note(seq));
+            }
+        }
+        let mut head = summary("Open secret");
+        head.seq = 500;
+        head.secret = Some(req);
+        copies.saves(thread(3)).closes(Some(Copy {
+            summary: head,
+            events,
+            is_another_apps: false,
+        }));
+        let (opened, _) = copies.open(thread(3));
+        let opened = opened.unwrap();
+        assert!(
+            opened
+                .events
+                .iter()
+                .any(|event| matches!(&event.kind, EventKind::SecretAsked(r) if r.id == sid)),
+            "open secret must stay in initial window, first seq was {}",
+            opened.events[0].seq
+        );
+
+        let mid = MessageId::made_at(11);
+        let mut events = vec![];
+        for seq in 1..=500 {
+            if seq == 130 {
+                events.push(Event {
+                    seq,
+                    at_ms: seq,
+                    kind: EventKind::UserMessage {
+                        id: mid,
+                        content: vec![Block::text("queued earlier")],
+                        device: None,
+                        queued: true,
+                        from: None,
+                    },
+                });
+            } else if seq == 490 {
+                events.push(finish(seq));
+            } else if seq == 491 {
+                events.push(Event {
+                    seq,
+                    at_ms: seq,
+                    kind: EventKind::Delivered {
+                        messages: vec![mid],
+                        answers: vec![],
+                    },
+                });
+            } else if seq % 50 == 0 && seq < 490 {
+                events.push(finish(seq));
+            } else {
+                events.push(note(seq));
+            }
+        }
+        let mut head = summary("Delivered queued");
+        head.seq = 500;
+        copies.saves(thread(4)).closes(Some(Copy {
+            summary: head,
+            events,
+            is_another_apps: false,
+        }));
+        let (opened, _) = copies.open(thread(4));
+        let opened = opened.unwrap();
+        assert!(
+            opened
+                .events
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::UserMessage { id, .. } if id == mid)),
+            "delivered user message must stay in initial window, first seq was {}",
+            opened.events[0].seq
+        );
+    }
+
+    #[test]
+    fn opening_outlines_raw_steps_in_finished_turns_and_older_until_fetches_target_in_one_call() {
+        use meh_proto::event::{Step, StepKind, StepStatus, TurnEnd, Usage};
+
+        let raw_step = |seq: u64, id: String, status: StepStatus| Event {
+            seq,
+            at_ms: seq,
+            kind: EventKind::Step(Step {
+                id,
+                kind: StepKind::Run,
+                subject: "cargo test".into(),
+                status,
+                files: vec![],
+                result: vec![],
+                helper: None,
+                tool: None,
+                brief: None,
+                about: None,
+            }),
+        };
+
+        let copies = Copies::default();
+        let mut events = vec![];
+        let mut seq = 1u64;
+        for turn_idx in 0..40 {
+            events.push(Event {
+                seq,
+                at_ms: seq,
+                kind: EventKind::TurnStarted,
+            });
+            seq += 1;
+            for s in 0..30 {
+                let id = format!("t{turn_idx}-s{s}");
+                events.push(raw_step(seq, id.clone(), StepStatus::Running));
+                seq += 1;
+                events.push(raw_step(seq, id, StepStatus::Done));
+                seq += 1;
+            }
+            events.push(Event {
+                seq,
+                at_ms: seq,
+                kind: EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+            });
+            seq += 1;
+        }
+        let active_start = seq;
+        events.push(Event {
+            seq,
+            at_ms: seq,
+            kind: EventKind::TurnStarted,
+        });
+        seq += 1;
+        events.push(raw_step(seq, "live-1".into(), StepStatus::Running));
+        let last_seq = seq;
+
+        let mut head = summary("Raw live cache");
+        head.seq = last_seq;
+        copies.saves(thread(1)).closes(Some(Copy {
+            summary: head,
+            events,
+            is_another_apps: false,
+        }));
+
+        let (opened, _) = copies.open(thread(1));
+        let opened = opened.unwrap();
+        assert_eq!(opened.seq(), last_seq);
+        assert!(
+            opened
+                .events
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::Skipped(_))),
+            "finished raw turns should be outlined into Skipped"
+        );
+        assert!(
+            opened
+                .events
+                .iter()
+                .any(|event| event.seq >= active_start && matches!(event.kind, EventKind::Step(_))),
+            "active running turn steps must remain intact"
+        );
+
+        let before = opened.before().expect("older turns remain");
+        let older = copies
+            .older(thread(1), before, Some(50))
+            .expect("older chunk down to 50");
+        assert!(older.first().unwrap().seq <= 50);
+        assert_eq!(older.last().unwrap().last_seq() + 1, before);
+        assert!(
+            older
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::Skipped(_))),
+            "finished raw turns in older chunk should also be outlined"
+        );
     }
 }

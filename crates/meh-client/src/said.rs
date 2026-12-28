@@ -239,6 +239,9 @@ pub enum Said {
     },
     NeedOlder {
         before: u64,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        until: Option<u64>,
     },
     NeedStep {
         seq: u64,

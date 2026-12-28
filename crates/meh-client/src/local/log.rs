@@ -86,10 +86,10 @@ impl Held {
         }
         let begins = its.entries.first().map(|entry| L::span(entry).0);
         let held = self.begins_at(db)?;
-        Ok(match lacks {
-            true => held < begins,
-            false => held <= begins,
-        })
+        if lacks {
+            return Ok(false);
+        }
+        Ok(held <= begins)
     }
 }
 
@@ -129,12 +129,13 @@ fn replace<L: Log>(
             .begins_at(db)?
             .zip(begins)
             .is_some_and(|(held, begins)| held < begins);
-        if held.is_from_this_app
-            && its.is_from_this_app
-            && has_earlier
-            && join::<L>(db, at, cursor, &its.head, &its.entries)?
-        {
-            return Ok(true);
+        if held.is_from_this_app && its.is_from_this_app && has_earlier {
+            if join::<L>(db, at, cursor, &its.head, &its.entries)? {
+                return Ok(true);
+            }
+            if lacks && held.cursor == cursor {
+                return Ok(false);
+            }
         }
     }
     let Some((head, entries)) = its.head.write().zip(packed::<L>(&its.entries)) else {
@@ -292,6 +293,45 @@ impl<L: Log> LogOf<L> {
             entries: entries.collect::<Option<_>>()?,
             is_from_this_app,
         })
+    }
+
+    pub fn head_span(&self, thread: ThreadId) -> Option<(u64, u64, bool)> {
+        let at = at::<L>(thread);
+        self.store.reads(self.generation, |db| {
+            let tx = db.unchecked_transaction()?;
+            let Some(held) = at.held(&tx)? else {
+                return Ok(None);
+            };
+            let Some(first) = held.begins_at(&tx)? else {
+                return Ok(None);
+            };
+            Ok(Some((first, held.cursor, held.is_from_this_app)))
+        })
+    }
+
+    pub fn read_at(&self, thread: ThreadId, seq: u64) -> Option<L::Entry> {
+        let at = at::<L>(thread);
+        let body = self.store.reads(self.generation, |db| {
+            let tx = db.unchecked_transaction()?;
+            let id: Option<i64> = tx
+                .prepare_cached(
+                    "SELECT id FROM item
+                     WHERE collection = ?1 AND thread = ?2 AND name = ?3",
+                )?
+                .query_row(params![at.collection, at.thread, at.name], |row| row.get(0))
+                .optional()?;
+            let Some(id) = id else {
+                return Ok(None);
+            };
+            tx.prepare_cached(
+                "SELECT body FROM entry
+                 WHERE item = ?1 AND first <= ?2 AND last >= ?2
+                 LIMIT 1",
+            )?
+            .query_row(params![id, seq as i64], |row| row.get::<_, Vec<u8>>(0))
+            .optional()
+        })?;
+        L::Entry::read(body)
     }
 
     pub fn read_before(

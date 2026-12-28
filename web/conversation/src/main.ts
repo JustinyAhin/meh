@@ -329,6 +329,7 @@ function setStrip(on: boolean) {
     } else {
       const node = saved.place && conversation.find(saved.place.key);
       if (node) scroll.goTo(node, saved.place!.offset);
+      else if (saved.place && log.first > 1) openAt(saved.place);
       else {
         box.scrollTop = saved.top;
         scroll.settle();
@@ -400,7 +401,7 @@ function showWays() {
   maybeNeedOlder();
 }
 
-let askedOlderBefore: number | null = null;
+let askedOlderKey: string | null = null;
 let inOlder = false;
 
 function maybeNeedOlder() {
@@ -409,9 +410,11 @@ function maybeNeedOlder() {
   const needForPlace = returning !== null && scroll.following;
   const needForFind = wanted !== null && wanted.seq < log.first;
   if (!needForScroll && !needForPlace && !needForFind) return;
-  if (askedOlderBefore === log.first) return;
-  askedOlderBefore = log.first;
-  send({ call: "needOlder", before: log.first });
+  const until = needForFind ? wanted!.seq : undefined;
+  const key = `${log.first}:${until ?? ""}`;
+  if (askedOlderKey === key) return;
+  askedOlderKey = key;
+  send({ call: "needOlder", before: log.first, ...(until !== undefined && { until }) });
 }
 
 let drawing = 0;
@@ -721,9 +724,10 @@ function openAt(place: Place | null | undefined) {
   scroll.toBottom();
   startAtQuestion();
   fill();
-  const node = place && !asking.card && conversation.find(place.key);
-  if (node) scroll.goTo(node, place.offset);
-  returning = place && !node && log.first > 1 ? place : null;
+  const wantsPlace = place && !asking.card ? place : null;
+  const node = wantsPlace && conversation.find(wantsPlace.key);
+  if (node) scroll.goTo(node, wantsPlace.offset);
+  returning = wantsPlace && !node && log.first > 1 ? wantsPlace : null;
   fill();
   showWays();
 }
@@ -815,7 +819,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     drawnAside = "";
     pointAtNothing();
     sentNow.clear();
-    summary = asked = wanted = returning = askedOlderBefore = null;
+    summary = asked = wanted = returning = askedOlderKey = savedScroll = null;
     sending = unsent;
     summary = next;
     log.add([], next);
@@ -872,7 +876,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     whenStill(() => wholeTurns.came(seq, events && put(events, conversation.foldOver(seq)) ? true : null));
   },
   older({ events }) {
-    whenStill(() => {
+    const applyOlder = () => {
       inOlder = true;
       let added = false;
       try {
@@ -882,7 +886,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
         inOlder = false;
       }
       if (added) maybeNeedOlder();
-    });
+    };
+    const isJumping = (returning !== null && scroll.following) || (wanted !== null && wanted.seq < log.first);
+    if (isJumping) applyOlder();
+    else whenStill(applyOlder);
   },
   append({ event, summary: next }) {
     if (!thread || !summary) return;

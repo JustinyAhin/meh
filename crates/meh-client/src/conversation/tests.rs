@@ -743,6 +743,84 @@ async fn a_large_cached_thread_loads_only_its_tail_and_pages_older_from_local_th
 }
 
 #[tokio::test]
+async fn event_at_need_older_until_stale_older_and_find_across_reload() {
+    use meh_proto::event::{TurnEnd, Usage};
+
+    let mut threads = Threads::new();
+    let thread = threads.thread("The Holdouts", |summary| summary.seq = 1200);
+    let mut bench = bench(threads);
+    let mut cached_events = vec![];
+    for turn in 0..120u64 {
+        let base = 1 + turn * 10;
+        for offset in 0..9 {
+            cached_events.push(Event {
+                seq: base + offset,
+                at_ms: base + offset,
+                kind: EventKind::note(format!("event {}", base + offset)),
+            });
+        }
+        cached_events.push(Event {
+            seq: base + 9,
+            at_ms: base + 9,
+            kind: EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+        });
+    }
+    let summary = bench.board.index.threads[&thread].summary.clone();
+    let mut cached = Copy::starting(summary);
+    cached.events = cached_events;
+    bench.page.copies.saves(thread).closes(Some(cached));
+    bench.ready();
+
+    bench.page.open(&bench.board, thread, None);
+    bench.page.find(thread, 42, vec!["event".into()]);
+    assert_eq!(bench.told("find").len(), 1);
+
+    let says = Arc::new(Says::default());
+    bench.page.lock().link = Some(says.link());
+
+    assert_eq!(bench.page.event_at(42).map(|e| e.seq), Some(42));
+
+    let first_loaded = bench.page.read(Copy::before).flatten().unwrap();
+    assert!(first_loaded > 42);
+    bench.says(json!({"call": "needOlder", "before": first_loaded, "until": 42}));
+    let came = loop {
+        let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+        if matches!(came.what, What::OlderLocal(_)) {
+            break came;
+        }
+    };
+    bench.page.came(came, &bench.board);
+    let older = bench.told("older");
+    assert_eq!(older.len(), 1);
+    assert!(
+        older[0]["events"][0]["seq"].as_u64().unwrap() <= 42,
+        "needOlder with until should fetch down to target in one local pass"
+    );
+
+    let newer_page = bench.page_of(thread, vec![skips(1150, 1200)], Some(1150));
+    bench.comes(What::News(ThreadNews::Turns {
+        page: newer_page.into(),
+    }));
+    assert_eq!(
+        bench.told("find").len(),
+        1,
+        "pending find must be re-sent after a Turns reload before CaughtUp"
+    );
+
+    bench.says(json!({"call": "needOlder", "before": 1150, "until": 42}));
+    assert_eq!(bench.page.asked_before, Some((1150, Some(42))));
+    bench.comes(What::OlderLocal(vec![skips(10, 20)]));
+    assert_eq!(
+        bench.page.asked_before,
+        Some((1150, Some(42))),
+        "stale OlderLocal must not clear a newer asked_before"
+    );
+
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    assert!(bench.page.finds.is_none());
+}
+
+#[tokio::test]
 async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});

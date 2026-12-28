@@ -80,7 +80,7 @@ export type Call =
   | { "call": "leaveMedia", file: string }
   | { "call": "mediaDrawn", what: MediaIs, ms: number, wasHere: boolean }
   | { "call": "needEvents", after: number }
-  | { "call": "needOlder", before: number }
+  | { "call": "needOlder", before: number, until?: number }
   | { "call": "needStep", seq: number }
   | { "call": "needTurn", seq: number }
   | { "call": "drawn", script: number }

@@ -251,6 +251,47 @@ test("older turns are requested only when scrolling near the top, restoring a pl
   const { tab: findTab } = await open(tail, 600);
   assert.deepEqual(await needOlder(findTab), []);
   await findTab.run(`meh.hear({ tell: "find", seq: ${target.seq}, words: ["Fix"] }); ${frame}`);
-  assert.deepEqual(await needOlder(findTab), [tailFirst]);
+  assert.deepEqual(
+    (await calls(findTab)).flatMap((call) =>
+      call.call === "needOlder" ? [{ before: call.before, until: call.until }] : [],
+    ),
+    [{ before: tailFirst, until: target.seq }],
+  );
   assert.deepEqual(findTab.errors, []);
+
+  const questionId = "01000000000000000000000099";
+  const lastSeq = tail.at(-1)!.seq;
+  const tailWithQuestion: Event[] = [
+    ...tail,
+    {
+      seq: lastSeq + 1,
+      at_ms: NOW,
+      kind: "asked",
+      id: questionId,
+      question: "Ship it?",
+      choices: ["Yes", "No"],
+      pick: null,
+    },
+  ];
+  const { tab: qTab, scene: qScene } = await open(tailWithQuestion, 600);
+  await qTab.run(`posted.length = 0; meh.hear({ tell: "load", thread: ${JSON.stringify(qScene.thread)}, summary: ${JSON.stringify({ ...qScene.summary, seq: lastSeq + 1, question: questionId, choices: ["Yes", "No"], asked: "Ship it?" })}, events: ${JSON.stringify(tailWithQuestion)}, place: ${JSON.stringify(place)}, sending: [], picturesHere: [] }); ${frame}`);
+  assert.deepEqual(await needOlder(qTab), [], "an open question card must not loop needOlder for a saved place");
+  assert.deepEqual(qTab.errors, []);
+
+  const { tab: stripTab, scene: stripScene } = await open(tail, 600);
+  await stripTab.run(`posted.length = 0; meh.hear({ tell: "strip", on: true }); meh.hear({ tell: "load", thread: ${JSON.stringify(stripScene.thread)}, summary: ${JSON.stringify({ ...stripScene.summary, seq: lastSeq })}, events: ${JSON.stringify(tail)}, place: ${JSON.stringify(place)}, sending: [], picturesHere: [] }); ${frame}`);
+  await stripTab.run(`meh.hear({ tell: "strip", on: false }); ${frame}`);
+  assert.deepEqual(await needOlder(stripTab), [tailFirst], "leaving strip mode restores an older saved place");
+  await stripTab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(middle)} }); ${frame}`);
+  const at = await topOf(stripTab, `document.querySelector('[data-key="${place.key}"]')`);
+  assert.ok(at >= 0 && at < 250, `restored place should be visible, got ${at}`);
+  assert.deepEqual(stripTab.errors, []);
+
+  const { tab: mobileTab } = await open(tail, 600, "mobile");
+  await mobileTab.run(`meh.hear({ tell: "find", seq: ${target.seq}, words: ["Fix"] }); ${frame}`);
+  const beforeH = await mobileTab.run<number>("return document.querySelector('.scroll').scrollHeight");
+  await mobileTab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(middle)} }); ${frame}`);
+  const afterH = await mobileTab.run<number>("return document.querySelector('.scroll').scrollHeight");
+  assert.ok(afterH > beforeH + 500, "mobile older while jumping applies immediately without waiting for whenStill");
+  assert.deepEqual(mobileTab.errors, []);
 });

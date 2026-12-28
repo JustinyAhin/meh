@@ -503,7 +503,7 @@ pub struct Conversation<V> {
     opened: u64,
     comes: UnboundedSender<Came>,
     following: Option<Following<()>>,
-    asked_before: Option<u64>,
+    asked_before: Option<(u64, Option<u64>)>,
     brings_older: Option<Following<()>>,
     brings_media: VecDeque<(String, Following<()>)>,
     setup: Option<Setup>,
@@ -1440,6 +1440,10 @@ impl<V: View> Conversation<V> {
             let open = self.lock();
             open.only.iter().find(|event| event.seq == seq).cloned()
         })
+        .or_else(|| {
+            self.thread()
+                .and_then(|thread| self.copies.event_at(thread, seq))
+        })
     }
 
     fn beside_blocks(&self, seq: u64) -> Vec<BesideBlock> {
@@ -1504,7 +1508,13 @@ impl<V: View> Conversation<V> {
     }
 
     fn tell_what_to_find(&mut self) {
-        if let Some((seq, words)) = self.finds.take() {
+        let keep = self.waiting == Waiting::Loading;
+        let found = if keep {
+            self.finds.clone()
+        } else {
+            self.finds.take()
+        };
+        if let Some((seq, words)) = found {
             let words = &words;
             self.tell(&Tells::Find { seq, words });
         }
@@ -1734,8 +1744,9 @@ impl<V: View> Conversation<V> {
                 if !self.shown {
                     self.load();
                 }
-                if pending.is_some() {
-                    self.bring_older();
+                self.finds = None;
+                if let Some((_, until)) = pending {
+                    self.bring_older(until);
                 }
             }
             ThreadNews::Offline => {
@@ -1874,24 +1885,26 @@ impl<V: View> Conversation<V> {
         })
     }
 
-    fn bring_older(&mut self) {
+    fn bring_older(&mut self, until: Option<u64>) {
         let (Some(link), Some(thread)) = (self.link(), self.thread()) else {
             return;
         };
-        let before = self.read(Copy::before).flatten();
-        if before.is_none() || before == self.asked_before {
+        let Some(before_seq) = self.read(Copy::before).flatten() else {
+            return;
+        };
+        let request = (before_seq, until);
+        if self.asked_before == Some(request) {
             return;
         }
-        let Some(before_seq) = before else { return };
-        self.asked_before = before;
+        self.asked_before = Some(request);
         let older = ListTurns {
             thread,
-            before,
+            before: Some(before_seq),
             limit: Some(OLDER_TURNS),
         };
         let (copies, asks, mail) = (self.copies.clone(), link.clone(), self.mail());
         self.brings_older = Some(link.following(|_| async move {
-            let local = meh_telemetry::blocking(move || copies.older(thread, before_seq))
+            let local = meh_telemetry::blocking(move || copies.older(thread, before_seq, until))
                 .await
                 .ok()
                 .flatten();
@@ -1918,10 +1931,10 @@ impl<V: View> Conversation<V> {
     }
 
     fn finish_older(&mut self, older: Vec<Event>, save: bool) {
-        self.asked_before = None;
         if older.is_empty() {
             return;
         }
+        self.asked_before = None;
         if save {
             self.adds(older.clone());
         }
@@ -2058,9 +2071,9 @@ impl<V: View> Conversation<V> {
                 }
                 return None;
             }
-            Said::NeedOlder { before } => {
+            Said::NeedOlder { before, until } => {
                 if self.read(Copy::before).flatten() == Some(before) {
-                    self.bring_older();
+                    self.bring_older(until);
                 }
                 return None;
             }
