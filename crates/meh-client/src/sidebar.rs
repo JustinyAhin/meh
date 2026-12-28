@@ -168,7 +168,8 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
             pinned.push(row);
             continue;
         }
-        if row.state.is_for_you() {
+        let was_allowed = listed.permission.is_some_and(|its| its.was_allowed());
+        if row.state.is_for_you() || was_allowed {
             for_you.push(row);
             continue;
         }
@@ -636,7 +637,10 @@ impl Page {
 pub(crate) mod tests {
     use super::*;
     use meh_link::{
-        api::{Line, WorkerInfo},
+        api::{
+            Line, News, WorkerInfo,
+            permissions::{PermissionRequest, PermissionState},
+        },
         shared::Project,
     };
     use meh_proto::pr::drawn::Tone;
@@ -646,7 +650,7 @@ pub(crate) mod tests {
             Wait, WakeUp,
         },
         extension::{Kept, Package},
-        id::{DeviceId, ProfileId, QuestionId, WaitId},
+        id::{DeviceId, PermissionId, ProfileId, QuestionId, WaitId},
         profile::Harness,
         thread::Summary,
     };
@@ -1616,6 +1620,44 @@ pub(crate) mod tests {
                 ["pinned", "  Newer", "  Turn", "  Older"]
             );
         }
+    }
+
+    #[test]
+    fn a_thread_keeps_its_place_while_what_you_allowed_is_done() {
+        let mut bench = Bench::new();
+        let asks = bench.thread("Asks", |_| {});
+        bench.thread("Works", |s| s.pretend("running", true));
+        let permission = PermissionId::made_at(1);
+        let mut shown = |state: PermissionState| {
+            let request = PermissionRequest {
+                thread: asks,
+                state,
+                scopes: Default::default(),
+                format: 1,
+                title: "Add Toy".into(),
+                says: String::new(),
+                trouble: None,
+                where_to_answer: String::new(),
+                asked_ms: 1,
+            };
+            bench.index.apply(News::Permission {
+                permission,
+                request: Some(Box::new(request)),
+            });
+            let open = bench.index.open_permission(asks);
+            let listed = bench.index.threads.get_mut(&asks).unwrap();
+            listed.asks_permission(open);
+            let sections = sections(&bench.index, &Showing::default(), 0);
+            let place = |its: &&Section| its.rows.iter().any(|row| row.thread == asks);
+            let section = sections.iter().find(place)?;
+            Some((section.group, section.rows[0].state))
+        };
+        let waits = Some((Group::ForYou, State::NeedsYou));
+        assert_eq!(shown(PermissionState::Waiting), waits);
+        let is_done = Some((Group::ForYou, State::Later));
+        assert_eq!(shown(PermissionState::Approved), is_done);
+        assert_eq!(shown(PermissionState::Done), is_done);
+        assert_eq!(shown(PermissionState::Declined), None, "it's folded away");
     }
 
     #[test]
