@@ -10,7 +10,7 @@ files:
   - 'crates/meh-desktop/src/**'
   - 'crates/meh-phone/src/**'
 ignores:
-  - 'crates/meh-client/src/{mock,mock/**}.rs'
+  - 'crates/meh-client/src/mock/**/*.rs'
   - 'crates/**/tests.rs'
   - 'crates/**/tests/**'
 rule:

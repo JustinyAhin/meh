@@ -13,16 +13,7 @@ message: No code comments. Say it with names, types and tests, and put why in th
 rule:
   kind: comment
   not:
-    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
----
-id: no-comments-tsx
-language: tsx
-severity: error
-message: No code comments. Say it with names, types and tests, and put why in the commit.
-rule:
-  kind: comment
-  not:
-    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+    regex: '^//\s*@ts-(expect-error|ignore)'
 ---
 id: no-comments-javascript
 language: javascript
@@ -30,8 +21,6 @@ severity: error
 message: No code comments. Say it with names, types and tests, and put why in the commit.
 rule:
   kind: comment
-  not:
-    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
 ---
 id: no-comments-css
 language: css
@@ -39,8 +28,6 @@ severity: error
 message: No code comments. Say it with names, types and tests, and put why in the commit.
 rule:
   kind: comment
-  not:
-    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
 ---
 id: no-comments-html
 language: html
@@ -48,8 +35,6 @@ severity: error
 message: No code comments. Say it with names, types and tests, and put why in the commit.
 rule:
   kind: comment
-  not:
-    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
 ---
 id: no-comments-bash
 language: bash

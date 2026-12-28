@@ -7,9 +7,7 @@ message: >-
   end with the rest: ..StartSession::pretend(thread, harness, folder).
 ignores:
   - 'crates/mehd/src/adapter/agents.rs'
-  - 'crates/mehd/src/runner/pretend.rs'
   - 'crates/mehd/src/runner/wire.rs'
-  - 'crates/meh-harness/src/{pretend,spec}.rs'
 rule:
   kind: struct_expression
   has: { field: name, regex: '(^|::)StartSession$', not: { regex: 'RunnerRequest::' } }

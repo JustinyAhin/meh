@@ -9,8 +9,6 @@ ignores:
   - '**/tests.rs'
   - '**/tests/**'
   - 'crates/meh-link/src/client.rs'
-  - 'crates/meh-link/src/keyed.rs'
-  - 'crates/meh-testing/**'
 rule:
   any:
     - pattern: $ASKS.bearer_auth($$$)

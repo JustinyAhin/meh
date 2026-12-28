@@ -10,7 +10,6 @@ files:
   - 'crates/meh-desktop/src/**'
   - 'crates/meh-phone/src/**'
   - 'crates/mehd/src/cli/**'
-ignores: ['crates/meh-phone/src/bin/**']
 rule:
   any:
     - kind: scoped_type_identifier

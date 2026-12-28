@@ -6,7 +6,7 @@ message: >-
   meh-harness and meh-client/src/harness.rs, so a new agent only has to be described there, whoever made it.
 files: ['crates/*/src/**']
 ignores:
-  - 'crates/meh-proto/src/{profile,profile/built_in}.rs'
+  - 'crates/meh-proto/src/profile/built_in.rs'
   - 'crates/**/tests.rs'
   - 'crates/**/tests/**'
 rule:
