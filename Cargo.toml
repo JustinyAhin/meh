@@ -65,9 +65,6 @@ opt-level = 3
 [profile.dev.package.memchr]
 opt-level = 3
 
-[profile.debug]
-debug = true
-
 [profile.ios-dev]
 inherits = "dev"
 opt-level = 1

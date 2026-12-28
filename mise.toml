@@ -97,9 +97,7 @@ run = [
   "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-client) & test(page_types)'",
   "node scripts/extension-icons.mjs",
   "scripts/pages.sh --shown",
-  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(cli_docs_metadata)'",
-  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(tool_docs_metadata)'",
-  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(meh-extensions) & (test(schemas) | test(sample_pages))'",
+  "MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(/(cli|tool)_docs_metadata/) | package(meh-extensions) & (test(schemas) | test(sample_pages))'",
 ]
 
 [tasks.keep-api]
