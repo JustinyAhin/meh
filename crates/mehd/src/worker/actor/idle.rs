@@ -1,6 +1,7 @@
 use super::Actor;
 use crate::runner::{CloseOutcome, CloseWhen};
 use meh_thread::look_again_at;
+use std::time::Duration;
 use tokio::time::Instant;
 
 impl Actor {
@@ -48,9 +49,16 @@ impl Actor {
 
     pub(super) fn idle_close_deadline(&mut self) -> Option<Instant> {
         self.idle_close_at = if self.can_close_idle_agent() {
-            let from_now = || Instant::now() + self.shared.idle_close_after;
+            let renews_now =
+                !self.renewal_was_busy && self.waits_for_new_tools().is_ok_and(|waits| waits);
+            let closes_after = match renews_now {
+                true => Duration::ZERO,
+                false => self.shared.idle_close_after,
+            };
+            let from_now = || Instant::now() + closes_after;
             Some(self.idle_close_at.unwrap_or_else(from_now))
         } else {
+            self.renewal_was_busy = false;
             None
         };
         self.idle_close_at
@@ -60,6 +68,7 @@ impl Actor {
         self.idle_close_at = None;
         if self.process.is_running() && !self.process.has_said_more() {
             let has_stopped = self.close_idle_agent().await;
+            self.renewal_was_busy = !has_stopped;
             if !has_stopped {
                 tracing::info!("gen_ai.conversation.id" = %self.thread, "an idle agent stays open for what it still does");
             }
@@ -89,7 +98,10 @@ impl Actor {
             return Some(CloseWhen::Always);
         }
         let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
-        let is_outdated = !has_more && self.process.wants_replacement(catalog, runtime);
+        let is_outdated = !has_more
+            && self
+                .process
+                .wants_replacement(self.local.renewal.is_due, catalog, runtime);
         is_outdated.then_some(CloseWhen::MakeWay)
     }
 

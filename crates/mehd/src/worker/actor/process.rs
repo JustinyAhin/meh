@@ -41,7 +41,6 @@ struct Underway {
 #[derive(Default)]
 pub(super) struct Process {
     state: State,
-    has_new_tools: bool,
     says_when_blocked: bool,
     leaving: Option<watch::Receiver<()>>,
 }
@@ -149,7 +148,6 @@ impl Process {
     }
 
     pub(super) fn attach(&mut self, attached: AttachedSession, counted: Tally) {
-        self.has_new_tools = false;
         self.says_when_blocked = attached.capabilities.says_when_blocked;
         self.state = State::Runs(Box::new(Runs {
             run_id: attached.run_id,
@@ -257,7 +255,6 @@ impl Process {
                 "The agent hadn't started after {minutes} minutes, so meh stopped it"
             ))
         };
-        self.has_new_tools = false;
         self.says_when_blocked = false;
         self.state = State::Starting(Box::pin(starting.in_current_span()));
     }
@@ -310,13 +307,14 @@ impl Process {
         }
     }
 
-    pub(super) fn gets_new_tools(&mut self) {
-        self.has_new_tools = !self.is_gone();
-    }
-
-    pub(super) fn wants_replacement(&self, catalog: &dyn Catalog, runtime: &dyn Runtime) -> bool {
+    pub(super) fn wants_replacement(
+        &self,
+        lacks_new_tools: bool,
+        catalog: &dyn Catalog,
+        runtime: &dyn Runtime,
+    ) -> bool {
         self.runs().is_some_and(|runs| {
-            let is_old = self.has_new_tools
+            let is_old = lacks_new_tools
                 || catalog.is_outdated(runs.harness, runs.program_version)
                 || runtime.is_runner_old(&runs.runner_id);
             is_old && runs.fresh.is_none() && runs.outputs.is_empty()

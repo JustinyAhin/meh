@@ -2,7 +2,7 @@ use super::{
     super::{Result, WorkerError},
     Actor,
 };
-use crate::store::{Change, inbox::ItemChange};
+use crate::store::{Change, Renewal, inbox::ItemChange};
 use meh_proto::event::EventKind;
 
 impl Actor {
@@ -21,6 +21,7 @@ impl Actor {
         local.removed = has_no_folder;
         local.is_wanted_back = false;
         local.forgotten = false;
+        local.renewal = Renewal::default();
         self.commit(Change {
             events: vec![EventKind::Expired],
             items: vec![ItemChange::WithdrawWhatsLeft],

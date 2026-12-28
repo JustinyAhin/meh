@@ -27,6 +27,7 @@ pub mod models;
 mod new_projects;
 mod offers;
 mod outgoing;
+mod permission_outcomes;
 mod prs;
 mod pushes;
 mod remote_lookup;
@@ -133,6 +134,7 @@ struct Inner {
     found: mismatches::Found,
     trials: ExtensionTrials,
     installed_extensions: InstalledExtensions,
+    permission_outcomes: Notify,
     hardware: OwnHardware,
     commands: commands::Commands,
     offered_transfers: Mutex<file_transfers::OfferedTransfers>,
@@ -255,6 +257,7 @@ impl LocalDevice {
             found: mismatches::Found::default(),
             trials,
             installed_extensions,
+            permission_outcomes: Notify::new(),
             hardware: own_hardware,
             commands: commands::Commands::default(),
             offered_transfers: Mutex::default(),

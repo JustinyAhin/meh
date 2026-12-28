@@ -189,6 +189,7 @@ impl Actor {
         }
         if !self.summary.as_stored().running && !self.process.has_said_more() {
             self.detach_agent(Change::default());
+            self.look_soon(false);
         }
     }
 

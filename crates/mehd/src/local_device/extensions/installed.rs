@@ -17,7 +17,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tokio::sync::Notify;
+use tokio::{sync::Notify, time::Instant};
 
 const HERE: &str = "extensions-here";
 const FETCHES_AGAIN_AFTER: Duration = Duration::from_secs(60);
@@ -42,11 +42,23 @@ pub(super) struct Wanted {
     pub(super) mark: String,
 }
 
+struct NotReady {
+    since: Instant,
+    tries_again: bool,
+    why: String,
+}
+
+pub(in crate::local_device) struct Readiness {
+    pub(in crate::local_device) is_settled: bool,
+    pub(in crate::local_device) not_ready: Vec<String>,
+}
+
 pub struct InstalledExtensions {
     records: Mutex<Records>,
     checks: Mutex<BTreeMap<String, (Option<String>, Check)>>,
     checked: Mutex<BTreeSet<Wanted>>,
     unsure: Mutex<BTreeSet<Wanted>>,
+    not_ready: Mutex<BTreeMap<Wanted, NotReady>>,
     one_at_a_time: tokio::sync::Mutex<()>,
     pub changed: Notify,
 }
@@ -96,6 +108,7 @@ impl InstalledExtensions {
             checks: Mutex::default(),
             checked: Mutex::default(),
             unsure: Mutex::default(),
+            not_ready: Mutex::default(),
             one_at_a_time: tokio::sync::Mutex::default(),
             changed: Notify::new(),
         })
@@ -131,10 +144,26 @@ impl InstalledExtensions {
             .collect()
     }
 
+    fn is_ready_or_not(&self, wanted: &Wanted, why: Option<String>, tries_again: bool) {
+        let mut not_ready = self.not_ready.lock().unwrap();
+        let before = not_ready.remove(wanted);
+        not_ready.retain(|it, _| it.id != wanted.id);
+        if let Some(why) = why {
+            let since = before.map_or_else(Instant::now, |before| before.since);
+            let its = NotReady {
+                since,
+                tries_again,
+                why,
+            };
+            not_ready.insert(wanted.clone(), its);
+        }
+    }
+
     pub fn forget_whats_off(&self, state: &State) {
         let is_on =
             |it: &Wanted| state.has_on(&it.id) && state.installation(&it.id) == it.installation;
         self.checked.lock().unwrap().retain(is_on);
+        self.not_ready.lock().unwrap().retain(|it, _| is_on(it));
     }
 
     pub fn is_missing_something(&self, id: &str) -> bool {
@@ -205,9 +234,10 @@ impl LocalDevice {
         for wanted in self.unchecked(&state) {
             self.check_extension(&wanted.id, false).await;
         }
+        self.0.permission_outcomes.notify_one();
     }
 
-    fn unchecked(&self, state: &State) -> Vec<Wanted> {
+    fn wanted(state: &State) -> BTreeSet<Wanted> {
         let wanted = state.extensions.keys().filter_map(|id| {
             let (package, ours) = kept(state, id)?;
             has_to_be_checked(&package, &ours).then(|| Wanted {
@@ -216,10 +246,49 @@ impl LocalDevice {
                 mark: package.mark(),
             })
         });
-        let wanted: BTreeSet<_> = wanted.collect();
+        wanted.collect()
+    }
+
+    fn unchecked(&self, state: &State) -> Vec<Wanted> {
+        let wanted = Self::wanted(state);
         let mut checked = self.0.installed_extensions.checked.lock().unwrap();
         checked.retain(|it| wanted.contains(it));
         wanted.difference(&checked).cloned().collect()
+    }
+
+    pub(in crate::local_device) fn readiness(&self, recent: Duration) -> Option<Readiness> {
+        let state = self.heard_state()?;
+        let no_check_runs = self.0.installed_extensions.one_at_a_time.try_lock().ok();
+        let unchecked = self.unchecked(&state).into_iter().map(|it| it.id);
+        let mut pending: BTreeSet<_> = unchecked.collect();
+        {
+            let checks = self.0.installed_extensions.checks.lock().unwrap();
+            let running = checks
+                .iter()
+                .filter(|(_, (_, check))| *check == Check::Running);
+            pending.extend(running.map(|(id, _)| id.clone()));
+        }
+        let not_ready = self.0.installed_extensions.not_ready.lock().unwrap();
+        let is_recent = |it: &NotReady| it.since.elapsed() < recent;
+        let wanted = Self::wanted(&state);
+        let failing = not_ready
+            .iter()
+            .filter(|(it, its)| wanted.contains(it) && is_recent(its));
+        let failing: Vec<_> = failing.collect();
+        let is_settled = no_check_runs.is_some()
+            && pending.is_empty()
+            && !failing.iter().any(|(_, its)| its.tries_again);
+        let failed = failing
+            .iter()
+            .map(|(wanted, its)| format!("{}: {}", name_of(&wanted.id), its.why));
+        let known: BTreeSet<_> = failing.iter().map(|(wanted, _)| &wanted.id).collect();
+        let waiting = pending.iter().filter(|id| !known.contains(id));
+        let waiting =
+            waiting.map(|id| format!("{}: it's still being fetched or checked", name_of(id)));
+        Some(Readiness {
+            is_settled,
+            not_ready: failed.chain(waiting).collect(),
+        })
     }
 
     fn forget_those_gone(&self, state: &State) -> Result<(), WorkerError> {
@@ -311,18 +380,7 @@ impl LocalDevice {
         }
         self.is_checked(id, Check::Running);
         let checked = self.run_check(&wanted, &package, ours).await;
-        let checked = match checked {
-            Ok(checked) => self.now_works(&wanted, package, checked),
-            Err(NotChecked::Failed(why)) => Err(why),
-            Err(NotChecked::NotFetched(why)) => {
-                self.fetches_again_later(wanted);
-                Err(why)
-            }
-            Err(NotChecked::Unsure(why)) => {
-                self.checks_once_sure(wanted);
-                Err(why)
-            }
-        };
+        let checked = self.finish_check(wanted, package, checked);
         let check = match checked {
             Ok(()) => Check::Over,
             Err(why) => {
@@ -333,6 +391,45 @@ impl LocalDevice {
         self.is_checked(id, check);
         self.mcp_proxy().end_replaced_servers(self);
         self.tell_connectors();
+    }
+
+    fn finish_check(
+        &self,
+        wanted: Wanted,
+        package: Package,
+        checked: Result<(Checked, Option<PathBuf>), NotChecked>,
+    ) -> Result<(), String> {
+        let tries_again = matches!(
+            checked,
+            Err(NotChecked::NotFetched(_) | NotChecked::Unsure(_))
+        );
+        let is_missing = match &checked {
+            Ok((Checked { works, .. }, _)) => match works {
+                Works::Missing { what, .. } => Some(format!("it needs {what}")),
+                Works::Ready { .. } | Works::Unknown => None,
+            },
+            Err(_) => None,
+        };
+        let checked = match checked {
+            Ok(checked) => self.now_works(&wanted, package, checked),
+            Err(NotChecked::Failed(why)) => Err(why),
+            Err(NotChecked::NotFetched(why)) => {
+                self.fetches_again_later(wanted.clone());
+                Err(why)
+            }
+            Err(NotChecked::Unsure(why)) => {
+                self.checks_once_sure(wanted.clone());
+                Err(why)
+            }
+        };
+        let is_not_ready = checked.as_ref().err().cloned().or(is_missing);
+        let is_wanted = Self::wanted(&self.state()).contains(&wanted);
+        self.0.installed_extensions.is_ready_or_not(
+            &wanted,
+            is_not_ready.filter(|_| is_wanted),
+            tries_again,
+        );
+        checked
     }
 
     fn fetches_again_later(&self, wanted: Wanted) {
@@ -434,9 +531,83 @@ impl LocalDevice {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::local_device) mod tests {
     use super::*;
-    use meh_proto::extension::{Fix, Lack};
+    use meh_proto::extension::{Fix, Kept, Lack};
+    use serde_json::json;
+
+    pub fn state_with_an_unchecked_extension() -> State {
+        let manifest = json!({
+            "name": "toy", "description": "A toy", "homepage": "https://toy.dev",
+            "extensions": {"tools.meh": {"api": 11, "name": "Toy", "server": {"check": true}}},
+        });
+        let mut package = Package::new(manifest.to_string(), "");
+        let servers = json!({"mcpServers": {"toy": {"command": "toy"}}}).to_string();
+        package.files.insert("mcp.json".to_owned(), servers.into());
+        let its = Kept::without_files(&package).with_files_of(&package);
+        let mut state = State::default();
+        state.extensions.insert("own:toy".to_owned(), its);
+        state
+    }
+
+    impl LocalDevice {
+        pub fn has_checked_its_extensions(&self, why_not: Option<&str>, tries_again: bool) {
+            let state = self.state();
+            let installed = &self.0.installed_extensions;
+            let mut all = self.unchecked(&state);
+            all.extend(installed.checked.lock().unwrap().iter().cloned());
+            assert!(!all.is_empty(), "there's nothing to check");
+            for wanted in all {
+                let why_not = why_not.map(str::to_owned);
+                installed.is_ready_or_not(&wanted, why_not, tries_again);
+                installed.checked.lock().unwrap().insert(wanted);
+            }
+            self.0.permission_outcomes.notify_one();
+        }
+
+        pub fn has_checked_but_cant_save_it(&self) {
+            let state = self.state();
+            for wanted in self.unchecked(&state) {
+                let (package, _) = kept(&state, &wanted.id).unwrap();
+                let works = Checked {
+                    works: Works::READY,
+                    reads: vec![],
+                };
+                self.worker().while_the_disk_is_full(|| {
+                    let finished = self.finish_check(wanted.clone(), package, Ok((works, None)));
+                    assert!(finished.is_err());
+                });
+                let installed = &self.0.installed_extensions;
+                installed.checked.lock().unwrap().insert(wanted);
+            }
+            self.0.permission_outcomes.notify_one();
+        }
+    }
+
+    #[tokio::test]
+    async fn what_failed_before_it_was_turned_off_says_nothing_of_a_new_try() {
+        let folder = meh_testing::Folder::new();
+        let device = crate::test_worker::local_device(&folder);
+        let is_on = state_with_an_unchecked_extension();
+        let wanted = LocalDevice::wanted(&is_on).pop_first().unwrap();
+        let (package, _) = kept(&is_on, &wanted.id).unwrap();
+        for ends_while_its_off in [false, true] {
+            device.set_state(is_on.clone());
+            if !ends_while_its_off {
+                device.has_checked_its_extensions(Some("it broke"), false);
+            }
+            device.set_state(State::default());
+            if ends_while_its_off {
+                let failed = Err(NotChecked::Failed("it broke".to_owned()));
+                let finished = device.finish_check(wanted.clone(), package.clone(), failed);
+                assert!(finished.is_err());
+            }
+            device.set_state(is_on.clone());
+            let readiness = device.readiness(Duration::from_secs(60)).unwrap();
+            let waits = ["toy: it's still being fetched or checked"];
+            assert_eq!(readiness.not_ready, waits);
+        }
+    }
 
     #[test]
     fn only_a_check_takes_back_what_could_be_better() {

@@ -12,12 +12,18 @@ pub(super) fn is_allowed_agent_event(kind: &EventKind) -> bool {
         | EventKind::Blocked(_)
         | EventKind::Background { .. }
         | EventKind::WakeUps { .. }
-        | EventKind::Note { .. }
+        | EventKind::Note {
+            permission: None, ..
+        }
         | EventKind::Asked { .. }
         | EventKind::Paused { .. }
         | EventKind::SignInNeeded { .. }
         | EventKind::Unknown => true,
-        EventKind::Created { .. }
+        EventKind::Note {
+            permission: Some(_),
+            ..
+        }
+        | EventKind::Created { .. }
         | EventKind::Renamed { .. }
         | EventKind::UserMessage { .. }
         | EventKind::Delivered { .. }

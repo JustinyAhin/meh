@@ -1,6 +1,6 @@
 mod adapters;
 mod group_access_fix;
-mod installed;
+pub(super) mod installed;
 mod tidying;
 
 pub use installed::{InstalledExtensions, fits_here, folder_of};

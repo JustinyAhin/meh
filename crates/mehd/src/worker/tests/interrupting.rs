@@ -347,7 +347,7 @@ impl Bench {
         self.is_settled().await;
     }
 
-    async fn restarts_beside_its_agent(&mut self, thread: ThreadId) {
+    pub(super) async fn restarts_beside_its_agent(&mut self, thread: ThreadId) {
         self.worker.detach().await;
         let in_turn = self.worker.summary(thread).unwrap().as_stored().running;
         let store = Store::open(&self.dir.join("threads.db")).unwrap();

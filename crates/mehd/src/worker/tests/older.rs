@@ -1,4 +1,5 @@
 use super::*;
+use meh_proto::event::PermissionEnd;
 
 struct Kept {
     folder: meh_testing::Folder,
@@ -154,5 +155,29 @@ async fn an_answer_an_older_mehd_hadnt_passed_on_as_it_stopped_goes() {
     let (fake, _worker) = opened_while_stopping(local, &[MADE, SAID, BEGAN, answered]).await;
     let heard = fake.heard();
     let told = heard.iter().filter(|told| told.contains("RED"));
+    assert_eq!(told.count(), 1, "{heard:?}");
+}
+
+#[tokio::test]
+async fn an_older_mehds_thread_remembers_an_outcome_it_took() {
+    let summary = SUMMARY.replace(r#""seq":4"#, r#""seq":2"#);
+    let kept = old_rows(&summary, LOCAL, &[MADE, SAID], "");
+    let thread = kept.thread;
+    let (fake, worker) = opened(kept).await;
+    let permission = PermissionId::made_at(1);
+    for _ in 0..2 {
+        let outcome = SavedOutcome {
+            permission,
+            end: PermissionEnd::Declined,
+            note: "You said no.".into(),
+            for_the_agent: "THEY SAID NO".into(),
+            renews_agent: false,
+        };
+        worker.save_outcome(thread, outcome).await.unwrap();
+        fake.say(finished(TurnEnd::Finished));
+        worker.settled().await;
+    }
+    let heard = fake.heard();
+    let told = heard.iter().filter(|heard| heard.contains("THEY SAID NO"));
     assert_eq!(told.count(), 1, "{heard:?}");
 }

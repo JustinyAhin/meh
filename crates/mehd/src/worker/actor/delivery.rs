@@ -1,6 +1,7 @@
 use super::{
     Actor,
     item_text::MAY_ALREADY_BE_KNOWN,
+    permissions::TOOLS_COME_LATER,
     writing::{didnt_get, failed},
 };
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
     notes::note,
     runner::{CloseOutcome, GivenBack, NotSent},
     store::{
-        Change, Local, StoreError,
+        Change, Local, Renewal, StoreError,
         inbox::{Body, Id, Item, ItemChange, NewItem, PAST, past},
     },
     worker::{Result, Update, WorkerError},
@@ -443,6 +444,9 @@ impl Actor {
     }
 
     fn start_agent(&mut self, batch: &DeliveryBatch) {
+        let mut local = self.next_local();
+        local.renewal = Renewal::default();
+        self.keep(local);
         self.begin_trace(&self.build_turn_content(batch, 0).unwrap_or_default());
         let mut anew = self.next_local();
         anew.leave_session();
@@ -553,6 +557,9 @@ impl Actor {
                 }
                 let open = self.what_is_open(batch);
                 words.extend(open.map(|open| format!(" {open}")));
+            }
+            if self.local.renewal.is_awaited_by(&item.id) {
+                words.push_str(&format!("\n\n{TOOLS_COME_LATER}"));
             }
             if self.item_may_already_be_known(item, batch) {
                 words.push_str(&format!("\n{MAY_ALREADY_BE_KNOWN}"));

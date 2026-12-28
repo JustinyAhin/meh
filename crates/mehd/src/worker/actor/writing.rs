@@ -3,7 +3,7 @@ use crate::{
     formatting::format_sentence,
     now_ms,
     runner::CloseWhen,
-    store::{Change, Local, SavedRun, Store, StoreError, Written, ends_a_turn},
+    store::{Change, Local, Renewal, SavedRun, Store, StoreError, Written, ends_a_turn},
     worker::{Result, Update},
 };
 use meh_proto::{
@@ -83,6 +83,7 @@ impl Actor {
         if change.events.iter().any(archives) {
             local.unshown = None;
             local.unshown_secret = None;
+            local.renewal = Renewal::default();
             self.tells_nothing_more_of_its_pull_requests(&mut change);
         }
         if local.hold.is_stopping() {

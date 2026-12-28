@@ -48,6 +48,7 @@ impl Actor {
 
     fn show_each_fact(&mut self) -> Result<()> {
         self.write_unsaved()?;
+        self.tell_of_new_tools()?;
         loop {
             let fact = self.facts.front().cloned();
             let waits = self.summary.waits.clone();

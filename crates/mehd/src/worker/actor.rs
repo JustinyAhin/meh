@@ -9,6 +9,7 @@ pub(super) mod inbox;
 pub(super) mod interrupting;
 mod item_text;
 mod next_step;
+mod permissions;
 pub(super) mod process;
 mod question;
 pub(super) mod recovery;
@@ -107,6 +108,7 @@ impl Shared {
             summary,
             local,
             process: Process::default(),
+            renewal_was_busy: false,
             native: None,
             forms: VecDeque::new(),
             setup: None,
@@ -220,6 +222,7 @@ pub(super) struct Actor {
     pub(super) summary: Summary,
     local: Local,
     process: Process,
+    renewal_was_busy: bool,
     native: Option<QuestionId>,
     forms: VecDeque<super::elicitation::Form>,
     outlived: bool,
@@ -447,7 +450,7 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
-                    if matches!(command, Command::Elicit(_) | Command::Ask { .. } | Command::AskSecret { .. } | Command::Record { .. } | Command::ArchiveAsThread(_) | Command::Ready) {
+                    if matches!(command, Command::Elicit(_) | Command::Ask { .. } | Command::AskSecret { .. } | Command::Record { .. } | Command::AskedPermission(_) | Command::SaveOutcome(_) | Command::FinishOutcome { .. } | Command::ArchiveAsThread(_) | Command::Ready) {
                         self.catch_up().await;
                     }
                     self.look_soon(matches!(command, Command::ToolDone));
@@ -682,7 +685,13 @@ impl Actor {
                 }
             }
             Command::Elicit(form) => self.queue_form(form),
-            Command::Renew => self.process.gets_new_tools(),
+            Command::Renew => self.renews_its_tools(),
+            Command::AskedPermission(asked) => self.asked_permission(asked)?,
+            Command::SaveOutcome(saved) => self.save_outcome(saved)?,
+            Command::FinishOutcome {
+                permission,
+                not_ready,
+            } => self.finish_outcome(permission, &not_ready)?,
             Command::Ask {
                 question,
                 choices,
@@ -1669,6 +1678,7 @@ impl Actor {
             || self.next_local().needs_secret.is_some()
             || !self.summary.waits.is_empty()
             || !self.summary.wake_ups.is_empty()
+            || self.summary.permission.is_some()
             || self.summary.waits_for_its_background();
         if goes_on {
             return None;

@@ -58,6 +58,7 @@ mod news;
 mod older;
 mod once;
 mod output;
+mod permissions;
 mod places;
 mod putting_away;
 mod secrets;
@@ -746,6 +747,18 @@ fn one_turn() -> Limits {
 }
 
 impl Worker {
+    pub fn waiting_for_an_agent(&self, thread: ThreadId) -> Vec<String> {
+        let waiting = self.shared.store.with(|store| store.waiting(thread));
+        let notes = waiting.unwrap().into_iter().filter_map(|item| {
+            if let Body::Note { text, .. } = item.body {
+                Some(text)
+            } else {
+                None
+            }
+        });
+        notes.collect()
+    }
+
     pub async fn wake(&self, thread: ThreadId, news: String) -> Result<()> {
         self.hears_of_a_pull_request(thread, news, true).await
     }
@@ -4080,6 +4093,12 @@ impl Worker {
         let breaks = move || error.take_if(|_| when());
         let store = &self.shared.store;
         store.with(|store| store.breaks_when(Box::new(breaks)));
+    }
+
+    pub(crate) fn while_the_disk_is_full(&self, does: impl FnOnce()) {
+        self.shared.store.with(|store| store.fill());
+        does();
+        self.shared.store.with(|store| store.limit(1_000_000));
     }
 
     pub(crate) fn next_write_finds_it_locked(&self) {

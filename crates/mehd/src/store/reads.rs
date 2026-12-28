@@ -1,4 +1,6 @@
-use super::{QUERIES_KEPT_READY, Result, StoreError, WAITS, exists, read_local, search::Marks};
+use super::{
+    QUERIES_KEPT_READY, Result, SavedOutcome, StoreError, WAITS, exists, read_local, search::Marks,
+};
 use crate::{
     blocking_mutex::BlockingMutex,
     habitat::{LivesIn, Worktree, sandbox::Lodgers},
@@ -106,6 +108,23 @@ impl Reads<'_> {
             let id = id.parse().map_err(|_| StoreError::NoThread)?;
             let project = project.parse().map_err(|_| StoreError::NoThread)?;
             Ok((id, (project, serde_json::from_str(&summary)?)))
+        })
+        .collect()
+    }
+
+    pub fn pending_outcomes(&self) -> Result<Vec<(ThreadId, SavedOutcome)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT inbox.thread, inbox.body FROM threads CROSS JOIN inbox
+             ON inbox.thread = threads.id AND inbox.id >= 'permission:' AND inbox.id < 'permission;'
+             WHERE inbox.state = 'pending' AND inbox.body IS NOT NULL",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, outcome) = row?;
+            let id = id.parse().map_err(|_| StoreError::NoThread)?;
+            Ok((id, serde_json::from_str(&outcome)?))
         })
         .collect()
     }

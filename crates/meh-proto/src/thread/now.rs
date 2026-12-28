@@ -129,7 +129,7 @@ impl Summary {
     }
 
     pub fn is_over(&self) -> bool {
-        self.now().doing == Doing::Over && !self.has_a_paused_goal()
+        self.now().doing == Doing::Over && !self.has_a_paused_goal() && self.permission.is_none()
     }
 
     pub fn goes_on_by_itself(&self) -> bool {

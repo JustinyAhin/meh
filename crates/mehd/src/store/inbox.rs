@@ -4,12 +4,14 @@ mod queue;
 
 pub use queue::{Known, follow};
 
-use super::{Local, Result, Store, StoreError, news, read_local, read_summary, tidying};
+use super::{
+    Local, Result, SavedOutcome, Store, StoreError, news, read_local, read_summary, tidying,
+};
 use meh_link::api::Finished;
 use meh_proto::{
     content::{Block, texts},
     event::{CutOff, Event, EventKind, Offer, Sender, Wait},
-    id::{MessageId, ProjectId, QuestionId, SecretRequestId, ThreadId},
+    id::{MessageId, PermissionId, ProjectId, QuestionId, SecretRequestId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{Coming, Hold, PrNews, Seen, What, coming};
@@ -165,6 +167,7 @@ pub enum ItemChange {
         is_doubtful: bool,
     },
     TheseComeBack(Vec<String>),
+    KeepOutcome(SavedOutcome),
     Refuse(String),
     TakeBack(MessageId),
 }
@@ -173,6 +176,7 @@ pub const GO_ON: &str = "go-on";
 pub const PAST: &str = "past";
 pub const GOAL: &str = "goal";
 pub const GOAL_TURN: &str = "goal-turn";
+pub const RENEWED: &str = "renewed";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letter {
@@ -208,6 +212,10 @@ pub fn may_be_in_a_session(handover: &str) -> bool {
 
 pub fn answer(question: QuestionId) -> String {
     format!("answer:{question}")
+}
+
+pub fn permission(permission: PermissionId) -> String {
+    format!("permission:{permission}")
 }
 
 pub fn secret(request: SecretRequestId) -> String {
@@ -494,9 +502,13 @@ fn put(db: &Connection, thread: ThreadId, item: &NewItem, event: Option<u64>) ->
     }
     let id = id_of(db, &thread.to_string(), &item.id, event)?;
     let added = db.execute(
-        "INSERT OR IGNORE INTO inbox (thread, id, place, body, state, starts, doubtful, event)
+        "INSERT INTO inbox (thread, id, place, body, state, starts, doubtful, event)
          VALUES (?1, ?2, (SELECT coalesce(max(place), 0) + 1 FROM inbox WHERE thread = ?1),
-                 ?3, 'waiting', ?4, 0, ?5)",
+                 ?3, 'waiting', ?4, 0, ?5)
+         ON CONFLICT (thread, id) DO UPDATE
+         SET place = excluded.place, body = excluded.body, state = excluded.state,
+             starts = excluded.starts, event = excluded.event
+         WHERE state = 'pending'",
         params![
             thread.to_string(),
             id,
@@ -506,6 +518,23 @@ fn put(db: &Connection, thread: ThreadId, item: &NewItem, event: Option<u64>) ->
         ],
     )?;
     Ok(added > 0)
+}
+
+fn keep_outcome(db: &Connection, thread: ThreadId, outcome: &SavedOutcome) -> Result<()> {
+    if tidying::has_expired(db, thread)? {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT OR IGNORE INTO inbox (thread, id, place, body, state, starts, doubtful)
+         VALUES (?1, ?2, (SELECT coalesce(max(place), 0) + 1 FROM inbox WHERE thread = ?1),
+                 ?3, 'pending', 0, 0)",
+        params![
+            thread.to_string(),
+            permission(outcome.permission),
+            serde_json::to_string(outcome)?
+        ],
+    )?;
+    Ok(())
 }
 
 pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u64]) -> Result<()> {
@@ -543,7 +572,8 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
         ItemChange::WithdrawWhatsLeft => {
             db.execute(
                 "UPDATE inbox SET body = NULL,
-                     state = iif(state IN ('waiting', 'held', 'handed'), 'withdrawn', state)
+                     state = iif(state IN ('waiting', 'held', 'handed', 'pending'), 'withdrawn',
+                         state)
                  WHERE thread = ?1",
                 [&own],
             )?;
@@ -589,6 +619,7 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
             )?;
             withdraw_what_was_of_a_goal(db, &own)?;
         }
+        ItemChange::KeepOutcome(outcome) => keep_outcome(db, thread, outcome)?,
         ItemChange::Refuse(id) => {
             db.execute(
                 "UPDATE inbox SET state = 'refused', body = NULL
@@ -724,6 +755,38 @@ impl Store {
 
     pub fn handover_of(&self, thread: ThreadId, id: MessageId) -> Result<Option<String>> {
         queue::handover_of(&self.db, thread, id)
+    }
+
+    pub fn has_item(&self, thread: ThreadId, id: &str) -> Result<bool> {
+        let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2)";
+        let mut query = self.db.prepare_cached(known)?;
+        Ok(query.query_row([&thread.to_string(), id], |row| row.get(0))?)
+    }
+
+    pub fn has_heard_any(&self, thread: ThreadId, ids: &[String]) -> Result<bool> {
+        let heard = "SELECT EXISTS (
+             SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2 AND state = 'heard'
+         )";
+        let mut query = self.db.prepare_cached(heard)?;
+        for id in ids {
+            if query.query_row([&thread.to_string(), id], |row| row.get(0))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn pending_outcome(
+        &self,
+        thread: ThreadId,
+        id: PermissionId,
+    ) -> Result<Option<SavedOutcome>> {
+        let pending = "SELECT body FROM inbox
+             WHERE thread = ?1 AND id = ?2 AND state = 'pending' AND body IS NOT NULL";
+        let its = [thread.to_string(), permission(id)];
+        let row = |row: &Row<'_>| row.get::<_, String>(0);
+        let body = self.db.query_row(pending, its, row).optional()?;
+        Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
     }
 
     pub fn holds_any(&self, thread: ThreadId) -> Result<bool> {

@@ -13,7 +13,7 @@ use crate::{
 };
 use meh_link::api::ThreadCommand;
 use meh_proto::{
-    event::{Archived, EventKind, Sender},
+    event::{Archived, EventKind, NotePermission, Sender},
     thread::{Stored, WaitsForYou},
     words,
 };
@@ -357,6 +357,15 @@ impl Actor {
             ItemChange::Put { item, .. } if item.starts => item.body.user_summary(),
             _ => None,
         });
+        let outcomes = change.events.iter().filter_map(|kind| match kind {
+            EventKind::Note {
+                text,
+                permission: Some(NotePermission { end: Some(_), .. }),
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        });
+        let news = news.chain(outcomes);
         let messages = change.events.iter().filter_map(|kind| match kind {
             EventKind::UserMessage { device, from, .. } => Some((device.is_none(), from)),
             EventKind::Answered { from, .. } => Some((from.is_some(), from)),

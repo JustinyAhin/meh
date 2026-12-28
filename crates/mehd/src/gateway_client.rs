@@ -28,7 +28,7 @@ use meh_link::{
 use serde_json::{Value, json};
 
 const REQUEST_ID: u64 = 1;
-const GATEWAY_IS_OLDER: &str = "your gateway has to update first";
+pub const GATEWAY_IS_OLDER: &str = "your gateway has to update first";
 
 pub struct DownloadError {
     pub message: String,

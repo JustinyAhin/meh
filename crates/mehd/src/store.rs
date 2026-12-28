@@ -34,8 +34,11 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, texts},
-    event::{self, Event, EventKind, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage},
-    id::{BlobId, DeviceId, ProjectId, ThreadId},
+    event::{
+        self, Event, EventKind, PermissionEnd, SecretRequest, StepStatus, Suggestion, TurnEnd,
+        Usage,
+    },
+    id::{BlobId, DeviceId, PermissionId, ProjectId, ThreadId},
     tally::Tally,
     thread::{ApplyError, Summary},
 };
@@ -253,6 +256,33 @@ pub struct SavedToolCall {
     pub answer: serde_json::Value,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedOutcome {
+    pub permission: PermissionId,
+    pub end: PermissionEnd,
+    pub note: String,
+    pub for_the_agent: String,
+    pub renews_agent: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(default)]
+pub struct Renewal {
+    pub is_due: bool,
+    pub announced_by: Vec<String>,
+}
+
+impl Renewal {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_awaited_by(&self, item: &str) -> bool {
+        self.is_due && self.announced_by.iter().any(|id| id == item)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Local {
@@ -311,6 +341,8 @@ pub struct Local {
     pub cut_offs: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approvals_told: Vec<Approval>,
+    #[serde(default, skip_serializing_if = "Renewal::is_none")]
+    pub renewal: Renewal,
     #[serde(default)]
     pub starts_over: bool,
     #[serde(default)]

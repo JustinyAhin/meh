@@ -384,6 +384,10 @@ impl Daemon {
             its.clone().follow_extensions()
         });
         let its = local_device.clone();
+        keep("telling agents what became of their requests", move || {
+            its.clone().follow_permission_outcomes()
+        });
+        let its = local_device.clone();
         keep("keeping which screens agents used", move || {
             its.clone().track_screen_usage()
         });

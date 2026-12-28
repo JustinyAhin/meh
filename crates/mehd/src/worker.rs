@@ -25,7 +25,7 @@ use crate::{
     now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
-        Local, Reader, Reads, SavedToolCall, Store, StoreError,
+        Local, Reader, Reads, SavedOutcome, SavedToolCall, Store, StoreError,
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
         sessions::Left,
@@ -35,6 +35,7 @@ use crate::{
 use meh_link::{
     api::{
         Asks, Finished, Hidden, ThreadCommand, TurnPage,
+        permissions::PermissionOutcome,
         threads::{SearchThreads, Version},
         usage::TurnUsed,
     },
@@ -52,8 +53,8 @@ use meh_proto::{
     gist,
     goal::GoalEnd,
     id::{
-        BlobId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId, SecretRequestId,
-        SuggestionId, ThreadId, WaitId,
+        BlobId, DeviceId, EditId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
+        SecretRequestId, SuggestionId, ThreadId, WaitId,
     },
     outline::Turn,
     pr::PrDetail,
@@ -249,6 +250,13 @@ pub enum Cleanup {
     Kept,
 }
 
+pub struct AskedPermission {
+    pub permission: Option<PermissionId>,
+    pub note: String,
+    pub outcome: Option<PermissionOutcome>,
+    pub tool_call: Option<SavedToolCall>,
+}
+
 enum Command {
     Send {
         id: Option<MessageId>,
@@ -322,6 +330,12 @@ enum Command {
     DontResume(Option<u64>),
     SetParent(Option<Sender>),
     Renew,
+    AskedPermission(AskedPermission),
+    SaveOutcome(SavedOutcome),
+    FinishOutcome {
+        permission: PermissionId,
+        not_ready: Vec<String>,
+    },
     Ready,
     Ask {
         question: String,
@@ -391,9 +405,13 @@ impl Command {
             | Self::Detach
             | Self::Settle
             | Self::WaitSaved { .. } => None,
-            Self::Know(_) | Self::ToolDone | Self::Ready | Self::Renew | Self::Expire { .. } => {
-                Some(Ok(()))
-            }
+            Self::Know(_)
+            | Self::ToolDone
+            | Self::Ready
+            | Self::Renew
+            | Self::SaveOutcome(_)
+            | Self::FinishOutcome { .. }
+            | Self::Expire { .. } => Some(Ok(())),
             _ => Some(Err(ThreadValidationError::Expired.into())),
         }
     }
@@ -1678,6 +1696,27 @@ impl Worker {
 
     pub async fn renew_agent(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::Renew).await
+    }
+
+    pub async fn asked_permission(&self, thread: ThreadId, asked: AskedPermission) -> Result<()> {
+        self.ask(thread, Command::AskedPermission(asked)).await
+    }
+
+    pub async fn save_outcome(&self, thread: ThreadId, outcome: SavedOutcome) -> Result<()> {
+        self.ask(thread, Command::SaveOutcome(outcome)).await
+    }
+
+    pub async fn finish_outcome(
+        &self,
+        thread: ThreadId,
+        permission: PermissionId,
+        not_ready: Vec<String>,
+    ) -> Result<()> {
+        let command = Command::FinishOutcome {
+            permission,
+            not_ready,
+        };
+        self.ask(thread, command).await
     }
 
     pub async fn dont_resume(&self, thread: ThreadId, until_ms: Option<u64>) -> Result<()> {

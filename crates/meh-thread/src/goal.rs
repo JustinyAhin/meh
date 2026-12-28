@@ -73,7 +73,8 @@ pub fn goes_on_for_its_goal(summary: &Summary, was_just_changed: bool) -> bool {
     let is_held_up = summary.now().failed
         || summary.waits_for_its_background()
         || !summary.waits.is_empty()
-        || !summary.wake_ups.is_empty();
+        || !summary.wake_ups.is_empty()
+        || summary.permission.is_some();
     is_after_its_goal(summary) && (was_just_changed || !is_held_up)
 }
 
