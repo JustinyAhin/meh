@@ -88,7 +88,6 @@ impl Shell {
         if !self.chat_selection.selected.is_empty() {
             self.chat_selection.clear();
             cx.notify();
-            return true;
         }
         if self.fields.stops_typing() {
             self.focus_main(window, cx);

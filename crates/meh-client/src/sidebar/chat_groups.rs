@@ -54,16 +54,19 @@ impl ChatGroups {
         }
     }
 
-    pub fn group(&mut self, target: ThreadId, chats: &[ThreadId]) {
-        let ids: BTreeSet<_> = chats.iter().copied().collect();
-        if chats.is_empty()
-            || ids.len() != chats.len()
-            || ids.contains(&target)
-            || ids.iter().any(|id| self.groups.contains_key(id))
-            || self
+    pub fn can_group(&self, target: ThreadId, chats: &[ThreadId]) -> bool {
+        !chats.is_empty()
+            && !chats.contains(&target)
+            && !chats.iter().any(|id| self.groups.contains_key(id))
+            && !self
                 .groups
                 .values()
                 .any(|group| group.children.contains(&target))
+    }
+
+    pub fn group(&mut self, target: ThreadId, chats: &[ThreadId]) {
+        if !self.can_group(target, chats)
+            || chats.iter().collect::<BTreeSet<_>>().len() != chats.len()
         {
             return;
         }

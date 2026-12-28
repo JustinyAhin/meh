@@ -835,6 +835,8 @@ pub(crate) mod tests {
         let mut groups = ChatGroups::default();
         groups.group(root, &[a, b]);
         let before = groups.clone();
+        assert!(!groups.can_group(a, &[b]));
+        assert!(!groups.can_group(b, &[root]));
         groups.group(a, &[root]);
         groups.group(root, &[root]);
         assert_eq!(groups, before);

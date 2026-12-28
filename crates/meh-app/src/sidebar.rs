@@ -204,7 +204,13 @@ impl Shell {
             return;
         }
         self.listed(cx);
-        if self.chat_selection.can_drop(target, &dragged.chats) {
+        if self.chat_selection.can_drop(target, &dragged.chats)
+            && self
+                .hub
+                .read(cx)
+                .chat_groups
+                .can_group(target, &dragged.chats)
+        {
             self.change_groups(cx, |groups| groups.group(target, &dragged.chats));
         }
     }
@@ -364,7 +370,13 @@ impl Shell {
                 let is_pin = is_pinned && row.is_top();
                 self.render_row(row, is_pin, cx)
             }))
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
+            .drag_over::<Dragged>(move |style, dragged, _, _| {
+                if is_pinned || dragged.chats.is_empty() {
+                    style.bg(look.pick)
+                } else {
+                    style
+                }
+            })
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged, is_pinned, window, cx)
             }))
@@ -729,8 +741,12 @@ impl Shell {
                 }),
             )
             .when(chat && !row.in_chat_group, |line| {
-                line.drag_over::<Dragged>(move |style, dragged, _, _| {
-                    if !dragged.chats.is_empty() && !dragged.chats.contains(&thread) {
+                line.drag_over::<Dragged>(move |style, dragged, _, cx| {
+                    if crate::hub::hub(cx)
+                        .read(cx)
+                        .chat_groups
+                        .can_group(thread, &dragged.chats)
+                    {
                         style.bg(look.raise_3)
                     } else {
                         style
@@ -799,7 +815,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let thread = dragged.thread;
-        if !dragged.chats.is_empty() && (!pinned || dragged.chats.len() > 1) {
+        if !pinned && !dragged.chats.is_empty() {
             return;
         }
         self.places

@@ -179,15 +179,20 @@ impl Hub {
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let (board, mut happened) = Board::new(stores);
-        let hub = cx.new(|_| Self {
-            chat_groups: if cfg!(target_os = "macos") {
-                folder.chat_groups().unwrap_or_else(|error| {
-                    tracing::warn!(%error, "Could not load chat groups");
-                    ChatGroups::default()
-                })
-            } else {
+        let mut untold = VecDeque::new();
+        let chat_groups = if cfg!(target_os = "macos") {
+            folder.chat_groups().unwrap_or_else(|error| {
+                untold.push_back(Problem::once(
+                    "Couldn't load chat groups",
+                    error.to_string(),
+                ));
                 ChatGroups::default()
-            },
+            })
+        } else {
+            ChatGroups::default()
+        };
+        let hub = cx.new(|_| Self {
+            chat_groups,
             folder,
             mock: None,
             prefs,
@@ -199,7 +204,7 @@ impl Hub {
             hearing: None,
             copies,
             icons: Icons::default(),
-            untold: VecDeque::new(),
+            untold,
             crowd,
             status: Status::Connecting,
             updates,
