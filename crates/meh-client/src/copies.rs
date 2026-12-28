@@ -1652,6 +1652,7 @@ mod tests {
                 tool: None,
                 brief: None,
                 about: None,
+                mcp: None,
             }),
         };
 

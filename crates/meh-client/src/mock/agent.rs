@@ -35,6 +35,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                     tool: None,
                     brief: None,
                     about: None,
+                    mcp: None,
                 }),
             );
             pause(pacing, STEP_PAUSE).await;
@@ -51,6 +52,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                     tool: None,
                     brief: None,
                     about: None,
+                    mcp: None,
                 }),
             );
             mock.append_event(
@@ -80,6 +82,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                 tool: None,
                 brief: None,
                 about: None,
+                mcp: None,
             }),
         );
         pause(pacing, STEP_PAUSE).await;
@@ -141,6 +144,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                     tool: None,
                     brief: None,
                     about: None,
+                    mcp: None,
                 }),
             );
             pause(pacing, STEP_PAUSE).await;
@@ -240,6 +244,7 @@ pub fn respond_to_answer(mock: Mock, thread: ThreadId, got_it: String) {
                 tool: None,
                 brief: None,
                 about: None,
+                mcp: None,
             }),
         );
         pause(pacing, STEP_PAUSE).await;

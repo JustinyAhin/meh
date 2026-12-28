@@ -22,6 +22,7 @@ use crate::{
     },
     keyed_lock::KeyedLock,
 };
+use meh_extensions::Extension;
 use meh_link::api::views::{Did, mark_of};
 use meh_proto::{
     extension::{ExtensionId, Package, PageId},
@@ -53,6 +54,7 @@ const MOST_RECEIPTS: usize = 4096;
 const KEPT_FOR_MS: u64 = 60 * 60 * 1000;
 const MAX_ACTIONS: usize = 30;
 const ACTIONS_WINDOW_MS: u64 = 60 * 1000;
+const MAX_CACHED_WIDGET_EXTENSIONS: usize = 32;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Now {
@@ -179,9 +181,64 @@ pub struct KeptInTrial {
     pub choice: Option<Value>,
 }
 
+#[derive(Default)]
+struct WidgetCache {
+    entries: HashMap<(String, String), std::result::Result<Arc<Extension>, String>>,
+    order: VecDeque<(String, String)>,
+}
+
+impl WidgetCache {
+    fn get(&self, key: &(String, String)) -> Option<std::result::Result<Arc<Extension>, String>> {
+        self.entries.get(key).cloned()
+    }
+
+    fn insert(
+        &mut self,
+        key: (String, String),
+        value: std::result::Result<Arc<Extension>, String>,
+    ) {
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = value;
+            return;
+        }
+        if self.entries.len() >= MAX_CACHED_WIDGET_EXTENSIONS
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+}
+
+#[derive(Clone)]
+pub struct WidgetRuntime {
+    pub turns: Turns,
+    cache: Arc<Mutex<WidgetCache>>,
+}
+
+impl WidgetRuntime {
+    pub fn load(
+        &self,
+        id: &str,
+        mark: &str,
+        package: &Package,
+    ) -> std::result::Result<Arc<Extension>, String> {
+        let key = (id.to_owned(), mark.to_owned());
+        if let Some(cached) = self.cache.lock().unwrap().get(&key) {
+            return cached;
+        }
+        let loaded = Extension::kept(id, package).map(Arc::new);
+        self.cache.lock().unwrap().insert(key, loaded.clone());
+        loaded
+    }
+}
+
 pub struct State {
     pub turns: Turns,
+    pub widget_turns: Turns,
     pub clicking: KeyedLock<ClickId>,
+    widgets: Arc<Mutex<WidgetCache>>,
     receipts: BTreeMap<ClickId, Receipt>,
     watches: BTreeMap<(ThreadId, String), Weak<Watch>>,
     trials: BTreeMap<ThreadId, Trial>,
@@ -205,7 +262,9 @@ impl Default for State {
         let (glances_cancel, _) = watch::channel(0);
         Self {
             turns: Turns::default(),
+            widget_turns: Turns::default(),
             clicking: KeyedLock::default(),
+            widgets: Arc::default(),
             receipts: BTreeMap::new(),
             watches: BTreeMap::new(),
             trials: BTreeMap::new(),
@@ -223,6 +282,14 @@ impl Default for State {
             account_sign_ins: BTreeMap::new(),
             glances_cancel,
         }
+    }
+}
+
+pub fn widget_runtime(view: &View) -> WidgetRuntime {
+    let state = view.mine::<State>();
+    WidgetRuntime {
+        turns: state.widget_turns.clone(),
+        cache: state.widgets.clone(),
     }
 }
 

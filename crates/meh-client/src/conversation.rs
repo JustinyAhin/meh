@@ -49,6 +49,7 @@ use meh_proto::{
     made::Made,
     outline::Turn,
     thread::Does,
+    widget::Widget,
 };
 use rand::RngExt as _;
 use serde_json::Value;
@@ -60,12 +61,16 @@ use std::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Span;
 
-fn step_at(events: EventList, seq: u64) -> Option<Step> {
-    let mut events = events.items.into_iter();
-    events.find_map(|event| match event.kind {
-        EventKind::Step(step) if event.seq == seq => Some(step),
-        _ => None,
-    })
+fn step_at(mut events: EventList, seq: u64) -> Option<(Step, Option<Widget>)> {
+    let widget = events.widgets.remove(&seq);
+    let step = events
+        .items
+        .into_iter()
+        .find_map(|event| match event.kind {
+            EventKind::Step(step) if event.seq == seq => Some(step),
+            _ => None,
+        })?;
+    Some((step, widget))
 }
 
 fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
@@ -200,7 +205,7 @@ enum What {
     News(ThreadNews),
     Older(Box<TurnPage>),
     OlderLocal(Vec<Event>),
-    Step(u64, Option<Step>),
+    Step(u64, Option<(Step, Option<Widget>)>),
     Turn(u64, Option<Turn>),
     TurnLocal(u64, Turn),
     Media(String, Comes),
@@ -1198,6 +1203,7 @@ impl<V: View> Conversation<V> {
             after: at.seq.saturating_sub(1),
             limit: None,
             whole: true,
+            widgets: false,
         });
         self.bring(asked, move |events| What::Only(at, events));
     }
@@ -1287,6 +1293,7 @@ impl<V: View> Conversation<V> {
                         after: seq.saturating_sub(1),
                         limit: Some(1),
                         whole: true,
+                        widgets: false,
                     })
                     .await?;
                 if let Some(event) = got.items.into_iter().find(|event| event.seq == seq) {
@@ -1654,9 +1661,12 @@ impl<V: View> Conversation<V> {
             }
             What::Older(page) => self.take_older(*page),
             What::OlderLocal(events) => self.take_older_events(events, false),
-            What::Step(seq, step) => {
-                let step = step.as_ref();
-                self.tell(&Tells::Step { seq, step });
+            What::Step(seq, loaded) => {
+                let (step, widget) = match &loaded {
+                    Some((step, widget)) => (Some(step), widget.as_ref()),
+                    None => (None, None),
+                };
+                self.tell(&Tells::Step { seq, step, widget });
             }
             What::Turn(seq, turn) => {
                 let whole = turn.and_then(|turn| self.change(|copy| copy.put_turn(turn)));
@@ -2093,6 +2103,7 @@ impl<V: View> Conversation<V> {
                     after: seq.saturating_sub(1),
                     limit: None,
                     whole: true,
+                    widgets: true,
                 });
                 self.bring(asked, move |events| {
                     What::Step(seq, events.ok().and_then(|events| step_at(events, seq)))

@@ -230,6 +230,7 @@ fn event_said(event: EventKind) -> Said {
                 tool: step.tool,
                 about: step.about,
                 helper: step.helper,
+                input: step.mcp.and_then(|mcp| mcp.input),
             })
         }
         EventKind::Responded(its) => Said::Used(wire::Used {

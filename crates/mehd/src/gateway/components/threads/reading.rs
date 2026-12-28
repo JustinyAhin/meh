@@ -16,7 +16,10 @@ use meh_link::{
     find::{titles, with_those_above},
 };
 use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn, thread::Trail};
-use std::ops::Bound::{Excluded, Unbounded};
+use std::{
+    collections::BTreeMap,
+    ops::Bound::{Excluded, Unbounded},
+};
 
 pub const PAGE: usize = 200;
 const TURNS: usize = 20;
@@ -169,6 +172,7 @@ pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) ->
         after,
         limit,
         whole,
+        widgets: _,
     } = asked;
     let limit = match whole {
         true => 1,
@@ -184,7 +188,11 @@ pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) ->
     let is_full = page.len() >= limit;
     let next = page.last().filter(|_| is_full).map(|last| last.seq);
     let items = if whole { page } else { in_brief(page) };
-    Ok(EventList { items, next })
+    Ok(EventList {
+        items,
+        next,
+        widgets: BTreeMap::new(),
+    })
 }
 
 #[cfg(test)]

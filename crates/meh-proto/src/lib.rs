@@ -28,4 +28,5 @@ pub mod thing;
 pub mod thread;
 pub mod ui;
 pub mod watched;
+pub mod widget;
 pub mod words;

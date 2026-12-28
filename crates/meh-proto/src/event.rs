@@ -67,6 +67,64 @@ pub struct FileChange {
     pub removed: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StepMcpSource {
+    Service {
+        extension: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        installation: String,
+    },
+    Extension {
+        extension: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        mark: String,
+    },
+    Server {
+        name: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+pub const MAX_STEP_MCP_INPUT_BYTES: usize = 4 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct StepMcp {
+    pub source: StepMcpSource,
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional, type = "unknown"))]
+    pub input: Option<serde_json::Value>,
+}
+
+impl StepMcp {
+    pub fn bounded_input(input: Option<serde_json::Value>) -> Option<serde_json::Value> {
+        let value = input.filter(|value| !value.is_null())?;
+        let bytes = serde_json::to_vec(&value).ok()?;
+        (bytes.len() <= MAX_STEP_MCP_INPUT_BYTES).then_some(value)
+    }
+
+    pub fn from_server(
+        server: impl Into<String>,
+        tool: impl Into<String>,
+        input: Option<serde_json::Value>,
+    ) -> Option<Box<Self>> {
+        let server = server.into();
+        let tool = tool.into();
+        if server.is_empty() || tool.is_empty() {
+            return None;
+        }
+        Some(Box::new(Self {
+            source: StepMcpSource::Server { name: server },
+            tool,
+            input: Self::bounded_input(input),
+        }))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Step {
@@ -87,6 +145,9 @@ pub struct Step {
     pub brief: Option<Brief>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub mcp: Option<Box<StepMcp>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1361,6 +1422,7 @@ mod tests {
             files: vec![],
             helper: None,
             tool: None,
+            mcp: None,
         });
         assert!(!running_step.apply_to_live_status(&mut status));
         let done_step = EventKind::Step(Step {

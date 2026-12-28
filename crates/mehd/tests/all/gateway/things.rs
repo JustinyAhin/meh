@@ -59,6 +59,7 @@ async fn what_an_agent_showed_is_listed_searched_and_opened_through_the_gateway(
         after: seq - 1,
         limit: Some(1),
         whole: true,
+        widgets: false,
     };
     let opened = remote.app.ask(opens).await.unwrap().items.remove(0);
     let EventKind::Shown { content, .. } = opened.kind else {

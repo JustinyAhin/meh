@@ -1,4 +1,6 @@
-import type { Step } from "./proto.ts";
+import type { Step, Widget } from "./proto.ts";
+
+export type WholeStep = { readonly step: Step; readonly widget?: Widget };
 
 type Hear<T> = (came: T | null) => void;
 
@@ -28,16 +30,16 @@ export class Asks<T> {
   }
 }
 
-export class WholeSteps extends Asks<Step> {
-  #here = new Map<number, Step>();
+export class WholeSteps extends Asks<WholeStep> {
+  #here = new Map<number, WholeStep>();
 
-  get(seq: number): Step | undefined {
+  get(seq: number): WholeStep | undefined {
     return this.#here.get(seq);
   }
 
-  override came(seq: number, step: Step | null) {
-    if (step) this.#here.set(seq, step);
-    super.came(seq, step);
+  override came(seq: number, whole: WholeStep | null) {
+    if (whole) this.#here.set(seq, whole);
+    super.came(seq, whole);
   }
 
   override clear() {

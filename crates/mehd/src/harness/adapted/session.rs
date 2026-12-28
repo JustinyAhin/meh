@@ -381,6 +381,9 @@ impl State {
             self.finished.insert(given.clone());
         }
         let helper = self.helper(said.helper);
+        let mcp = from.and_then(|(server, tool)| {
+            meh_proto::event::StepMcp::from_server(server, tool, said.input)
+        });
         let step = Step {
             id: self.step_id(&given),
             kind: said.kind,
@@ -392,6 +395,7 @@ impl State {
             tool: said.tool,
             brief: None,
             about: said.about,
+            mcp,
         };
         let begins = |status| {
             Output::Event(EventKind::Step(Step {

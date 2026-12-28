@@ -6,7 +6,7 @@ pub mod report;
 mod steps;
 
 use crate::{
-    Action, Ask, Call, Drew, Extension, Of, SqlStatement, SqlValue, shown,
+    Action, Ask, Call, Drew, Extension, Of, SqlStatement, SqlValue, WidgetStep, shown,
     strip::without_types,
     wall::{Budget, LONGEST_OF_ALL, MOST_WORK, Now, Ready, Wall},
 };
@@ -78,6 +78,9 @@ enum Tries {
     Glance {
         #[serde(flatten)]
         of: Given,
+    },
+    Widget {
+        step: WidgetStep,
     },
     Draws {
         #[serde(flatten)]
@@ -236,6 +239,9 @@ enum Said {
     Glance {
         glance: Value,
     },
+    Widget {
+        widget: Value,
+    },
     Drew {
         text: String,
         data: Value,
@@ -311,8 +317,8 @@ impl Kit {
 
     fn lacks(&self, part: Part, page: Option<PageId>) -> Option<String> {
         match (part, page) {
-            (Part::Page, Some(id)) => self.it.has_parts(&[], &[id.as_str()]).err(),
-            _ => self.it.has_parts(&[part.name()], &[]).err(),
+            (Part::Page, Some(id)) => self.it.has_parts(&[], &[id.as_str()], &[]).err(),
+            _ => self.it.has_parts(&[part.name()], &[], &[]).err(),
         }
     }
 
@@ -436,6 +442,12 @@ impl Kit {
             Tries::Glance { of } => self.starts(of, dbs, |part, page, host| {
                 Box::pin(self.glances(part, page, host))
             })?,
+            Tries::Widget { step } => {
+                let widget = self.it.render_widget(&step)?;
+                return Ok(json!(Said::Widget {
+                    widget: serde_json::to_value(widget).map_err(|err| err.to_string())?,
+                }));
+            }
             Tries::Steps { of, at, data, step } => {
                 let names = Names::of(&mut of.given.clone());
                 let drawn = read(&data)?;

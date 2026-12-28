@@ -59,6 +59,7 @@ fn a_step(id: &str, of: Option<&str>, status: StepStatus) -> Step {
         tool: None,
         brief: None,
         about: None,
+        mcp: None,
     }
 }
 

@@ -111,6 +111,7 @@ pub fn events(app: DeviceId, start_ms: u64) -> Vec<(u64, EventKind)> {
                 tool: None,
                 brief: None,
                 about: None,
+                mcp: None,
             };
             then(1, EventKind::Step(edit));
         }

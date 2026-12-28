@@ -1323,6 +1323,7 @@ mod tests {
                 tool: None,
                 brief: None,
                 about: None,
+                mcp: None,
             })
         };
         let id = QuestionId::made_at(1);

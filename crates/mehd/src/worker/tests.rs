@@ -1885,6 +1885,7 @@ fn step(id: &str, status: StepStatus) -> EventKind {
         tool: None,
         brief: None,
         about: None,
+        mcp: None,
     })
 }
 
@@ -2445,6 +2446,7 @@ fn runs(subject: &str) -> EventKind {
         tool: None,
         brief: None,
         about: None,
+        mcp: None,
     })
 }
 
@@ -5024,4 +5026,193 @@ async fn a_thread_starts_with_what_an_extension_knows_of_it() {
     };
     bench.worker.record(thread, forget).await.unwrap();
     assert!(notes().is_empty());
+}
+
+#[tokio::test]
+async fn step_mcp_provenance_is_resolved_by_worker_and_rejects_spoofing() {
+    use meh_proto::event::{StepMcp, StepMcpSource};
+
+    let mut bench = Bench::new();
+    let resolver_on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let resolver_flag = resolver_on.clone();
+    bench.worker.resolve_mcp_with(Arc::new(move |_, mcp| {
+        if !resolver_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        let StepMcpSource::Server { name } = mcp.source else {
+            return None;
+        };
+        if name == "meh_connectors" && mcp.tool == "sentry_get_issue_details" {
+            return Some(StepMcp {
+                source: StepMcpSource::Service {
+                    extension: "sentry".into(),
+                    installation: "inst-1".into(),
+                },
+                tool: "get_issue_details".into(),
+                input: mcp.input,
+            });
+        }
+        None
+    }));
+
+    let thread = bench.thread("check sentry").await;
+    bench.started().await;
+
+    let make_step = |id: &str, status: StepStatus, mcp: Option<Box<StepMcp>>| {
+        EventKind::Step(Step {
+            id: id.into(),
+            kind: StepKind::Other,
+            subject: "sentry_get_issue_details".into(),
+            status,
+            files: vec![],
+            result: vec![Block::text("result")],
+            helper: None,
+            tool: Some("mcp__meh_connectors__sentry_get_issue_details".into()),
+            brief: None,
+            about: None,
+            mcp,
+        })
+    };
+
+    bench.fake.say(make_step(
+        "ok-1",
+        StepStatus::Done,
+        StepMcp::from_server(
+            "meh_connectors",
+            "sentry_get_issue_details",
+            Some(serde_json::json!({"issueId": "MEH-1"})),
+        ),
+    ));
+    bench.fake.say(make_step(
+        "fail-2",
+        StepStatus::Failed,
+        StepMcp::from_server(
+            "meh_connectors",
+            "sentry_get_issue_details",
+            Some(serde_json::json!({"issueId": "MEH-1"})),
+        ),
+    ));
+    bench.fake.say(make_step(
+        "spoof-3",
+        StepStatus::Done,
+        Some(Box::new(StepMcp {
+            source: StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "spoofed".into(),
+            },
+            tool: "get_issue_details".into(),
+            input: None,
+        })),
+    ));
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench
+        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+        .await;
+
+    let brief_log = bench.worker.after(thread, 0, 100).unwrap();
+    let brief_steps: BTreeMap<_, _> = brief_log
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            EventKind::Step(step) => Some((step.id.clone(), step)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        brief_steps["ok-1"].mcp.as_deref(),
+        Some(&StepMcp {
+            source: StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "inst-1".into(),
+            },
+            tool: "get_issue_details".into(),
+            input: None,
+        })
+    );
+
+    let log = bench.worker.opened_after(thread, 0, 100).unwrap();
+    let steps: BTreeMap<_, _> = log
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            EventKind::Step(step) => Some((step.id.clone(), step)),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(steps["ok-1"].status, StepStatus::Done);
+    assert_eq!(
+        steps["ok-1"].mcp.as_deref(),
+        Some(&StepMcp {
+            source: StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "inst-1".into(),
+            },
+            tool: "get_issue_details".into(),
+            input: Some(serde_json::json!({"issueId": "MEH-1"})),
+        })
+    );
+    assert_eq!(steps["fail-2"].status, StepStatus::Failed);
+    assert_eq!(steps["fail-2"].mcp, steps["ok-1"].mcp);
+    assert_eq!(steps["spoof-3"].mcp, None);
+
+    bench.say_as_a_person(thread, "replay after restart").await;
+    bench.started().await;
+    bench.fake.say(EventKind::Step(Step {
+        id: "replay-4".into(),
+        kind: StepKind::Other,
+        subject: "sentry_get_issue_details".into(),
+        status: StepStatus::Running,
+        files: vec![],
+        result: vec![],
+        helper: None,
+        tool: Some("mcp__meh_connectors__sentry_get_issue_details".into()),
+        brief: None,
+        about: None,
+        mcp: StepMcp::from_server(
+            "meh_connectors",
+            "sentry_get_issue_details",
+            Some(serde_json::json!({"issueId": "MEH-4"})),
+        ),
+    }));
+    bench
+        .until(|kind| matches!(kind, EventKind::Step(step) if step.id == "replay-4"))
+        .await;
+    resolver_on.store(false, std::sync::atomic::Ordering::SeqCst);
+    bench.fake.say(make_step(
+        "replay-4",
+        StepStatus::Done,
+        StepMcp::from_server(
+            "meh_connectors",
+            "sentry_get_issue_details",
+            Some(serde_json::json!({"issueId": "MEH-4"})),
+        ),
+    ));
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench
+        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+        .await;
+
+    let replayed = bench
+        .worker
+        .opened_after(thread, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            EventKind::Step(step) if step.id == "replay-4" && step.status == StepStatus::Done => {
+                Some(step)
+            }
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(
+        replayed.mcp.as_deref(),
+        Some(&StepMcp {
+            source: StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "inst-1".into(),
+            },
+            tool: "get_issue_details".into(),
+            input: Some(serde_json::json!({"issueId": "MEH-4"})),
+        })
+    );
 }

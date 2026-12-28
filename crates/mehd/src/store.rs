@@ -961,6 +961,35 @@ impl Store {
             .transpose()
     }
 
+    pub fn step_mcp(
+        &self,
+        thread: ThreadId,
+        step_id: &str,
+    ) -> Result<Option<meh_proto::event::StepMcp>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body ->> '$.mcp' FROM events
+             WHERE thread = ?1
+               AND body ->> '$.kind' = 'step'
+               AND body ->> '$.id' = ?2
+               AND body ->> '$.mcp' IS NOT NULL
+             ORDER BY seq DESC
+             LIMIT 1",
+        )?;
+        let raw: Option<String> = query
+            .query_row(params![thread.to_string(), step_id], |row| row.get(0))
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        let mcp: meh_proto::event::StepMcp = serde_json::from_str(&raw)?;
+        let is_verified = matches!(
+            mcp.source,
+            meh_proto::event::StepMcpSource::Service { .. }
+                | meh_proto::event::StepMcpSource::Extension { .. }
+        );
+        Ok(is_verified.then_some(mcp))
+    }
+
     pub fn delete_tool_call(&self, thread: ThreadId, id: &str) -> Result<()> {
         self.db.execute(
             "DELETE FROM tool_calls WHERE thread = ?1 AND id = ?2",

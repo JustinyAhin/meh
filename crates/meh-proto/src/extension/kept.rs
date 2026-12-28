@@ -1,8 +1,9 @@
 use super::{
-    API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
-    SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_DATABASE, SINCE_FILES, SINCE_HTML,
-    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES, SINCE_PROGRAMS_OF_OURS,
-    SINCE_WHOLE_FOLDERS, SINCE_WRITES, Service, ToFetch, ours_in,
+    API, Account, Agent, Api, Commands, Migration, Options, Ours, Package, PageSource, Provider,
+    Runs, SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_DATABASE, SINCE_FILES,
+    SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
+    SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, SINCE_WRITES, Service, ToFetch,
+    ours_in,
     spelling::{
         Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
         its_provider_says,
@@ -42,6 +43,8 @@ pub struct Kept {
     files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<PageSource>,
+    #[serde(skip)]
+    migrations: Vec<Migration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to_fetch: Option<ToFetch>,
 }
@@ -128,6 +131,9 @@ fn leaves_out_what_is_newer(said: &mut Spelled, api: u32, drop_html: bool) -> Op
     if api < SINCE_PAGES {
         all.remove("pages");
     }
+    if api < SINCE_WIDGETS {
+        all.remove("widgets");
+    }
     let account = all.get_mut("account");
     let commands = account.and_then(|its| its.get_mut("commands"));
     if let Some(commands) = commands.and_then(Value::as_object_mut) {
@@ -183,6 +189,7 @@ impl Kept {
             code: None,
             files: BTreeMap::new(),
             view: None,
+            migrations: Vec::new(),
             to_fetch: None,
         }
     }
@@ -318,6 +325,9 @@ impl Kept {
         let needs_folder = api >= SINCE_WHOLE_FOLDERS
             && self.package().is_some_and(|mut pkg| {
                 pkg.view = pkg.view.filter(|_| api >= SINCE_HTML && !drop_html);
+                if api < SINCE_DATABASE {
+                    pkg.migrations.clear();
+                }
                 pkg.needs_its_folder(&ours)
             });
         let whole_folder = needs_folder.then_some(SINCE_WHOLE_FOLDERS);
@@ -356,6 +366,10 @@ impl Kept {
                     .view
                     .clone()
                     .filter(|_| api >= SINCE_HTML && !drop_html),
+                migrations: match api >= SINCE_DATABASE {
+                    true => self.migrations.clone(),
+                    false => Vec::new(),
+                },
                 ..self.clone()
             };
             let package = kept.package().ok_or(false)?;
@@ -419,6 +433,7 @@ impl Kept {
             code: Some(package.code.clone()),
             files: package.files.clone(),
             view: package.view.clone(),
+            migrations: package.migrations.clone(),
             to_fetch: package.to_fetch.clone(),
             ..self
         }
@@ -439,7 +454,7 @@ impl Kept {
             code: self.code.clone()?,
             files: self.files.clone(),
             view: self.view.clone(),
-            migrations: Vec::new(),
+            migrations: self.migrations.clone(),
             release: self.release.clone(),
             to_fetch: self.to_fetch.clone(),
         })
@@ -694,5 +709,65 @@ mod tests {
         let kept = Kept::without_files(&full).with_files_of(&full);
         assert!(kept.package_known_to(17).is_none());
         assert!(kept.as_known_to(17).is_none());
+    }
+
+    #[test]
+    fn api_20_downgrade_strips_widgets_and_keeps_server_and_pages() {
+        let account = json!({
+            "authorize": "https://acme.dev/a",
+            "token": "https://acme.dev/t",
+            "client": "1",
+            "hosts": {"acme.dev": "Bearer"},
+        });
+        let manifest = json!({
+            "name": "sentry",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 20,
+                "name": "Sentry",
+                "icon": "sentry",
+                "account": account,
+                "scopes": {"database": true},
+                "page": {"name": "Issues", "of": "account"},
+                "widgets": ["get_issue_details", "search_issues"],
+            }}
+        })
+        .to_string();
+        let mut full = Package::new(manifest, "export default {};");
+        full.migrations.push(Migration {
+            name: "001_init.sql".to_owned(),
+            sql: "CREATE TABLE items (id INTEGER PRIMARY KEY);".into(),
+        });
+        full.files.insert(
+            SERVERS.to_owned(),
+            json!({"mcpServers": {"sentry": {"type": "http", "url": "https://acme.dev/mcp"}}})
+                .to_string()
+                .into(),
+        );
+        assert_eq!(full.is_all_known(), Ok(()));
+        let kept = Kept::without_files(&full).with_files_of(&full);
+
+        let api19 = kept.as_known_to(19).unwrap();
+        assert!(api19.is_known_to(19));
+        assert_ne!(api19.mark, kept.mark);
+        assert_eq!(api19.mark, api19.package().unwrap().mark());
+        assert_eq!(api19.package().unwrap().migrations.len(), 1);
+        assert!(
+            !serde_json::to_string(&api19)
+                .unwrap()
+                .contains("CREATE TABLE")
+        );
+        assert!(api19.service.is_some());
+        let ours = ours_in(&api19.manifest).unwrap();
+        assert!(ours.widgets.is_empty());
+        assert!(ours.scopes.database);
+        assert_eq!(ours.page.unwrap().named.name, "Issues");
+
+        let api18 = kept.as_known_to(18).unwrap();
+        assert!(api18.is_known_to(18));
+        assert!(api18.package().unwrap().migrations.is_empty());
+        let ours18 = ours_in(&api18.manifest).unwrap();
+        assert!(ours18.widgets.is_empty());
+        assert!(!ours18.scopes.database);
     }
 }

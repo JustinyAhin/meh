@@ -458,6 +458,7 @@ impl Atlas {
                 after: from,
                 limit: None,
                 whole: false,
+                widgets: false,
             };
             let events = self.time.block_on(self.app.ask(asked)).unwrap_or_default();
             all.extend(events.items.into_iter().map(|event| event.kind));

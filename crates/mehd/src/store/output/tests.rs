@@ -38,6 +38,7 @@ fn ran(command: &str, status: StepStatus, result: Vec<Block>) -> EventKind {
         tool: None,
         brief: None,
         about: None,
+        mcp: None,
     })
 }
 
@@ -73,6 +74,7 @@ fn every_kind_of_output() -> Vec<EventKind> {
         tool: None,
         brief: None,
         about: None,
+        mcp: None,
     });
     let says = |content| EventKind::AgentMessage {
         id: MessageId::made_at(1),
@@ -850,4 +852,94 @@ fn threads_are_made_small_once_everything_moved() {
         )
         .unwrap();
     assert_eq!(found, 1);
+}
+
+#[test]
+fn step_mcp_input_moves_apart_and_reads_back_on_open() {
+    use meh_proto::event::{StepMcp, StepMcpSource};
+
+    let mut store = Store::in_memory().unwrap();
+    let (thread, _) = with_thread(&mut store);
+    let step = EventKind::Step(EventStep {
+        id: "mcp-1".into(),
+        kind: StepKind::Other,
+        subject: "sentry_get_issue_details".into(),
+        status: StepStatus::Done,
+        files: vec![],
+        result: vec![Block::text("issue details")],
+        helper: None,
+        tool: Some("mcp__meh_connectors__sentry_get_issue_details".into()),
+        brief: None,
+        about: None,
+        mcp: Some(Box::new(StepMcp {
+            source: StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "inst-1".into(),
+            },
+            tool: "get_issue_details".into(),
+            input: Some(json!({"issueId": "MEH-1"})),
+        })),
+    });
+    let (whole, _) = store.append(thread, 2, step.clone()).unwrap();
+    let short = store
+        .reads()
+        .after(thread, whole.seq - 1, 1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(short, whole.clone().brief());
+    assert_eq!(
+        packing::step(&short).unwrap().mcp.as_ref().unwrap().input,
+        None
+    );
+    assert_eq!(store.opened(thread, whole.seq - 1).unwrap(), Some(whole));
+
+    let event = Event {
+        seq: 10,
+        at_ms: 3,
+        kind: step,
+    };
+    let mut body = serde_json::to_value(&event).unwrap();
+    body["mcp"]["later"] = json!(true);
+    insert_body(&store.db, thread, 10, &body.to_string()).unwrap();
+    moves_all(&mut store);
+    let stored: String = store
+        .db
+        .query_row("SELECT body FROM events WHERE seq = 10", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored["mcp"].get("input"), None);
+    assert_eq!(stored["mcp"]["later"], json!(true));
+    assert_eq!(store.opened(thread, 9).unwrap(), Some(event));
+
+    let long_with_input = Event {
+        seq: 11,
+        at_ms: 4,
+        kind: EventKind::Step(EventStep {
+            id: "mcp-long".into(),
+            kind: StepKind::Run,
+            subject: "x".repeat(LONG),
+            status: StepStatus::Done,
+            files: vec![],
+            result: vec![],
+            helper: None,
+            tool: Some("mcp__meh_connectors__toy_run".into()),
+            brief: None,
+            about: None,
+            mcp: Some(Box::new(StepMcp {
+                source: StepMcpSource::Service {
+                    extension: "toy".into(),
+                    installation: String::new(),
+                },
+                tool: "run".into(),
+                input: Some(json!({"cmd": "x"})),
+            })),
+        }),
+    };
+    let (_, printed) = packing::Printed::apart(&long_with_input).unwrap();
+    let packed = packing::pack(&printed).unwrap();
+    let kept = packing::what_stays(&packed).unwrap().unwrap();
+    let stays = packing::that_stayed(&kept).unwrap();
+    assert!(!stays.is_all);
 }

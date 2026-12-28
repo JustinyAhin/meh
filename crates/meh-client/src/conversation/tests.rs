@@ -841,6 +841,7 @@ async fn need_turn_expands_cached_raw_turn_locally_and_offline_clears_finds() {
             tool: None,
             brief: None,
             about: None,
+            mcp: None,
         }),
     };
     let cached_events = vec![
@@ -1329,7 +1330,13 @@ async fn one_block_shows_from_what_is_known_or_once_it_comes_or_says_why_not() {
     assert!(known.page.shows_only_one());
     assert_eq!(known.page.cant_show(), None);
 
-    let comes = |items| Ok(EventList { items, next: None });
+    let comes = |items| {
+        Ok(EventList {
+            items,
+            next: None,
+            widgets: BTreeMap::new(),
+        })
+    };
     let answers = |index, answer| {
         let mut bench = opens(index, None);
         assert!(!bench.page.shows_only_one() && bench.page.cant_show().is_none());
@@ -1700,4 +1707,65 @@ async fn strip_mode_tracks_height_per_thread_and_toggles_bottom_corners() {
     let last = told.last().unwrap();
     assert_eq!(last["bottomLeft"], true);
     assert_eq!(last["bottomRight"], true);
+}
+
+#[tokio::test]
+async fn need_step_requests_widgets_and_forwards_widget_metadata_to_page() {
+    use meh_proto::{
+        event::{Step, StepKind, StepStatus},
+        widget::{Widget, WidgetBlock},
+    };
+
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 5)]);
+    let says = Arc::new(Says::default());
+    bench.page.lock().link = Some(says.link());
+
+    let step = Step {
+        id: "s5".into(),
+        kind: StepKind::Other,
+        subject: "sentry_get_issue_details".into(),
+        status: StepStatus::Done,
+        files: vec![],
+        result: vec![Block::text("raw")],
+        helper: None,
+        tool: Some("mcp__meh_connectors__sentry_get_issue_details".into()),
+        brief: None,
+        about: None,
+        mcp: None,
+    };
+    let widget = Widget {
+        title: "TypeError".into(),
+        link: None,
+        blocks: vec![WidgetBlock::Facts {
+            rows: vec![("Status".into(), "unresolved".into())],
+        }],
+    };
+    let reply = EventList {
+        items: vec![Event {
+            seq: 5,
+            at_ms: 100,
+            kind: EventKind::Step(step),
+        }],
+        next: None,
+        widgets: BTreeMap::from([(5, widget.clone())]),
+    };
+    says.will_say(Ok(serde_json::to_value(reply).unwrap()));
+
+    bench.says(json!({ "call": "needStep", "seq": 5 }));
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+
+    let asked = says.asked_for();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].1["whole"], true);
+    assert_eq!(asked[0].1["widgets"], true);
+
+    let told = bench.told("step");
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["seq"], 5);
+    assert_eq!(told[0]["widget"], serde_json::to_value(&widget).unwrap());
 }

@@ -138,6 +138,10 @@ pub struct Ready {
 
 impl Ready {
     pub fn starts(&self) -> Result<Wall, String> {
+        self.starts_with(self.budget.clone())
+    }
+
+    pub fn starts_with(&self, budget: Option<Arc<Budget>>) -> Result<Wall, String> {
         const PAGE: usize = 64 * 1024;
         let (mut wall, _) = Wall::empty(&LOADED)?;
         let has = wall.memory.data_size(&wall.store);
@@ -146,7 +150,7 @@ impl Ready {
         grown.map_err(|error| error.to_string())?;
         wall.memory.data_mut(&mut wall.store)[..self.memory.len()].copy_from_slice(&self.memory);
         Ok(Wall {
-            budget: self.budget.clone(),
+            budget,
             is_a_test: self.is_a_test,
             ..wall
         })
@@ -272,6 +276,18 @@ impl Wall {
             budget: self.budget.clone(),
             is_a_test: self.is_a_test,
         }
+    }
+
+    pub fn ready_without_budget(&self) -> Ready {
+        Ready {
+            memory: self.memory.data(&self.store).to_vec(),
+            budget: None,
+            is_a_test: self.is_a_test,
+        }
+    }
+
+    pub fn has_asked(&self) -> bool {
+        !self.store.data().asked.is_empty()
     }
 
     pub fn call(&mut self, call: &impl Serialize) -> Result<Now, String> {

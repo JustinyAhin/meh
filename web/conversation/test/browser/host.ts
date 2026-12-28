@@ -46,8 +46,8 @@ export async function start() {
     await tab.inject(WATCH);
     if (!options.ticks) await tab.inject(STANDS_STILL);
     await tab.inject(
-      `window.posted = []; window.steps = {};
-        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null })); if (said.call === "bringMedia") setTimeout(() => window.brings?.(said)); if (said.call === "frame") setTimeout(() => meh.hear({ tell: "frame", id: said.id, address: (${addressOf})(${JSON.stringify(server.frames)}, said.thread, said) })); };
+      `window.posted = []; window.steps = {}; window.widgets = {};
+        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.hear({ tell: "step", seq: said.seq, step: steps[said.seq] ?? null, ...(widgets[said.seq] ? { widget: widgets[said.seq] } : {}) })); if (said.call === "bringMedia") setTimeout(() => window.brings?.(said)); if (said.call === "frame") setTimeout(() => meh.hear({ tell: "frame", id: said.id, address: (${addressOf})(${JSON.stringify(server.frames)}, said.thread, said) })); };
         window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: { is: file.includes("/cleared-") ? "cleared" : file.includes("/away-") ? "failed" : "here" } });
         window.pwned = () => { window.wasPwned = true };
         window.ipc = { postMessage: (m) => (window === top ? window.heard(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };

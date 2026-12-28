@@ -69,6 +69,7 @@ async fn events(link: &Link, thread: ThreadId, after: u64) -> Result<String> {
             after,
             limit: None,
             whole: true,
+            widgets: false,
         };
         let found = link.ask(asked).await?;
         all.extend(found.items);

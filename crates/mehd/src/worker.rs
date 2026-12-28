@@ -46,7 +46,7 @@ use meh_proto::{
     content::Block,
     event::{
         Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, SecretRequest, Sender,
-        SuggestionEnd, Usage, Wait,
+        StepMcp, SuggestionEnd, Usage, Wait,
     },
     extension::Notes,
     gist,
@@ -422,6 +422,8 @@ impl Running {
 
 type Threads = Mutex<Running>;
 
+pub type McpResolver = Arc<dyn Fn(ThreadId, StepMcp) -> Option<StepMcp> + Send + Sync>;
+
 struct Shared {
     store: BlockingMutex<Store>,
     reader: Option<BlockingMutex<Reader>>,
@@ -450,6 +452,7 @@ struct Shared {
     has_looked: watch::Sender<bool>,
     letters: Notify,
     files: OnceLock<Files>,
+    mcp_resolver: OnceLock<McpResolver>,
     repos_stay: RwLock<()>,
     trails: trails::Trails,
     media: Arc<Media>,
@@ -734,6 +737,7 @@ impl Worker {
             has_looked: watch::Sender::new(true),
             letters: Notify::new(),
             files: OnceLock::new(),
+            mcp_resolver: OnceLock::new(),
             repos_stay: RwLock::default(),
         });
         let worker = Self {
@@ -800,6 +804,10 @@ impl Worker {
 
     pub fn keep_files_in(&self, files: Files) {
         let _ = self.shared.files.set(files);
+    }
+
+    pub fn resolve_mcp_with(&self, resolver: McpResolver) {
+        let _ = self.shared.mcp_resolver.set(resolver);
     }
 
     pub fn set_name(&self, name: String) {

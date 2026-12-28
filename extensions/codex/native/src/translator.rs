@@ -537,6 +537,15 @@ impl Translator {
                     .flatten()
                     .filter_map(Block::from_mcp)
                     .collect();
+                if let Some(value) = item["result"]
+                    .get("structuredContent")
+                    .or_else(|| item["result"].get("structured_content"))
+                    .filter(|value| !value.is_null())
+                {
+                    result.push(Block::Structured {
+                        value: value.clone(),
+                    });
+                }
                 result.extend(item["error"]["message"].as_str().map(Block::text));
                 (
                     StepKind::Other,
@@ -574,6 +583,14 @@ impl Translator {
             _ if completed => StepStatus::Done,
             _ => StepStatus::Running,
         };
+        let mcp = match item["type"].as_str() {
+            Some("mcpToolCall") => meh_proto::event::StepMcp::from_server(
+                server_name(item),
+                item["tool"].as_str().unwrap_or_default(),
+                item.get("arguments").cloned(),
+            ),
+            _ => None,
+        };
         let step = Step {
             id: id.to_owned(),
             kind,
@@ -585,6 +602,7 @@ impl Translator {
             tool: Some(tool),
             brief: None,
             about: None,
+            mcp,
         };
         if item["type"] == STARTED || item["tool"] == "spawnAgent" {
             return self.starts_a_helper(item, step);
@@ -748,6 +766,39 @@ mod tests {
             };
             assert_eq!(step.subject, subject);
         }
+        let structured = json!({"issue": {"shortId": "MEH-1"}});
+        let item = json!({
+            "type": "mcpToolCall",
+            "id": "m2",
+            "server": "meh_connectors",
+            "tool": "sentry_get_issue_details",
+            "arguments": {"issueId": "MEH-1"},
+            "result": {
+                "content": [{"type": "text", "text": "summary"}],
+                "structuredContent": structured,
+            },
+        });
+        let said = codex()
+            .notification("item/completed", &completed(item), NOW)
+            .pop();
+        let Some(Output::Event(EventKind::Step(step))) = said else {
+            panic!("{said:?}")
+        };
+        assert_eq!(
+            step.result,
+            vec![
+                Block::text("summary"),
+                Block::Structured { value: structured }
+            ]
+        );
+        assert_eq!(
+            step.mcp,
+            meh_proto::event::StepMcp::from_server(
+                "meh_connectors",
+                "sentry_get_issue_details",
+                Some(json!({"issueId": "MEH-1"})),
+            )
+        );
     }
 
     #[test]

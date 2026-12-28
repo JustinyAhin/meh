@@ -595,6 +595,7 @@ mod tests {
             tool: None,
             brief: None,
             about: None,
+            mcp: None,
         };
         let end = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
         [

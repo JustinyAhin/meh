@@ -988,7 +988,11 @@ impl Mock {
                 let later = world.log(thread)?.events.iter();
                 let later = later.filter(|event| event.seq > asked.after);
                 let items = later.take(limit.unwrap_or(usize::MAX)).cloned().collect();
-                reply(&EventList { items, next: None })
+                reply(&EventList {
+                    items,
+                    next: None,
+                    widgets: BTreeMap::new(),
+                })
             }
             SendMessage::NAME => {
                 let SendMessage { id, content, .. } = parse(body)?;

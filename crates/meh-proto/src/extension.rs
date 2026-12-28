@@ -81,7 +81,7 @@ pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 19;
+pub const API: u32 = 20;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -109,6 +109,9 @@ const SINCE_WHOLE_FOLDERS: u32 = 18;
 pub const SINCE_DATABASE: u32 = 19;
 pub const SINCE_PAGES: u32 = 19;
 pub const SINCE_UI_KIT: u32 = 19;
+pub const SINCE_WIDGETS: u32 = 20;
+pub const MAX_WIDGETS: usize = 32;
+pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -118,6 +121,7 @@ pub struct Ours {
     pub page: Option<Page>,
     pub pages: BTreeMap<PageId, Page>,
     pub settings: Option<Settings>,
+    pub widgets: Vec<String>,
     pub options: Options,
     pub server: AroundServer,
     pub account: Option<Account>,
@@ -148,6 +152,8 @@ struct Said {
     pages: BTreeMap<PageId, Page>,
     #[serde(default)]
     settings: Option<Settings>,
+    #[serde(default)]
+    widgets: Vec<String>,
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     options: Options,
@@ -203,6 +209,7 @@ impl TryFrom<Spelled> for Ours {
             mut page,
             mut pages,
             settings,
+            widgets,
             options,
             mut server,
             account,
@@ -247,6 +254,7 @@ impl TryFrom<Spelled> for Ours {
             page,
             pages,
             settings,
+            widgets,
             options,
             server,
             account,
@@ -351,7 +359,9 @@ impl Ours {
     }
 
     fn needs_code(&self) -> bool {
-        self.has_any_drawn_part() || (self.server.screens.is_none() && !self.is_named)
+        self.has_any_drawn_part()
+            || !self.widgets.is_empty()
+            || (self.server.screens.is_none() && !self.is_named)
     }
 
     pub fn may_show(&self, files: &[&str]) -> Result<(), String> {
@@ -424,6 +434,7 @@ impl Ours {
             ),
             (self.scopes.database, "scopes.database", SINCE_DATABASE),
             (!self.pages.is_empty(), "pages", SINCE_PAGES),
+            (!self.widgets.is_empty(), "widgets", SINCE_WIDGETS),
             (
                 self.has_any_account_page(),
                 "a page of an account",
@@ -507,6 +518,22 @@ impl Ours {
                 "{MANIFEST}: pages can have at most {MAX_PAGES} entries"
             ));
         }
+        if self.widgets.len() > MAX_WIDGETS {
+            return Err(format!(
+                "{MANIFEST}: widgets can have at most {MAX_WIDGETS} entries"
+            ));
+        }
+        let mut seen_widgets = std::collections::BTreeSet::new();
+        for tool in &self.widgets {
+            if !is_widget_tool_name(tool) {
+                return Err(format!(
+                    "{MANIFEST}: widgets has an invalid tool name: {tool}"
+                ));
+            }
+            if !seen_widgets.insert(tool.as_str()) {
+                return Err(format!("{MANIFEST}: widgets lists {tool} more than once"));
+            }
+        }
         for (id, page) in &self.pages {
             if page.named.name.trim().is_empty() {
                 return Err(format!("{MANIFEST}: pages.{id} needs a name"));
@@ -535,6 +562,16 @@ impl Ours {
             || "commands: git needs hosts of the account, or all below one, such as *.acme.dev";
         are_its.then_some(()).ok_or_else(|| why().to_owned())
     }
+}
+
+fn is_widget_tool_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    name.len() <= MAX_WIDGET_TOOL_NAME
+        && (first.is_ascii_alphanumeric() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '/' | '-'))
 }
 
 fn needs_api(what: &str, since: u32) -> String {

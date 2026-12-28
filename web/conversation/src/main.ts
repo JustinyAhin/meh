@@ -868,8 +868,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   showAt({ at }) {
     wholeStage?.go(at);
   },
-  step({ seq, step }) {
-    wholeSteps.came(seq, step);
+  step({ seq, step, widget }) {
+    wholeSteps.came(seq, step ? { step, ...(widget ? { widget } : {}) } : null);
     pointAgain();
   },
   turn({ seq, events }) {

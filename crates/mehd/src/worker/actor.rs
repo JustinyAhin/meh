@@ -1479,7 +1479,7 @@ impl Actor {
                 Ok(Some(Event { kind: EventKind::Asked { id: asked, blocks: true, .. }, .. })) if asked == id)
     }
 
-    fn agent_did(&mut self, kind: EventKind, form: bool) {
+    fn agent_did(&mut self, mut kind: EventKind, form: bool) {
         if let EventKind::QuestionWithdrawn {
             id,
             dismissed: false,
@@ -1503,6 +1503,32 @@ impl Actor {
         if !agent_events::is_allowed_agent_event(&kind) {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent said what only meh says");
             return;
+        }
+        if let EventKind::Step(step) = &mut kind
+            && let Some(mcp) = step.mcp.take()
+            && matches!(mcp.source, meh_proto::event::StepMcpSource::Server { .. })
+        {
+            let fallback_input = mcp.input.clone();
+            let resolved = self
+                .shared
+                .mcp_resolver
+                .get()
+                .and_then(|resolve| resolve(self.thread, *mcp));
+            step.mcp = resolved
+                .or_else(|| {
+                    let stored = self
+                        .shared
+                        .store
+                        .with(|store| store.step_mcp(self.thread, &step.id))
+                        .ok()
+                        .flatten()?;
+                    Some(meh_proto::event::StepMcp {
+                        source: stored.source,
+                        tool: stored.tool,
+                        input: meh_proto::event::StepMcp::bounded_input(fallback_input),
+                    })
+                })
+                .map(Box::new);
         }
         let mut local = self.next_local();
         let mut change = Change::default();

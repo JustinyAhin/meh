@@ -19,6 +19,8 @@ pub struct Printed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
     result: Vec<Option<Block>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mcp_input: Option<serde_json::Value>,
 }
 
 const HAS_A_COMMAND: &[u8] = br#"{"subject":"#;
@@ -47,6 +49,16 @@ impl Printed {
             result: blocks
                 .map(|(whole, left)| (whole != left).then(|| whole.clone()))
                 .collect(),
+            mcp_input: whole
+                .mcp
+                .as_ref()
+                .and_then(|mcp| mcp.input.clone())
+                .filter(|_| {
+                    left.mcp
+                        .as_ref()
+                        .and_then(|mcp| mcp.input.as_ref())
+                        .is_none()
+                }),
         };
         Some((short, printed))
     }
@@ -63,6 +75,11 @@ impl Printed {
             step.brief = None;
             if let Some(subject) = self.subject {
                 step.subject = subject;
+            }
+            if let Some(input) = self.mcp_input
+                && let Some(mcp) = &mut step.mcp
+            {
+                mcp.input = Some(input);
             }
             for (block, printed) in step.result.iter_mut().zip(self.result) {
                 if let Some(printed) = printed {
@@ -127,8 +144,12 @@ pub fn what_stays(printed: &[u8]) -> Result<Option<Vec<u8>>> {
     if start != HAS_A_COMMAND {
         return Ok(None);
     }
-    let Printed { subject, result } = unpack(printed)?;
-    let is_all = !result.iter().flatten().any(shows);
+    let Printed {
+        subject,
+        result,
+        mcp_input,
+    } = unpack(printed)?;
+    let is_all = mcp_input.is_none() && !result.iter().flatten().any(shows);
     let stays = subject.map(|command| Stays { command, is_all });
     stays
         .map(|stays| deflate(&serde_json::to_vec(&stays)?))

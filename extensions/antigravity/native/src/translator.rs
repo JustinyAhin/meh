@@ -356,6 +356,19 @@ impl Translator {
                 (StepKind::Other, other.to_owned())
             }
         };
+        let mcp = from.and_then(|(server, tool)| {
+            let args = call
+                .get("rawInput")
+                .and_then(|raw| {
+                    if called.is_some() {
+                        raw.get("Arguments")
+                    } else {
+                        Some(raw)
+                    }
+                })
+                .cloned();
+            meh_proto::event::StepMcp::from_server(server, tool, args)
+        });
         Some(Step {
             id: id.to_owned(),
             kind,
@@ -367,6 +380,7 @@ impl Translator {
             tool: Some(if name.is_empty() { text("kind") } else { name }.to_owned()),
             brief: None,
             about: None,
+            mcp,
         })
     }
 

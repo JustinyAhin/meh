@@ -213,6 +213,14 @@ pub fn every_kind() -> Vec<EventKind> {
             is_cut: true,
         }),
         about: Some("Test the cart".into()),
+        mcp: Some(Box::new(StepMcp {
+            source: StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "inst-1".into(),
+            },
+            tool: "get_issue_details".into(),
+            input: Some(json!({"issueId": "MEH-1"})),
+        })),
     };
     let pr = PullRequest {
         node: String::new(),

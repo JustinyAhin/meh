@@ -13,7 +13,8 @@ pub use kit::{
 pub use meh_extension_db::{SqlBatchResult, SqlRow, SqlStatement, SqlValue, SqlWrite};
 use meh_link::api::views::PageFiles;
 use meh_proto::{
-    event::PullRequest,
+    content::{Block, Data},
+    event::{PullRequest, Step, StepStatus},
     extension::{
         self, API, Migration, Notes, Ours, Package, PageId, PageOf, PageSource, Program,
         SINCE_PAGES, Service, VIEW, VIEW_CODE, ours_in,
@@ -22,6 +23,7 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::State,
     ui::{Around, Html, PageGlance, Search, View},
+    widget::Widget,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -40,6 +42,161 @@ const MOST_REQUESTS: u32 = 20;
 const READS_WITHIN: Duration = Duration::from_secs(30);
 const PAGE_GLANCE_REQUESTS: u32 = 5;
 const PAGE_GLANCE_READS_WITHIN: Duration = Duration::from_secs(10);
+const WIDGET_WORK: u64 = 200_000_000;
+const MAX_WIDGET_INPUT_BYTES: usize = 256 * 1024;
+
+fn widget_timeout() -> Duration {
+    match std::env::consts::OS {
+        "macos" => Duration::from_secs(10),
+        _ => Duration::from_secs(2),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WidgetContent {
+    Text {
+        text: String,
+    },
+    Image {
+        index: usize,
+        mime: String,
+        bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    Audio {
+        index: usize,
+        mime: String,
+        bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    File {
+        index: usize,
+        mime: String,
+        bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    Structured {
+        value: Value,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WidgetStep {
+    pub tool: String,
+    pub status: StepStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
+    #[serde(default)]
+    pub content: Vec<WidgetContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured: Option<Value>,
+}
+
+fn data_bytes(data: &Data) -> u64 {
+    match data {
+        Data::Text(text) => text.len() as u64,
+        Data::Base64(encoded) => {
+            let trimmed = encoded.trim_end_matches('=');
+            (trimmed.len() * 3 / 4) as u64
+        }
+        Data::Blob { bytes, .. } => *bytes,
+    }
+}
+
+impl WidgetStep {
+    pub fn from_step(tool: String, step: &Step) -> Self {
+        let mut remaining = MAX_WIDGET_INPUT_BYTES;
+        let mut content = Vec::new();
+        let mut structured = None;
+        for (index, block) in step.result.iter().enumerate() {
+            match block {
+                Block::Text { text } => {
+                    if remaining == 0 {
+                        continue;
+                    }
+                    let take = text.len().min(remaining);
+                    let end = text.floor_char_boundary(take);
+                    remaining = remaining.saturating_sub(end);
+                    content.push(WidgetContent::Text {
+                        text: text[..end].to_owned(),
+                    });
+                }
+                Block::Image {
+                    mime, data, name, ..
+                } => {
+                    content.push(WidgetContent::Image {
+                        index,
+                        mime: mime.clone(),
+                        bytes: data_bytes(data),
+                        name: name.clone(),
+                    });
+                }
+                Block::Audio { mime, data, .. } => {
+                    content.push(WidgetContent::Audio {
+                        index,
+                        mime: mime.clone(),
+                        bytes: data_bytes(data),
+                        name: None,
+                    });
+                }
+                Block::Resource {
+                    uri, mime, data, ..
+                } => {
+                    content.push(WidgetContent::File {
+                        index,
+                        mime: mime.clone(),
+                        bytes: data_bytes(data),
+                        name: Some(uri.clone()),
+                    });
+                }
+                Block::ResourceLink {
+                    uri,
+                    name,
+                    mime,
+                    bytes,
+                } => {
+                    content.push(WidgetContent::File {
+                        index,
+                        mime: mime
+                            .clone()
+                            .unwrap_or_else(|| "application/octet-stream".to_owned()),
+                        bytes: bytes.unwrap_or(0),
+                        name: Some(if name.is_empty() {
+                            uri.clone()
+                        } else {
+                            name.clone()
+                        }),
+                    });
+                }
+                Block::Structured { value } => {
+                    let size = serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len());
+                    if size <= remaining {
+                        remaining = remaining.saturating_sub(size);
+                        if structured.is_none() {
+                            structured = Some(value.clone());
+                        }
+                        content.push(WidgetContent::Structured {
+                            value: value.clone(),
+                        });
+                    }
+                }
+                Block::App { .. } => {}
+            }
+        }
+        let input = step.mcp.as_ref().and_then(|mcp| mcp.input.clone());
+        Self {
+            tool,
+            status: step.status,
+            input,
+            content,
+            structured,
+        }
+    }
+}
 
 type Behind = Mutex<Option<Kept>>;
 
@@ -449,6 +606,7 @@ pub struct Extension {
     code: String,
     html: Option<PageSource>,
     ready: Option<Ready>,
+    widget_ready: Mutex<Option<Ready>>,
     wall: Behind,
     settings_wall: Behind,
     page_of_account_wall: Behind,
@@ -472,6 +630,7 @@ impl Extension {
             code: strip::without_types(&package.code, MAIN)?,
             html: package.view.clone(),
             ready: None,
+            widget_ready: Mutex::default(),
             wall: Behind::default(),
             settings_wall: Behind::default(),
             page_of_account_wall: Behind::default(),
@@ -518,6 +677,9 @@ impl Extension {
         if it.is.server.screens.is_some() && it.program.is_none() {
             return Err("plugin.json: screens needs a server in mcp.json".to_owned());
         }
+        if !it.is.widgets.is_empty() && it.program.is_none() && it.service.is_none() {
+            return Err("plugin.json: widgets needs a server in mcp.json".to_owned());
+        }
         Ok(Self {
             id: extension::own_id(&it.id),
             ..it
@@ -546,20 +708,78 @@ impl Extension {
 
     pub fn has_each_part(&self) -> Result<(), String> {
         let pages: Vec<_> = self.is.pages.keys().map(PageId::as_str).collect();
-        self.has_parts(&self.is.drawn_parts(), &pages)
+        let widgets: Vec<_> = self.is.widgets.iter().map(String::as_str).collect();
+        self.has_parts(&self.is.drawn_parts(), &pages, &widgets)
     }
 
-    fn has_parts(&self, parts: &[&str], pages: &[&str]) -> Result<(), String> {
-        if parts.is_empty() && pages.is_empty() {
+    fn has_parts(&self, parts: &[&str], pages: &[&str], widgets: &[&str]) -> Result<(), String> {
+        if parts.is_empty() && pages.is_empty() && widgets.is_empty() {
             return Ok(());
         }
-        match self
-            .wall()?
-            .call(&json!({"call": "check", "parts": parts, "pages": pages}))?
-        {
+        match self.wall()?.call(&json!({
+            "call": "check",
+            "parts": parts,
+            "pages": pages,
+            "widgets": widgets,
+        }))? {
             Now::Failed(why) => Err(why),
             Now::Said(_) | Now::Asks(_) => Ok(()),
         }
+    }
+
+    pub fn has_widget(&self, tool: &str) -> bool {
+        self.is.widgets.iter().any(|name| name == tool)
+    }
+
+    pub fn render_widget(&self, step: &WidgetStep) -> Result<Option<Widget>, String> {
+        if !self.has_widget(&step.tool) {
+            return Ok(None);
+        }
+        let mut wall = self.widget_wall()?;
+        let called = wall.call(&json!({
+            "call": "widget",
+            "tool": &step.tool,
+            "step": step,
+        }))?;
+        match called {
+            Now::Asks(_) => Err("a widget can't ask meh for anything".to_owned()),
+            Now::Failed(why) => Err(why),
+            Now::Said(words) => {
+                let value: Value = shown(&words)?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                if value.get("up").is_some()
+                    || value.get("search").is_some()
+                    || value.get("trail").is_some()
+                {
+                    return Err("a widget can't use ui.under, ui.search or a trail".to_owned());
+                }
+                let drawn: Drawn = serde_json::from_value(value)
+                    .map_err(|_| "it returned something that isn't a widget".to_owned())?;
+                if drawn.around != Around::default() {
+                    return Err("a widget can't use ui.under, ui.search or a trail".to_owned());
+                }
+                Widget::from_view(drawn.view).map(Some)
+            }
+        }
+    }
+
+    fn widget_wall(&self) -> Result<Wall, String> {
+        let budget = Arc::new(Budget::new(WIDGET_WORK, widget_timeout()));
+        let mut slot = self.widget_ready.lock().unwrap();
+        if let Some(ready) = slot.as_ref() {
+            return ready.starts_with(Some(budget));
+        }
+        let load_budget = Arc::new(Budget::new(WIDGET_WORK, widget_timeout()));
+        let loaded = Wall::around(&self.code, self.is.is_in_the_old_shape(), Some(load_budget))?;
+        if loaded.has_asked() {
+            return Err("a widget can't ask meh for anything".to_owned());
+        }
+        let ready = loaded.ready_without_budget();
+        let wall = ready.starts_with(Some(budget))?;
+        *slot = Some(ready);
+        Ok(wall)
     }
 
     fn wall(&self) -> Result<Wall, String> {

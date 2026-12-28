@@ -149,6 +149,16 @@ fn gateway_takes(manifest: &Value) -> Result<(), String> {
     let mut package = Package::new(manifest.to_string(), "export default 1;");
     if !manifest["extensions"]["tools.meh"]["server"]["screens"].is_null() {
         package.files = kept("screens").files;
+    } else if manifest["extensions"]["tools.meh"]["widgets"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        package.files.insert(
+            extension::SERVERS.to_owned(),
+            json!({"mcpServers": {"acme": {"type": "http", "url": "https://mcp.acme.dev/mcp"}}})
+                .to_string()
+                .into(),
+        );
     }
     if manifest["extensions"]["tools.meh"]["scopes"]["database"] == Value::Bool(true) {
         package.migrations.push(extension::Migration {
@@ -237,6 +247,7 @@ fn whole() -> Value {
             "board": {"name": "Board", "icon": "layout-grid", "of": "project"},
         },
         "settings": {"writes": true},
+        "widgets": ["get_issue_details"],
         "server": {
             "platform": "mac",
             "check": true,
@@ -333,6 +344,10 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
             }),
         ),
         ("/settings/reads", json!(true)),
+        ("/widgets", json!(["*"])),
+        ("/widgets", json!(["bad name"])),
+        ("/widgets", json!(["get_issue", "get_issue"])),
+        ("/widgets", json!([""])),
         ("/server/platform", json!("linux")),
         ("/server/runs_on", json!("the_device")),
         ("/server/command", json!("node")),
@@ -401,6 +416,7 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {"name": "Traces", "of": "account"}}})),
         manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {}}})),
         manifest(&json!({"api": 18, "name": "Toy", "pages": {"traces": {"name": "Traces"}}})),
+        manifest(&json!({"api": 19, "name": "Toy", "widgets": ["get_issue_details"]})),
         manifest(&json!({
             "api": 18,
             "name": "Toy",

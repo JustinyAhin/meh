@@ -138,6 +138,7 @@ fn ran(command: &str) -> EventKind {
         tool: None,
         brief: None,
         about: None,
+        mcp: None,
     })
 }
 
@@ -1357,6 +1358,7 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
             after: seq - 1,
             limit: Some(1),
             whole,
+            widgets: false,
         };
         remote.app.ask(asked).await.unwrap().items
     };

@@ -45,6 +45,7 @@ use meh_proto::{
     },
     thread::{Needs, State},
     ui::html_page::{MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PageEvent, PageRequest},
+    widget::{Widget, WidgetBlock, WidgetLink, WidgetRow, WidgetStat, WidgetTone},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -500,6 +501,7 @@ fn told() -> Vec<Vec<Event>> {
             tool: None,
             brief: None,
             about: None,
+            mcp: None,
         })
     };
     let starts = |id| step(id, StepStatus::Running, &[], vec![]);
@@ -739,7 +741,44 @@ fn tells() -> String {
             seq,
             events: Some(events),
         },
-        Tells::Step { seq, step },
+        Tells::Step {
+            seq,
+            step,
+            widget: Some(&Widget {
+                title: "MEH-1".into(),
+                link: Some(WidgetLink {
+                    label: "Open in Sentry".into(),
+                    url: "https://sentry.io/issues/1".into(),
+                }),
+                blocks: vec![
+                    WidgetBlock::Stats {
+                        stats: vec![WidgetStat {
+                            label: "Events".into(),
+                            value: "42".into(),
+                            detail: String::new(),
+                            tone: Some(WidgetTone::Bad),
+                        }],
+                    },
+                    WidgetBlock::Facts {
+                        rows: vec![("Release".into(), "0.4.2".into())],
+                    },
+                    WidgetBlock::Rows {
+                        rows: vec![WidgetRow {
+                            title: "GET /v2/threads".into(),
+                            tone: Some(WidgetTone::Warn),
+                            mono: true,
+                            detail: "http.server".into(),
+                            body: None,
+                            indent: 1,
+                            says: "120 ms".into(),
+                        }],
+                    },
+                    WidgetBlock::Quiet {
+                        text: "Last seen 2m ago".into(),
+                    },
+                ],
+            }),
+        },
         Tells::Live { live: &live[0] },
         Tells::Printed {
             task: "text",

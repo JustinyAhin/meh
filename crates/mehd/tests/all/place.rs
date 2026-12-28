@@ -374,6 +374,7 @@ impl Place {
             after: 0,
             limit: Some(200),
             whole: false,
+            widgets: false,
         };
         self.person().ask(asked).await.unwrap().items
     }

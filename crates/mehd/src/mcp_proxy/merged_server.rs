@@ -12,8 +12,11 @@ use crate::{
     rpc,
     store::connector_names::Names,
 };
-use meh_link::servers::CONNECTORS_BEFORE;
-use meh_proto::id::ThreadId;
+use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
+use meh_proto::{
+    event::{StepMcp, StepMcpSource},
+    id::ThreadId,
+};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -266,6 +269,75 @@ impl Backend {
 }
 
 impl McpProxy {
+    pub fn resolve_step_mcp(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        mcp: StepMcp,
+    ) -> Option<StepMcp> {
+        let StepMcpSource::Server { name: server } = mcp.source else {
+            return None;
+        };
+        let (source, tool) = self.resolve_tool_source(local_device, thread, &server, &mcp.tool)?;
+        let source = match source {
+            ServerSource::Service {
+                id, installation, ..
+            } => StepMcpSource::Service {
+                extension: id.to_string(),
+                installation: installation.to_string(),
+            },
+            ServerSource::Extension { id, mark } => StepMcpSource::Extension {
+                extension: id.to_string(),
+                mark: mark.to_string(),
+            },
+            ServerSource::Connector(_) => return None,
+        };
+        Some(StepMcp {
+            source,
+            tool,
+            input: StepMcp::bounded_input(mcp.input),
+        })
+    }
+
+    pub fn resolve_tool_source(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        server: &str,
+        tool: &str,
+    ) -> Option<(ServerSource, String)> {
+        let servers = local_device.servers(thread);
+        if server == CONNECTORS || server == CONNECTORS_BEFORE {
+            let cell = self
+                .merged
+                .lock()
+                .unwrap()
+                .get(&(thread, server.to_owned()))
+                .cloned()?;
+            let merged = cell.get()?;
+            let resolved = merged.resolve_tool(&json!(tool)).ok()?;
+            resolved.definition?;
+            let original = resolved.original_name.as_str()?.to_owned();
+            let config = servers
+                .into_iter()
+                .find(|config| resolved.backend.target.matches_config(config))?;
+            return Some((config.source, original));
+        }
+        let config = servers.into_iter().find(|config| {
+            config.name == server && ServerTarget::for_config(config).route_key.is_none()
+        })?;
+        let advertised = self
+            .advertised
+            .lock()
+            .unwrap()
+            .get(&(thread, server.to_owned()))
+            .cloned()?;
+        let is_advertised = advertised.tools.iter().any(|definition| {
+            is_visible_to(definition, "model") && definition["name"].as_str() == Some(tool)
+        });
+        is_advertised.then_some((config.source, tool.to_owned()))
+    }
+
     async fn merged_server(
         &self,
         local_device: &LocalDevice,
@@ -690,5 +762,55 @@ mod tests {
         let (backend, name) = merged.resolve_prompt("a_b_c").unwrap();
         assert!(backend == first && name == "b_c");
         assert!(merged.resolve_prompt("a_d").is_none());
+    }
+
+    #[test]
+    fn resolve_tool_maps_prefixed_and_truncated_service_tools_to_original_names() {
+        let config = ServerConfig {
+            name: "sentry".into(),
+            source: ServerSource::Service {
+                id: "sentry".parse().unwrap(),
+                installation: "inst-1".into(),
+                word: Some("Sentry-Bearer".into()),
+            },
+            server: McpServer::Http {
+                url: "https://mcp.sentry.dev/mcp".into(),
+                secrets: BTreeMap::new(),
+                sign_in: true,
+            },
+            runs: crate::mcp_servers::ServerLifetime::Thread,
+        };
+        let long_name = "find_everything_there_is_about_a_customer_and_more";
+        let listed = Listed {
+            tools: vec![
+                json!({"name": "get_issue_details"}),
+                json!({"name": long_name}),
+            ],
+            fresh_for_ms: None,
+            skills: None,
+        };
+        let hello = json!({"capabilities": {"tools": {}}});
+        let caps = ServerCapabilities::new(&config, &hello, listed, None);
+        let collected = CollectedServers {
+            servers: vec![(ServerTarget::for_config(&config), caps)],
+            ..CollectedServers::default()
+        };
+        let merged = MergedServer::build(CONNECTORS, collected, &mut Names::new());
+        let advertised: Vec<_> = merged.tools.iter().map(|tool| tool.name.clone()).collect();
+        assert_eq!(advertised[0], "sentry_get_issue_details");
+        assert_ne!(advertised[1], format!("sentry_{long_name}"));
+
+        let first = merged.resolve_tool(&json!(&advertised[0])).unwrap();
+        assert!(first.backend.target.matches_config(&config));
+        assert_eq!(first.original_name, json!("get_issue_details"));
+
+        let second = merged.resolve_tool(&json!(&advertised[1])).unwrap();
+        assert!(second.backend.target.matches_config(&config));
+        assert_eq!(second.original_name, json!(long_name));
+        assert!(second.definition.is_some());
+
+        let unadvertised = merged.resolve_tool(&json!("sentry_made_up_tool")).unwrap();
+        assert!(unadvertised.definition.is_none());
+        assert!(ServerTarget::for_config(&config).route_key.is_some());
     }
 }

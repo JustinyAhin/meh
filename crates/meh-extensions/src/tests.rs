@@ -1575,3 +1575,251 @@ export default extension<AccountPage>({
         .unwrap_err();
     assert!(err.contains("control"), "{err}");
 }
+
+#[test]
+fn widgets_render_with_cross_call_isolation_and_fresh_budgets() {
+    let manifest = json!({
+        "name": "toy",
+        "description": "Toy widgets",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Toy",
+            "icon": "box",
+            "widgets": ["get_issue", "work"],
+        }}
+    })
+    .to_string();
+    let servers =
+        json!({"mcpServers": {"toy": {"type": "http", "url": "https://acme.dev/mcp"}}}).to_string();
+    let code = r#"import { extension, ui } from "meh";
+let seen: string[] = [];
+export default extension({
+  widgets: {
+    get_issue(step) {
+      if (step.status !== "done") return;
+      const first = step.content.find((block) => block.type === "text");
+      if (!first || first.type !== "text") return;
+      seen.push(first.text);
+      return ui.column(
+        ui.heading(`Seen ${seen.length}`),
+        ui.text(seen.join(",")),
+        ui.buttons(ui.link("Open", "https://acme.dev/issues/1")),
+      );
+    },
+    work(step) {
+      let total = 0;
+      for (let i = 0; i < 2000; i += 1) total += i;
+      return ui.text(`${step.tool}:${total}`);
+    },
+  },
+});"#;
+    let mut package = Package::new(manifest, code);
+    package
+        .files
+        .insert(extension::SERVERS.to_owned(), servers.into());
+    let it = Extension::own(&package).unwrap();
+    assert_eq!(it.has_each_part(), Ok(()));
+
+    let step = |tool: &str, text: &str| WidgetStep {
+        tool: tool.to_owned(),
+        status: StepStatus::Done,
+        input: None,
+        content: vec![WidgetContent::Text {
+            text: text.to_owned(),
+        }],
+        structured: None,
+    };
+
+    let first = it
+        .render_widget(&step("get_issue", "alpha"))
+        .unwrap()
+        .unwrap();
+    let second = it
+        .render_widget(&step("get_issue", "beta"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.title, "Seen 1");
+    assert_eq!(second.title, "Seen 1");
+    assert_eq!(
+        second.blocks,
+        vec![meh_proto::widget::WidgetBlock::Text {
+            text: "beta".to_owned(),
+        }]
+    );
+    assert_eq!(
+        first.link.as_ref().map(|link| link.url.as_str()),
+        Some("https://acme.dev/issues/1")
+    );
+
+    for _ in 0..3 {
+        let worked = it.render_widget(&step("work", "")).unwrap().unwrap();
+        assert_eq!(
+            worked.blocks,
+            vec![meh_proto::widget::WidgetBlock::Text {
+                text: "work:1999000".to_owned(),
+            }]
+        );
+    }
+
+    assert_eq!(it.render_widget(&step("undeclared", "x")), Ok(None));
+    assert_eq!(
+        it.render_widget(&WidgetStep {
+            status: StepStatus::Running,
+            ..step("get_issue", "alpha")
+        }),
+        Ok(None)
+    );
+}
+
+#[test]
+fn widgets_reject_disallowed_views_and_have_no_host_access() {
+    let manifest = json!({
+        "name": "toy",
+        "description": "Toy widgets",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Toy",
+            "icon": "box",
+            "widgets": ["bad_view", "bad_around", "pending_promise", "no_ambient_host"],
+        }}
+    })
+    .to_string();
+    let servers =
+        json!({"mcpServers": {"toy": {"type": "http", "url": "https://acme.dev/mcp"}}}).to_string();
+    let code = r#"import { extension, ui } from "meh";
+export default extension({
+  widgets: {
+    bad_view: () => ui.file("secret.txt"),
+    bad_around: () => ui.under(null, ui.text("hi")),
+    pending_promise: () => new Promise(() => {}),
+    no_ambient_host: () => {
+      const hasAsks = "__asks" in globalThis;
+      const hasFetch = "fetch" in globalThis;
+      return ui.column(ui.heading(`${hasAsks}:${hasFetch}`), ui.text("isolated"));
+    },
+  },
+});"#;
+    let mut package = Package::new(manifest, code);
+    package
+        .files
+        .insert(extension::SERVERS.to_owned(), servers.into());
+    let it = Extension::own(&package).unwrap();
+
+    for (tool, expected_err) in [
+        ("bad_view", "a widget can only use"),
+        ("bad_around", "ui.under"),
+        ("pending_promise", "a widget can't ask meh for anything"),
+    ] {
+        let step = WidgetStep {
+            tool: tool.to_owned(),
+            status: StepStatus::Done,
+            input: None,
+            content: vec![],
+            structured: None,
+        };
+        let err = it.render_widget(&step).unwrap_err();
+        assert!(err.contains(expected_err), "{tool}: {err}");
+    }
+
+    let ok = it
+        .render_widget(&WidgetStep {
+            tool: "no_ambient_host".to_owned(),
+            status: StepStatus::Done,
+            input: None,
+            content: vec![],
+            structured: None,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(ok.title, "false:false");
+}
+
+#[test]
+fn widget_step_replaces_binary_blocks_with_descriptors_and_caps_text() {
+    let step = Step {
+        id: "1".into(),
+        kind: meh_proto::event::StepKind::Other,
+        subject: "sentry.get_issue".into(),
+        status: StepStatus::Done,
+        files: vec![],
+        result: vec![
+            Block::text("a".repeat(MAX_WIDGET_INPUT_BYTES + 100)),
+            Block::Image {
+                mime: "image/png".into(),
+                data: Data::Base64("AAAA".into()),
+                name: Some("shot.png".into()),
+                looks: meh_proto::content::Looks::default(),
+            },
+        ],
+        helper: None,
+        tool: Some("sentry_get_issue".into()),
+        brief: None,
+        about: None,
+        mcp: Some(Box::new(meh_proto::event::StepMcp {
+            source: meh_proto::event::StepMcpSource::Service {
+                extension: "sentry".into(),
+                installation: "inst".into(),
+            },
+            tool: "get_issue".into(),
+            input: Some(json!({"id": "1"})),
+        })),
+    };
+    let built = WidgetStep::from_step("get_issue".into(), &step);
+    assert_eq!(built.input, Some(json!({"id": "1"})));
+    assert_eq!(built.content.len(), 2);
+    match &built.content[0] {
+        WidgetContent::Text { text } => assert_eq!(text.len(), MAX_WIDGET_INPUT_BYTES),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        built.content[1],
+        WidgetContent::Image {
+            index: 1,
+            mime: "image/png".into(),
+            bytes: 3,
+            name: Some("shot.png".into()),
+        }
+    );
+}
+
+#[test]
+fn kit_runs_render_widget_in_extension_tests() {
+    let manifest = json!({
+        "name": "toy",
+        "description": "Toy widgets",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Toy",
+            "icon": "box",
+            "widgets": ["get_issue"],
+        }}
+    })
+    .to_string();
+    let servers =
+        json!({"mcpServers": {"toy": {"type": "http", "url": "https://acme.dev/mcp"}}}).to_string();
+    let code = r#"import { extension, ui } from "meh";
+export default extension({
+  widgets: {
+    get_issue(step) {
+      if (step.status !== "done") return;
+      return ui.column(ui.heading("MEH-1"), ui.facts({ Status: "Unresolved" }));
+    },
+  },
+});"#;
+    let test = r#"import { assert, render, test } from "meh/test";
+test("renders a widget", async () => {
+  const w = await render.widget({ tool: "get_issue", status: "done", content: [] });
+  assert.equal(w?.title, "MEH-1");
+  assert.deepEqual(w?.blocks, [{ block: "facts", rows: [["Status", "Unresolved"]] }]);
+  const skipped = await render.widget({ tool: "get_issue", status: "failed", content: [] });
+  assert.equal(skipped, undefined);
+});"#;
+    let mut package = Package::new(manifest, code);
+    package
+        .files
+        .insert(extension::SERVERS.to_owned(), servers.into());
+    let kit = Kit::of(&package, test).unwrap();
+    let ran = kit.tests().unwrap();
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].failed, None, "{ran:?}");
+}

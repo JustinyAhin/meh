@@ -88,6 +88,9 @@ impl Step {
             let end = self.subject.floor_char_boundary(MOST_OF_A_COMMAND);
             self.subject.truncate(end);
         }
+        if let Some(mcp) = &mut self.mcp {
+            mcp.input = None;
+        }
         for block in &mut self.result {
             match block {
                 Block::Text { text } => *text = String::new(),
@@ -197,6 +200,7 @@ mod tests {
             tool: None,
             brief: None,
             about: None,
+            mcp: None,
         };
         Event {
             seq: 1,
@@ -312,5 +316,45 @@ mod tests {
             "é\n".repeat(TESTS_END_WITHIN)
         );
         assert_eq!(told(&early), None);
+    }
+
+    #[test]
+    fn mcp_input_alone_does_not_create_a_brief_without_output() {
+        use crate::event::{StepMcp, StepMcpSource};
+
+        let mut empty = run("sentry_get_issue_details", StepStatus::Running, vec![]);
+        if let EventKind::Step(step) = &mut empty.kind {
+            step.kind = StepKind::Other;
+            step.mcp = Some(Box::new(StepMcp {
+                source: StepMcpSource::Service {
+                    extension: "sentry".into(),
+                    installation: String::new(),
+                },
+                tool: "get_issue_details".into(),
+                input: Some(json!({"issueId": "MEH-1"})),
+            }));
+        }
+        assert_eq!(step(empty.clone().brief()).brief, None);
+        assert!(step(empty.brief()).mcp.unwrap().input.is_some());
+
+        let mut with_output = run(
+            "sentry_get_issue_details",
+            StepStatus::Done,
+            vec![Block::text("details")],
+        );
+        if let EventKind::Step(step) = &mut with_output.kind {
+            step.kind = StepKind::Other;
+            step.mcp = Some(Box::new(StepMcp {
+                source: StepMcpSource::Service {
+                    extension: "sentry".into(),
+                    installation: String::new(),
+                },
+                tool: "get_issue_details".into(),
+                input: Some(json!({"issueId": "MEH-1"})),
+            }));
+        }
+        let short = step(with_output.brief());
+        assert!(short.brief.is_some());
+        assert_eq!(short.mcp.unwrap().input, None);
     }
 }

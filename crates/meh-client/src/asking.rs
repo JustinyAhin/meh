@@ -203,6 +203,7 @@ mod tests {
             files: vec![],
             result: vec![],
             helper: None,
+            mcp: None,
         })
     }
 

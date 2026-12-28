@@ -413,9 +413,18 @@ export type Step = {
   tool?: string;
   brief?: Brief;
   about?: string;
+  mcp?: StepMcp;
 };
 
 export type StepKind = "read" | "edit" | "run" | "search" | "other";
+
+export type StepMcp = { source: StepMcpSource, tool: string, input?: unknown };
+
+export type StepMcpSource =
+  | { "kind": "service", extension: string, installation?: string }
+  | { "kind": "extension", extension: string, mark?: string }
+  | { "kind": "server", name: string }
+  | { "kind": "unknown" };
 
 export type StepStatus = "running" | "done" | "failed";
 
@@ -466,7 +475,7 @@ export type Tell =
   | { "tell": "append", event: Event, summary: Summary }
   | { "tell": "older", events: Array<Event> }
   | { "tell": "turn", seq: number, events: Array<Event> | null }
-  | { "tell": "step", seq: number, step: Step | null }
+  | { "tell": "step", seq: number, step: Step | null, widget?: Widget }
   | { "tell": "live", live: Live }
   | { "tell": "printed", task: string, printed: Printed }
   | { "tell": "workflow", task: string, progress: WorkflowProgress }
@@ -544,6 +553,33 @@ export type Watched =
   | { "is": "pull_request", repository: string, number: number };
 
 export type Why = "cant_reach_gateway" | "offline" | "updating" | "suspended";
+
+export type Widget = { title: string, link?: WidgetLink, blocks: Array<WidgetBlock> };
+
+export type WidgetBlock =
+  | { "block": "heading", text: string }
+  | { "block": "text", text: string }
+  | { "block": "quiet", text: string }
+  | { "block": "stats", stats: Array<WidgetStat> }
+  | { "block": "facts", rows: Array<[string, string]> }
+  | { "block": "rows", rows: Array<WidgetRow> }
+  | { "block": "unknown" };
+
+export type WidgetLink = { label: string, url: string };
+
+export type WidgetRow = {
+  title: string;
+  tone?: WidgetTone;
+  mono: boolean;
+  detail: string;
+  body?: string;
+  indent: number;
+  says: string;
+};
+
+export type WidgetStat = { label: string, value: string, detail?: string, tone?: WidgetTone };
+
+export type WidgetTone = "good" | "warn" | "bad" | "unknown";
 
 export type Workflow = { steps: Array<WorkflowStep> };
 

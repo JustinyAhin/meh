@@ -125,10 +125,12 @@
   const has = (what) => `plugin.json has ${what === "settings" ? what : `a ${what}`}, and main.ts has no`;
   const hasNamedPages = (it) =>
     Boolean(it?.pages && typeof it.pages === "object" && Object.values(it.pages).some((page) => isFunction(page?.render)));
+  const hasWidgets = (it) =>
+    Boolean(it?.widgets && typeof it.widgets === "object" && Object.values(it.widgets).some(isFunction));
 
   const shape = {
     threadOf,
-    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part]?.render)) || hasNamedPages(it),
+    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part]?.render)) || hasNamedPages(it) || hasWidgets(it),
     example: "extension({ panel: { render } })",
     draws(what, page) {
       if (what === "page" && page) {
@@ -139,6 +141,12 @@
       }
       if (!isFunction(it[what]?.render)) throw new Error(`${has(what)} ${what}.render`);
       return it[what].render.bind(it[what]);
+    },
+    widget(tool) {
+      if (!isFunction(it?.widgets?.[tool])) {
+        throw new Error(`plugin.json has widgets.${tool}, and main.ts has no widgets.${tool}`);
+      }
+      return it.widgets[tool].bind(it.widgets);
     },
     glance: (thread) => it.panel?.glance?.(thread),
     hasPageGlance(page) {
@@ -160,13 +168,16 @@
       if (!isFunction(it[what])) throw new Error(`${has(what)}ne`);
       return it[what].bind(it);
     },
+    widget() {
+      throw new Error("widgets need api 20");
+    },
     glance: (thread) => it.glance?.(thread),
     hasPageGlance: () => false,
     pageGlance: () => null,
     actions: (what) => (what === "panel" ? it.actions : it.settings_actions),
   };
 
-  const { isOne, example, draws, glance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
+  const { isOne, example, draws, widget, glance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
 
   const load = (extension) => {
     if (!isOne(extension)) throw new Error(`main.ts has to export default ${example}, or one with a page or settings`);
@@ -190,16 +201,21 @@
     return null;
   };
 
-  const run = async ({ call, project, account, thread: known, at, does, about, parts, pages, page }) => {
+  const run = async ({ call, project, account, thread: known, at, does, about, parts, pages, page, widgets, tool, step }) => {
     if (call === "check") {
       parts.forEach((part) => draws(part));
       (pages ?? []).forEach((id) => draws("page", id));
+      (widgets ?? []).forEach((name) => widget(name));
       return;
     }
     if (call === "has_page_glance") return hasPageGlance(page);
     if (call === "page_glance") {
       const of = account ? { ...readsOf(account), db: dbOf() } : projectOf(project);
       return (await pageGlance(page, of)) ?? null;
+    }
+    if (call === "widget") {
+      const rendered = await widget(tool)(step);
+      return rendered ?? null;
     }
     if (call === "page") return draws("page", page)(projectOf(project), at ?? undefined);
     if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), db: dbOf() }, at ?? undefined);

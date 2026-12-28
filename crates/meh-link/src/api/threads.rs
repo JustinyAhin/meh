@@ -21,6 +21,7 @@ use meh_proto::{
     thing::{At, Thing},
     thread::{Summary, Trail},
     ui::{Shown, Tab},
+    widget::Widget,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -357,6 +358,8 @@ pub struct ListEvents {
     pub limit: Option<usize>,
     #[serde(default)]
     pub whole: bool,
+    #[serde(default)]
+    pub widgets: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -365,6 +368,8 @@ pub struct EventList {
     pub items: Vec<Event>,
     #[serde(default)]
     pub next: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub widgets: BTreeMap<u64, Widget>,
 }
 
 endpoint!(ListEvents: GET "/v2/threads/{thread}/log" (thread), Read => EventList);

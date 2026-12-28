@@ -2995,6 +2995,43 @@ test("what a step printed is asked for when it opens, once, and can be asked for
   assert.equal((await wanted()).length, 2);
 });
 
+test("an expanded step with widget metadata renders the widget and toggles original output", async () => {
+  const { tab } = await host.open("failure");
+  const step = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.includes("bun test"))`;
+  await tab.run(`${unfold} ${frame}`);
+  await tab.run(`
+    const seq = Object.keys(steps).map(Number).find((k) => steps[k]?.subject?.includes("bun test"));
+    window.widgets[seq] = {
+      title: "MEH-4812 · TypeError",
+      link: { label: "Open in Sentry", url: "https://acme.sentry.io/issues/4812" },
+      blocks: [
+        { block: "stats", stats: [{ label: "Events", value: "1.4k", tone: "bad" }, { label: "Users", value: "84" }] },
+        { block: "facts", rows: [["Release", "0.4.2"]] },
+        { block: "rows", rows: [{ title: "GET /v2/threads", mono: true, detail: "http.server", says: "1.2 s", indent: 1, tone: "warn" }] },
+      ],
+    };
+    ${step}.click();
+    ${frame}
+  `);
+  const widgetText = await tab.run<string>("return document.querySelector('.output .widget')?.innerText ?? ''");
+  assert.match(widgetText, /MEH-4812 · TypeError/);
+  assert.match(widgetText, /1\.4k/);
+  assert.match(widgetText, /Release/);
+  assert.match(widgetText, /GET \/v2\/threads/);
+
+  await tab.run(`document.querySelector('.widget-link').click(); ${frame}`);
+  const opened = await tab.run<string[]>("return posted.filter((m) => m.call === 'openLink').map((m) => m.url)");
+  assert.deepEqual(opened, ["https://acme.sentry.io/issues/4812"]);
+
+  await tab.run(`document.querySelector('.widget-toggle').click(); ${frame}`);
+  const rawText = await tab.run<string>("return document.querySelector('.output')?.innerText ?? ''");
+  assert.match(rawText, /Cannot find module "sharp"/);
+  assert.match(rawText, /Show widget/);
+
+  await tab.run(`document.querySelector('.widget-toggle').click(); ${frame}`);
+  assert.ok(await tab.run<boolean>("return !!document.querySelector('.output .widget')"));
+});
+
 test("live thoughts stay across tool gaps below the work line while muted status runs on the right", async () => {
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);

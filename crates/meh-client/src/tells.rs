@@ -17,6 +17,7 @@ use meh_proto::{
     event::{Event, Live, Step},
     id::{MessageId, QuestionId, SecretRequestId, ThreadId},
     made::Made,
+    widget::Widget,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -146,6 +147,9 @@ pub enum Tells<'a> {
     Step {
         seq: u64,
         step: Option<&'a Step>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        widget: Option<&'a Widget>,
     },
     Live {
         live: &'a Live,

@@ -1698,3 +1698,191 @@ test("traces provides manual Refresh on Overview and Detail, single-env picker, 
   assert.ok(dtRefreshed.requests.length > 0);
   assert.equal(statBy(dtRefreshed, "Loads")?.value, "90");
 });
+
+test("widgets render get_issue_details from structured and json text payloads", async () => {
+  const payload = {
+    issue: {
+      shortId: "MEH-4812",
+      title: "TypeError: Cannot read properties of undefined (reading 'seq')",
+      culprit: "web/conversation/src/step-view.ts in renderStep",
+      firstSeen: "2026-12-24T10:15:00Z",
+      lastSeen: "2026-12-27T18:20:00Z",
+      occurrences: 1420,
+      usersImpacted: 84,
+      status: "unresolved",
+      substatus: "ongoing",
+      assignedTo: "David",
+      project: "meh-web",
+      url: "https://acme.sentry.io/issues/6823019447/",
+    },
+    codeLocation: {
+      path: "web/conversation/src/step-view.ts",
+      line: 196,
+    },
+    event: {
+      tags: [
+        { key: "release", value: "0.4.2" },
+        { key: "environment", value: "production" },
+      ],
+    },
+  };
+  const fromStructured = await render.widget({
+    tool: "get_issue_details",
+    status: "done",
+    content: [],
+    structured: payload,
+  });
+  assert.equal(fromStructured?.title, "MEH-4812 · TypeError: Cannot read properties of undefined (reading 'seq')");
+  assert.equal(fromStructured?.link?.url, "https://acme.sentry.io/issues/6823019447/");
+  assert.deepEqual(fromStructured?.blocks[0], {
+    block: "stats",
+    stats: [
+      { label: "Events", value: "1.4k" },
+      { label: "Users", value: "84" },
+      { label: "Status", value: "unresolved", detail: "ongoing", tone: "bad" },
+    ],
+  });
+  const fromText = await render.widget({
+    tool: "get_issue_details",
+    status: "done",
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+  });
+  assert.deepEqual(fromText, fromStructured);
+
+  assert.equal(await render.widget({ tool: "get_issue_details", status: "failed", content: [{ type: "text", text: "error" }] }), undefined);
+  assert.equal(await render.widget({ tool: "get_issue_details", status: "done", content: [{ type: "text", text: "not json" }] }), undefined);
+});
+
+test("widgets render search_issues list and empty state", async () => {
+  const listed = await render.widget({
+    tool: "search_issues",
+    status: "done",
+    content: [],
+    structured: {
+      query: "unresolved errors",
+      executedSearch: { query: "is:unresolved", sort: "date", period: "14d", projectSlugOrId: "meh" },
+      url: "https://acme.sentry.io/issues/?query=is%3Aunresolved",
+      notes: [],
+      issues: [
+        {
+          shortId: "MEH-4812",
+          title: "TypeError: Cannot read properties of undefined",
+          status: "unresolved",
+          projectSlug: "meh-web",
+          culprit: "step-view.ts",
+          assignedTo: "David",
+          occurrences: 1420,
+          usersImpacted: 84,
+        },
+        {
+          shortId: "MEH-4799",
+          title: "SQLITE_BUSY on concurrent write",
+          status: "resolved",
+          projectSlug: "mehd",
+          culprit: "store.rs",
+          assignedTo: null,
+          occurrences: 12,
+          usersImpacted: 3,
+        },
+      ],
+    },
+  });
+  assert.equal(listed?.title, "2 issues · is:unresolved");
+  assert.equal(listed?.link?.url, "https://acme.sentry.io/issues/?query=is%3Aunresolved");
+  assert.equal(listed?.blocks[0]?.block, "rows");
+  if (listed?.blocks[0]?.block === "rows") {
+    assert.equal(listed.blocks[0].rows.length, 2);
+    assert.equal(listed.blocks[0].rows[0]?.tone, "bad");
+    assert.equal(listed.blocks[0].rows[0]?.says, "1.4k events · 84 users");
+    assert.equal(listed.blocks[0].rows[1]?.tone, "good");
+  }
+
+  const empty = await render.widget({
+    tool: "search_issues",
+    status: "done",
+    content: [],
+    structured: { query: "is:unresolved", url: "https://evil.example/issues", notes: ["No issues matched."], issues: [] },
+  });
+  assert.equal(empty?.title, "0 issues · is:unresolved");
+  assert.equal(empty?.link, undefined);
+  assert.deepEqual(empty?.blocks, [{ block: "quiet", text: "No issues matched." }]);
+});
+
+test("widgets render get_trace_details markdown output", async () => {
+  const markdown = [
+    "# Trace `a4d1aae7216b47ff8117cf4e09ce9d0a` in **acme**",
+    "",
+    "## Summary",
+    "",
+    "**Total Spans**: 112",
+    "**Errors**: 2",
+    "**Performance Issues**: 1",
+    "**Logs**: 0",
+    "",
+    "## Overview",
+    "",
+    "trace",
+    "   └─ tools/call search_events [5203ms · aa8e7f3343113fbf]",
+    "      ├─ GET /api/0/projects/acme/ [http.client · 997ms · a408acaf23ce7d6e]",
+    "      │  └─ /api/0/projects/ [http.server · 920ms · a6bfd174bb70af94]",
+    "      └─ POST /v1/chat/completions [http.client · 1708ms · ad0f7c486cc0c787]",
+    "",
+    "*Overview shows 4 of 112 spans.*",
+    "",
+    "## View Full Trace",
+    "",
+    "**Sentry URL**: https://acme.sentry.io/explore/traces/trace/a4d1aae7216b47ff8117cf4e09ce9d0a",
+  ].join("\n");
+
+  const trace = await render.widget({
+    tool: "get_trace_details",
+    status: "done",
+    content: [{ type: "text", text: markdown }],
+  });
+  assert.equal(trace?.title, "Trace a4d1aae7 · acme");
+  assert.equal(trace?.link?.url, "https://acme.sentry.io/explore/traces/trace/a4d1aae7216b47ff8117cf4e09ce9d0a");
+  assert.deepEqual(trace?.blocks[0], {
+    block: "stats",
+    stats: [
+      { label: "Duration", value: "5.2 s" },
+      { label: "Spans", value: "112" },
+      { label: "Errors", value: "2", tone: "bad" },
+      { label: "Perf issues", value: "1", tone: "warn" },
+    ],
+  });
+  assert.equal(trace?.blocks[1]?.block, "rows");
+  if (trace?.blocks[1]?.block === "rows") {
+    assert.equal(trace.blocks[1].rows.length, 4);
+    assert.equal(trace.blocks[1].rows[0]?.mono, true);
+    assert.equal(trace.blocks[1].rows[0]?.tone, "warn");
+    assert.equal(trace.blocks[1].rows[1]?.detail, "http.client");
+    assert.equal(trace.blocks[1].rows[1]?.indent, 1);
+    assert.equal(trace.blocks[1].rows[2]?.indent, 2);
+  }
+  assert.deepEqual(trace?.blocks[2], { block: "quiet", text: "Overview shows 4 of 112 spans." });
+
+  const manyLines = Array.from({ length: 20 }, (_, i) => `      ├─ span ${i + 1} [db.query · ${10 + i}ms · sp${i}]`);
+  const manyMarkdown = [
+    "# Trace `b4d1aae7216b47ff8117cf4e09ce9d0b` in **acme**",
+    "## Summary",
+    "**Total Spans**: 112",
+    "## Overview",
+    "trace",
+    "   └─ root [500ms · root0]",
+    ...manyLines,
+    "",
+    "*Overview shows 21 of 112 spans.*",
+  ].join("\n");
+  const capped = await render.widget({
+    tool: "get_trace_details",
+    status: "done",
+    content: [{ type: "text", text: manyMarkdown }],
+  });
+  assert.equal(capped?.blocks[1]?.block, "rows");
+  if (capped?.blocks[1]?.block === "rows") {
+    assert.equal(capped.blocks[1].rows.length, 16);
+  }
+  assert.deepEqual(capped?.blocks[2], { block: "quiet", text: "Showing 16 of 112 spans." });
+
+  assert.equal(await render.widget({ tool: "get_trace_details", status: "done", content: [{ type: "text", text: "plain text" }] }), undefined);
+});

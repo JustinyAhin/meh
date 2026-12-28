@@ -261,6 +261,15 @@ impl LocalDevice {
             receiving: Mutex::default(),
         };
         let local_device = Self(Arc::new(inner));
+        let weak = Arc::downgrade(&local_device.0);
+        local_device
+            .0
+            .worker
+            .resolve_mcp_with(Arc::new(move |thread, mcp| {
+                let inner = weak.upgrade()?;
+                let device = LocalDevice(inner);
+                device.0.mcp_proxy.resolve_step_mcp(&device, thread, mcp)
+            }));
         local_device.knows_every_branch();
         local_device.knows_whats_newest();
         local_device.knows_every_screen();

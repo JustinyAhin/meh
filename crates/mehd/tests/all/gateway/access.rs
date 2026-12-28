@@ -161,6 +161,7 @@ async fn a_phone_reads_starts_and_answers_threads() {
         after: 0,
         limit: None,
         whole: false,
+        widgets: false,
     };
     assert!(!phone.ask(log).await.unwrap().items.is_empty());
     let turns = ListTurns {

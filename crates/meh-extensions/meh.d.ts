@@ -130,11 +130,27 @@ declare module "meh" {
     actions?: Record<string, Action<ClickedAccount>>;
   }
 
+  export type ToolStepContent =
+    | { readonly type: "text"; readonly text: string }
+    | { readonly type: "image" | "audio" | "file"; readonly index: number; readonly mime: string; readonly bytes: number; readonly name?: string }
+    | { readonly type: "structured"; readonly value: Json };
+
+  export type ToolStep = {
+    readonly tool: string;
+    readonly status: "running" | "done" | "failed";
+    readonly input?: Json;
+    readonly content: readonly ToolStepContent[];
+    readonly structured?: Json;
+  };
+
+  export type WidgetRender = (step: ToolStep) => ViewOfSettings | null | undefined;
+
   interface Parts<Of extends Project | Account, Pages extends Record<string, Project | Account> = Record<string, Of>> {
     panel: Panel;
     page: Page<Json, Of>;
     pages: { [Name in keyof Pages]: Page<Json, Pages[Name]> };
     settings: Settings;
+    widgets: Record<string, WidgetRender>;
   }
   export type Extension<Of extends Project | Account = Project, Pages extends Record<string, Project | Account> = Record<string, Of>> = {
     [Part in keyof Parts<Of, Pages>]: Pick<Parts<Of, Pages>, Part> & Partial<Parts<Of, Pages>>;
@@ -247,7 +263,7 @@ declare module "meh" {
 }
 
 declare module "meh/test" {
-  import type { Change, Choice, Database, Destination, Glance, Json, Listed, PageGlance, PullRequest, ThreadActivity, ThreadDetails } from "meh";
+  import type { Change, Choice, Database, Destination, Glance, Json, Listed, PageGlance, PullRequest, ThreadActivity, ThreadDetails, Tone, ToolStep } from "meh";
 
   type DeepPartial<T> = T extends readonly (infer Item)[] ? DeepPartial<Item>[] : T extends object ? { [Key in keyof T]?: DeepPartial<T[Key]> } : T;
   export type MockActivity = DeepPartial<ThreadActivity> & { thread: string; details?: DeepPartial<ThreadDetails> };
@@ -315,12 +331,37 @@ declare module "meh/test" {
     click(label: string, more?: { typed?: string }): Promise<Rendered>;
   }
 
+  export type WidgetLink = { readonly label: string; readonly url: string };
+  export type WidgetStat = { readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: Tone };
+  export type WidgetRow = {
+    readonly title: string;
+    readonly tone?: Tone;
+    readonly mono?: boolean;
+    readonly detail?: string;
+    readonly body?: string;
+    readonly indent?: number;
+    readonly says?: string;
+  };
+  export type WidgetBlock =
+    | { readonly block: "heading"; readonly text: string }
+    | { readonly block: "text"; readonly text: string }
+    | { readonly block: "quiet"; readonly text: string }
+    | { readonly block: "stats"; readonly stats: WidgetStat[] }
+    | { readonly block: "facts"; readonly rows: [string, string][] }
+    | { readonly block: "rows"; readonly rows: WidgetRow[] };
+  export type Widget = {
+    readonly title?: string;
+    readonly link?: WidgetLink;
+    readonly blocks: WidgetBlock[];
+  };
+
   export const render: {
     panel(input: ThreadInput & AtStep): Promise<Rendered>;
     page(input: (ProjectInput | AccountPageInput) & NamedPage & AtStep): Promise<Rendered>;
     settings(input: AccountInput): Promise<Rendered>;
     glance(input: ThreadInput): Promise<Glance | undefined>;
     glance(input: (ProjectInput | AccountPageInput) & NamedPage): Promise<PageGlance | undefined>;
+    widget(step: ToolStep): Promise<Widget | undefined>;
   };
 
   type Sample<Input> = Input & { clicks?: string[] };

@@ -9,8 +9,9 @@ import { type Item, type ItemOf, type Picture, type PlacedStep, isRunning, withI
 import { type Send, codeBlock, diff } from "./markdown-view.ts";
 import { drawNotNow } from "./missing.ts";
 import { open as opens } from "./motion.ts";
-import type { Step } from "./proto.ts";
+import type { Step, Widget } from "./proto.ts";
 import { spent } from "./time.ts";
+import { drawWidget } from "./widget.ts";
 import * as words from "./words.ts";
 
 const shownTime = (ms: number | null) => (ms !== null && ms >= 1000 ? spent(ms) : "");
@@ -201,13 +202,24 @@ class StepRow {
   #drawDetails(failed = false) {
     const step = this.#step;
     const { wholeSteps, keep } = this.#context;
-    const whole = step.brief ? wholeSteps.get(step.seq) : step;
-    const details = drawDetails(step, whole ?? null, this.#context);
+    const fetched = wholeSteps.get(step.seq);
+    const needsWhole = !!step.brief || (!!step.mcp && step.status !== "running");
+    const whole = fetched ? fetched.step : step.brief ? null : step;
+    const widget = fetched?.widget;
+    const rawKey = `raw ${step.id}`;
+    const showRaw = this.#context.opened.has(rawKey);
+    const details = drawDetails(step, whole, widget, showRaw, () => {
+      keep(this.#button, () => {
+        if (this.#context.opened.has(rawKey)) this.#context.opened.delete(rawKey);
+        else this.#context.opened.add(rawKey);
+        this.#drawDetails();
+      }, true);
+    }, this.#context);
     if (!whole) details.append(failed ? el("p", {}, ...drawNotNow(() => this.#drawDetails())) : el("p", { class: "on-its-way" }, "Loading."));
     if (this.#details) this.#details.replaceWith(details);
     else this.el.append(details);
     this.#details = details;
-    if (whole || failed) return;
+    if (fetched || !needsWhole || failed) return;
     wholeSteps.bring(step.seq, (came) => {
       if (this.#details === details && this.#seq === step.seq) keep(this.#button, () => this.#drawDetails(!came), true);
     });
@@ -233,12 +245,23 @@ function openEdited(path: string, event: MouseEvent, { hasPanel, send }: ViewCon
 }
 
 function printsSomething(step: PlacedStep): boolean {
-  return step.action === "run" || !!step.files?.length || !!step.brief;
+  return step.action === "run" || !!step.files?.length || !!step.brief || (!!step.result?.length && step.status !== "running");
 }
 
 const LINES_AT_FIRST = 20;
 
-function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext): HTMLElement {
+function drawDetails(
+  step: PlacedStep,
+  whole: Step | null,
+  widget: Widget | undefined,
+  showRaw: boolean,
+  toggleRaw: () => void,
+  context: ViewContext,
+): HTMLElement {
+  if (widget && !showRaw) {
+    const toggle = el("button", { class: "link widget-toggle", onclick: toggleRaw }, "Original output");
+    return el("div", { class: "output" }, drawWidget(widget, context.send), el("div", { class: "widget-foot" }, toggle));
+  }
   const { send } = context;
   const code = words.exitCode(step);
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
@@ -254,7 +277,8 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
     : !text ? null
     : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text, IN_THREAD))
     : drawOutput("", text, step.id, context);
-  return el("div", { class: "output" }, ...files, shown, missing && el("p", {}, missing), code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
+  const back = widget ? el("div", { class: "widget-foot" }, el("button", { class: "link widget-toggle", onclick: toggleRaw }, "Show widget")) : null;
+  return el("div", { class: "output" }, back, ...files, shown, missing && el("p", {}, missing), code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
 }
 
 function drawOutput(command: string, text: string, id: string, { send, opened }: ViewContext): HTMLElement {

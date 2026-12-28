@@ -852,6 +852,13 @@ impl Translator {
             "Task" | "Agent" => input("description").to_owned(),
             _ => tool_label(name)?,
         };
+        let mcp = name
+            .strip_prefix("mcp__")
+            .filter(|rest| !rest.starts_with("claude_ai_"))
+            .and_then(|rest| rest.split_once("__"))
+            .and_then(|(server, tool)| {
+                meh_proto::event::StepMcp::from_server(server, tool, block.get("input").cloned())
+            });
         Some(Step {
             id: block["id"].as_str()?.to_owned(),
             kind: tool_kind(name),
@@ -865,6 +872,7 @@ impl Translator {
             about: Some(input("description"))
                 .filter(|about| name == "Bash" && !about.is_empty())
                 .map(str::to_owned),
+            mcp,
         })
     }
 

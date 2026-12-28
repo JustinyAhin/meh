@@ -186,6 +186,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
         after: 0,
         limit: None,
         whole: false,
+        widgets: false,
     });
     assert!(
         events

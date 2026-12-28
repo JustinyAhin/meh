@@ -1,10 +1,14 @@
-use super::{API, MAX_PAGES, SINCE_DATABASE, SINCE_PAGES, Said, command};
+use super::{
+    API, MAX_PAGES, MAX_WIDGET_TOOL_NAME, MAX_WIDGETS, SINCE_DATABASE, SINCE_PAGES, SINCE_WIDGETS,
+    Said, command,
+};
 use crate::schema::{also, written};
 use serde_json::{Value, json};
 
 const SINCE_A_SCHEMA: u32 = 16;
 const NOT_BLANK: &str = r"\S";
 const NAME: &str = "^[a-z0-9-]{1,40}$";
+const WIDGET_TOOL: &str = "^[A-Za-z0-9_][A-Za-z0-9._:/-]{0,127}$";
 const PLAIN: &str = r"^[!#-\[\]-~]+$";
 const POINTER: &str = r"^/[!#-\[\]-~]*$";
 const WORD: &str = "^(Basic )?(?![Bb][Aa][Ss][Ii][Cc]$)[A-Za-z0-9-]{1,40}$";
@@ -76,6 +80,8 @@ pub fn schema() -> Value {
     );
     let has_pages = has("pages", json!({"type": "object", "minProperties": 1}));
     let needs_pages_api = has("api", json!({"minimum": SINCE_PAGES}));
+    let has_widgets = has("widgets", json!({"type": "array", "minItems": 1}));
+    let needs_widgets_api = has("api", json!({"minimum": SINCE_WIDGETS}));
     let has_database = has("scopes", has("database", json!({"const": true})));
     let needs_database_api = has("api", json!({"minimum": SINCE_DATABASE}));
     let has_an_account = has("account", there.clone());
@@ -88,6 +94,7 @@ pub fn schema() -> Value {
             needs(its_account.clone(), has_an_account.clone()),
             needs(pages_account.clone(), has_an_account),
             needs(has_pages, needs_pages_api),
+            needs(has_widgets, needs_widgets_api),
             needs(has_database.clone(), needs_database_api),
             needs(has_database, json!({"anyOf": [its_account, pages_account]})),
         ]}),
@@ -114,6 +121,17 @@ pub fn schema() -> Value {
                         {"$ref": "#/definitions/Page"},
                         has("name", json!({"pattern": NOT_BLANK})),
                     ]
+                }
+            }),
+        ),
+        (
+            "Ours/properties/widgets",
+            json!({
+                "maxItems": MAX_WIDGETS,
+                "uniqueItems": true,
+                "items": {
+                    "pattern": WIDGET_TOOL,
+                    "maxLength": MAX_WIDGET_TOOL_NAME
                 }
             }),
         ),

@@ -23,5 +23,5 @@ export const stepOf = ({ toolCallId, toolName, args = {}, result, isError }, sta
     if (part.type === 'image') return [{ type: 'image', mime: part.mimeType, data: { base64: part.data } }];
     return [];
   }),
-  ...(toolName in KINDS ? {} : { tool: named(toolName) }),
+  ...(toolName in KINDS ? {} : { tool: named(toolName), ...(args && typeof args === 'object' ? { input: args } : {}) }),
 });

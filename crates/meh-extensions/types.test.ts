@@ -37,6 +37,11 @@ extension({ settings: { render: () => start }, page: ofAProject });
 extension({ settings: { render: () => start }, page: { render: async (project) => ui.text(`${(await project.threads()).length}`) } });
 extension({ page: { render: async (project) => ui.text(`${(await project.threads()).length}`) } });
 export const onlySettings: Extension = extension({ settings: { render: () => start } });
+export const onlyWidgets: Extension = extension({
+  widgets: {
+    get_issue: (step) => (step.status === "done" ? ui.column(ui.heading(step.tool), ui.text("ok")) : undefined),
+  },
+});
 extension<Account>({ page: { render: async ({ account, get }) => ui.text(account.signed_in ? await get<string>("https://acme.dev/me") : "") } });
 extension<Account>({ settings: { render: () => start }, page: { render: async (its) => ui.text(await its.get<string>("https://acme.dev/me")) } });
 // @ts-expect-error

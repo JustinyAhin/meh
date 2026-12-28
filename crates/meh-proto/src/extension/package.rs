@@ -136,6 +136,9 @@ impl Package {
         if has_service && ours.api < SINCE_ACCOUNTS {
             return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
         }
+        if !ours.widgets.is_empty() && self.server()?.is_none() {
+            return Err(format!("{MANIFEST}: widgets needs a server in {SERVERS}"));
+        }
         if self.view.is_some() {
             ours.check_html_scope(VIEW)?;
         }

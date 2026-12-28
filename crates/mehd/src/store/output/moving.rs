@@ -106,6 +106,14 @@ fn ready((seq, was): &(u64, String)) -> Option<ReadyStep> {
     for name in ["subject", "brief"] {
         stored[name].clone_from(&left[name]);
     }
+    if let Some(mcp) = stored.get_mut("mcp").and_then(Value::as_object_mut)
+        && left
+            .get("mcp")
+            .and_then(|value| value.get("input"))
+            .is_none()
+    {
+        mcp.remove("input");
+    }
     let changed = printed.changed();
     for (at, block) in left["result"].as_array().into_iter().flatten().enumerate() {
         for name in ["text", "value"] {

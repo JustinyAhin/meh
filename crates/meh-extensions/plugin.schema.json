@@ -634,6 +634,29 @@
         {
           "if": {
             "properties": {
+              "widgets": {
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "widgets"
+            ]
+          },
+          "then": {
+            "properties": {
+              "api": {
+                "minimum": 20
+              }
+            },
+            "required": [
+              "api"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
               "scopes": {
                 "properties": {
                   "database": {
@@ -738,7 +761,7 @@
         },
         "api": {
           "format": "uint32",
-          "maximum": 19,
+          "maximum": 20,
           "minimum": 16,
           "type": "integer"
         },
@@ -815,6 +838,16 @@
               "type": "null"
             }
           ]
+        },
+        "widgets": {
+          "default": [],
+          "items": {
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._:/-]{0,127}$"
+          },
+          "maxItems": 32,
+          "type": "array",
+          "uniqueItems": true
         }
       },
       "required": [

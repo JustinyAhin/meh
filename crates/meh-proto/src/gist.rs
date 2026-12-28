@@ -335,6 +335,7 @@ mod tests {
             tool: None,
             brief: None,
             about: None,
+            mcp: None,
         };
         assert_eq!(
             step(&running("cargo test \\\n  -p auth")).as_deref(),

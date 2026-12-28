@@ -351,7 +351,7 @@ async fn ours_draw_the_same_in_an_older_engine() {
 }
 
 #[tokio::test]
-async fn bundled_sentry_downgrades_cleanly_to_api_8_17_and_18() {
+async fn bundled_sentry_downgrades_cleanly_to_api_8_17_18_and_19() {
     let empty = async |ask| {
         Ok(match ask {
             Ask::Account(OfAccount::Get { .. }) => {
@@ -375,22 +375,30 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_and_18() {
     };
     let expected = shown(&current).await;
 
-    for api in [KNOWN_TO_0_2_0, 17, 18] {
+    for api in [KNOWN_TO_0_2_0, 17, 18, 19] {
         let projected = kept.as_known_to(api).unwrap();
         assert!(projected.is_known_to(api), "api {api}");
         let ours = extension::ours_in(&projected.manifest).unwrap();
-        assert!(ours.pages.is_empty(), "api {api}");
+        assert!(ours.widgets.is_empty(), "api {api}");
         assert!(ours.page_of_its_account().is_some(), "api {api}");
         assert!(ours.settings.is_some(), "api {api}");
         assert!(projected.service.is_some(), "api {api}");
         let downgraded = kept.package_known_to(api).unwrap();
-        if api == 17 {
+        if api == 19 {
+            assert!(!ours.pages.is_empty());
+            assert!(ours.scopes.database);
+            assert!(!downgraded.migrations.is_empty());
+            assert!(!ours.commands.is_empty());
+        } else if api == 17 {
+            assert!(ours.pages.is_empty());
             assert!(downgraded.view.is_none());
             assert!(!ours.scopes.html && !ours.scopes.database);
             assert!(!ours.commands.is_empty());
         } else if api == 18 {
+            assert!(ours.pages.is_empty());
             assert!(!ours.commands.is_empty());
         } else {
+            assert!(ours.pages.is_empty());
             assert!(downgraded.view.is_none());
             assert!(ours.is_in_the_old_shape());
         }

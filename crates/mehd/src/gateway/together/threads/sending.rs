@@ -231,6 +231,7 @@ async fn is_settled_already(
             after,
             limit: Some(PAGE),
             whole: false,
+            widgets: false,
         };
         let page = list_events(gateway.clone(), writer.clone(), asked).await?;
         let Some(last) = page.items.last() else { break };

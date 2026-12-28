@@ -5,7 +5,7 @@
   "homepage": "https://meh.tools/docs/extensions/sentry/",
   "extensions": {
     "tools.meh": {
-      "api": 19,
+      "api": 20,
       "name": "Sentry",
       "icon": "sentry",
       "display": { "experimental": true },
@@ -15,6 +15,7 @@
         "traces": { "name": "Traces", "icon": "activity", "of": "account" }
       },
       "settings": { "writes": true, "exports": "sentry" },
+      "widgets": ["get_issue_details", "search_issues", "get_trace_details"],
       "account": {
         "authorize": "https://sentry.io/oauth/authorize/",
         "token": "https://sentry.io/oauth/token/",

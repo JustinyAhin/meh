@@ -1264,6 +1264,7 @@ mod tests {
             tool: Some("write_file".into()),
             brief: None,
             about: None,
+            mcp: None,
         });
         store.append(thread, 10, step).unwrap();
         assert!(store.names(thread, edited).unwrap());

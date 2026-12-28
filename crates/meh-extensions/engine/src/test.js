@@ -320,11 +320,16 @@
     const { glance, names } = await asks({ does: "glance", part: "page", page, db: db_id }, given, stack);
     return named(glance, names) ?? undefined;
   };
+  const widgets = async (step, stack) => {
+    const { widget } = await asks({ does: "widget", step }, undefined, stack);
+    return widget ?? undefined;
+  };
   const render = {
     panel: renders("panel"),
     page: ({ at, page, ...given }) => waits(draws("page", given, at, place(), NOTHING, undefined, page)),
     settings: (given) => waits(draws("settings", given, undefined, place())),
     glance: (given) => waits(glances(given, place())),
+    widget: (step) => waits(widgets(step, place())),
   };
 
   const test = (name, run) => void tests.push({ name: String(name), run });

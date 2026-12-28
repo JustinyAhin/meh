@@ -775,6 +775,7 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
                 tool: Some("write_file".into()),
                 brief: None,
                 about: None,
+                mcp: None,
             }),
         )
         .await
