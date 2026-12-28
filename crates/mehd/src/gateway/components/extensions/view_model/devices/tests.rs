@@ -99,31 +99,31 @@ impl Bench {
     }
 
     fn list(&self) -> String {
-        let says = in_the_list(&self.index, Self::id());
-        says.map(|its| drawn(&its)).unwrap_or_default()
+        let status = list_status(&self.index, Self::id());
+        status.map(|status| drawn(&status)).unwrap_or_default()
     }
 
-    fn shown(&self) -> shown::Where {
-        let its = Where::of(&self.index, Self::id()).unwrap();
-        its.shown(Self::id(), true)
+    fn wire_placement(&self) -> shown::Where {
+        let placement = DevicePlacement::for_extension(&self.index, Self::id()).unwrap();
+        placement.into_wire(Self::id(), true)
     }
 
     fn rows(&self) -> Vec<String> {
-        let its = Where::of(&self.index, Self::id()).unwrap();
-        let rows = its.devices.iter().map(|its| {
-            let tick = match its.ticked {
+        let placement = DevicePlacement::for_extension(&self.index, Self::id()).unwrap();
+        let rows = placement.devices.iter().map(|device| {
+            let tick = match device.selected {
                 Some(true) => "[x]",
                 Some(false) => "[ ]",
                 None => "",
             };
-            let does = match its.does {
-                Does::Nothing => "",
-                Does::SetUp => "(Set up)",
-                Does::Open(_) => "(Open)",
-                Does::CheckAgain => "(Check)",
-                Does::Install(_) => "(Try again)",
+            let action = match device.action {
+                DeviceAction::None => "",
+                DeviceAction::SetUp => "(Set up)",
+                DeviceAction::Open(_) => "(Open)",
+                DeviceAction::CheckAgain => "(Check)",
+                DeviceAction::Install(_) => "(Try again)",
             };
-            let all = [tick, &its.name, &drawn(&its.says), does];
+            let all = [tick, &device.name, &drawn(&device.status), action];
             let all = all.into_iter().filter(|part| !part.is_empty());
             all.collect::<Vec<_>>().join(" ")
         });
@@ -171,19 +171,23 @@ fn one_for_a_mac_can_be_picked_only_where_it_could_run() {
     ];
     let bench = Bench::of(ours.clone(), &devices);
     assert_eq!(bench.rows(), ["[x] mini Ready", "atlas Needs a Mac"]);
-    let why_nowhere = |bench: &Bench| Where::of(&bench.index, Bench::id()).unwrap().why_nowhere;
-    assert_eq!(why_nowhere(&bench), None);
-    assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::Done);
+    let unavailable_reason = |bench: &Bench| {
+        DevicePlacement::for_extension(&bench.index, Bench::id())
+            .unwrap()
+            .unavailable_reason
+    };
+    assert_eq!(unavailable_reason(&bench), None);
+    assert_eq!(post_add_step(&bench.index, Bench::id()), OnceAdded::Done);
     let bench = Bench::of(ours, &devices[..1]);
     assert_eq!(bench.list(), "Needs a Mac");
-    assert_eq!(why_nowhere(&bench).as_deref(), Some("Needs a Mac"));
+    assert_eq!(unavailable_reason(&bench).as_deref(), Some("Needs a Mac"));
 }
 
 #[test]
 fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
     let is = |works: Works| {
         let bench = Bench::new(&[("atlas", "linux", works)]);
-        once_added(&bench.index, Bench::id())
+        post_add_step(&bench.index, Bench::id())
     };
     assert_eq!(is(Works::Unknown), OnceAdded::Waits);
     assert_eq!(is(Works::READY), OnceAdded::Done);
@@ -191,7 +195,7 @@ fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
     let mut away = Bench::new(&[("atlas", "linux", Works::Unknown)]);
     let atlas = away.device("atlas");
     away.index.workers.get_mut(&atlas).unwrap().online = false;
-    let when_away = once_added(&away.index, Bench::id());
+    let when_away = post_add_step(&away.index, Bench::id());
     assert_eq!(when_away, OnceAdded::Done, "nobody can tell now");
 }
 
@@ -204,10 +208,10 @@ fn one_thats_known_before_the_gateway_says_how_it_is_is_waited_for() {
     for devices in [&devices[..1], &devices[..]] {
         let mut bench = Bench::new(devices);
         bench.index.states = Some(States::default());
-        let just_added = once_added(&bench.index, Bench::id());
+        let just_added = post_add_step(&bench.index, Bench::id());
         assert_eq!(just_added, OnceAdded::Waits);
         bench.index.states = Some(States::of(&bench.index, 1));
-        let once_told = once_added(&bench.index, Bench::id());
+        let once_told = post_add_step(&bench.index, Bench::id());
         assert_ne!(once_told, OnceAdded::Done);
     }
 }
@@ -225,9 +229,9 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
         "[x] mini Needs a wheel (Check)",
     ];
     assert_eq!(bench.rows(), quiet);
-    assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::SetsUp);
-    assert!(works_somewhere(&bench.index, Bench::id()));
-    let could = |bench: &Bench| bench.shown().could_set_up();
+    assert_eq!(post_add_step(&bench.index, Bench::id()), OnceAdded::SetsUp);
+    assert!(is_usable(&bench.index, Bench::id()));
+    let could = |bench: &Bench| bench.wire_placement().could_set_up();
     assert!(could(&bench));
     bench.only(&["atlas", "mini"]);
     assert!(!could(&bench), "an agent can't do what's left");
@@ -241,13 +245,13 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
     assert_eq!(bench.list(), "! Needs setup");
 
     let waiting = |bench: &Bench| {
-        let its = bench.shown();
-        let names = its.wait_for_you().map(|its| its.name.clone());
+        let placement = bench.wire_placement();
+        let names = placement.wait_for_you().map(|device| device.name.clone());
         names.collect::<Vec<_>>()
     };
     assert_eq!(waiting(&bench), ["forge"], "nothing to do on the others");
-    let its = Where::of(&bench.index, Bench::id()).unwrap();
-    let for_a_phone = its.shown(Bench::id(), false);
+    let placement = DevicePlacement::for_extension(&bench.index, Bench::id()).unwrap();
+    let for_a_phone = placement.into_wire(Bench::id(), false);
     let mut forge = for_a_phone.wait_for_you();
     assert!(forge.next().unwrap().button.is_none(), "it only sees it");
     assert_eq!(forge.next(), None);
@@ -269,10 +273,10 @@ fn one_that_works_but_could_be_better_says_so_quietly() {
     ];
     assert_eq!(bench.rows(), rows);
     assert_eq!(bench.list(), "");
-    assert!(works_somewhere(&bench.index, Bench::id()));
+    assert!(is_usable(&bench.index, Bench::id()));
 
     let alone = Bench::new(&[("atlas", "linux", slow(an_agent_can()))]);
-    assert_eq!(once_added(&alone.index, Bench::id()), OnceAdded::SetsUp);
+    assert_eq!(post_add_step(&alone.index, Bench::id()), OnceAdded::SetsUp);
 }
 
 #[test]
@@ -294,7 +298,10 @@ fn a_check_that_failed_says_so_and_one_thats_away_is_quiet() {
     ];
     assert_eq!(bench.rows(), rows);
     assert_eq!(bench.list(), "");
-    assert!(!bench.shown().could_set_up(), "nobody is there to do it");
+    assert!(
+        !bench.wire_placement().could_set_up(),
+        "nobody is there to do it"
+    );
 }
 
 #[test]
@@ -306,33 +313,33 @@ fn every_tag_of_a_device_can_be_picked_but_not_an_extensions_own() {
     bench.index.workers.get_mut(&atlas).unwrap().tags = ["linux".to_owned()].into();
     let own = &mut bench.index.workers.get_mut(&atlas).unwrap().tags;
     own.insert("phone:ready".to_owned());
-    let its = Where::of(&bench.index, Bench::id()).unwrap();
-    assert_eq!(its.tags, ["gpu", "linux"].map(str::to_owned).into());
+    let placement = DevicePlacement::for_extension(&bench.index, Bench::id()).unwrap();
+    assert_eq!(placement.tags, ["gpu", "linux"].map(str::to_owned).into());
 }
 
 #[test]
 fn right_after_its_added_it_checks_then_works_or_says_what_it_needs() {
     let lacks = || missing("Xcode", an_agent_can());
-    let since = |bench: &Bench| since_added(&bench.index, Bench::id());
+    let status = |bench: &Bench| post_install_status(&bench.index, Bench::id());
     let mut bench = Bench::new(&[("mini", "macos", lacks())]);
-    let needs = |words: &str| SinceAdded::NeedsYou(words.to_owned());
+    let needs = |words: &str| PostInstallStatus::NeedsYou(words.to_owned());
     let mini = bench.device("mini");
-    assert_eq!(since(&bench), needs("Needs Xcode"));
+    assert_eq!(status(&bench), needs("Needs Xcode"));
 
-    let its = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
-    let checked = its.checked.replace([].into());
-    assert_eq!(since(&bench), SinceAdded::Checking);
-    let its = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
-    its.checked = checked;
-    let there = its.checked.as_mut().unwrap().get_mut(PHONE).unwrap();
+    let ext = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
+    let checked = ext.checked.replace([].into());
+    assert_eq!(status(&bench), PostInstallStatus::Checking);
+    let ext = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
+    ext.checked = checked;
+    let there = ext.checked.as_mut().unwrap().get_mut(PHONE).unwrap();
     there.works = Works::READY;
-    assert_eq!(since(&bench), SinceAdded::Works);
+    assert_eq!(status(&bench), PostInstallStatus::Done);
 
     let both = Bench::new(&[("mini", "macos", lacks()), ("studio", "macos", lacks())]);
-    assert_eq!(since(&both), needs("Needs setup"));
+    assert_eq!(status(&both), needs("Needs setup"));
     let one = Bench::new(&[
         ("mini", "macos", lacks()),
         ("studio", "macos", Works::READY),
     ]);
-    assert_eq!(since(&one), SinceAdded::Works);
+    assert_eq!(status(&one), PostInstallStatus::Done);
 }

@@ -45,8 +45,8 @@ fn running(offer: Offer) -> Offer {
     }
 }
 
-fn shown(index: &Index, offers: Vec<(Offer, Yours)>) -> Shown {
-    Shown::with(index.all_shown_of_extensions(), offers, vec![], true)
+fn view_model(index: &Index, offers: Vec<(Offer, Yours)>) -> ExtensionViewModel {
+    ExtensionViewModel::with_offers(index.all_shown_of_extensions(), offers, vec![], true)
 }
 
 fn keeps(index: &mut Index, id: &str, kept: Kept) {
@@ -64,18 +64,24 @@ fn names(list: &Extensions, title: &str) -> Vec<String> {
 fn each_one_from_meh_is_listed_with_its_like() {
     let mut listed = BTreeSet::new();
     for (kind, all) in [
-        (Kind::Agent, &["antigravity", "claude", "codex", "pi"][..]),
-        (Kind::Provider, &["opencode-go", "openrouter", "vercel"]),
-        (Kind::Service, &["github", "sentry"]),
         (
-            Kind::Tool,
+            ExtensionKind::Agent,
+            &["antigravity", "claude", "codex", "pi"][..],
+        ),
+        (
+            ExtensionKind::Provider,
+            &["opencode-go", "openrouter", "vercel"],
+        ),
+        (ExtensionKind::Service, &["github", "sentry"]),
+        (
+            ExtensionKind::Tool,
             &["android-emulator", "blender", "browser", "ios-simulator"],
         ),
-        (Kind::Panel, &["changes", "files", "graph"]),
+        (ExtensionKind::Panel, &["changes", "files", "graph"]),
     ] {
         for name in all {
             let ours = ours_in(meh_bundle::manifest(name)).unwrap();
-            assert_eq!(Kind::of(&ours), kind, "{name}");
+            assert_eq!(ExtensionKind::from_manifest(&ours), kind, "{name}");
             listed.insert(*name);
         }
     }
@@ -91,7 +97,7 @@ fn whats_to_add_is_what_you_dont_have_by_name() {
         named("own:toy", "Toy", Yours::Current),
         named("codex", "Codex", Yours::Nothing),
     ];
-    let listed = shown(&Index::default(), offers).list();
+    let listed = view_model(&Index::default(), offers).list();
     assert_eq!(names(&listed, "More to add"), ["Codex", "Files", "web"]);
 }
 
@@ -103,7 +109,7 @@ fn an_update_is_shown_until_you_have_it_and_if_it_can_be_said_what_it_wants() {
         let kept = Kept::without_files(&Package::new("{}", ""));
         keeps(&mut index, "own:toy", kept);
         let offer = offer("own:toy", &json!({"api": api, "scopes": scopes}));
-        let list = shown(&index, vec![(offer, yours)]).list();
+        let list = view_model(&index, vec![(offer, yours)]).list();
         assert!(names(&list, "More to add").is_empty());
         list.row("own:toy").unwrap().update == Some(Update::Ready)
     };
@@ -130,7 +136,7 @@ fn updating_all_asks_once_for_those_that_want_more() {
     };
     let all = |of: &[(&str, bool)]| {
         let offers = of.iter().map(|(id, more)| update(id, *more)).collect();
-        shown(&index, offers).list().update_all
+        view_model(&index, offers).list().update_all
     };
     let takes = |button: &Button| {
         let all = button.does.adds().iter();
@@ -175,7 +181,7 @@ fn whats_recommended_is_in_the_gateways_order_and_can_run_somewhere() {
             of("own:web", None),
         ];
         let recommended = ids.map(str::to_owned).into();
-        Shown::with(index.all_shown_of_extensions(), offers, recommended, true)
+        ExtensionViewModel::with_offers(index.all_shown_of_extensions(), offers, recommended, true)
             .list()
             .to_start_with
     };
@@ -210,20 +216,20 @@ fn whats_recommended_is_in_the_gateways_order_and_can_run_somewhere() {
 fn it_names_what_isnt_sandboxed() {
     let offered = |name: &str, runs_on: Option<&str>| {
         let ours = json!({"api": 11, "name": name, "server": {"runs_on": runs_on}});
-        Offered::of(offer("own:toy", &ours), Yours::Nothing)
+        OfferEntry::new(offer("own:toy", &ours), Yours::Nothing)
     };
     let (browser, phone) = (offered("Browser", None), offered("Phone", Some("host")));
     let tablet = offered("Tablet", Some("host"));
     assert_eq!(
-        what_they_may(&[&browser]),
+        onboarding_permissions_note(&[&browser]),
         "It runs a program on your devices."
     );
     assert_eq!(
-        what_they_may(&[&browser, &phone, &tablet]),
+        onboarding_permissions_note(&[&browser, &phone, &tablet]),
         "Each runs a program on your devices. Apps in Phone and Tablet aren't sandboxed."
     );
     assert_eq!(
-        what_they_may(&[&phone]),
+        onboarding_permissions_note(&[&phone]),
         "It runs a program on your devices. Apps in Phone aren't sandboxed."
     );
 }
@@ -239,32 +245,46 @@ fn one_that_doesnt_work_is_still_known_by_its_name_and_says_what_it_needs() {
         .package
     };
     let asks_sentry = json!({"ask": ["mcp.sentry.dev"]});
-    for (id, package, name, stands) in [
-        ("own:bad", Package::new("{", ""), "bad", Stands::Broken),
+    for (id, package, name, compatibility) in [
+        (
+            "own:bad",
+            Package::new("{", ""),
+            "bad",
+            Compatibility::Invalid,
+        ),
         (
             "own:errors",
             toy("Sentry", 11, asks_sentry),
             "Sentry",
-            Stands::Broken,
+            Compatibility::Invalid,
         ),
-        ("own:toy", toy("Toy", 11, json!({})), "Toy", Stands::Works),
+        (
+            "own:toy",
+            toy("Toy", 11, json!({})),
+            "Toy",
+            Compatibility::Compatible,
+        ),
         (
             "own:newer",
             toy("Newer", API + 1, json!({})),
             "Newer",
-            Stands::NeedsANewerMeh,
+            Compatibility::NeedsNewerMeh,
         ),
     ] {
-        let listed = Listed::of(id, &Kept::without_files(&package));
-        assert_eq!((&*listed.name, listed.stands), (name, stands), "{id}");
+        let summary = ExtensionSummary::from_kept(id, &Kept::without_files(&package));
+        assert_eq!(
+            (&*summary.name, summary.compatibility),
+            (name, compatibility),
+            "{id}"
+        );
     }
 }
 
 #[tokio::test]
 async fn githubs_page_offers_auto_fix_and_others_offer_nothing() {
     let index = busy().await;
-    let shown = shown(&index, vec![]);
-    let options = |id: &str| shown.page(id.parse().unwrap()).unwrap().options;
+    let model = view_model(&index, vec![]);
+    let options = |id: &str| model.page(id.parse().unwrap()).unwrap().options;
     let its: Vec<_> = options(GITHUB).into_iter().map(|its| its.option).collect();
     assert_eq!(its, [AUTO_FIX]);
     assert_eq!(options("sentry"), []);
@@ -344,7 +364,7 @@ fn offered(index: &Index) -> Vec<(Offer, Yours)> {
 fn says_the_same_from_its_part(what: &str, index: &Index) {
     let shows = |part: Index| {
         let recommended = meh_bundle::names().map(str::to_owned).collect();
-        Shown::with(part, offered(index), recommended, true)
+        ExtensionViewModel::with_offers(part, offered(index), recommended, true)
     };
     let whole = shows(index.clone());
     let part = shows(index.all_shown_of_extensions());
@@ -360,7 +380,8 @@ fn says_the_same_from_its_part(what: &str, index: &Index) {
 async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
     let index = busy().await;
     let removal = |index: &Index| {
-        let page = Shown::with(index.clone(), vec![], vec![], true).page("claude".parse().unwrap());
+        let page = ExtensionViewModel::with_offers(index.clone(), vec![], vec![], true)
+            .page("claude".parse().unwrap());
         let asks = page.unwrap().buttons.pop().unwrap().asks;
         asks.unwrap().text
     };
@@ -442,12 +463,12 @@ async fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
 #[tokio::test]
 async fn a_newer_command_is_offered_where_it_comes_from() {
     let mut index = busy().await;
-    let says = |index: &Index, may_change: bool| {
-        let shown = Shown::with(index.clone(), vec![], vec![], may_change);
-        let list = shown.list();
+    let says = |index: &Index, can_manage: bool| {
+        let model = ExtensionViewModel::with_offers(index.clone(), vec![], vec![], can_manage);
+        let list = model.list();
         let mut rows = list.sections.iter().flat_map(|its| &its.rows);
         let has_one = rows.any(|row| row.update.is_some());
-        let page = shown.page("sentry".parse().unwrap()).unwrap();
+        let page = model.page("sentry".parse().unwrap()).unwrap();
         let mut gets = page.gets.into_iter();
         let its = gets.find(|its| its.line.words.contains("sentry command"));
         let its = its.unwrap();
@@ -478,17 +499,17 @@ fn removing_a_repository_names_its_extensions_and_accounts_for_its_skills() {
         });
         keeps(&mut index, &id, kept);
     }
-    let mut it = shown(&index, vec![]);
-    it.skills.insert("acme/tools".into(), 2);
-    let row = it.repositories().remove(0);
+    let mut model = view_model(&index, vec![]);
+    model.skills.insert("acme/tools".into(), 2);
+    let row = model.repository_items().remove(0);
     let asks = row.remove.unwrap().asks.unwrap();
     assert!(
         asks.text.starts_with("Box, Toy and its skills"),
         "{}",
         asks.text
     );
-    it.may_change = false;
-    let list = it.list();
+    model.can_manage = false;
+    let list = model.list();
     assert!(!list.can_add_repository);
     assert!(list.repositories[0].remove.is_none());
 }

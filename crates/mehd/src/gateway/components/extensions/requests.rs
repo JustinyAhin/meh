@@ -4,9 +4,8 @@ use super::{
     keeping::{CHANGED, add, refused},
     mark_of_the_one_kept,
     offers::{self, recommended},
-    repositories,
-    shown::{Agreed, Shown},
-    store, validate_package_migrations,
+    repositories, store, validate_package_migrations,
+    view_model::{ApprovalOutcome, ExtensionViewModel},
 };
 use crate::gateway::{
     Gateway, Keep, Result, View,
@@ -73,13 +72,13 @@ impl DeviceRelay for CheckExtension {
 }
 
 pub async fn get_extensions(gateway: Gateway, by: Caller, _: GetExtensions) -> Result<Extensions> {
-    gateway.with(|core| Ok(Shown::of_all(&core.view(), &by).list()))
+    gateway.with(|core| Ok(ExtensionViewModel::for_all(&core.view(), &by).list()))
 }
 
 pub async fn get_extension(gateway: Gateway, by: Caller, asked: GetExtension) -> Result<Page> {
     gateway.with(|core| {
         let id = asked.extension;
-        let page = Shown::of_one(&core.view(), &by, id.as_str()).page(id);
+        let page = ExtensionViewModel::for_one(&core.view(), &by, id.as_str()).page(id);
         Ok(page.ok_or(CantSet::Gone("extension"))?)
     })
 }
@@ -152,12 +151,12 @@ pub async fn add_extension(
             .map_err(|why| refused(&why))?;
     }
     gateway.with(|core| {
-        let agreed = core.act(&caller, Keep::ForSure, |step| add(step, asked))?;
-        if agreed == Agreed::Yes {
+        let outcome = core.act(&caller, Keep::ForSure, |step| add(step, asked))?;
+        if outcome == ApprovalOutcome::Accepted {
             return Ok(None);
         }
-        let another =
-            Shown::of_one(&core.view(), &caller, &extension).another(&extension, Origin::Meh);
+        let another = ExtensionViewModel::for_one(&core.view(), &caller, &extension)
+            .refreshed_prompt(&extension, Origin::Meh);
         another.map(Some).ok_or_else(|| refused(CHANGED))
     })
 }
@@ -202,8 +201,8 @@ fn another_from_repository(
     caller: &Caller,
     asked: &AddFromRepository,
 ) -> Result<Option<Another>> {
-    let shown = Shown::of_one(view, caller, &asked.extension);
-    let another = shown.another(&asked.extension, Origin::Repository(asked.repository));
+    let model = ExtensionViewModel::for_one(view, caller, &asked.extension);
+    let another = model.refreshed_prompt(&asked.extension, Origin::Repository(asked.repository));
     another.map(Some).ok_or_else(|| refused(CHANGED))
 }
 

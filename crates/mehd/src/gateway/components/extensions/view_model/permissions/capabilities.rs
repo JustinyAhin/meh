@@ -1,4 +1,4 @@
-use super::{Works, and, line};
+use super::{AgentCapabilities, append_detail, permission_line};
 use meh_link::{agent_words::shown_with, api::permissions::Line, shared::State};
 use meh_proto::{
     extension::{Brings, Needs, Tools},
@@ -6,42 +6,45 @@ use meh_proto::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Gain {
+pub enum Capability {
     Agent,
     Provider,
     Plan(Harness, Option<Site>),
-    Tools { server: String, runs: Runs },
+    Tools {
+        server: String,
+        location: ServerLocation,
+    },
     Screens,
     Panel,
     Page,
-    PageOfAccount,
+    AccountPage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Runs {
-    Everywhere,
-    OnAMac,
-    At(String),
+pub enum ServerLocation {
+    AnyDevice,
+    MacOnly,
+    RemoteHost(String),
 }
 
-impl Runs {
-    fn words(&self) -> String {
+impl ServerLocation {
+    fn description(&self) -> String {
         match self {
-            Self::Everywhere => "on your devices".to_owned(),
-            Self::OnAMac => "only on a Mac".to_owned(),
-            Self::At(host) => format!("at {host}"),
+            Self::AnyDevice => "on your devices".to_owned(),
+            Self::MacOnly => "only on a Mac".to_owned(),
+            Self::RemoteHost(host) => format!("at {host}"),
         }
     }
 }
 
-impl Gain {
-    pub fn plan_of(its: &Works) -> Option<Self> {
-        let Works { agent, ways, .. } = its;
+impl Capability {
+    pub fn plan_for(agent: &AgentCapabilities) -> Option<Self> {
+        let AgentCapabilities { harness, ways, .. } = agent;
         ways.has_its_own_sign_in()
-            .then_some(Self::Plan(*agent, ways.site.clone()))
+            .then_some(Self::Plan(*harness, ways.site.clone()))
     }
 
-    pub fn all(brings: Brings, needs: Option<Needs>) -> Vec<Self> {
+    pub fn from_brings(brings: Brings, platform: Option<Needs>) -> Vec<Self> {
         let Brings {
             agent,
             provider,
@@ -53,10 +56,10 @@ impl Gain {
         } = brings;
         let tools = tools.map(|Tools { server, host }| Self::Tools {
             server,
-            runs: match (host, needs) {
-                (Some(host), _) => Runs::At(host),
-                (None, Some(Needs::Mac)) => Runs::OnAMac,
-                (None, None) => Runs::Everywhere,
+            location: match (host, platform) {
+                (Some(host), _) => ServerLocation::RemoteHost(host),
+                (None, Some(Needs::Mac)) => ServerLocation::MacOnly,
+                (None, None) => ServerLocation::AnyDevice,
             },
         });
         let agent = agent.then_some(Self::Agent);
@@ -65,15 +68,15 @@ impl Gain {
         all.extend(screens.then_some(Self::Screens));
         all.extend(panel.then_some(Self::Panel));
         all.extend(page.then_some(Self::Page));
-        all.extend(page_of_account.then_some(Self::PageOfAccount));
+        all.extend(page_of_account.then_some(Self::AccountPage));
         all
     }
 }
 
-impl Gain {
-    pub(super) fn says(&self, state: &State) -> Line {
-        let (icon, words, more) = match self {
-            Self::Agent => return line("bot", "An agent"),
+impl Capability {
+    pub(super) fn to_line(&self, state: &State) -> Line {
+        let (icon, words, detail) = match self {
+            Self::Agent => return permission_line("bot", "An agent"),
             Self::Provider => (
                 "key",
                 "A way to pay",
@@ -81,12 +84,15 @@ impl Gain {
             ),
             Self::Plan(agent, site) => {
                 let plan = shown_with(state, *agent, site.clone()).own_plan.name;
-                let says = line("key", format!("Your {plan}"));
-                return and(says, format!("Only in {}", agent.name()));
+                let line = permission_line("key", format!("Your {plan}"));
+                return append_detail(line, format!("Only in {}", agent.name()));
             }
-            Self::Tools { server, runs } => {
-                let says = line("wrench", "Tools for your agents");
-                return and(says, format!("The MCP server {server}, {}", runs.words()));
+            Self::Tools { server, location } => {
+                let line = permission_line("wrench", "Tools for your agents");
+                return append_detail(
+                    line,
+                    format!("The MCP server {server}, {}", location.description()),
+                );
             }
             Self::Screens => (
                 "app-window",
@@ -95,9 +101,9 @@ impl Gain {
             ),
             Self::Panel => ("panel-right", "A panel", "Beside each thread"),
             Self::Page => ("layout-dashboard", "A page", "For each project"),
-            Self::PageOfAccount => ("layout-dashboard", "A page", "Across all your projects"),
+            Self::AccountPage => ("layout-dashboard", "A page", "Across all your projects"),
         };
-        and(line(icon, words), more)
+        append_detail(permission_line(icon, words), detail)
     }
 }
 
@@ -106,13 +112,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_thing_you_get_has_a_row_and_tools_say_where_they_run() {
-        let said = |brings: &Brings, needs| {
-            let all = Gain::all(brings.clone(), needs).into_iter();
-            let all = all.map(|it| it.says(&State::default()));
-            all.map(|it| match it.more {
-                Some(more) => format!("{}: {more}", it.words),
-                None => it.words,
+    fn capabilities_render_rows_with_tool_locations() {
+        let describe = |brings: &Brings, platform| {
+            let all = Capability::from_brings(brings.clone(), platform).into_iter();
+            let all = all.map(|item| item.to_line(&State::default()));
+            all.map(|item| match item.more {
+                Some(more) => format!("{}: {more}", item.words),
+                None => item.words,
             })
             .collect::<Vec<_>>()
         };
@@ -138,13 +144,13 @@ mod tests {
             "A page: Across all your projects",
         ];
         assert_eq!(
-            said(&all, Some(Needs::Mac)),
+            describe(&all, Some(Needs::Mac)),
             [&["An agent", pays, mac], &more[..]].concat()
         );
-        assert!(said(&all, None)[2].ends_with("on your devices"));
+        assert!(describe(&all, None)[2].ends_with("on your devices"));
         let tools = tools(Some("mcp.sentry.dev".to_owned()));
-        let far = Brings { tools, ..all };
-        assert!(said(&far, Some(Needs::Mac))[2].ends_with("phone, at mcp.sentry.dev"));
-        assert!(said(&Brings::default(), None).is_empty());
+        let remote = Brings { tools, ..all };
+        assert!(describe(&remote, Some(Needs::Mac))[2].ends_with("phone, at mcp.sentry.dev"));
+        assert!(describe(&Brings::default(), None).is_empty());
     }
 }

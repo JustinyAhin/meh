@@ -2,9 +2,8 @@ use super::{
     Loaded, State,
     databases::live_revisions_from_step,
     offers::{self, Offer},
-    repositories,
-    shown::{Agreed, agreed_to},
-    store,
+    repositories, store,
+    view_model::{ApprovalOutcome, approval_digest},
 };
 use crate::gateway::{GatewayError, Result, Step, StoreError, shared::devices};
 use meh_link::{
@@ -117,7 +116,7 @@ pub(super) fn remove_same_name_from_elsewhere(
     })
 }
 
-pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
+pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<ApprovalOutcome> {
     let agrees_to = asked.agrees_to.as_deref();
     let (extension, mark) = match asked.from {
         ExtensionFrom::Offer { extension, mark } => (extension, mark),
@@ -129,12 +128,12 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
         }
         ExtensionFrom::Tried { package } => return keep_tried(step, package, agrees_to),
     };
-    if agrees_to.is_some_and(|to| to != agreed_to(step.settings(), &extension, &mark)) {
+    if agrees_to.is_some_and(|to| to != approval_digest(step.settings(), &extension, &mark)) {
         let settings = step.settings();
         let is_done = settings.has_on(&extension) && settings.extensions[&extension].mark == mark;
         return Ok(match is_done {
-            true => Agreed::Yes,
-            false => Agreed::ToAnother,
+            true => ApprovalOutcome::Accepted,
+            false => ApprovalOutcome::Stale,
         });
     }
     let state = step.mine::<State>();
@@ -143,7 +142,7 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
     let (offer, yours) = offer.ok_or_else(|| refused("that isn't offered any more. Look again"))?;
     if offer.mark != mark {
         return match agrees_to {
-            Some(_) => Ok(Agreed::ToAnother),
+            Some(_) => Ok(ApprovalOutcome::Stale),
             None => Err(refused(CHANGED)),
         };
     }
@@ -158,13 +157,13 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<Agreed> {
         }
         remove_same_name_from_elsewhere(step, &offer.id, Origin::Meh)?;
         if is_shipped {
-            return add_offered(step, &offer, yours).map(|()| Agreed::Yes);
+            return add_offered(step, &offer, yours).map(|()| ApprovalOutcome::Accepted);
         }
         keep_offered(step, &offer)?;
         turn_on(step, &offer.id)?;
-        return Ok(Agreed::Yes);
+        return Ok(ApprovalOutcome::Accepted);
     }
-    add_offered(step, &offer, yours).map(|()| Agreed::Yes)
+    add_offered(step, &offer, yours).map(|()| ApprovalOutcome::Accepted)
 }
 
 fn add_offered(step: &mut Step, offer: &Offer, yours: Yours) -> Result<()> {
@@ -193,13 +192,17 @@ pub fn is_yours(settings: &shared::State, mark: &str) -> bool {
     })
 }
 
-pub fn keep_tried(step: &mut Step, package: Package, agrees_to: Option<&str>) -> Result<Agreed> {
+pub fn keep_tried(
+    step: &mut Step,
+    package: Package,
+    agrees_to: Option<&str>,
+) -> Result<ApprovalOutcome> {
     package.can_be_yours().map_err(|why| refused(&why))?;
     let name = package.name().map_err(|why| refused(&why))?;
     let extension = own_id(&name);
     let mark = package.mark();
-    if agrees_to.is_some_and(|to| to != agreed_to(step.settings(), &extension, &mark)) {
-        return Ok(Agreed::ToAnother);
+    if agrees_to.is_some_and(|to| to != approval_digest(step.settings(), &extension, &mark)) {
+        return Ok(ApprovalOutcome::Stale);
     }
     let settings = step.settings();
     let from_elsewhere = settings.same_name_from_elsewhere(&extension, Origin::Own);
@@ -214,5 +217,5 @@ pub fn keep_tried(step: &mut Step, package: Package, agrees_to: Option<&str>) ->
     let package = Package { release, ..package };
     keep(step, extension.clone(), package, None)?;
     turn_on(step, &extension)?;
-    Ok(Agreed::Yes)
+    Ok(ApprovalOutcome::Accepted)
 }

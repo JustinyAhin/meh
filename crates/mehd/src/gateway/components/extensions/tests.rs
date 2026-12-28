@@ -5,7 +5,7 @@ mod odd;
 use super::{
     offers::{Offer, yours},
     requests::{add_extension, get_offers, get_package, write_to_account},
-    shown::Wants,
+    view_model::RequestedPermissions,
     *,
 };
 use crate::gateway::{
@@ -977,7 +977,7 @@ fn another_command_is_more_than_it_had() {
     let [one, two] = ["1.2.3", "1.2.4"].map(|version| with_a_command(before.clone(), version));
     let allows = |had: &Package, new: &Package| {
         let [had, new] = [had, new].map(Kept::without_files);
-        Wants::allows(TOY, &had, &new)
+        RequestedPermissions::allows_update(TOY, &had, &new)
     };
     assert!(allows(&one, &one) && allows(&one, &before));
     assert!(!allows(&before, &one) && !allows(&one, &two));

@@ -3,8 +3,8 @@ use super::{
     databases::validate_migrations,
     keeping::{CHANGED, keep, refused, remove_same_name_from_elsewhere, turn_on},
     repositories::{self, ISNT_THERE},
-    shown::{agreed_to, asks_to_install, shown_name},
     store,
+    view_model::{approval_digest, display_name, install_prompt},
 };
 use crate::gateway::{
     Result, Step, View,
@@ -64,7 +64,7 @@ pub fn to_install(
     let mut its = offers.filter(|its| its.id == *extension);
     let its = its.find_map(|its| Some((its.mark, its.source.filter(|its| its.id == *repository)?)));
     let (package, source) = its.ok_or_else(|| refused(ISNT_THERE))?;
-    if package != *mark || agreed_to(settings, extension, mark) != *agrees_to {
+    if package != *mark || approval_digest(settings, extension, mark) != *agrees_to {
         return Ok(ToInstall::Another);
     }
     Ok(ToInstall::Now(InstallExtension {
@@ -80,7 +80,7 @@ impl InstallExtension {
     }
 
     fn basis(&self, state: &State, settings: &shared::State) -> String {
-        let has = agreed_to(settings, &self.extension, &self.package);
+        let has = approval_digest(settings, &self.extension, &self.package);
         let catalogs = state.catalogs.iter();
         let named = catalogs.filter(|(_, its)| its.id == self.source.id);
         let listed = named.map(|(name, _)| {
@@ -106,7 +106,7 @@ impl GuardedAction for InstallExtension {
         if has_it(settings, &self.extension, &self.package, self.origin()) {
             return Err(Moot::Done(HAVE_IT.to_owned()));
         }
-        let asks = asks_to_install(view, self);
+        let asks = install_prompt(view, self);
         let (name, question) = asks.ok_or_else(|| Moot::Gone(ISNT_THERE.to_owned()))?;
         let doing = match &*question.button {
             "Update" => "Updating",
@@ -157,7 +157,7 @@ impl GuardedAction for InstallExtension {
         let package = store::package(step.tx(), &package)?;
         let package = package.ok_or_else(|| refused(ISNT_THERE))?;
         let kept = Kept::without_files(&package);
-        let name = shown_name(&extension, &kept);
+        let name = display_name(&extension, &kept);
         remove_same_name_from_elsewhere(step, &extension, origin)?;
         keep(step, extension.clone(), package, Some(source))?;
         turn_on(step, &extension)?;

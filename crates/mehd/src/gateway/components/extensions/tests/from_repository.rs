@@ -3,7 +3,7 @@ mod installing;
 use super::{
     super::{
         repositories::{Catalog, look, reading::MOST_EXTENSIONS},
-        shown::agreed_to,
+        view_model::approval_digest,
     },
     *,
 };
@@ -15,11 +15,11 @@ use crate::gateway::{
     bench::remote_repository::RemoteRepository,
     components::{
         extensions::{
-            asks_of_a_trial,
             requests::{
                 add_from_repository, add_repository, get_extension, get_extensions,
                 remove_repository,
             },
+            trial_prompts,
         },
         skills,
     },
@@ -573,7 +573,7 @@ async fn one_thats_off_from_a_repository_isnt_offered_but_mehs_own_is() {
     assert_eq!(offers().await, [(old.clone(), Yours::Nothing)]);
     let why = adds(None).await.unwrap_err().to_string();
     assert!(why.contains("another one with that name"), "{why}");
-    let agreed = agreed_to(&home.gateway().index().state, TOY, &old);
+    let agreed = approval_digest(&home.gateway().index().state, TOY, &old);
     assert_eq!(adds(Some(agreed)).await.unwrap(), None);
     assert_eq!(home.kept(TOY).unwrap().source, None);
 }
@@ -802,8 +802,8 @@ async fn one_of_your_own_with_that_name_is_replaced_only_after_a_question() {
     let another = Kept::without_files(&mine);
     let caller = Asker::Client(home.caller());
     let of = (TOY, &another);
-    let its = (home.gateway()).with(|core| asks_of_a_trial(&core.view(), &caller, thread, of));
-    let text = its.keep.unwrap().asks.unwrap().text;
+    let prompts = (home.gateway()).with(|core| trial_prompts(&core.view(), &caller, thread, of));
+    let text = prompts.keep_button.unwrap().asks.unwrap().text;
     assert!(
         text.starts_with("The one you have is from Acme/tools. It goes"),
         "{text}"

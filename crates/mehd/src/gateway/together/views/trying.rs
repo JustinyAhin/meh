@@ -6,7 +6,7 @@ use super::{
 use crate::gateway::{
     Gateway, Keep, Result, View,
     components::{
-        extensions::{self, Agreed, asks_of_a_trial},
+        extensions::{self, ApprovalOutcome, trial_prompts},
         views::{self, Trial},
     },
     shared::{
@@ -402,11 +402,11 @@ async fn runs_beside(
         ..Tab::default()
     };
     let kept = it.as_ref().and(shown).map(Kept::without_files);
-    let asks = kept.as_ref().filter(|_| drew.is_ok()).map(|kept| {
+    let prompts = kept.as_ref().filter(|_| drew.is_ok()).map(|kept| {
         let of = (extension.as_str(), kept);
-        gateway.with(|core| asks_of_a_trial(&core.view(), asker, its.thread, of))
+        gateway.with(|core| trial_prompts(&core.view(), asker, its.thread, of))
     });
-    let asks = asks.unwrap_or_default();
+    let prompts = prompts.unwrap_or_default();
     let is = BeingTried {
         tab: it.as_ref().map(|it| TriedTab {
             name: tab.name.clone(),
@@ -422,8 +422,8 @@ async fn runs_beside(
         is: kept,
         program: it.and_then(|it| it.program).map(|its| its.words()),
         problem: drew.as_ref().err().cloned(),
-        lets_run: asks.lets_run,
-        keep: asks.keep,
+        lets_run: prompts.run_button,
+        keep: prompts.keep_button,
     };
     Ok(Rehearsed {
         tab,
@@ -559,14 +559,14 @@ pub async fn keep_tried(
             return Err(refused(CHANGED));
         }
         let of = (was.extension.as_str(), &Kept::without_files(&package));
-        let agreed = core.act(&caller, Keep::ForSure, |step| {
+        let outcome = core.act(&caller, Keep::ForSure, |step| {
             extensions::keep_tried(step, package.clone(), agrees_to.as_deref())
         })?;
-        if agreed == Agreed::Yes {
+        if outcome == ApprovalOutcome::Accepted {
             return Ok(None);
         }
-        let asks = asks_of_a_trial(&core.view(), &asker, thread, of);
-        let now = asks.keep.ok_or_else(|| refused(CHANGED))?;
+        let prompts = trial_prompts(&core.view(), &asker, thread, of);
+        let now = prompts.keep_button.ok_or_else(|| refused(CHANGED))?;
         let why = CHANGED.to_owned();
         Ok(Some(Another { why, now }))
     })?;

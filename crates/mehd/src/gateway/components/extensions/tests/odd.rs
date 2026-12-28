@@ -1,4 +1,4 @@
-use crate::gateway::components::extensions::shown::Wants;
+use crate::gateway::components::extensions::view_model::RequestedPermissions;
 use meh_harness::odd;
 use meh_link::shared::State;
 use meh_proto::extension::{API, Kept, Package, Place, ours_in};
@@ -56,13 +56,15 @@ fn whatever_a_manifest_says_an_older_one_never_wants_more() {
             ..package
         };
         let kept = Kept::without_files(&package);
-        let wants = Wants::of("toy", &kept);
-        let _never_panics = wants.as_ref().map(|its| its.asked(&State::default(), None));
+        let permissions = RequestedPermissions::from_kept("toy", &kept);
+        let _never_panics = permissions
+            .as_ref()
+            .map(|entry| entry.to_asked(&State::default(), None));
         if package.is_all_known().is_err() {
             continue;
         }
         taken += 1;
-        let wants = wants.unwrap_or_else(|| panic!("seed {seed}: {}", kept.manifest));
+        let permissions = permissions.unwrap_or_else(|| panic!("seed {seed}: {}", kept.manifest));
         leads_where_it_says(&kept);
         let whole = kept.clone().with_files_of(&package);
         for api in 1..=API {
@@ -75,7 +77,9 @@ fn whatever_a_manifest_says_an_older_one_never_wants_more() {
             let again = older.as_known_to(api).map(|its| read(&its.manifest));
             assert_eq!(again, Some(read(&older.manifest)), "{said}");
             assert!(
-                Wants::of("toy", &older).unwrap().is_within(&wants),
+                RequestedPermissions::from_kept("toy", &older)
+                    .unwrap()
+                    .is_within(&permissions),
                 "{said}"
             );
         }

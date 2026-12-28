@@ -1,4 +1,4 @@
-use super::{Loaded, State, known_to, shipped::comes_with_meh, shown::Wants};
+use super::{Loaded, State, known_to, shipped::comes_with_meh, view_model::RequestedPermissions};
 use meh_link::{
     api::extensions::{InPieces, OfferedExtension, Yours},
     release::Version,
@@ -136,7 +136,9 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
         Some(from) if own <= from => Yours::Current,
         Some(_) => {
             let had = state.packages.get(&kept.mark);
-            let is_within = |had: &Loaded| Wants::allows(&offer.id, &had.kept, &offer.kept);
+            let is_within = |had: &Loaded| {
+                RequestedPermissions::allows_update(&offer.id, &had.kept, &offer.kept)
+            };
             let wants_nothing_more = had.is_some_and(is_within);
             Yours::Older {
                 wants_more: !wants_nothing_more,

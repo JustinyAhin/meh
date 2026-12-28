@@ -66,7 +66,7 @@ looking. It ends when `mcp.json` or a file the program brings changes.
 | **Packing those into `mehd`** | `crates/meh-bundle` lists their files |
 | **The engine and `meh.d.ts`,** the starter and the examples | `crates/meh-extensions` |
 | **What one may do and runs,** read without the engine | `meh-proto/src/extension.rs` and its folder |
-| **What's offered, kept and updated,** and what the apps say and ask about each | `gateway/components/extensions/`, its words in `shown/` |
+| **What's offered, kept and updated,** and what the apps say and ask about each | `gateway/components/extensions/`, its words in `view_model/` |
 | **Reading from an account's hosts** | `gateway/shared/account.rs` |
 | **Its commands on a device,** and the door they go through | `mehd/src/local_device/commands.rs`, `mehd/src/commands.rs` and its folder |
 | **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/service_proxy.rs` |

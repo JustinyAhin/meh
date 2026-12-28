@@ -4,8 +4,8 @@ use super::{
     State,
     keeping::{CHANGED, keep, refused},
     offers::Offer,
-    shown::Wants,
     store,
+    view_model::RequestedPermissions,
 };
 use crate::{
     gateway::{
@@ -147,7 +147,7 @@ fn needs_a_review(offer: &Offer, had: &Kept) -> bool {
     let may_say = |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.scopes.say);
     offer.kept.runs_a_program()
         || may_say(&offer.kept)
-        || !Wants::allows(&offer.id, had, &offer.kept)
+        || !RequestedPermissions::allows_update(&offer.id, had, &offer.kept)
 }
 
 pub fn yours(settings: &shared::State, offer: &Offer) -> Yours {

@@ -120,13 +120,13 @@ impl Group {
         id
     }
 
-    fn shown(&self) -> Shown {
+    fn model(&self) -> ExtensionViewModel {
         let index = self.index.all_shown_of_extensions();
-        Shown::with(index, vec![], vec![], true)
+        ExtensionViewModel::with_offers(index, vec![], vec![], true)
     }
 
     fn page_of(&self, id: &str) -> Page {
-        self.shown().page(id.parse().unwrap()).unwrap()
+        self.model().page(id.parse().unwrap()).unwrap()
     }
 
     fn agent(&self) -> ItsAgent {
@@ -134,7 +134,7 @@ impl Group {
     }
 
     fn row(&self) -> Row {
-        self.shown().list().row(PI).unwrap().clone()
+        self.model().list().row(PI).unwrap().clone()
     }
 
     fn devices(&self) -> Vec<String> {

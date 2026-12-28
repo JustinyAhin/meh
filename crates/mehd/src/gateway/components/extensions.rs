@@ -10,11 +10,11 @@ mod offers;
 mod repositories;
 mod requests;
 mod shipped;
-mod shown;
 mod store;
 #[cfg(test)]
 mod tests;
 mod updating;
+mod view_model;
 
 pub use databases::{
     AccountDbAccess, DbPool, account_db_access, delete_all as delete_extension_databases,
@@ -30,9 +30,9 @@ pub use requests::{files_for_device, routes};
 #[cfg(test)]
 pub use requests::{get_offers, get_package};
 pub use shipped::{App, Apps, comes_with_meh};
-pub use shown::{Agreed, asks_of_a_trial};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, put_in};
+pub use view_model::{ApprovalOutcome, trial_prompts};
 
 use crate::gateway::{
     Result, View,
