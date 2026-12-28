@@ -824,6 +824,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (id !== thread) {
       opened.clear();
       wholeSteps.clear();
+      aloud.clear();
     }
     wholeTurns.clear();
     scroll.forgetWaiting();

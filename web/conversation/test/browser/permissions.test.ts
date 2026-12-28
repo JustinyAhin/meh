@@ -57,6 +57,21 @@ test("a request keeps the keyboard as it changes, and is said once", async () =>
   assert.deepEqual(await tab.run("return [...document.querySelectorAll('.permission button')].map((button) => button.hidden)"), [false, false]);
 });
 
+test("a declined request is said once it says so, and not in another thread", async () => {
+  const { tab, scene } = await host.open("permission");
+  const [row] = scene.permissions!;
+  const tell = (now: Partial<PermissionRow>) =>
+    tab.run(`meh.hear({ tell: "permissions", thread: ${JSON.stringify(scene.thread)}, rows: ${JSON.stringify([{ ...row!, stage: "declined", says: "", can_review: false, can_decline: false, ...now }])} }); ${frame}`);
+  const aloud = () => tab.run<string>("return document.querySelector('[role=status]').textContent");
+  await tell({});
+  assert.equal(await aloud(), "", "its title alone would sound like it's asked again");
+  await tell({ title: "You didn't add Postgres" });
+  assert.equal(await aloud(), "You didn't add Postgres.");
+  const other = { tell: "load", thread: "another", summary: scene.summary, events: scene.events, place: null, sending: [], picturesHere: [] };
+  await tab.run(`meh.hear(${JSON.stringify(other)}); ${frame}`);
+  assert.equal(await aloud(), "");
+});
+
 test("a request shows beside a tab, too", async () => {
   const { tab, scene } = await host.open("permission", { width: 900, height: 600 });
   await tab.run(`meh.hear({ tell: "strip", on: true }); ${frame}`);

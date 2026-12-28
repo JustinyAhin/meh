@@ -10,6 +10,10 @@ export class Aloud {
     this.el.setAttribute("role", "status");
   }
 
+  clear() {
+    this.el.textContent = "";
+  }
+
   hear(event: Event, turns: Turns, agent: string) {
     const said = words(event, turns, agent);
     if (said) this.el.textContent = said;
@@ -18,7 +22,8 @@ export class Aloud {
   hearPermissions(before: PermissionRow[], now: PermissionRow[]) {
     const changed = now.filter((row) => {
       const was = before.find(({ id }) => id === row.id);
-      return was?.stage !== row.stage || was.trouble !== row.trouble;
+      const hasNewWords = row.says || row.trouble || was?.title !== row.title;
+      return hasNewWords && (was?.stage !== row.stage || was.title !== row.title || was.trouble !== row.trouble);
     });
     const said = changed.map(({ says, title, trouble }) => [says, title, trouble].flatMap((words) => (words ? [/[.?!]$/.test(words) ? words : `${words}.`] : [])).join(" "));
     if (said.length) this.el.textContent = said.join(" ");
