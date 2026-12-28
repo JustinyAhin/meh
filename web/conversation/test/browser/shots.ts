@@ -12,7 +12,7 @@ const wanted = process.argv[3];
 await mkdir(folder, { recursive: true });
 
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
-const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click());`;
+const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line[aria-expanded=false]").forEach((b) => b.click());`;
 const OPENS_ONE = `window.brings = () => {}; document.querySelector(".tile").click(); ${atRest} const { file } = posted.findLast((said) => said.call === "bringMedia");`;
 const COMING_IN_3D = `const ways = [{ is: "coming", part: 0.3, words: "4 of 13 MB" }, { is: "stalled", part: 0.3, words: "4 of 13 MB" }]; window.brings = ({ file }) => meh.hear({ tell: "media", file, comes: ways.shift() }); document.querySelectorAll(".opens-viewer").forEach((b) => b.click())`;
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;

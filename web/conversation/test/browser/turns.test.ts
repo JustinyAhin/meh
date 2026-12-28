@@ -240,7 +240,7 @@ test("everything you read starts on one edge or behind a mark that does, and wha
 test("a step's line stays one line when it's opened", async () => {
   const { tab } = await host.open("finished", { width: 560 });
   await tab.run(`${unfold} ${frame}`);
-  const row = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Edited"))`;
+  const row = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Ran"))`;
   const height = `return Math.round(${row}.getBoundingClientRect().height * 100) / 100`;
   const before = await tab.run<number>(height);
   await tab.run(`${row}.click(); ${frame}`);
@@ -3173,12 +3173,54 @@ test("edited files outside the worktree open as files instead of empty git chang
     const fold = [...document.querySelectorAll(".turn:last-child .fold .act")].at(-1);
     fold.click();
     ${frame}
-    document.querySelector(".turn:last-child .steps .step-line").click();
-    ${frame}
   `);
-  assert.equal(await tab.run("return document.querySelector('.turn:last-child .edited .link').textContent"), "Open file");
-  await tab.run("posted.length = 0; document.querySelector('.turn:last-child .edited .link').click()");
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child .steps .step-line').getAttribute('aria-expanded')"), null);
+  await tab.run(`posted.length = 0; document.querySelector(".turn:last-child .steps .step-line").click(); ${frame}`);
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child .output')"), null);
   assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
     { call: "openPanel", name: "file", detail: artifact },
   ]);
+});
+
+test("a single-file edit opens changes directly while multi-file and failed edits expand", async () => {
+  const { tab } = await host.open("finished");
+  await tab.run(`${unfold} ${frame}`);
+  const edit = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Edited"))`;
+  assert.equal(await tab.run(`return ${edit}.getAttribute("aria-expanded")`), null);
+  assert.equal(await tab.run(`return ${edit}.title`), "src/auth/refresh.rs");
+  await tab.run(`posted.length = 0; ${edit}.click(); ${frame}`);
+  assert.equal(await tab.run("return document.querySelector('.output')"), null);
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "openPanel", name: "changes", detail: "src/auth/refresh.rs" },
+  ]);
+  await tab.run(`posted.length = 0; ${edit}.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })); ${frame}`);
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "openPanel", name: "changes", detail: "src/auth/refresh.rs", inTab: true },
+  ]);
+
+  const multi = await host.open("question");
+  await multi.tab.run(`${unfold} ${frame}`);
+  const many = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Edited 4 files"))`;
+  assert.equal(await multi.tab.run(`return ${many}.getAttribute("aria-expanded")`), "false");
+  await multi.tab.run(`posted.length = 0; ${many}.click(); ${frame}`);
+  assert.equal(await multi.tab.run(`return ${many}.getAttribute("aria-expanded")`), "true");
+  assert.equal(await multi.tab.run("return document.querySelectorAll('.output .edited').length"), 4);
+  assert.deepEqual(await multi.tab.run("return posted.filter(({ call }) => call === 'openPanel')"), []);
+
+  const failed = await host.open("running");
+  const tell = teller(failed.tab, failed.scene);
+  await tell({
+    kind: "step",
+    id: "e-fail",
+    action: "edit",
+    subject: "src/auth/refresh.rs",
+    status: "failed",
+    files: [{ path: "src/auth/refresh.rs", added: 0, removed: 0 }],
+    result: [{ type: "text", text: "old_string not found" }],
+  });
+  await failed.tab.run(`${unfold} ${frame}`);
+  const bad = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.includes("refresh.rs"))`;
+  assert.equal(await failed.tab.run(`return ${bad}.getAttribute("aria-expanded")`), "false");
+  await failed.tab.run(`${bad}.click(); ${frame}`);
+  assert.match(await failed.tab.run("return document.querySelector('.output').textContent"), /old_string not found/);
 });

@@ -35,7 +35,7 @@ export function close(steps: PlacedStep[], opened: Set<string>) {
 export function openTo(id: string, steps: PlacedStep[], opened: Set<string>): boolean {
   return steps.some((step) => {
     const isOnTheWay = step.id === id || openTo(id, step.its, opened);
-    if (isOnTheWay) opened.add(openKey(step));
+    if (isOnTheWay && !directEditPath(step)) opened.add(openKey(step));
     return isOnTheWay;
   });
 }
@@ -139,8 +139,14 @@ class StepRow {
 
   constructor(context: ViewContext) {
     this.#context = context;
-    this.#button = el("button", { class: "step-line", onclick: () => this.#toggle() }, this.#said, this.#time, this.#ring, icon("opens"));
+    this.#button = el("button", { class: "step-line", onclick: (event) => this.#act(event) }, this.#said, this.#time, this.#ring, icon("opens"));
     this.el = el("li", {}, this.#button);
+  }
+
+  #act(event: MouseEvent) {
+    const path = directEditPath(this.#step);
+    if (path !== null) return openEdited(path, event, this.#context);
+    this.#toggle();
   }
 
   #toggle() {
@@ -162,10 +168,13 @@ class StepRow {
     patch(this.#said, [...drawParts(what, this.#context.send), ...(end ? [el("span", { class: "end" }, end)] : [])]);
     this.el.className = isGoing(step) ? "now" : "";
     this.#ring.hidden = !isGoing(step);
-    const can = step.its.length > 0 || printsSomething(step);
-    const open = can && this.#context.opened.has(openKey(step));
-    this.#button.disabled = !can;
-    if (can) this.#button.setAttribute("aria-expanded", String(open));
+    const direct = directEditPath(step);
+    const canExpand = direct === null && (step.its.length > 0 || printsSomething(step));
+    const open = canExpand && this.#context.opened.has(openKey(step));
+    this.#button.disabled = direct === null && !canExpand;
+    if (direct !== null) this.#button.title = direct;
+    else this.#button.removeAttribute("title");
+    if (canExpand) this.#button.setAttribute("aria-expanded", String(open));
     else this.#button.removeAttribute("aria-expanded");
     this.#showIts(open);
     if (!open || !printsSomething(step)) {
@@ -211,6 +220,18 @@ class StepRow {
   }
 }
 
+function directEditPath(step: PlacedStep): string | null {
+  if (step.action !== "edit" || step.status === "failed" || step.its.length) return null;
+  const paths = [...new Set(step.files?.map(({ path }) => path))];
+  return paths.length === 1 ? paths[0]! : null;
+}
+
+function openEdited(path: string, event: MouseEvent, { hasPanel, send }: ViewContext) {
+  const outside = words.isOutsidePath(path);
+  const inTab = hasPanel && isNewTab(event);
+  send({ call: "openPanel", name: outside ? "file" : "changes", detail: path, ...(inTab && { inTab: true }) });
+}
+
 function printsSomething(step: PlacedStep): boolean {
   return step.action === "run" || !!step.files?.length || !!step.brief;
 }
@@ -224,10 +245,7 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
   const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value, IN_THREAD)] : []));
   const files = (step.files ?? []).map((file) => {
     const outside = words.isOutsidePath(file.path);
-    const open = el("button", { class: "link", title: file.path, onclick: (event) => {
-      const inTab = context.hasPanel && isNewTab(event);
-      send({ call: "openPanel", name: outside ? "file" : "changes", detail: file.path, ...(inTab && { inTab: true }) });
-    } }, outside ? "Open file" : "Open changes");
+    const open = el("button", { class: "link", title: file.path, onclick: (event) => openEdited(file.path, event, context) }, outside ? "Open file" : "Open changes");
     return el("p", { class: "edited" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
   });
   const command = `$ ${(whole ?? step).subject.trim()}${whole?.brief?.is_cut ? "…" : ""}`;

@@ -34,10 +34,10 @@ test("an opened step tells what was cleared from what never was", async () => {
   assert.deepEqual(await all(tab, ".entry:has(.used) .not-now"), ["settings-7.png expired"], "a page that was closed");
   const steps = await all(tab, ".output");
   const ends = steps.map((said) => said.match(/(The rest and its output expired|Output expired|No output)/)?.[0] ?? null);
-  assert.deepEqual(ends, ["Output expired", "No output", "Output expired", "The rest and its output expired", "Output expired", "Output expired", null]);
+  assert.deepEqual(ends, ["Output expired", "No output", "Output expired", "The rest and its output expired", "Output expired", null]);
   assert.match(steps[2]!, /It ended with exit\scode\s1\.$/);
   assert.match(steps[3]!, /^\$ python3.*…The rest/s);
-  assert.match(steps[6]!, /Checked 214 files/);
+  assert.match(steps[5]!, /Checked 214 files/);
 });
 
 test("a command that's still running doesn't say that it had no output", async () => {
