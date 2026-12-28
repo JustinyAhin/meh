@@ -1172,7 +1172,15 @@ impl Hub {
         for notice in self.board.happened(happened) {
             match notice {
                 Notice::Problem(problem) => self.has_a_problem(problem, cx),
-                Notice::NotSent(thread, problem) => cx.emit(HubEvent::Unsent(thread, problem)),
+                Notice::NotSent(thread, problem) => {
+                    if meh_client::sidebar::is_archived(&self.board.index, thread)
+                        && let Some(link) = &self.board.link
+                    {
+                        self.copies
+                            .refresh_sends(link, &self.board.index, &self.not_sent(), true);
+                    }
+                    cx.emit(HubEvent::Unsent(thread, problem));
+                }
                 Notice::NotAnswered(answer, problem) => {
                     cx.emit(HubEvent::NotAnswered(Box::new(answer), problem));
                 }
