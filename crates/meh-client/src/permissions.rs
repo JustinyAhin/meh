@@ -128,10 +128,8 @@ fn device(index: &Index, app: Option<DeviceId>) -> Option<&Device> {
 }
 
 pub fn waiting_title(index: &Index, thread: ThreadId) -> Option<&str> {
-    let its = index.permissions.values();
-    let waiting = its.filter(|it| it.thread == thread && it.state == PermissionState::Waiting);
-    let newest = waiting.max_by_key(|it| it.asked_ms);
-    newest.map(|it| it.title.as_str())
+    let (_, request) = index.waiting_permission(thread)?;
+    Some(&request.title)
 }
 
 pub fn can_show(asked: &PermissionQuestion) -> bool {

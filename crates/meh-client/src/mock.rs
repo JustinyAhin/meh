@@ -441,7 +441,7 @@ impl Mock {
             let event = log.push(at_ms, kind);
             (event, log.listed_after(before))
         };
-        permissions::asks_in(&world.permissions, thread, &mut listed);
+        listed.asks_permission(world.index.open_permission(thread));
         world.index.threads.insert(thread, listed.clone());
         world.broadcast_thread(
             thread,

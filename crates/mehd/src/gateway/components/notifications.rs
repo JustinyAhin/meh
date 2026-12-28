@@ -35,7 +35,6 @@ use meh_link::{
             Happened, ListNotifications, Notification, NotificationPage, PushRegistration,
             SayWhatRings,
         },
-        permissions::PermissionState,
     },
     keys::DeviceKey,
 };
@@ -318,8 +317,7 @@ fn has_changed(
         is_put_back,
         is_put_away_by_you,
     };
-    let open = index.open_permission(thread);
-    let asks_permission = open.is_some_and(|its| its.state == PermissionState::Waiting);
+    let asks_permission = index.waiting_permission(thread).is_some();
     if asks_permission && summary.archived.is_none() {
         return Ok(());
     }

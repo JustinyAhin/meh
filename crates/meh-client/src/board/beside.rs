@@ -117,7 +117,8 @@ impl Beside {
                 let is_listed = |id: &&ThreadId| all.threads.contains_key(id);
                 let unlisted = self.needed.iter().filter(|id| !is_listed(id));
                 let stays = families(&index.threads, &unlisted.copied().collect());
-                let mut before = std::mem::replace(index, *all).threads;
+                let mut before = std::mem::take(&mut index.threads);
+                index.apply(News::All { index: all });
                 before.retain(|_, listed| !is_starting(listed));
                 self.here.clear();
                 for (thread, listed) in before {
@@ -216,7 +217,8 @@ impl Beside {
     }
 
     fn puts(&mut self, index: &mut Index, thread: ThreadId, listed: Listed) {
-        index.threads.insert(thread, listed);
+        let listed = Box::new(listed);
+        index.apply(News::Thread { thread, listed });
         self.here.insert(thread);
     }
 

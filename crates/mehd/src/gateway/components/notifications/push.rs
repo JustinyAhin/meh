@@ -13,7 +13,6 @@ use meh_link::{
     api::{
         Index, News, Why,
         notifications::PushRegistration,
-        permissions::PermissionState,
         sign_ins::SignInTo,
         work::{Key, Kind},
     },
@@ -143,8 +142,7 @@ pub fn build_push_alert(index: &Index, news: &News) -> Option<(Vec<ThreadId>, St
                 .then(|| index.threads.get(thread))
                 .flatten();
             let title = listed.map(|it| it.summary.title.clone());
-            let open = index.open_permission(*thread);
-            let asks_permission = open.is_some_and(|its| its.state == PermissionState::Waiting);
+            let asks_permission = index.waiting_permission(*thread).is_some();
             let (question, choices) = match (why, listed) {
                 (Why::NeedsYou, Some(it)) if !asks_permission => (
                     it.summary.question.map(|id| id.to_string()),
@@ -473,6 +471,7 @@ mod tests {
         api::{
             Listed, Report, Scope,
             notifications::{PushRegistration, RegisterPush},
+            permissions::PermissionState,
             settings::Change,
         },
         pairing::DeviceKind,

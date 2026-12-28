@@ -264,7 +264,16 @@ impl Index {
             asked_ms: its.asked_ms,
         });
         open.filter(|its| its.asks().is_some())
-            .max_by_key(|its| (its.state == permissions::PermissionState::Waiting, its.id))
+            .max_by_key(|its| (its.is_waiting(), its.asked_ms, its.id))
+    }
+
+    pub fn waiting_permission(
+        &self,
+        thread: ThreadId,
+    ) -> Option<(PermissionId, &permissions::PermissionRequest)> {
+        let its = self.open_permission(thread)?;
+        let request = self.permissions.get(&its.id)?;
+        its.is_waiting().then_some((its.id, request))
     }
 
     fn has_permission_of(&mut self, thread: ThreadId) {

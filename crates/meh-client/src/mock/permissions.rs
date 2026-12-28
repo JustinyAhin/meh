@@ -2,7 +2,7 @@ use super::{LATER, Mock, Pacing, World, fixtures::ThreadLog, parse, reply};
 use crate::link::{Told, unavailable};
 use meh_link::{
     api::{
-        Endpoint as _, Listed, News,
+        Endpoint as _, News,
         permissions::{
             ApprovePermission, Asked, Asker, ChangedPermission, DeclinePermission, FORMAT,
             GetPermission, Line, PermissionQuestion, PermissionRequest, PermissionState, Question,
@@ -16,7 +16,6 @@ use meh_proto::{
     event::{EventKind, NotePermission, PermissionEnd, TurnEnd, Usage},
     id::{DeviceId, MessageId, PermissionId, ThreadId},
     profile::Harness,
-    thread::{Does, Needs, State},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -215,21 +214,6 @@ fn note(permission: PermissionId, end: Option<PermissionEnd>, text: String) -> E
     }
 }
 
-pub(super) fn asks_in(all: &Permissions, thread: ThreadId, listed: &mut Listed) {
-    let mut its = all
-        .values()
-        .map(Asks::request)
-        .filter(|it| it.thread == thread);
-    if let Some(waiting) = its.clone().find(|it| it.state == PermissionState::Waiting) {
-        listed.status.is = State::NeedsYou;
-        listed.status.needs = Some(Needs::Answer);
-        listed.status.needs_since_ms = Some(waiting.asked_ms);
-    } else if its.any(|it| it.state == PermissionState::Approved) {
-        listed.status.is = State::Later;
-        listed.status.does = Does::Waits;
-    }
-}
-
 impl Sample {
     fn asks(&self, thread: ThreadId, at_ms: u64) -> Asks {
         let Self {
@@ -359,7 +343,7 @@ fn changes(world: &mut World, thread: ThreadId, permission: PermissionId) {
     else {
         return;
     };
-    asks_in(&world.permissions, thread, &mut listed);
+    listed.asks_permission(world.index.open_permission(thread));
     world.index.threads.insert(thread, listed.clone());
     let listed = Box::new(listed);
     world.broadcast(Told::News(News::Thread { thread, listed }));

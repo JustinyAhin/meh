@@ -47,6 +47,10 @@ pub struct OpenPermission {
 }
 
 impl OpenPermission {
+    pub fn is_waiting(self) -> bool {
+        self.state == PermissionState::Waiting
+    }
+
     pub fn asks(self) -> Option<AsksPermission> {
         match self.state {
             PermissionState::Waiting => Some(AsksPermission::Waiting {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::sidebar::tests::Bench;
-use meh_proto::event::Archived;
+use meh_proto::{event::Archived, id::PermissionId, thread::Needs};
 
 const NONE: [ThreadId; 0] = [];
 
@@ -264,4 +264,28 @@ fn a_thread_the_gateway_keeps_until_it_can_start_isnt_asked_for_and_leaves_with_
         !app.index.threads.contains_key(&thread),
         "it was removed while this app was offline"
     );
+}
+
+#[test]
+fn a_waiting_request_still_counts_after_a_connection_and_a_local_change() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("a", |_| {});
+    let request = serde_json::json!({"thread": thread, "state": "waiting",
+        "scopes": ["admin"], "format": 1, "title": "Add Toy?", "asked_ms": 3});
+    let request = serde_json::from_value(request).unwrap();
+    bench
+        .index
+        .permissions
+        .insert(PermissionId::made_at(1), request);
+    let mut app = App::new(Index::default());
+    app.connects(&bench.index);
+    let needs = |app: &mut App| {
+        let listed = app.index.threads.get_mut(&thread).unwrap();
+        listed.changes(|summary| summary.title = "b".into());
+        (listed.status.needs, listed.status.needs_since_ms)
+    };
+    assert_eq!(needs(&mut app), (Some(Needs::Answer), Some(3)));
+    app.beside
+        .puts(&mut app.index, thread, bench.index.threads[&thread].clone());
+    assert_eq!(needs(&mut app), (Some(Needs::Answer), Some(3)));
 }

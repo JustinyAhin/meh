@@ -1,8 +1,7 @@
-use crate::permissions::waiting_title;
 use crate::{queue::Lane, settings::Wanted, to_thread::ToThread};
 use meh_link::{
     api::{
-        Index, Listed, States, SuggestionAct, family,
+        Index, Listed, News, States, SuggestionAct, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         permissions::{DeclinePermission, PermissionRequest, PermissionState},
@@ -16,7 +15,7 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, EventKind},
     id::{DeviceId, PermissionId, ThreadId},
-    thread::{Needs, Summary},
+    thread::Summary,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -437,23 +436,30 @@ impl Real {
     }
 
     fn decline(&mut self, index: &mut Index, permission: PermissionId) -> bool {
-        let before = index.permissions.clone();
-        let its = index.permissions.get_mut(&permission);
+        let its = index.permissions.get(&permission);
         let Some(its) = its.filter(|its| its.state == PermissionState::Waiting) else {
             return false;
         };
-        its.state = PermissionState::Declined;
-        its.says.clear();
         let thread = its.thread;
-        self.permissions.get_or_insert(before);
-        if waiting_title(index, thread).is_none() {
-            self.changes(index, thread, |listed| {
-                if listed.status.needs == Some(Needs::Answer) {
-                    listed.changes(|_| ());
-                }
-            });
-            self.put_away_answered(index, thread);
+        let declined = PermissionRequest {
+            state: PermissionState::Declined,
+            says: String::new(),
+            ..its.clone()
+        };
+        self.permissions
+            .get_or_insert_with(|| index.permissions.clone());
+        if let Some(listed) = index.threads.get(&thread) {
+            let was = || Some(listed.clone());
+            self.threads.entry(thread).or_insert_with(was);
         }
+        index.apply(News::Permission {
+            permission,
+            request: Some(Box::new(declined)),
+        });
+        if let Some(listed) = index.threads.get_mut(&thread) {
+            listed.changes(|_| ());
+        }
+        self.put_away_answered(index, thread);
         true
     }
 
@@ -514,7 +520,6 @@ impl Real {
         at_ms: u64,
         what: impl FnOnce(&Listed) -> Vec<EventKind>,
     ) -> bool {
-        let waits_for_permission = waiting_title(index, thread).is_some();
         let Some(listed) = index.threads.get_mut(&thread) else {
             return false;
         };
@@ -525,14 +530,7 @@ impl Real {
         self.threads
             .entry(thread)
             .or_insert_with(|| Some(listed.clone()));
-        let before = listed.status;
         listed.happens(events, at_ms);
-        let is_open = listed.summary.archived.is_none();
-        if waits_for_permission && is_open && listed.status.needs.is_none() {
-            listed.status.is = before.is;
-            listed.status.needs = before.needs;
-            listed.status.needs_since_ms = before.needs_since_ms;
-        }
         true
     }
 }
@@ -760,13 +758,7 @@ mod tests {
             app.shown.beneath(|index| {
                 index.apply(news);
                 let needs_you = state == "waiting";
-                let status = &mut index.threads.get_mut(&thread).unwrap().status;
-                status.needs = needs_you.then_some(Needs::Answer);
-                status.is = if needs_you {
-                    State::NeedsYou
-                } else {
-                    State::Quiet
-                };
+                index.threads.get_mut(&thread).unwrap().changes(|_| ());
                 let its = Notification {
                     id: "asked".into(),
                     thread,

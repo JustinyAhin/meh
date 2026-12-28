@@ -1,4 +1,4 @@
-use super::permissions::{Permissions, asks_in};
+use super::permissions::Permissions;
 use super::{keys, screen};
 use crate::{
     crowd::{self, Crowd},
@@ -1404,7 +1404,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
                 permissions.insert(permission, asks);
             }
             let mut listed = log.listed();
-            asks_in(&permissions, thread, &mut listed);
+            listed.asks_permission(index.open_permission(thread));
             index.threads.insert(thread, listed);
             threads.insert(thread, log);
         }
