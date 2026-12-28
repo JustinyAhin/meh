@@ -48,6 +48,14 @@ test('a comment or bad format stops a commit, and says which', (context) => {
   assert.equal(commented.status, 1);
   assert.match(commented.stderr, /What to fix: rules$/m);
 
+  write('src/lib.rs', 'pub fn one() {}\n');
+  write('android/App.kt', '// why\nval one = 1\n');
+  git('add', '.');
+  const commentedKotlin = commit();
+  assert.equal(commentedKotlin.status, 1);
+  assert.match(commentedKotlin.stderr, /What to fix: rules$/m);
+
+  write('android/App.kt', 'val one = 1\n');
   write('src/lib.rs', 'pub fn one(){}\n');
   git('add', '.');
   const untidy = commit();
@@ -97,4 +105,40 @@ test('a worktree without packages gets them, and is checked', (context) => {
   assert.equal(commit.status, 1);
   assert.match(commit.stderr, /What to fix: rules$/m);
   assert.ok(fs.existsSync(join(tree, 'web/conversation/node_modules')));
+});
+
+test('a rule change checks the whole repository, and a symlink or rename still works', (context) => {
+  const { folder, git, write, commit } = repository(context);
+  write('src/lib.rs', 'pub fn forbidden_name() {}\n');
+  git('add', 'src/lib.rs');
+  assert.equal(commit().status, 0);
+
+  write('rules/no-forbidden.yml', 'id: no-forbidden\nlanguage: rust\nseverity: error\nmessage: forbidden\nrule:\n  kind: identifier\n  regex: ^forbidden_name$\n');
+  git('add', 'rules/no-forbidden.yml');
+  const addedRule = commit();
+  assert.equal(addedRule.status, 1);
+  assert.match(addedRule.stderr, /What to fix: rules$/m);
+
+  fs.rmSync(join(folder, 'rules/no-forbidden.yml'));
+  git('rm', '-q', '--cached', 'rules/no-forbidden.yml');
+  fs.symlinkSync('src/lib.rs', join(folder, 'link.rs'));
+  git('add', 'link.rs');
+  assert.equal(commit().status, 0);
+
+  fs.rmSync(join(folder, 'link.rs'));
+  write('link.rs', '// bad\npub fn replaced(){}\n');
+  git('add', 'link.rs');
+  const replacedLink = commit();
+  assert.equal(replacedLink.status, 1);
+  assert.match(replacedLink.stderr, /What to fix: rules format$/m);
+  write('link.rs', 'pub fn replaced() {}\n');
+  git('add', 'link.rs');
+  assert.equal(commit().status, 0);
+
+  git('mv', 'src/other.rs', 'src/moved.rs');
+  write('src/moved.rs', 'pub fn two(){}\n');
+  git('add', 'src/moved.rs');
+  const movedBad = commit();
+  assert.equal(movedBad.status, 1);
+  assert.match(movedBad.stderr, /What to fix: format$/m);
 });

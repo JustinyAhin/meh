@@ -8,15 +8,54 @@ fi
 scanner=$PWD/web/conversation/node_modules/.bin/ast-grep
 [ -x "$scanner" ] || scripts/packages.sh web/conversation
 
-staged=$(mktemp -d "${TMPDIR:-/tmp}/meh-commit.XXXXXX")
-trap 'rm -rf "$staged"' EXIT
+work=$(mktemp -d "${TMPDIR:-/tmp}/meh-commit.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM
-git checkout-index --all --prefix="$staged/"
+staged=$work/tree
+mkdir -p "$staged"
+
+git diff --cached --name-only --no-renames > "$work/changed"
+[ -s "$work/changed" ] || exit 0
+
+full_rules=''
+full_format=''
+if grep -qE '^sgconfig\.yml$|^rules/' "$work/changed"; then
+  full_rules=yes
+fi
+if grep -qE '(^|/)Cargo\.toml$|^rust-toolchain\.toml$|^\.?rustfmt\.toml$' "$work/changed"; then
+  full_format=yes
+fi
+
+git diff --cached --name-only --no-renames --diff-filter=ACMT -z > "$work/existing"
+if [ -n "$full_rules" ] || [ -n "$full_format" ]; then
+  git checkout-index --all --prefix="$staged/"
+else
+  [ -s "$work/existing" ] || exit 0
+  git ls-files -z -- sgconfig.yml rust-toolchain.toml rules > "$work/config"
+  if [ -s "$work/config" ]; then
+    xargs -0 git checkout-index --prefix="$staged/" -- < "$work/config"
+  fi
+  xargs -0 git checkout-index --prefix="$staged/" -- < "$work/existing"
+fi
+
 unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX
 cd "$staged"
 unset RUSTUP_TOOLCHAIN
 
+perl -0ne 'chomp; print "$_\0" if -f && ! -l' < "$work/existing" > "$work/regular"
+perl -0ne 'chomp; print "$_\0" if /\.rs$/ && -f && ! -l' < "$work/existing" > "$work/rust"
+
 failed=''
-"$scanner" scan --no-ignore hidden >&2 || failed="$failed rules"
-"$(rustup which cargo)" fmt --all --check >&2 || failed="$failed format"
+if [ -n "$full_rules" ]; then
+  "$scanner" scan --no-ignore hidden >&2 || failed="$failed rules"
+elif [ -s "$work/regular" ]; then
+  xargs -0 "$scanner" scan --no-ignore hidden -- < "$work/regular" >&2 || failed="$failed rules"
+fi
+
+if [ -n "$full_format" ]; then
+  "$(rustup which cargo)" fmt --all --check >&2 || failed="$failed format"
+elif [ -s "$work/rust" ]; then
+  xargs -0 "$(rustup which rustfmt)" --edition 2024 --check --config skip_children=true -- < "$work/rust" >&2 || failed="$failed format"
+fi
+
 [ -z "$failed" ] || { echo "not committed. What to fix:$failed" >&2; exit 1; }

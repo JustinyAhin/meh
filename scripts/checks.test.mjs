@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere, extensionsToTest, folderOf, inTree, LINT, lintedForAMac, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
+import { andWhatUsesThem, changedBy, compilesAndroid, cratesHere, extensionsToTest, folderOf, formatCommand, inTree, LINT, lintedForAMac, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -29,7 +29,29 @@ test('a crate has its folder\'s name, the shared lints, and is never published',
 });
 
 test('words build nothing', () => {
-  assert.deepEqual(tested('README.md', 'docs/architecture.md', 'web/site/src/content/docs/docs/pairing.mdx', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift'), []);
+  assert.deepEqual(tested('README.md', 'docs/architecture.md', 'release-notes/0.4.0.md', 'web/site/src/content/docs/docs/pairing.mdx', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift', 'android/app/src/main/java/tools/meh/phone/Shell.kt'), []);
+  assert.deepEqual(tested('ios/Meh/Theme.swift'), ['meh-client']);
+  assert.deepEqual(tested('android/app/src/main/java/tools/meh/phone/Theme.kt'), ['meh-client']);
+  assert.deepEqual(tested('android/app/src/main/java/tools/meh/phone/Column.kt'), ['meh-client']);
+});
+
+test('Android Kotlin compiles when Android or meh-phone changes, or nobody says what did', () => {
+  assert.ok(compilesAndroid(undefined));
+  assert.ok(compilesAndroid(['android/app/src/main/java/tools/meh/phone/Shell.kt']));
+  assert.ok(compilesAndroid(['crates/meh-phone/src/phone.rs']));
+  assert.ok(!compilesAndroid(['README.md', 'crates/mehd/src/daemon.rs', 'ios/Meh/Shell.swift']));
+});
+
+test('staged format checks only staged Rust files unless build configuration changed', () => {
+  const always = () => true;
+  assert.deepEqual(formatCommand(undefined, always), ['cargo', 'fmt', '--all', '--check']);
+  assert.deepEqual(formatCommand(['Cargo.toml', 'crates/meh-version/src/lib.rs'], always), ['cargo', 'fmt', '--all', '--check']);
+  assert.equal(formatCommand(['README.md', 'scripts/checks.mjs'], always), null);
+  assert.equal(formatCommand(['crates/meh-version/src/deleted.rs'], () => false), null);
+  assert.deepEqual(
+    formatCommand(['README.md', 'crates/meh-version/src/lib.rs'], always),
+    ['rustfmt', '--edition', '2024', '--check', '--config', 'skip_children=true', '--', 'crates/meh-version/src/lib.rs'],
+  );
 });
 
 test('agents lint with what the checks do, so nothing is linted twice', () => {

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, homedir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { CHROME } from '../web/conversation/test/browser/installed.ts';
@@ -13,7 +13,7 @@ const APP = 'meh-app';
 const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
-  /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
+  /^(\.agents|\.claude|\.githooks|\.github|android|brand|docs|ios|release-notes|rules|web\/site)\//,
   /^extensions\/[^/]+\/test\//,
   /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|group-for-tests|one-test|skipped|staged)/,
   /^[^/]+\.md$/,
@@ -47,11 +47,13 @@ const ALSO_READ_BY = [
   { files: /^web\/site\/src\/content\/docs\/docs\/agent-tools\.mdx$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/commands\.json$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/tools\.json$/, crates: ['mehd'] },
-  { files: /^ios\/Meh\/(Column|Rounded|Theme)\.swift$/, crates: ['meh-client'] },
+  { files: /^(ios\/Meh\/|android\/app\/src\/main\/java\/tools\/meh\/phone\/)(Column|Rounded|Theme)\.(swift|kt)$/, crates: ['meh-client'] },
   { files: /^(ios\/Meh\/Assets\.xcassets\/Icons\/|scripts\/phone-icons\.mjs$)/, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =
   /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|extensions\/[^/]+\/native\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|mise\.(toml|lock)|scripts\/((mehd|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
+
+export const compilesAndroid = (changes) => !changes || changes.some((file) => /^(android\/|crates\/meh-phone\/)/.test(file));
 
 export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
 
@@ -149,7 +151,12 @@ class Edited extends Failed {}
 async function run(name, command, env = {}) {
   if (stopping) throw new Failed(name);
   const began = Date.now();
-  const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  const childEnv = { ...process.env };
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete childEnv[key];
+    else childEnv[key] = value;
+  }
+  const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
   if (child.pid) {
     running.add(child);
     turn?.began(child.pid);
@@ -170,7 +177,8 @@ async function run(name, command, env = {}) {
   if (stopping) throw new Failed(name);
   if (ended) {
     stopAll();
-    console.log(`\n${all}\nfailed: ${name}, ${ended}\n> ${[...Object.entries(env).map((it) => it.join('=')), ...command].join(' ')}`);
+    const shownEnv = Object.entries(env).filter(([, value]) => value !== undefined).map((it) => it.join('='));
+    console.log(`\n${all}\nfailed: ${name}, ${ended}\n> ${[...shownEnv, ...command].join(' ')}`);
     throw new Failed(name);
   }
   console.log(`  ok  ${name}  ${((Date.now() - began) / 1000).toFixed(1)} s`);
@@ -201,18 +209,30 @@ const together = async (jobs) => {
   if (wrong) throw wrong.reason;
 };
 
-const quickChecks = () => [
-  run('format', ['cargo', 'fmt', '--all', '--check']),
-  run('rules for code', ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden']),
-  run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
-  run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
-  run('extension sandbox types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions/tsconfig.main.json']),
-  run('extension icons', ['node', 'scripts/extension-icons.mjs', '--check']),
-  run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
-  run('site', ['npm', '--prefix', 'web/site', 'test']),
-  run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),
-  run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
-];
+const FULL_FORMAT = /(^|\/)Cargo\.toml$|^rust-toolchain\.toml$|^\.?rustfmt\.toml$/;
+
+export function formatCommand(changes, hasFile = (file) => lstatSync(resolve(root, file), { throwIfNoEntry: false })?.isFile() ?? false) {
+  if (!changes || changes.some((file) => FULL_FORMAT.test(file))) return ['cargo', 'fmt', '--all', '--check'];
+  const rust = changes.filter((file) => file.endsWith('.rs') && hasFile(file));
+  if (!rust.length) return null;
+  return ['rustfmt', '--edition', '2024', '--check', '--config', 'skip_children=true', '--', ...rust];
+}
+
+const quickChecks = (changes) => {
+  const format = formatCommand(changes);
+  return [
+    ...(format ? [run('format', format)] : []),
+    run('rules for code', ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden']),
+    run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
+    run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
+    run('extension sandbox types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions/tsconfig.main.json']),
+    run('extension icons', ['node', 'scripts/extension-icons.mjs', '--check']),
+    run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
+    run('site', ['npm', '--prefix', 'web/site', 'test']),
+    run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),
+    run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
+  ];
+};
 
 async function testExtension(name) {
   const said = await run(`the extension ${name}`, ['node', '--test', `extensions/${name}/test/*.test.mjs`]);
@@ -273,6 +293,15 @@ async function buildTests(crates) {
   await run('tests built', [...NEXTEST, '--no-run']);
 }
 
+async function compileAndroid() {
+  const sdk = process.env.ANDROID_HOME || resolve(homedir(), 'Android/Sdk');
+  if (!existsSync(resolve(sdk, 'platforms')) || !has('java')) {
+    console.log('skipped compiling Android Kotlin, which needs the Android SDK and java');
+    return;
+  }
+  await run('Android Kotlin', ['android/gradlew', '-p', 'android', ':app:compileDebugKotlin', '--console=plain'], { ANDROID_HOME: sdk, JAVA_HOME: undefined });
+}
+
 async function linkForAMac(changes) {
   if (!succeeds('zig', 'version') || !succeeds('rcodesign', '--version')) {
     console.log('skipped building mehd for a Mac, which needs the tools in mise.toml');
@@ -307,9 +336,10 @@ async function testRust(chosen) {
 
 async function check(changes, isStillThat = () => {}) {
   const { crates, browser } = changedBy(changes, cratesHere());
+  const android = compilesAndroid(changes);
   const mac = process.platform === 'linux' && linksForAMac(changes);
   const harnesses = process.platform === 'linux' && touchesAHarness(changes);
-  await together([...(crates.size ? [buildTests(crates)] : []), ...(harnesses ? [run('the real agents', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks()]);
+  await together([...(crates.size ? [buildTests(crates)] : []), ...(android ? [compileAndroid()] : []), ...(harnesses ? [run('the real agents', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks(changes)]);
   isStillThat();
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
@@ -321,6 +351,7 @@ async function check(changes, isStillThat = () => {}) {
   isStillThat();
   const left = [];
   if (!crates.size) left.push('Rust');
+  if (!android) left.push('Android Kotlin');
   if (!browser) left.push('conversation in a browser');
   if (crates.size && !harnesses) left.push('the real agents');
   if (left.length) console.log(`not tested, since nothing in them changed: ${left.join(', ')}`);
