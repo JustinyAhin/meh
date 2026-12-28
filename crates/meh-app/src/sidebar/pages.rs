@@ -1,4 +1,4 @@
-use super::{BETWEEN, line};
+use super::{BETWEEN, line_with_unread};
 use crate::{
     Confirm,
     look::look,
@@ -58,15 +58,24 @@ impl Shell {
         let all = self.in_sidebar(cx);
         all.all().next()?;
         let is_elsewhere = all.all().any(|its| !its.is_pinned && self.is_at_page(its));
+        let unpinned_unread = all.unpinned_unread();
         let more = all.has_more().then(|| {
             let count = all.all().count().to_string();
-            line("pages", "layout-grid", "Pages", &count, is_elsewhere, cx)
-                .relative()
-                .child(self.spots.record("pages".into()))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    let at = shell.spots.menu_from_the_left("pages");
-                    shell.show_list(Kind::Pages(at), window, cx);
-                }))
+            line_with_unread(
+                "pages",
+                ("layout-grid", unpinned_unread),
+                "Pages",
+                &count,
+                is_elsewhere,
+                Some(SharedString::from("pages-row")),
+                cx,
+            )
+            .relative()
+            .child(self.spots.record("pages".into()))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                let at = shell.spots.menu_from_the_left("pages");
+                shell.show_list(Kind::Pages(at), window, cx);
+            }))
         });
         let pinned: Vec<_> = all
             .pinned()
@@ -95,12 +104,19 @@ impl Shell {
             }));
         let on = self.is_at_page(its);
         let icon = ui::known_icon(&its.icon);
-        line(group.clone(), icon, its.name.clone(), "", on, cx)
-            .group(group)
-            .child(div().ml_auto().mr(px(-3.)).flex_none().child(unpin))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.go_to_found(place, window, cx);
-            }))
+        line_with_unread(
+            group.clone(),
+            (icon, its.unread),
+            its.name.clone(),
+            "",
+            on,
+            Some(group),
+            cx,
+        )
+        .child(div().ml_auto().mr(px(-3.)).flex_none().child(unpin))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.go_to_found(place, window, cx);
+        }))
     }
 
     pub fn page_lines(&self, cx: &App) -> Vec<Line> {
@@ -120,6 +136,7 @@ impl Shell {
                 let place = its.place;
                 Line {
                     icon: Some(ui::known_icon(&its.icon)),
+                    unread: its.unread,
                     place: Some(place),
                     right: its.by.clone(),
                     also: its.by.clone(),

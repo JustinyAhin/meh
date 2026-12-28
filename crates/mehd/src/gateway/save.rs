@@ -334,6 +334,14 @@ impl<'a> Step<'a> {
         self.settings.unread_skills()
     }
 
+    pub fn unread_extension_ids(&self) -> BTreeSet<String> {
+        self.settings.unread_extension_ids()
+    }
+
+    pub fn unread_accounts(&self) -> BTreeSet<meh_proto::extension::ExtensionId> {
+        self.settings.unread_accounts()
+    }
+
     pub fn edit<T>(&mut self, edit: impl FnOnce(&mut shared::State) -> Result<T>) -> Result<T> {
         self.settings.edit(edit)
     }

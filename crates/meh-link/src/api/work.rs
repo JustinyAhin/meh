@@ -16,6 +16,7 @@ pub enum Kind {
     Icons,
     ExtensionUpdates,
     ExtensionRepositories,
+    PageGlances,
     PullRequests,
     Repositories,
     ConnectorTools,

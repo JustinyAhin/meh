@@ -9,9 +9,14 @@ pub use self::pull_request::{CheckRow, Gate, PrGroup, PrRow, PullRequestView, Sa
 #[cfg(feature = "schema")]
 pub use self::schema::schema;
 
-use crate::{id::ThreadId, pr::PULL_REQUEST_PANEL};
+use crate::{
+    extension::{ExtensionId, PageId},
+    id::{ProjectId, ThreadId},
+    pr::PULL_REQUEST_PANEL,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use std::{fmt, str::FromStr};
 
 pub const EXTENSION_PAGE: &str = "meh://extension/";
 
@@ -788,6 +793,178 @@ impl Glance {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageGlance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+}
+
+impl PageGlance {
+    pub const MAX_LATEST_BYTES: usize = 128;
+
+    pub fn normalized(mut self) -> Result<Option<Self>, &'static str> {
+        if self.tone == Some(Tone::Unknown) {
+            return Err("page.glance tone must be good, warn, or bad");
+        }
+        if let Some(latest) = self.latest {
+            if latest.chars().any(char::is_control) {
+                return Err("page.glance latest can't contain control characters");
+            }
+            let trimmed = latest.trim();
+            if trimmed.is_empty() {
+                return Err("page.glance latest can't be empty");
+            }
+            if trimmed.len() > Self::MAX_LATEST_BYTES {
+                return Err("page.glance latest can be 128 bytes at most");
+            }
+            self.latest = Some(trimmed.to_owned());
+        }
+        if self.latest.is_none() && self.unread.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(self))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageUnread {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+}
+
+impl PageUnread {
+    pub fn severity(self) -> u8 {
+        match self.tone {
+            Some(Tone::Bad) => 3,
+            Some(Tone::Warn) => 2,
+            None | Some(Tone::Unknown) => 1,
+            Some(Tone::Good) => 0,
+        }
+    }
+
+    pub fn most_urgent(all: impl IntoIterator<Item = Self>) -> Option<Self> {
+        all.into_iter().max_by_key(|its| its.severity())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub enum PageKey {
+    Account {
+        extension: ExtensionId,
+        page: Option<PageId>,
+    },
+    Project {
+        project: ProjectId,
+        extension: ExtensionId,
+        page: Option<PageId>,
+    },
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("not the key of a page")]
+pub struct NotAPageKey;
+
+impl PageKey {
+    pub fn extension(self) -> ExtensionId {
+        match self {
+            Self::Account { extension, .. } | Self::Project { extension, .. } => extension,
+        }
+    }
+
+    pub fn page(self) -> Option<PageId> {
+        match self {
+            Self::Account { page, .. } | Self::Project { page, .. } => page,
+        }
+    }
+
+    pub fn project(self) -> Option<ProjectId> {
+        match self {
+            Self::Account { .. } => None,
+            Self::Project { project, .. } => Some(project),
+        }
+    }
+}
+
+impl fmt::Display for PageKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Account {
+                extension,
+                page: None,
+            } => write!(f, "account:{extension}"),
+            Self::Account {
+                extension,
+                page: Some(page),
+            } => write!(f, "account:{extension}/{page}"),
+            Self::Project {
+                project,
+                extension,
+                page: None,
+            } => write!(f, "project:{project}/{extension}"),
+            Self::Project {
+                project,
+                extension,
+                page: Some(page),
+            } => write!(f, "project:{project}/{extension}/{page}"),
+        }
+    }
+}
+
+impl FromStr for PageKey {
+    type Err = NotAPageKey;
+
+    fn from_str(key: &str) -> Result<Self, Self::Err> {
+        if let Some(rest) = key.strip_prefix("account:") {
+            let (extension, page) = match rest.split_once('/') {
+                None => (rest.parse().map_err(|_| NotAPageKey)?, None),
+                Some((ext, page)) => (
+                    ext.parse().map_err(|_| NotAPageKey)?,
+                    Some(page.parse().map_err(|_| NotAPageKey)?),
+                ),
+            };
+            return Ok(Self::Account { extension, page });
+        }
+        if let Some(rest) = key.strip_prefix("project:") {
+            let (project, rest) = rest.split_once('/').ok_or(NotAPageKey)?;
+            let project = project.parse().map_err(|_| NotAPageKey)?;
+            let (extension, page) = match rest.split_once('/') {
+                None => (rest.parse().map_err(|_| NotAPageKey)?, None),
+                Some((ext, page)) => (
+                    ext.parse().map_err(|_| NotAPageKey)?,
+                    Some(page.parse().map_err(|_| NotAPageKey)?),
+                ),
+            };
+            return Ok(Self::Project {
+                project,
+                extension,
+                page,
+            });
+        }
+        Err(NotAPageKey)
+    }
+}
+
+impl TryFrom<String> for PageKey {
+    type Error = NotAPageKey;
+
+    fn try_from(key: String) -> Result<Self, Self::Error> {
+        key.parse()
+    }
+}
+
+impl From<PageKey> for String {
+    fn from(key: PageKey) -> Self {
+        key.to_string()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
     pub view: View,
@@ -1044,5 +1221,132 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn page_glance_validation_and_unread_priority() {
+        assert_eq!(
+            PageGlance {
+                latest: Some("  inv-42  ".into()),
+                unread: None,
+                tone: Some(Tone::Warn),
+            }
+            .normalized(),
+            Ok(Some(PageGlance {
+                latest: Some("inv-42".into()),
+                unread: None,
+                tone: Some(Tone::Warn),
+            }))
+        );
+        assert_eq!(
+            PageGlance {
+                latest: None,
+                unread: None,
+                tone: Some(Tone::Bad),
+            }
+            .normalized(),
+            Ok(None)
+        );
+        assert_eq!(
+            PageGlance {
+                latest: Some("a".repeat(PageGlance::MAX_LATEST_BYTES)),
+                unread: None,
+                tone: None,
+            }
+            .normalized()
+            .unwrap()
+            .unwrap()
+            .latest
+            .as_deref()
+            .map(str::len),
+            Some(PageGlance::MAX_LATEST_BYTES)
+        );
+        for bad in [
+            PageGlance {
+                latest: Some("   ".into()),
+                ..PageGlance::default()
+            },
+            PageGlance {
+                latest: Some("a".repeat(PageGlance::MAX_LATEST_BYTES + 1)),
+                ..PageGlance::default()
+            },
+            PageGlance {
+                latest: Some("line1\nline2".into()),
+                ..PageGlance::default()
+            },
+            PageGlance {
+                latest: Some("nul\0byte".into()),
+                ..PageGlance::default()
+            },
+            PageGlance {
+                latest: Some("del\x7fchar".into()),
+                ..PageGlance::default()
+            },
+            PageGlance {
+                latest: Some("c1\u{0085}char".into()),
+                ..PageGlance::default()
+            },
+            PageGlance {
+                latest: Some("ok".into()),
+                unread: None,
+                tone: Some(Tone::Unknown),
+            },
+        ] {
+            assert!(bad.clone().normalized().is_err(), "{bad:?}");
+        }
+
+        let good = PageUnread {
+            tone: Some(Tone::Good),
+        };
+        let news = PageUnread { tone: None };
+        let warn = PageUnread {
+            tone: Some(Tone::Warn),
+        };
+        let bad = PageUnread {
+            tone: Some(Tone::Bad),
+        };
+        assert_eq!(PageUnread::most_urgent([]), None);
+        assert_eq!(PageUnread::most_urgent([good]), Some(good));
+        assert_eq!(PageUnread::most_urgent([good, news]), Some(news));
+        assert_eq!(PageUnread::most_urgent([good, news, warn]), Some(warn));
+        assert_eq!(PageUnread::most_urgent([warn, bad, news, good]), Some(bad));
+
+        let ext: ExtensionId = "own:ui-kit".parse().unwrap();
+        let named: PageId = "alerts".parse().unwrap();
+        let project = ProjectId::made_at(7);
+        for key in [
+            PageKey::Account {
+                extension: ext,
+                page: None,
+            },
+            PageKey::Account {
+                extension: ext,
+                page: Some(named),
+            },
+            PageKey::Project {
+                project,
+                extension: ext,
+                page: None,
+            },
+            PageKey::Project {
+                project,
+                extension: ext,
+                page: Some(named),
+            },
+        ] {
+            let text = key.to_string();
+            assert_eq!(text.parse::<PageKey>(), Ok(key), "{text}");
+            let json = serde_json::to_string(&key).unwrap();
+            assert_eq!(serde_json::from_str::<PageKey>(&json).unwrap(), key);
+        }
+        for bad in [
+            "",
+            "account:",
+            "account:a/b/c",
+            "project:only-one",
+            "other:sentry",
+        ] {
+            assert!(bad.parse::<PageKey>().is_err(), "{bad}");
+        }
     }
 }

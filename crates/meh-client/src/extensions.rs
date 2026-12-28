@@ -6,6 +6,7 @@ use meh_link::{
 use meh_proto::{
     extension::{ExtensionId, PageId},
     id::ProjectId,
+    ui::{PageKey, PageUnread},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +85,7 @@ pub struct Listed {
     pub by: String,
     pub icon: String,
     pub is_pinned: bool,
+    pub unread: Option<PageUnread>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -99,19 +101,24 @@ impl InSidebar {
         let is_real = |id: &ProjectId| state.real_projects().any(|(its, _)| its == id);
         let project = pages.here.filter(is_real).or(last.filter(is_real));
         let project = project.or_else(|| Some(compose::projects(index).first()?.id));
-        let listed =
-            |extension: ExtensionId, page: Option<PageId>, place, name: &String, icon: &String| {
-                let by = state.extension_name(extension.as_str());
-                Listed {
-                    extension,
-                    page,
-                    place,
-                    name: name.clone(),
-                    by: if by == *name { String::new() } else { by },
-                    icon: icon.clone(),
-                    is_pinned: state.is_page_pinned(extension, page),
-                }
-            };
+        let listed = |extension: ExtensionId,
+                      page: Option<PageId>,
+                      place,
+                      key: PageKey,
+                      name: &String,
+                      icon: &String| {
+            let by = state.extension_name(extension.as_str());
+            Listed {
+                extension,
+                page,
+                place,
+                name: name.clone(),
+                by: if by == *name { String::new() } else { by },
+                icon: icon.clone(),
+                is_pinned: state.is_page_pinned(extension, page),
+                unread: index.pages_unread.get(&key).copied(),
+            }
+        };
         let of_accounts = pages.of_accounts.iter();
         let of_accounts =
             of_accounts.filter(|its| state.has_use_for_a_page(its.id, Inside::Account));
@@ -120,16 +127,38 @@ impl InSidebar {
                 its.id,
                 its.page,
                 Place::PageOfAccount(its.id, its.page),
+                PageKey::Account {
+                    extension: its.id,
+                    page: its.page,
+                },
                 &its.name,
                 &its.icon,
             )
         });
         let of_a_project = project.into_iter().flat_map(|project| {
             let all = pages.all.iter();
-            all.map(move |its| (its, Place::Extension(project, its.extension, its.page)))
+            all.map(move |its| {
+                (
+                    project,
+                    its,
+                    Place::Extension(project, its.extension, its.page),
+                )
+            })
         });
-        let of_a_project = of_a_project
-            .map(|(its, place)| listed(its.extension, its.page, place, &its.name, &its.icon));
+        let of_a_project = of_a_project.map(|(project, its, place)| {
+            listed(
+                its.extension,
+                its.page,
+                place,
+                PageKey::Project {
+                    project,
+                    extension: its.extension,
+                    page: its.page,
+                },
+                &its.name,
+                &its.icon,
+            )
+        });
         Self {
             of_accounts: by_name(of_accounts),
             of_a_project: by_name(of_a_project),
@@ -147,6 +176,14 @@ impl InSidebar {
 
     pub fn has_more(&self) -> bool {
         self.all().any(|its| !its.is_pinned)
+    }
+
+    pub fn unpinned_unread(&self) -> Option<PageUnread> {
+        PageUnread::most_urgent(
+            self.all()
+                .filter(|its| !its.is_pinned)
+                .filter_map(|its| its.unread),
+        )
     }
 }
 
@@ -315,5 +352,125 @@ mod tests {
         bench.index.state.pages_pinned.insert(graph, true);
         let all = InSidebar::new(&bench.index, &pages(None), Some(web));
         assert!(!all.has_more(), "nothing is left for the list");
+    }
+
+    #[test]
+    fn sidebar_pages_surface_unread_and_rollup_unpinned_severity() {
+        use meh_proto::ui::{PageKey, PageUnread, Tone};
+
+        let mut bench = Bench::new();
+        let project = bench.project;
+        let (a, b, c, d): (ExtensionId, ExtensionId, ExtensionId, ExtensionId) = (
+            "alpha".parse().unwrap(),
+            "beta".parse().unwrap(),
+            "gamma".parse().unwrap(),
+            "delta".parse().unwrap(),
+        );
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        for ext in [a, b, c, d] {
+            bench
+                .index
+                .state
+                .extensions
+                .insert(ext.as_str().to_owned(), kept.clone());
+            bench.index.state.accounts.insert(ext, SignedIn::default());
+        }
+        bench.index.state.pages_pinned.insert(a, true);
+        let pages = Pages {
+            all: vec![Page {
+                extension: d,
+                page: None,
+                name: "Delta".to_owned(),
+                icon: "box".to_owned(),
+            }],
+            of_accounts: vec![
+                PageOfAccount {
+                    id: a,
+                    page: None,
+                    by: "A".to_owned(),
+                    name: "Alpha".to_owned(),
+                    icon: "bell".to_owned(),
+                },
+                PageOfAccount {
+                    id: b,
+                    page: None,
+                    by: "B".to_owned(),
+                    name: "Beta".to_owned(),
+                    icon: "bug".to_owned(),
+                },
+                PageOfAccount {
+                    id: c,
+                    page: None,
+                    by: "C".to_owned(),
+                    name: "Gamma".to_owned(),
+                    icon: "activity".to_owned(),
+                },
+            ],
+            here: Some(project),
+        };
+
+        let good = PageUnread {
+            tone: Some(Tone::Good),
+        };
+        let news = PageUnread { tone: None };
+        let warn = PageUnread {
+            tone: Some(Tone::Warn),
+        };
+        let bad = PageUnread {
+            tone: Some(Tone::Bad),
+        };
+
+        bench.index.pages_unread.insert(
+            PageKey::Account {
+                extension: a,
+                page: None,
+            },
+            bad,
+        );
+        let sidebar = InSidebar::new(&bench.index, &pages, Some(project));
+        assert_eq!(sidebar.pinned().next().unwrap().unread, Some(bad));
+        assert_eq!(sidebar.unpinned_unread(), None);
+
+        bench.index.pages_unread.insert(
+            PageKey::Account {
+                extension: b,
+                page: None,
+            },
+            good,
+        );
+        let sidebar = InSidebar::new(&bench.index, &pages, Some(project));
+        assert_eq!(sidebar.unpinned_unread(), Some(good));
+
+        bench.index.pages_unread.insert(
+            PageKey::Project {
+                project,
+                extension: d,
+                page: None,
+            },
+            news,
+        );
+        let sidebar = InSidebar::new(&bench.index, &pages, Some(project));
+        assert_eq!(sidebar.unpinned_unread(), Some(news));
+
+        bench.index.pages_unread.insert(
+            PageKey::Account {
+                extension: c,
+                page: None,
+            },
+            warn,
+        );
+        let sidebar = InSidebar::new(&bench.index, &pages, Some(project));
+        assert_eq!(sidebar.unpinned_unread(), Some(warn));
+
+        bench.index.pages_unread.insert(
+            PageKey::Project {
+                project,
+                extension: d,
+                page: None,
+            },
+            bad,
+        );
+        let sidebar = InSidebar::new(&bench.index, &pages, Some(project));
+        assert_eq!(sidebar.unpinned_unread(), Some(bad));
     }
 }

@@ -47,6 +47,7 @@ struct SidebarPage: Codable, Identifiable, Equatable, Sendable {
     let name: String
     let icon: String
     let place: Where
+    let unread: String?
 }
 
 struct SidebarSection: Codable, Identifiable, Equatable, Sendable {

@@ -9,7 +9,7 @@ use crate::gateway::{
     components::{
         extensions,
         github::note_panel,
-        views::{self, Now, RestsOn, Turn, Turns},
+        views::{self, Now, PageIdentity, RestsOn, Turn, Turns},
     },
     shared::{
         access::{Asker, Caller, WorkerCaller},
@@ -24,15 +24,15 @@ use meh_link::{
     api::{
         Scope, for_thread, order,
         views::{
-            BeingTried, GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, Panels, Saw,
-            mark_of, place_among_panels,
+            BeingTried, GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, PageOf, Panels,
+            Saw, mark_of, place_among_panels,
         },
     },
 };
 use meh_proto::{
-    extension::is_own,
+    extension::{ExtensionId, is_own},
     folder::Watched,
-    ui::{Around, Glance, TERMINAL_PANEL, Tab, View},
+    ui::{Around, Glance, PageGlance, PageKey, TERMINAL_PANEL, Tab, View},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -116,6 +116,7 @@ pub struct Ran<T> {
 
 pub struct Runs {
     pub it: Extension,
+    pub mark: String,
     pub given: Given,
     pub host: Host,
 }
@@ -123,7 +124,7 @@ pub struct Runs {
 impl Runs {
     pub fn loads(
         gateway: Gateway,
-        asker: Asker,
+        asker: Option<Asker>,
         given: Given,
         clicks: Clicks,
         cancel: Arc<Cancellation>,
@@ -135,8 +136,10 @@ impl Runs {
             }
             given.package(&view)
         })?;
-        let it = match package.and_then(|package| given.loads(&package)) {
-            Ok(it) => it,
+        let (mark, it) = match package
+            .and_then(|package| given.loads(&package).map(|it| (package.mark(), it)))
+        {
+            Ok(loaded) => loaded,
             Err(why) => return Ok(Err(why)),
         };
         let thread = match &given.about {
@@ -157,7 +160,12 @@ impl Runs {
             trail: Mutex::default(),
             clicks,
         };
-        Ok(Ok(Self { it, given, host }))
+        Ok(Ok(Self {
+            it,
+            mark,
+            given,
+            host,
+        }))
     }
 
     pub fn left(&self) -> Result<Trail> {
@@ -204,6 +212,21 @@ impl Runs {
         let trail = self.left()?;
         Ok(Ran { said, trail })
     }
+
+    pub async fn page_glance(&self, of: Of) -> Result<Ran<Option<PageGlance>>> {
+        let answers = |ask| self.host.answer(ask);
+        let said = match (&self.given.about, of) {
+            (About::Project(its), Of::Project(_, page)) => {
+                self.it.page_glance(its, page, answers).await
+            }
+            (About::Account(its), Of::Account(page)) => {
+                self.it.page_glance_of_account(its, page, answers).await
+            }
+            _ => Err("that page doesn't match".to_owned()),
+        };
+        let trail = self.left()?;
+        Ok(Ran { said, trail })
+    }
 }
 
 pub async fn versions(
@@ -233,10 +256,11 @@ async fn looks(
     of: Of,
     at: Option<Value>,
     viewer: Viewer,
-) -> Result<Looked> {
+) -> Result<(Looked, Option<PageIdentity>)> {
     let versions = versions(&gateway, &asker, &id, of).await?;
     let mut failed = None;
     for (given, of) in versions {
+        let rendered_identity = given.page_identity.clone();
         let looked = looks_at(
             (gateway.clone(), asker.clone()),
             asked.clone(),
@@ -247,8 +271,8 @@ async fn looks(
         let looked = looked.await?;
         turned_out(&gateway, &given, matches!(looked.is, Saw::View(_)));
         match looked.is {
-            Saw::View(_) => return Ok(looked),
-            Saw::Failed(_) => failed.get_or_insert(looked),
+            Saw::View(_) => return Ok((looked, rendered_identity)),
+            Saw::Failed(_) => failed.get_or_insert((looked, rendered_identity)),
         };
     }
     failed.ok_or_else(|| refused("it shows nothing"))
@@ -270,7 +294,7 @@ async fn looks_at(
             None => (vec![], None),
         };
         let (Ran { said, mut trail }, page_files) =
-            match Runs::loads(its.0, asker, its.1, Clicks::None, cancel)? {
+            match Runs::loads(its.0, Some(asker), its.1, Clicks::None, cancel)? {
                 Ok(runs) => {
                     let ran = runs.draws(of, at).await?;
                     let is_html = matches!(&ran.said, Ok(its) if matches!(its.view, View::Html(_)));
@@ -425,7 +449,7 @@ async fn sees_panel(
         return looks_at_mehs(&gateway, &asker, asked).await;
     }
     let of = Of::Thread(thread);
-    looks(gateway, asker, asked, panel, of, at, viewer).await
+    Ok(looks(gateway, asker, asked, panel, of, at, viewer).await?.0)
 }
 
 pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
@@ -467,16 +491,31 @@ pub async fn look_at_page(
         at,
         ..
     } = asked.clone();
-    looks(
-        gateway,
+    let (looked, rendered_identity) = looks(
+        gateway.clone(),
         caller.into(),
         asked,
-        extension,
+        extension.clone(),
         Of::of_page(of, page),
         at,
         viewer,
     )
-    .await
+    .await?;
+    if matches!(looked.is, Saw::View(_))
+        && let Some(rendered_identity) = rendered_identity
+        && let Ok(extension) = extension.parse::<ExtensionId>()
+    {
+        let key = match of {
+            PageOf::Account => PageKey::Account { extension, page },
+            PageOf::Project { project } => PageKey::Project {
+                project,
+                extension,
+                page,
+            },
+        };
+        super::unread::on_page_opened(&gateway, key, rendered_identity);
+    }
+    Ok(looked)
 }
 
 pub async fn look_at_settings(
@@ -489,7 +528,11 @@ pub async fn look_at_settings(
         page_hash: None,
         supports_prompt: false,
     };
-    looks(gateway, caller.into(), asked, id, Of::Settings, at, viewer).await
+    Ok(
+        looks(gateway, caller.into(), asked, id, Of::Settings, at, viewer)
+            .await?
+            .0,
+    )
 }
 
 pub fn line(it: Said) -> Glance {
@@ -513,7 +556,7 @@ async fn glances_at(
     given: Given,
     cancel: Arc<Cancellation>,
 ) -> Result<Glanced> {
-    let runs = Runs::loads(gateway, asker, given, Clicks::None, cancel)?;
+    let runs = Runs::loads(gateway, Some(asker), given, Clicks::None, cancel)?;
     let runs = runs.map_err(refused)?;
     let Ran { said, trail } = match timeout(GLANCES_WITHIN, runs.glances()).await {
         Ok(ran) => ran?,

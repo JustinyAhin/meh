@@ -14,7 +14,7 @@ use super::{
         secrets::{self, Secrets},
     },
     components::{
-        agents, connectors, devices, exports, extensions, members, skills, threads, usage,
+        agents, connectors, devices, exports, extensions, members, skills, threads, usage, views,
     },
     shared::{
         repositories,
@@ -43,7 +43,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 54] = [
+pub const STEPS: [Step; 55] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -160,6 +160,7 @@ pub const STEPS: [Step; 54] = [
     ]),
     Step::Saves(&["ThreadCommand: set_parent"]),
     Step::Sql(repositories::READ_WITH_THE_SIGN_IN),
+    Step::Sql(views::PAGE_SEEN),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1278,5 +1279,44 @@ mod tests {
         assert!(empty_secrets(&path.with_file_name("never.there")).unwrap());
         fs::write(&*path, "not a database").unwrap();
         assert!(stored_secrets::may_exist_in(&path), "it can't be ruled out");
+    }
+
+    #[test]
+    fn migrating_from_step_54_adds_page_seen_table_preserving_existing_data() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..54]).unwrap();
+        let project_id = meh_proto::id::ProjectId::made_at(1);
+        let saved_project = meh_link::shared::Project {
+            name: "calc".into(),
+            ..meh_link::shared::Project::default()
+        };
+        db.execute(
+            "INSERT INTO settings (kind, id, json) VALUES ('project', ?1, ?2)",
+            [project_id.to_string(), json(&saved_project)],
+        )
+        .unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let loaded = Settings::load(&db, install(&db).unwrap()).unwrap();
+        assert_eq!(
+            loaded
+                .state()
+                .projects
+                .get(&project_id)
+                .map(|its| its.name.as_str()),
+            Some("calc")
+        );
+        db.execute(
+            "INSERT INTO page_seen (page_key, seen_latest) VALUES ('account:sentry', 'inv-7')",
+            [],
+        )
+        .unwrap();
+        let seen: String = db
+            .query_row(
+                "SELECT seen_latest FROM page_seen WHERE page_key = 'account:sentry'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(seen, "inv-7");
     }
 }

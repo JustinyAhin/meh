@@ -111,4 +111,5 @@ pub fn show(view: &mut View) {
     updates::changed(view);
     todos::follow(view, now_ms());
     views::show(view);
+    super::views::plan_glances(view);
 }

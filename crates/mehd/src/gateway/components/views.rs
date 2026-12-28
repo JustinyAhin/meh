@@ -1,6 +1,16 @@
 mod opened;
+mod unread;
 
 pub use opened::{note_opened, show};
+pub use unread::{
+    PAGE_SEEN, PageIdentity, backoff_until, cancel_page_glances, clear_absent_glance,
+    clear_pending_open_refresh, finish_opened, fit, has_pending_open_refresh, lacks_glance,
+    mark_absent_if_current, opened_latest_to_save, page_generation, page_identity, plan_opened,
+    prune_no_glance, record_glance, record_glance_failure, record_opened_glance, save_seen,
+    show_unread, subscribe_glances_cancel, sync_accounts,
+};
+#[cfg(test)]
+pub use unread::{glances_cancel_receivers, seen_latest};
 
 use crate::{
     gateway::{
@@ -14,15 +24,16 @@ use crate::{
 };
 use meh_link::api::views::{Did, mark_of};
 use meh_proto::{
-    extension::Package,
+    extension::{ExtensionId, Package, PageId},
     folder::Watched,
     id::{ClickId, DeviceId, ThreadId},
+    ui::PageKey,
 };
 use meh_telemetry::step;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     future::Future,
     sync::{Arc, Mutex, Weak},
 };
@@ -168,7 +179,6 @@ pub struct KeptInTrial {
     pub choice: Option<Value>,
 }
 
-#[derive(Default)]
 pub struct State {
     pub turns: Turns,
     pub clicking: KeyedLock<ClickId>,
@@ -179,11 +189,47 @@ pub struct State {
     reads: u64,
     known: HashMap<String, Arc<RestsOn>>,
     oldest: VecDeque<String>,
+    seen_latest: BTreeMap<PageKey, String>,
+    glanced: BTreeMap<PageKey, unread::GlancedPage>,
+    no_glance: BTreeSet<(String, Option<PageId>)>,
+    page_generation: BTreeMap<PageKey, u64>,
+    pending_open_refresh: BTreeMap<PageKey, u64>,
+    glance_backoff: BTreeMap<PageKey, unread::GlanceBackoff>,
+    unread_epoch: u64,
+    account_sign_ins: BTreeMap<ExtensionId, unread::AccountFingerprint>,
+    glances_cancel: watch::Sender<u64>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let (glances_cancel, _) = watch::channel(0);
+        Self {
+            turns: Turns::default(),
+            clicking: KeyedLock::default(),
+            receipts: BTreeMap::new(),
+            watches: BTreeMap::new(),
+            trials: BTreeMap::new(),
+            actions: BTreeMap::new(),
+            reads: 0,
+            known: HashMap::new(),
+            oldest: VecDeque::new(),
+            seen_latest: BTreeMap::new(),
+            glanced: BTreeMap::new(),
+            no_glance: BTreeSet::new(),
+            page_generation: BTreeMap::new(),
+            pending_open_refresh: BTreeMap::new(),
+            glance_backoff: BTreeMap::new(),
+            unread_epoch: 0,
+            account_sign_ins: BTreeMap::new(),
+            glances_cancel,
+        }
+    }
 }
 
 pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
         receipts: kept(tx, KeptKind::Click)?,
+        seen_latest: unread::load(tx)?,
         ..State::default()
     })
 }

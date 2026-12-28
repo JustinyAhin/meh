@@ -72,6 +72,7 @@ pub(super) struct Bench {
     github: Places,
     apps: Apps,
     openai: String,
+    internet: Internet,
 }
 
 pub(super) enum Adds {
@@ -229,6 +230,7 @@ impl Bench {
         let own = DeviceId::made_at(1);
         let (github, openai) = (world.github.clone(), world.openai.clone());
         let apps = world.apps.clone();
+        let internet = world.internet.clone();
         let gateway = opened(&folder, own, DeviceKey::generate(), world);
         Self {
             _folder: folder,
@@ -236,11 +238,23 @@ impl Bench {
             github,
             apps,
             openai,
+            internet,
         }
     }
 
     pub(super) fn opened_again(&self) -> Gateway {
         self.opened_in(self.gateway.folder())
+    }
+
+    pub(super) fn opened_again_online(&self) -> Gateway {
+        let (own, key) = (self.gateway.id(), self.gateway.key().clone());
+        let world = Elsewhere {
+            github: self.github.clone(),
+            apps: self.apps.clone(),
+            openai: self.openai.clone(),
+            ..Elsewhere::usual(self.internet.clone())
+        };
+        opened(self.gateway.folder(), own, key, world)
     }
 
     pub(super) fn all_on_disk(&self) -> Vec<u8> {

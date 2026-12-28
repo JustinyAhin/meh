@@ -5,7 +5,7 @@ use crate::{
         components::{
             agents, connectors, exports, github,
             members::{self, pairing},
-            notifications, programs, skills, threads, updates,
+            notifications, programs, skills, threads, updates, views,
         },
         shared::{
             api::{Routes, Software},
@@ -19,6 +19,7 @@ use meh_link::{
     api::{
         AppInfo, News, WorkerInfo,
         members::{FinishPairing, PairingFinished},
+        work::Kind,
     },
     pairing::{DeviceKind, Introduction, PairError},
 };
@@ -217,7 +218,15 @@ pub fn app_closed(core: &mut Core, app: DeviceId) {
     }
     view.asks_no_more(app);
     let is_one_open = view.devices().has_an_app_open();
-    view.work(|work| work.apps_are_open(is_one_open));
+    view.work(|work| {
+        work.apps_are_open(is_one_open);
+        if !is_one_open {
+            work.abort_kind(Kind::PageGlances);
+        }
+    });
+    if !is_one_open {
+        views::cancel_page_glances(&mut view);
+    }
     github::plan(&mut view);
     let Some(info) = view.index().apps.get(&app).cloned() else {
         return;

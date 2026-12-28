@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, View,
     components::{
         extensions::{self, AccountDbAccess},
-        views::{self, Now, RestsOn, Trial},
+        views::{self, Now, PageIdentity, RestsOn, Trial},
     },
     shared::{access::Asker, account, api::where_it_runs},
 };
@@ -23,7 +23,7 @@ use meh_proto::{
     },
     folder::Watched,
     id::{ProjectId, ThreadId},
-    ui::MEHS_PANELS,
+    ui::{MEHS_PANELS, PageKey},
 };
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
@@ -88,6 +88,20 @@ pub struct Given {
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
     pub db_access: Option<AccountDbAccess>,
+    pub page_identity: Option<PageIdentity>,
+}
+
+pub fn page_key(id: &str, of: Of) -> Option<PageKey> {
+    let extension = id.parse::<ExtensionId>().ok()?;
+    match of {
+        Of::Account(page) => Some(PageKey::Account { extension, page }),
+        Of::Project(project, page) => Some(PageKey::Project {
+            project,
+            extension,
+            page,
+        }),
+        Of::Thread(_) | Of::Settings => None,
+    }
 }
 
 fn isnt_there(id: &str) -> Failure {
@@ -162,6 +176,7 @@ impl Given {
                 newest: trial.now.clone(),
                 is_older: false,
             }),
+            page_identity: None,
             ..its
         };
         Ok(its.with_what_its_trial_keeps(view, trial))
@@ -276,6 +291,7 @@ impl Given {
             true => ThreadInList::those(listed, &index.threads),
             false => vec![],
         };
+        let page_identity = page_key(id, of).and_then(|key| views::page_identity(view, key));
         Ok(Self {
             id: id.to_owned(),
             who: from.clone(),
@@ -285,6 +301,7 @@ impl Given {
             listed,
             signed_in,
             db_access,
+            page_identity,
         })
     }
 

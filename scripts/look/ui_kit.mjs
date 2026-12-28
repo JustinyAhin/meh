@@ -157,7 +157,10 @@ const draw = (at?: At): View => {
 
 export default extension({
   panel: { render: (_thread, at) => draw(at as At) },
-  page: { render: (_project, at) => draw(at as At) },
+  page: {
+    glance: () => ({ latest: "ui-kit-v1", tone: "warn" }),
+    render: (_project, at) => draw(at as At),
+  },
 });
 `;
 
@@ -189,6 +192,7 @@ if (process.argv[1] === import.meta.filename) {
         'wait:Cancel',
         'click:Keep it#2',
         'wait:UI Kit',
+        `shot:ui-kit-unread-${tag}`,
         'click:UI Kit',
         'wait:Investigate',
         `shot:ui-kit-page-${tag}`,

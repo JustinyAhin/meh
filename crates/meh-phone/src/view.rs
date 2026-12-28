@@ -23,6 +23,7 @@ use meh_link::{
 use meh_proto::{
     id::{DeviceId, ProjectId},
     thread::State,
+    ui::{PageUnread, Tone},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -198,6 +199,15 @@ pub struct Context<'a> {
     pub last: &'a Last,
 }
 
+fn unread_tone(unread: PageUnread) -> &'static str {
+    match unread.tone {
+        Some(Tone::Bad) => "bad",
+        Some(Tone::Warn) => "warn",
+        Some(Tone::Good) => "good",
+        None | Some(Tone::Unknown) => "news",
+    }
+}
+
 pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
     let Context {
         own,
@@ -223,11 +233,16 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
     let pages: Vec<Value> = in_sidebar
         .pinned()
         .filter_map(|its| {
+            let id = match its.page {
+                None => its.extension.to_string(),
+                Some(page) => format!("{}/{page}", its.extension),
+            };
             Some(json!({
-                "id": its.extension,
+                "id": id,
                 "name": its.name,
                 "icon": icon_or_puzzle(&its.icon),
                 "place": place(its.place)?,
+                "unread": its.unread.map(unread_tone),
             }))
         })
         .collect();
@@ -854,10 +869,37 @@ mod tests {
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0]["name"], "Board");
         assert_eq!(pages[0]["icon"], "kanban");
+        assert_eq!(pages[0]["unread"], Value::Null);
         assert_eq!(
             pages[0]["place"],
             json!({"page": ext_id, "project": project})
         );
+
+        index.pages_unread.insert(
+            meh_proto::ui::PageKey::Project {
+                project,
+                extension: ext_id,
+                page: None,
+            },
+            PageUnread {
+                tone: Some(Tone::Warn),
+            },
+        );
+        let view = build(
+            &board(&index),
+            &Context {
+                own: DeviceId::made_at(9),
+                showing: &showing,
+                page_project: None,
+                last_project: None,
+                history: None,
+                in_browser: None,
+                synced: true,
+                disconnected: false,
+                last: &last,
+            },
+        );
+        assert_eq!(view["pages"][0]["unread"], "warn");
 
         let second = ProjectId::made_at(2);
         index

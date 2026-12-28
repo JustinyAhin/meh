@@ -475,12 +475,32 @@ private struct PageRow: View {
     let action: () -> Void
     @Environment(\.look) private var look
 
+    private func unreadColor(_ tone: String) -> Color {
+        switch tone {
+        case "bad": look.failed
+        case "warn": look.needsYou
+        case "good": look.added
+        default: look.news
+        }
+    }
+
     var body: some View {
+        let ground = isOpen ? look.pick : look.rail
         Button(action: action) {
             HStack(spacing: Sidebar.markGap) {
                 Icon(name: page.icon, size: Size.markColumn)
                     .foregroundStyle(isOpen ? look.text : look.quiet)
-                    .frame(width: Size.markColumn)
+                    .frame(width: Size.markColumn, height: Size.markColumn)
+                    .overlay(alignment: .topTrailing) {
+                        if let unread = page.unread, !unread.isEmpty {
+                            Circle()
+                                .fill(unreadColor(unread))
+                                .frame(width: 6, height: 6)
+                                .background { Circle().fill(ground).frame(width: 9, height: 9) }
+                                .offset(x: 2, y: -2)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 Text(page.name)
                     .font(.threadTitle)
                     .foregroundStyle(isOpen ? look.text : look.thread)

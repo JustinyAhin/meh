@@ -97,6 +97,7 @@ use meh_proto::{
     readable::{WithLater, in_an_app, known, those_known},
     skills::Skill,
     thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
+    ui::{PageKey, PageUnread},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -177,6 +178,12 @@ pub struct Index {
         skip_serializing_if = "Option::is_none"
     )]
     pub panels_opened: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub pages_unread: BTreeMap<PageKey, PageUnread>,
     #[serde(default)]
     pub models: agents::Models,
     #[serde(
@@ -648,6 +655,7 @@ impl Index {
             News::LastHere { last_here } => self.last_here = last_here,
             News::SlowMove { slow_move } => self.slow_move = slow_move,
             News::PanelsOpened { newest_first } => self.panels_opened = Some(newest_first),
+            News::PagesUnread { unread } => self.pages_unread = unread,
             News::NotOnTheList { .. }
             | News::Alert { .. }
             | News::SignInAlert { .. }
@@ -846,6 +854,14 @@ pub enum News {
     },
     PanelsOpened {
         newest_first: Vec<String>,
+    },
+    PagesUnread {
+        #[serde(
+            default,
+            deserialize_with = "known",
+            skip_serializing_if = "BTreeMap::is_empty"
+        )]
+        unread: BTreeMap<PageKey, PageUnread>,
     },
     Moved {
         to: Box<Moved>,

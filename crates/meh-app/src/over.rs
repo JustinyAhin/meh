@@ -186,6 +186,7 @@ enum Shape {
 #[derive(Clone, Default)]
 pub struct Line {
     pub icon: Option<&'static str>,
+    pub unread: Option<meh_proto::ui::PageUnread>,
     pub harness: Option<Harness>,
     pub mark: Option<(State, bool)>,
     pub pr: Option<(&'static str, Tone)>,
@@ -1557,10 +1558,15 @@ impl Shell {
         let lead = line
             .icon
             .map(|name| {
-                ui::icon(name)
-                    .size(px(15.))
-                    .text_color(look.quiet)
-                    .into_any_element()
+                let ground = if chosen { look.raise_3 } else { look.pop };
+                ui::icon_with_dot(
+                    name,
+                    px(15.),
+                    look.quiet,
+                    line.unread,
+                    (ground, None),
+                    &look,
+                )
             })
             .or_else(|| {
                 line.harness

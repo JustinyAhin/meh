@@ -141,6 +141,14 @@
       return it[what].render.bind(it[what]);
     },
     glance: (thread) => it.panel?.glance?.(thread),
+    hasPageGlance(page) {
+      const target = page ? it.pages?.[page] : it.page;
+      return isFunction(target?.glance);
+    },
+    pageGlance(page, of) {
+      const target = page ? it.pages?.[page] : it.page;
+      return isFunction(target?.glance) ? target.glance(of) : null;
+    },
     actions: (what) => it[what]?.actions,
   };
 
@@ -153,10 +161,12 @@
       return it[what].bind(it);
     },
     glance: (thread) => it.glance?.(thread),
+    hasPageGlance: () => false,
+    pageGlance: () => null,
     actions: (what) => (what === "panel" ? it.actions : it.settings_actions),
   };
 
-  const { isOne, example, draws, glance, actions, threadOf: shown } = isOlder ? olderShape : shape;
+  const { isOne, example, draws, glance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
 
   const load = (extension) => {
     if (!isOne(extension)) throw new Error(`main.ts has to export default ${example}, or one with a page or settings`);
@@ -185,6 +195,11 @@
       parts.forEach((part) => draws(part));
       (pages ?? []).forEach((id) => draws("page", id));
       return;
+    }
+    if (call === "has_page_glance") return hasPageGlance(page);
+    if (call === "page_glance") {
+      const of = account ? { ...readsOf(account), db: dbOf() } : projectOf(project);
+      return (await pageGlance(page, of)) ?? null;
     }
     if (call === "page") return draws("page", page)(projectOf(project), at ?? undefined);
     if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), db: dbOf() }, at ?? undefined);

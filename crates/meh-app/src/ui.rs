@@ -478,6 +478,52 @@ pub fn dot(colour: Rgba) -> Div {
     div().size(px(8.)).rounded_full().bg(colour)
 }
 
+pub fn unread_color(unread: meh_proto::ui::PageUnread, look: &Look) -> Rgba {
+    match unread.tone {
+        None | Some(meh_proto::ui::Tone::Unknown) => look.news,
+        Some(meh_proto::ui::Tone::Warn) => look.needs_you,
+        Some(meh_proto::ui::Tone::Bad) => look.failed,
+        Some(meh_proto::ui::Tone::Good) => look.added,
+    }
+}
+
+pub fn icon_with_dot(
+    name: &'static str,
+    size: Pixels,
+    colour: Rgba,
+    unread: Option<meh_proto::ui::PageUnread>,
+    (ground, hover): (Rgba, Option<(SharedString, Rgba)>),
+    look: &Look,
+) -> AnyElement {
+    let glyph = icon(name).size(size).text_color(colour);
+    let Some(unread) = unread else {
+        return glyph.into_any_element();
+    };
+    div()
+        .relative()
+        .size(size)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph)
+        .child(
+            div()
+                .absolute()
+                .top(px(-2.))
+                .right(px(-2.))
+                .size(px(9.))
+                .rounded_full()
+                .border(px(1.5))
+                .border_color(ground)
+                .when_some(hover, |dot, (group, hover)| {
+                    dot.group_hover(group, move |style| style.border_color(hover))
+                })
+                .bg(unread_color(unread, look)),
+        )
+        .into_any_element()
+}
+
 pub fn live_mark(
     state: State,
     is_working: bool,

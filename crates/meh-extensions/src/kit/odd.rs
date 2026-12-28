@@ -222,7 +222,10 @@ impl Kit {
         self.it.forgets();
         let glanced = (part == Part::Panel).then(|| {
             let host = host();
-            ends(host.clone(), Box::pin(self.glances(host)))
+            ends(
+                host.clone(),
+                Box::pin(self.glances(Part::Panel, None, host)),
+            )
         });
         self.it.forgets();
         let host = host();

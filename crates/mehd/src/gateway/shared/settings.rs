@@ -466,6 +466,14 @@ impl<'a> StagedSettings<'a> {
         self.unread(SKILLS)
     }
 
+    pub fn unread_extension_ids(&self) -> BTreeSet<String> {
+        self.unread(EXTENSION)
+    }
+
+    pub fn unread_accounts(&self) -> BTreeSet<ExtensionId> {
+        self.unread(ACCOUNT)
+    }
+
     fn unread<T: std::str::FromStr + Ord>(&self, of: &str) -> BTreeSet<T> {
         let unread = self.before.unread.keys();
         let its = unread.filter(|(kind, _)| kind == of);

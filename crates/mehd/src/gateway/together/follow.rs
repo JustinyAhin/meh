@@ -57,6 +57,7 @@ pub fn settings(view: &mut View) {
     skills::follow(view);
     extensions::follow(view);
     tidying::follow_repositories(view);
+    super::views::plan_glances(view);
 }
 
 pub fn who_they_were(view: &mut View) {
@@ -107,12 +108,14 @@ pub fn follow(view: &mut View) {
     updates::changed(view);
     lending::lend(view);
     counting::follow(view);
+    super::views::plan_glances(view);
 }
 
 pub fn sign_ins(view: &mut View) {
     sign_ins::follow(view);
     connectors::follow(view);
     skills::follow(view);
+    super::views::plan_glances(view);
 }
 
 pub fn github(view: &mut View) {

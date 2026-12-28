@@ -8,10 +8,12 @@ mod looking;
 mod tests;
 mod thread_activity;
 mod trying;
+pub(crate) mod unread;
 mod waiting;
 
 use crate::gateway::{components::views::note_opened, shared::api::Routes};
 pub use trying::{reads_panel, tries_extension};
+pub use unread::plan as plan_glances;
 
 pub fn routes() -> Routes {
     Routes::default()

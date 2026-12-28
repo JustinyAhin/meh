@@ -38,7 +38,11 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::Push
         | Kind::Trails => Some(4),
         Kind::Icons => Some(6),
-        Kind::SkillPacks | Kind::ExtensionUpdates | Kind::Models | Kind::Unknown => Some(2),
+        Kind::SkillPacks
+        | Kind::ExtensionUpdates
+        | Kind::PageGlances
+        | Kind::Models
+        | Kind::Unknown => Some(2),
         Kind::AgentSkills
         | Kind::FinishedSignIns
         | Kind::EndingSignIns
@@ -555,6 +559,17 @@ impl<G: Clone + 'static> Work<G> {
     pub fn apps_are_open(&mut self, are: bool) {
         self.is_open = are;
         self.wakes.notify_one();
+    }
+
+    pub fn abort_kind(&mut self, of: Kind) {
+        for (key, slot) in &mut self.slots {
+            if key.of != of {
+                continue;
+            }
+            if let Some(stops) = slot.run.as_ref().and_then(|run| run.stops.as_ref()) {
+                stops.abort();
+            }
+        }
     }
 
     pub fn hold_still(&mut self, but_finish: &[Kind]) -> Still {

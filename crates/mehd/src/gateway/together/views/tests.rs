@@ -3,6 +3,7 @@ mod database;
 mod html_page;
 mod settings;
 mod trying;
+mod unread;
 mod waiting;
 
 use super::{

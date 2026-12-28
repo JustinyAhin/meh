@@ -309,7 +309,7 @@ async fn runs_all(
         let (gateway, asker) = (gateway.clone(), asker.clone());
         let runs = Runs::loads(
             gateway,
-            asker,
+            Some(asker),
             given,
             Clicks::None,
             std::sync::Arc::new(meh_extension_db::Cancellation::new()),

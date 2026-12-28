@@ -433,9 +433,9 @@ impl Kit {
                     Box::pin(self.clicks(part, host, action))
                 })?
             }
-            Tries::Glance { of } => {
-                self.starts(of, dbs, |_, _, host| Box::pin(self.glances(host)))?
-            }
+            Tries::Glance { of } => self.starts(of, dbs, |part, page, host| {
+                Box::pin(self.glances(part, page, host))
+            })?,
             Tries::Steps { of, at, data, step } => {
                 let names = Names::of(&mut of.given.clone());
                 let drawn = read(&data)?;
@@ -479,7 +479,10 @@ impl Kit {
         let db = match of.db {
             Some(id) => {
                 if of.part != Part::Page || !matches!(given, Pretend::Account(_)) {
-                    return Err("db can only be passed to render.page({ account, db })".to_owned());
+                    return Err(
+                        "db can only be passed to render.page({ account, db }) or render.glance({ account, db })"
+                            .to_owned(),
+                    );
                 }
                 Some(dbs.get(id)?)
             }
@@ -523,14 +526,32 @@ impl Kit {
         })
     }
 
-    async fn glances(&self, host: Arc<Host<'_>>) -> Result<Said, String> {
+    async fn glances(
+        &self,
+        part: Part,
+        page: Option<PageId>,
+        host: Arc<Host<'_>>,
+    ) -> Result<Said, String> {
         let known = host.given().known_to(&self.it.id)?;
-        let (of, asks) = (self.whose(&known), |ask| host.answer(ask));
-        let gave = self.it.run(of, &Call::Glance, asks).await?;
-        shown::<Option<crate::Glance>>(&gave)?;
-        Ok(Said::Glance {
-            glance: shown(&gave)?,
-        })
+        let asks = |ask| host.answer(ask);
+        let glance = match (part, &known) {
+            (Part::Panel, _) => {
+                let of = self.whose(&known);
+                let gave = self.it.run(of, &Call::Glance, asks).await?;
+                shown::<Option<crate::Glance>>(&gave)?;
+                shown(&gave)?
+            }
+            (Part::Page, pretend::About::Project(its)) => {
+                let gave = self.it.page_glance(its, page, asks).await?;
+                json!(gave)
+            }
+            (Part::Page, pretend::About::Account(its)) => {
+                let gave = self.it.page_glance_of_account(its, page, asks).await?;
+                json!(gave)
+            }
+            _ => return Err("render.glance needs a thread, project, or account".to_owned()),
+        };
+        Ok(Said::Glance { glance })
     }
 
     async fn clicks(&self, part: Part, host: Arc<Host<'_>>, action: Value) -> Result<Said, String> {

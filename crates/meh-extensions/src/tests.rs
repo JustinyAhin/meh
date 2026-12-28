@@ -1352,3 +1352,226 @@ export default extension<AccountPage | Project>({
         .unwrap_err();
     assert!(wrong.contains("no page of an account"), "{wrong}");
 }
+
+#[tokio::test]
+async fn page_glance_supports_api_19_read_only_hosts_budget_validation_and_meh_test() {
+    let manifest = json!({
+        "name": "watcher",
+        "description": "Watcher",
+        "extensions": {
+            "tools.meh": {
+                "api": API,
+                "name": "Watcher",
+                "scopes": {"threads": true, "database": true},
+                "account": {
+                    "authorize": "https://acme.dev/a",
+                    "token": "https://acme.dev/t",
+                    "client": "toy",
+                    "hosts": {"acme.dev": "Bearer"},
+                },
+                "page": {"name": "Alerts", "icon": "bell", "of": "account"},
+                "pages": {
+                    "board": {"name": "Board", "icon": "layout-grid", "of": "project"},
+                    "quiet": {"name": "Quiet", "icon": "box", "of": "project"},
+                },
+                "settings": {"writes": true},
+            }
+        }
+    })
+    .to_string();
+    let code = r#"import { extension, ui, type AccountPage, type Project } from "meh";
+export default extension<AccountPage, { board: Project; quiet: Project }>({
+  page: {
+    async glance({ get, db }) {
+      const rows = await db.query<{ cursor: string }>("SELECT cursor FROM meta");
+      const remote = await get<{ latest: string }>("https://acme.dev/latest");
+      return { latest: `${rows[0]?.cursor ?? "none"}:${remote.latest}`, tone: "warn" };
+    },
+    render: () => ui.text("alerts"),
+  },
+  pages: {
+    board: {
+      async glance(project) {
+        const threads = await project.threads();
+        return { latest: `  t-${threads.length}  `, tone: "bad" };
+      },
+      render: () => ui.text("board"),
+    },
+    quiet: {
+      render: () => ui.text("quiet"),
+    },
+  },
+  settings: {
+    render: () => ui.text("settings"),
+  },
+});"#;
+    let mut pkg = Package::new(manifest.clone(), code);
+    pkg.migrations.push(extension::Migration {
+        name: "001_init.sql".to_owned(),
+        sql: "CREATE TABLE meta (cursor TEXT NOT NULL);".into(),
+    });
+    let it = Extension::own(&pkg).unwrap();
+    let board: extension::PageId = "board".parse().unwrap();
+    let quiet: extension::PageId = "quiet".parse().unwrap();
+
+    assert_eq!(it.has_page_glance(None), Ok(true));
+    assert_eq!(it.has_page_glance(Some(board)), Ok(true));
+    assert_eq!(it.has_page_glance(Some(quiet)), Ok(false));
+
+    let account_host = |ask: Ask| async move {
+        match ask {
+            Ask::Db(DbAsk::DbQuery { .. }) => Ok(json!([{"cursor": "db1"}])),
+            Ask::Account(OfAccount::Get { .. }) => {
+                Ok(json!({"status": 200, "json": {"latest": "evt9"}, "requests": 1}))
+            }
+            other => Err(format!("unexpected ask: {other:?}")),
+        }
+    };
+    let account_glance = it
+        .page_glance_of_account(&signed_in(), None, account_host)
+        .await
+        .unwrap();
+    assert_eq!(
+        account_glance,
+        Some(meh_proto::ui::PageGlance {
+            latest: Some("db1:evt9".into()),
+            unread: None,
+            tone: Some(meh_proto::ui::Tone::Warn),
+        })
+    );
+
+    let project_host = |ask: Ask| async move {
+        match ask {
+            Ask::List(List::Threads) => Ok(json!([
+                {"id": ThreadId::made_at(1), "title": "One", "state": "quiet"},
+                {"id": ThreadId::made_at(2), "title": "Two", "state": "unread"},
+            ])),
+            other => Err(format!("unexpected ask: {other:?}")),
+        }
+    };
+    let board_glance = it
+        .page_glance(&project(), Some(board), project_host)
+        .await
+        .unwrap();
+    assert_eq!(
+        board_glance,
+        Some(meh_proto::ui::PageGlance {
+            latest: Some("t-2".into()),
+            unread: None,
+            tone: Some(meh_proto::ui::Tone::Bad),
+        })
+    );
+    assert_eq!(
+        it.page_glance(&project(), Some(quiet), nothing).await,
+        Ok(None)
+    );
+
+    let test_code = r#"import { assert, db, render, test } from "meh/test";
+test("page.glance works in meh/test for account + db and named project page", async () => {
+  const handle = await db.open();
+  await handle.exec("INSERT INTO meta (cursor) VALUES (?1)", ["c42"]);
+  const acc = await render.glance({
+    account: {
+      responses: { "https://acme.dev/latest": { json: { latest: "r7" } } },
+    },
+    db: handle,
+  });
+  assert.deepEqual(acc, { latest: "c42:r7", tone: "warn" });
+
+  const proj = await render.glance({
+    page: "board",
+    project: { threads: [{ id: "t1", title: "One", state: "quiet" }] },
+  });
+  assert.deepEqual(proj, { latest: "t-1", tone: "bad" });
+
+  const absent = await render.glance({
+    page: "quiet",
+    project: { threads: [] },
+  });
+  assert.equal(absent, undefined);
+});"#;
+    let kit = Kit::of(&pkg, test_code).unwrap();
+    let results = kit.tests().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].failed, None, "{results:?}");
+
+    let old_manifest = json!({
+        "name": "old-page",
+        "description": "Old",
+        "extensions": {
+            "tools.meh": {
+                "api": 18,
+                "name": "Old",
+                "page": {"name": "Old", "icon": "box", "of": "project"},
+            }
+        }
+    })
+    .to_string();
+    let old_code = r#"import { extension, ui } from "meh";
+export default extension({
+  page: {
+    glance: () => ({ latest: "x" }),
+    render: () => ui.text("old"),
+  },
+});"#;
+    let old_ext = Extension::own(&Package::new(old_manifest, old_code)).unwrap();
+    assert_eq!(old_ext.has_page_glance(None), Ok(false));
+    let gated = old_ext
+        .page_glance(&project(), None, nothing)
+        .await
+        .unwrap_err();
+    assert!(gated.contains("\"api\": 19"), "{gated}");
+
+    let chatty_manifest = json!({
+        "name": "chatty",
+        "description": "Chatty",
+        "extensions": {
+            "tools.meh": {
+                "api": API,
+                "name": "Chatty",
+                "account": {
+                    "authorize": "https://acme.dev/a",
+                    "token": "https://acme.dev/t",
+                    "client": "toy",
+                    "hosts": {"acme.dev": "Bearer"},
+                },
+                "page": {"name": "Chatty", "icon": "box", "of": "account"},
+            }
+        }
+    })
+    .to_string();
+    let chatty_code = r#"import { extension, ui, type AccountPage } from "meh";
+export default extension<AccountPage>({
+  page: {
+    async glance({ get }) {
+      for (let i = 0; i < 6; i++) {
+        await get(`https://acme.dev/p/${i}`);
+      }
+      return { latest: "done" };
+    },
+    render: () => ui.text("chatty"),
+  },
+});"#;
+    let chatty = Extension::own(&Package::new(chatty_manifest.clone(), chatty_code)).unwrap();
+    let budget_err = chatty
+        .page_glance_of_account(&signed_in(), None, |_| async {
+            Ok(json!({"status": 200, "json": {}, "requests": 1}))
+        })
+        .await
+        .unwrap_err();
+    assert!(budget_err.contains("5 times"), "{budget_err}");
+
+    let bad_latest_code = r#"import { extension, ui, type AccountPage } from "meh";
+export default extension<AccountPage>({
+  page: {
+    glance: () => ({ latest: "bad\nline" }),
+    render: () => ui.text("x"),
+  },
+});"#;
+    let bad_latest = Extension::own(&Package::new(chatty_manifest, bad_latest_code)).unwrap();
+    let err = bad_latest
+        .page_glance_of_account(&signed_in(), None, nothing)
+        .await
+        .unwrap_err();
+    assert!(err.contains("control"), "{err}");
+}

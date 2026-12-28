@@ -310,8 +310,14 @@
   };
 
   const renders = (part) => ({ at, ...given }) => waits(draws(part, given, at, place()));
-  const glances = async (given, stack) => {
-    const { glance, names } = await asks({ does: "glance", part: "panel" }, given, stack);
+  const glances = async (rawGiven, stack) => {
+    if (rawGiven && Object.hasOwn(rawGiven, "thread")) {
+      const { glance, names } = await asks({ does: "glance", part: "panel" }, rawGiven, stack);
+      return named(glance, names) ?? undefined;
+    }
+    const { page, ...rest } = rawGiven ?? {};
+    const { given, db_id } = extractDb(rest, stack);
+    const { glance, names } = await asks({ does: "glance", part: "page", page, db: db_id }, given, stack);
     return named(glance, names) ?? undefined;
   };
   const render = {

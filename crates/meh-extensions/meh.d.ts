@@ -78,7 +78,9 @@ declare module "meh" {
   export type Asks = { label: string; initial?: string };
   export type Typed<T extends Json = Json> = { text: string; about?: T };
   export type Refused = Error & { status?: number; json?: Json };
+  type MayBe<T> = Promise<T> | T;
   export type Glance = { says?: string; more?: string; counts?: [added: number, removed: number]; badge?: number; failed?: boolean };
+  export type PageGlance = { latest?: string; unread?: boolean; tone?: Tone };
 
   type Action<Its> = { does(its: Its, about?: Json): Promise<void> | void }["does"];
 
@@ -89,6 +91,7 @@ declare module "meh" {
   }
 
   export interface Page<At = Json, Of extends Project | Account = Project> {
+    glance?(of: Of): MayBe<PageGlance | void>;
     render(of: Of, at?: At): Promise<ViewOf<Of>> | ViewOf<Of>;
   }
 
@@ -244,7 +247,7 @@ declare module "meh" {
 }
 
 declare module "meh/test" {
-  import type { Change, Choice, Database, Destination, Glance, Json, Listed, PullRequest, ThreadActivity, ThreadDetails } from "meh";
+  import type { Change, Choice, Database, Destination, Glance, Json, Listed, PageGlance, PullRequest, ThreadActivity, ThreadDetails } from "meh";
 
   type DeepPartial<T> = T extends readonly (infer Item)[] ? DeepPartial<Item>[] : T extends object ? { [Key in keyof T]?: DeepPartial<T[Key]> } : T;
   export type MockActivity = DeepPartial<ThreadActivity> & { thread: string; details?: DeepPartial<ThreadDetails> };
@@ -317,6 +320,7 @@ declare module "meh/test" {
     page(input: (ProjectInput | AccountPageInput) & NamedPage & AtStep): Promise<Rendered>;
     settings(input: AccountInput): Promise<Rendered>;
     glance(input: ThreadInput): Promise<Glance | undefined>;
+    glance(input: (ProjectInput | AccountPageInput) & NamedPage): Promise<PageGlance | undefined>;
   };
 
   type Sample<Input> = Input & { clicks?: string[] };

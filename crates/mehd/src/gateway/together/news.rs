@@ -66,6 +66,9 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
         };
         as_known(&view, &mut index.state, asked);
         filter_views(&mut index.views, asked.knows_extensions);
+        if asked.knows_extensions < SINCE_PAGES {
+            index.pages_unread.clear();
+        }
         index
     }))
 }
@@ -146,7 +149,12 @@ fn filter_views(views: &mut Option<Vec<Place>>, knows_extensions: u32) {
 
 fn as_asked(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
     let (state, views) = match &mut news {
-        News::All { index } => (&mut index.state, &mut index.views),
+        News::All { index } => {
+            if asked.knows_extensions < SINCE_PAGES {
+                index.pages_unread.clear();
+            }
+            (&mut index.state, &mut index.views)
+        }
         News::State { state, views, .. } => (&mut **state, views),
         _ => return news,
     };
@@ -174,6 +182,7 @@ async fn tells(
         let heard = news.recv().await;
         match heard {
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
+            Ok((_, News::PagesUnread { .. })) if asked.knows_extensions < SINCE_PAGES => {}
             Ok((_, news))
                 if listener
                     .hears(&as_asked(gateway, news.clone(), asked))

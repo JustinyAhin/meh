@@ -237,6 +237,7 @@ fn index_with_everything() -> Index {
     all["extension_catalogs"] = json!("X");
     all["state"]["extension_repositories"] = json!({"acme/tools": {}});
     all["panels_opened"] = json!(["terminal"]);
+    all["pages_unread"] = json!({"account:coverage": {"tone": "warn"}});
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
@@ -269,6 +270,7 @@ fn index_with_everything() -> Index {
             drawings,
             views,
             panels_opened,
+            pages_unread,
             models,
             agent_sign_ins,
             connector_tools,

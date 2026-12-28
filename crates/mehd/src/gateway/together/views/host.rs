@@ -80,7 +80,7 @@ pub async fn asks_folder(
 
 pub struct Host {
     pub gateway: Gateway,
-    pub asker: Asker,
+    pub asker: Option<Asker>,
     pub thread: Option<ThreadId>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
@@ -195,7 +195,11 @@ impl Host {
         let thread = self
             .thread
             .ok_or_else(|| account::refused("a page has no files"))?;
-        asks_folder(&self.gateway, &self.asker, thread, look).await
+        let asker = self
+            .asker
+            .as_ref()
+            .ok_or_else(|| account::refused("a page has no files"))?;
+        asks_folder(&self.gateway, asker, thread, look).await
     }
 
     pub fn left(&self) -> Trail {

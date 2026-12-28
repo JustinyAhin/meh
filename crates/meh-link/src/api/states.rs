@@ -87,6 +87,7 @@ fn could_change_any(news: &News) -> bool {
         | News::LastHere { .. }
         | News::SlowMove { .. }
         | News::PanelsOpened { .. }
+        | News::PagesUnread { .. }
         | News::Moved { .. } => false,
     }
 }

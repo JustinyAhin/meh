@@ -855,9 +855,26 @@ fn line(
     on: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    line_with_unread(id, (icon, None), title, right, on, None, cx)
+}
+
+fn line_with_unread(
+    id: impl Into<ElementId>,
+    (icon, unread): (&'static str, Option<meh_proto::ui::PageUnread>),
+    title: impl Into<SharedString>,
+    right: &str,
+    on: bool,
+    group: Option<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     let (look, title) = (look(cx), title.into());
+    let ground = if on { look.pick } else { look.rail };
+    let hover = (!on)
+        .then(|| group.clone().map(|group| (group, look.hover)))
+        .flatten();
     div()
         .id(id)
+        .when_some(group, |line, group| line.group(group))
         .role(Role::Button)
         .named(title.clone())
         .tab_index(0)
@@ -871,7 +888,14 @@ fn line(
         .text_color(if on { look.text } else { look.quiet })
         .lit(on.then_some(look.pick), look.hover)
         .ring(look.focus)
-        .child(ui::icon(icon).text_color(look.quiet))
+        .child(ui::icon_with_dot(
+            icon,
+            px(16.),
+            look.quiet,
+            unread,
+            (ground, hover),
+            &look,
+        ))
         .child(div().min_w_0().truncate().child(title))
         .when(!right.is_empty(), |line| {
             line.child(

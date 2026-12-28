@@ -15,13 +15,13 @@ use meh_link::api::views::PageFiles;
 use meh_proto::{
     event::PullRequest,
     extension::{
-        self, API, Migration, Notes, Ours, Package, PageId, PageOf, PageSource, Program, Service,
-        VIEW, VIEW_CODE, ours_in,
+        self, API, Migration, Notes, Ours, Package, PageId, PageOf, PageSource, Program,
+        SINCE_PAGES, Service, VIEW, VIEW_CODE, ours_in,
     },
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
-    ui::{Around, Html, Search, View},
+    ui::{Around, Html, PageGlance, Search, View},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -38,6 +38,8 @@ use wall::{Budget, Now, Ready, Wall};
 const MOST_ASKED: usize = 1024;
 const MOST_REQUESTS: u32 = 20;
 const READS_WITHIN: Duration = Duration::from_secs(30);
+const PAGE_GLANCE_REQUESTS: u32 = 5;
+const PAGE_GLANCE_READS_WITHIN: Duration = Duration::from_secs(10);
 
 type Behind = Mutex<Option<Kept>>;
 
@@ -181,19 +183,39 @@ impl Ask {
 
     fn is_for(&self, call: &Call) -> bool {
         match self {
-            Self::List(List::Threads) => matches!(call, Call::Page { .. }),
+            Self::List(List::Threads) => matches!(
+                call,
+                Call::Page { .. }
+                    | Call::PageGlance {
+                        of: PageOf::Project,
+                        ..
+                    }
+            ),
             Self::List(List::Subthreads) => {
                 matches!(call, Call::Panel { .. } | Call::Click { .. })
             }
             Self::Look(_) => matches!(call, Call::Glance | Call::Panel { .. } | Call::Click { .. }),
             Self::Say(_) => matches!(call, Call::Click { .. }),
-            Self::Account(OfAccount::Get { .. }) => {
-                matches!(call, Call::Settings { .. } | Call::PageOfAccount { .. })
-            }
+            Self::Account(OfAccount::Get { .. }) => matches!(
+                call,
+                Call::Settings { .. }
+                    | Call::PageOfAccount { .. }
+                    | Call::PageGlance {
+                        of: PageOf::Account,
+                        ..
+                    }
+            ),
             Self::Account(OfAccount::SendThreadsTo { .. } | OfAccount::Post { .. }) => {
                 matches!(call, Call::ClickInSettings { .. })
             }
-            Self::Db(_) => matches!(call, Call::PageOfAccount { .. }),
+            Self::Db(_) => matches!(
+                call,
+                Call::PageOfAccount { .. }
+                    | Call::PageGlance {
+                        of: PageOf::Account,
+                        ..
+                    }
+            ),
         }
     }
 }
@@ -248,6 +270,12 @@ pub struct GitHub {
 #[serde(tag = "call", rename_all = "snake_case")]
 enum Call {
     Glance,
+    PageGlance {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        page: Option<PageId>,
+        #[serde(skip)]
+        of: PageOf,
+    },
     Panel {
         at: Value,
     },
@@ -343,25 +371,57 @@ struct Its<'a> {
     chosen: Option<&'a Value>,
 }
 
-#[derive(Default)]
 struct SoFar {
     asked: usize,
     requests: u32,
+    most_requests: u32,
+    reads_within: Duration,
     has_read_for: Duration,
     has_told_an_agent: bool,
     has_posted: bool,
 }
 
+impl Default for SoFar {
+    fn default() -> Self {
+        Self {
+            asked: 0,
+            requests: 0,
+            most_requests: MOST_REQUESTS,
+            reads_within: READS_WITHIN,
+            has_read_for: Duration::ZERO,
+            has_told_an_agent: false,
+            has_posted: false,
+        }
+    }
+}
+
 impl SoFar {
+    fn for_call(call: &Call) -> Self {
+        match call {
+            Call::PageGlance { .. } => Self {
+                most_requests: PAGE_GLANCE_REQUESTS,
+                reads_within: PAGE_GLANCE_READS_WITHIN,
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+
     fn may_still_read(&mut self, at: u32, at_once: u32) -> Result<(u32, u64), String> {
-        let requests = MOST_REQUESTS.saturating_sub(self.requests);
+        let requests = self.most_requests.saturating_sub(self.requests);
         if at >= requests {
-            return Err(format!("it can ask {MOST_REQUESTS} times for each drawing"));
+            return Err(format!(
+                "it can ask {} times for each drawing",
+                self.most_requests
+            ));
         }
         let most_requests = (requests / at_once).max(1);
-        let left = READS_WITHIN.saturating_sub(self.has_read_for).as_millis();
+        let left = self
+            .reads_within
+            .saturating_sub(self.has_read_for)
+            .as_millis();
         if left == 0 {
-            let most = READS_WITHIN.as_secs();
+            let most = self.reads_within.as_secs();
             return Err(format!("it can read for {most} seconds for each drawing"));
         }
         Ok((most_requests, u64::try_from(left).unwrap_or(u64::MAX)))
@@ -575,6 +635,86 @@ impl Extension {
         ran.map(drop)
     }
 
+    pub fn has_page_glance(&self, page: Option<PageId>) -> Result<bool, String> {
+        self.has_page_glance_for(page, None)
+    }
+
+    pub fn has_page_glance_for(
+        &self,
+        page: Option<PageId>,
+        account: Option<&InAccount>,
+    ) -> Result<bool, String> {
+        if self.is.api < SINCE_PAGES || self.is.page_by_id(page).is_none() {
+            return Ok(false);
+        }
+        let behind = match account {
+            Some(_) => &self.page_of_account_wall,
+            None => &self.wall,
+        };
+        let expected = account.cloned();
+        let ready = behind.lock().unwrap().take();
+        let mut wall = match ready.filter(|kept| kept.of == expected) {
+            Some(kept) => kept.wall,
+            None => self.wall()?,
+        };
+        let result = wall.call(&json!({"call": "has_page_glance", "page": page}))?;
+        *behind.lock().unwrap() = Some(Kept { of: expected, wall });
+        match result {
+            Now::Said(words) => shown(&words),
+            Now::Failed(why) => Err(why),
+            Now::Asks(_) => Ok(false),
+        }
+    }
+
+    pub async fn page_glance<F>(
+        &self,
+        project: &Project,
+        page: Option<PageId>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Option<PageGlance>, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        self.run_page_glance(Of::Project(project), page, host).await
+    }
+
+    pub async fn page_glance_of_account<F>(
+        &self,
+        its: &InAccount,
+        page: Option<PageId>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Option<PageGlance>, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        self.run_page_glance(Of::Account(its), page, host).await
+    }
+
+    async fn run_page_glance<F>(
+        &self,
+        of: Of<'_>,
+        page: Option<PageId>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Option<PageGlance>, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        self.is.check_ui_kit_api("page.glance")?;
+        let page_of = match of {
+            Of::Project(_) => PageOf::Project,
+            Of::Account(_) => PageOf::Account,
+            Of::Thread(_) => return Err("a panel doesn't use page.glance".to_owned()),
+        };
+        let call = Call::PageGlance { page, of: page_of };
+        self.has_it(&call)?;
+        let said = self.run(of, &call, host).await?;
+        let raw: Option<PageGlance> = shown(&said)?;
+        match raw {
+            None => Ok(None),
+            Some(glance) => glance.normalized().map_err(str::to_owned),
+        }
+    }
+
     pub async fn page<F>(
         &self,
         project: &Project,
@@ -644,23 +784,37 @@ impl Extension {
     fn wall_for(&self, call: &Call) -> &Behind {
         match call {
             Call::Settings { .. } | Call::ClickInSettings { .. } => &self.settings_wall,
-            Call::PageOfAccount { .. } => &self.page_of_account_wall,
-            Call::Glance | Call::Panel { .. } | Call::Page { .. } | Call::Click { .. } => {
-                &self.wall
+            Call::PageOfAccount { .. }
+            | Call::PageGlance {
+                of: PageOf::Account,
+                ..
+            } => &self.page_of_account_wall,
+            Call::Glance
+            | Call::PageGlance {
+                of: PageOf::Project,
+                ..
             }
+            | Call::Panel { .. }
+            | Call::Page { .. }
+            | Call::Click { .. } => &self.wall,
         }
     }
 
     fn has_it(&self, call: &Call) -> Result<(), String> {
         let why = match call {
             Call::Page { page, .. }
-                if self.is.page_by_id(*page).map(|its| its.of) != Some(PageOf::Project) =>
-            {
+            | Call::PageGlance {
+                page,
+                of: PageOf::Project,
+            } if self.is.page_by_id(*page).map(|its| its.of) != Some(PageOf::Project) => {
                 "it has no page of a project"
             }
             Call::PageOfAccount { page, .. }
-                if self.is_tried
-                    || self.is.page_by_id(*page).map(|its| its.of) != Some(PageOf::Account) =>
+            | Call::PageGlance {
+                page,
+                of: PageOf::Account,
+            } if self.is_tried
+                || self.is.page_by_id(*page).map(|its| its.of) != Some(PageOf::Account) =>
             {
                 "it has no page of an account"
             }
@@ -797,7 +951,7 @@ impl Extension {
         let keep = |wall| *behind.lock().unwrap() = Some(Kept { of: account, wall });
         let asked = Asked { call, of };
         let mut now = wall.call(&asked)?;
-        let mut so_far = SoFar::default();
+        let mut so_far = SoFar::for_call(call);
         loop {
             let asks = match now {
                 Now::Said(words) => {

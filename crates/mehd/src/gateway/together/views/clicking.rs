@@ -210,7 +210,7 @@ async fn in_an_extensions(
         };
         let runs = Runs::loads(
             runs.0,
-            runs.1.into(),
+            Some(runs.1.into()),
             runs.2,
             clicks,
             Arc::new(meh_extension_db::Cancellation::new()),
@@ -374,7 +374,7 @@ async fn in_its_settings(
     let work = move || async move {
         let runs = Runs::loads(
             runs.0,
-            runs.1.into(),
+            Some(runs.1.into()),
             runs.2,
             Clicks::InSettings(runs.3),
             Arc::new(meh_extension_db::Cancellation::new()),

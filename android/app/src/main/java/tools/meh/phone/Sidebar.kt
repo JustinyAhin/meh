@@ -294,6 +294,14 @@ private fun SectionHeading(name: String) {
 @Composable
 private fun PageRow(page: JSONObject, active: Boolean, action: () -> Unit) {
     val look = LocalLook.current
+    val unread = page.str("unread")
+    val ground = if (active) look.pick else look.rail
+    val dotColor = when (unread) {
+        "bad" -> look.failed
+        "warn" -> look.needsYou
+        "good" -> look.added
+        else -> look.news
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = Size.thread.grown)
             .padding(top = Size.betweenThreads)
@@ -303,8 +311,19 @@ private fun PageRow(page: JSONObject, active: Boolean, action: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
     ) {
-        Box(Modifier.width(Size.markColumn), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(Size.markColumn), contentAlignment = Alignment.Center) {
             Icon(page.str("icon"), Size.markColumn, if (active) look.text else look.quiet)
+            if (unread.isNotEmpty()) {
+                Box(
+                    Modifier.align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .size(9.dp)
+                        .background(ground, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+                }
+            }
         }
         Text(
             page.str("name"),

@@ -201,6 +201,8 @@ fn settings(db: &Connection, its: &Those) {
     add(db, "gone", gone);
     let package = json!({"mark": package.mark(), "package": package});
     add(db, "packages", package);
+    let page_seen = json!({"page_key": format!("account:{}", is_on(its)), "seen_latest": "v1"});
+    add(db, "page_seen", page_seen);
     let key = json!({
         "name": format!("key/{}", its.profile), "value": "hush", "since_ms": 1,
         "given": its.device,

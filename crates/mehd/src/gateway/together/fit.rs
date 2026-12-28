@@ -1,7 +1,7 @@
 use super::{removal, wanted_agents};
 use crate::gateway::{
     Result, Step,
-    components::{connectors, exports, extensions, members, projects, skills, threads},
+    components::{connectors, exports, extensions, members, projects, skills, threads, views},
     shared::{repositories, settings::went, sign_ins},
 };
 
@@ -22,6 +22,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     forget_notes_of_removed(step)?;
     repositories::fit(step)?;
     extensions::fit(step)?;
+    views::fit(step)?;
     skills::fit(step)
 }
 
