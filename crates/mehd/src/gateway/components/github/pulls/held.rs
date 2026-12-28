@@ -2,7 +2,7 @@ use super::{
     super::{Look, Wanted},
     finding::Finding,
 };
-use crate::gateway::shared::trouble::Trouble;
+use crate::gateway::shared::error::Error;
 use meh_proto::{
     id::{DeviceId, ThreadId, WaitId},
     known::Known,
@@ -43,7 +43,7 @@ pub struct Pulls {
 pub enum Answer {
     Peeked(String),
     Read(Box<PrDetail>, String),
-    Failed(Trouble),
+    Failed(Error),
 }
 
 #[derive(Default)]

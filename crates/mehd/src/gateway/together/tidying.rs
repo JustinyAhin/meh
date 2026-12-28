@@ -3,7 +3,7 @@ use crate::{
         Gateway, Keep, Result, View, While,
         base::work::{Did, Every, Job, Next},
         components::{extensions, notifications, skills, threads},
-        shared::{repositories, trouble::Trouble},
+        shared::{error::Error, repositories},
     },
     now_ms,
 };
@@ -76,7 +76,7 @@ pub async fn tidies_clones(gateway: Gateway) -> Did {
     let is_one_in_use = tidied
         .map_err(io::Error::from)
         .flatten()
-        .map_err(|error| Trouble::Refused(format!("couldn't tidy the clones: {error}")))?;
+        .map_err(|error| Error::Refused(format!("couldn't tidy the clones: {error}")))?;
     Ok(match is_one_in_use {
         true => Next::At(now_ms() + IN_USE_REST_MS),
         false => Next::Usual,

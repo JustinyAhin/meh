@@ -1,6 +1,6 @@
 use crate::gateway::shared::{
+    error::{Error, Result},
     github::{GitHub, refused},
-    trouble::{Result, Trouble},
 };
 use meh_link::build::hex;
 use meh_proto::{
@@ -136,7 +136,7 @@ pub async fn open(github: &GitHub, new: &NewPr) -> Result<Opened> {
         "draft": new.draft,
     });
     let opened = match tell(github, "createPullRequest", input).await {
-        Err(Trouble::Refused(why)) if why.contains(IS_THERE_ALREADY) => {
+        Err(Error::Refused(why)) if why.contains(IS_THERE_ALREADY) => {
             let branch = Branch {
                 repository: new.from.clone(),
                 name: new.branch.clone(),
@@ -171,11 +171,11 @@ fn newest_from(Said { is, errors }: &Said) -> Result<Option<PrId>> {
     let Some(own) = is["id"].as_str().filter(|_| is_whole(is)) else {
         return match errors.first().is_some_and(cant_be_seen) {
             true => Ok(None),
-            false => Err(Trouble::Unreachable("GitHub")),
+            false => Err(Error::Unreachable("GitHub")),
         };
     };
     if parent.is_object() && !is_whole(parent) {
-        return Err(Trouble::Unreachable("GitHub"));
+        return Err(Error::Unreachable("GitHub"));
     }
     let all = nodes(&is["pullRequests"]).chain(nodes(&parent["pullRequests"]));
     let its = all.filter(|pr| pr["headRepository"]["id"] == own);
@@ -194,15 +194,11 @@ fn asks_for_newest(branch: &Branch) -> String {
     within(owner, name, &format!("id {open} parent {{ {open} }}"))
 }
 
-fn rest_failed<K: Clone + Ord, T>(
-    found: &mut Each<T, K>,
-    rest: &[K],
-    trouble: Trouble,
-) -> Result<()> {
+fn rest_failed<K: Clone + Ord, T>(found: &mut Each<T, K>, rest: &[K], error: Error) -> Result<()> {
     if found.is_empty() {
-        return Err(trouble);
+        return Err(error);
     }
-    let failed = rest.iter().map(|id| (id.clone(), Err(trouble.clone())));
+    let failed = rest.iter().map(|id| (id.clone(), Err(error.clone())));
     found.extend(failed);
     Ok(())
 }
@@ -213,8 +209,8 @@ pub async fn find(github: &GitHub, branches: &[Branch]) -> Result<Each<Option<Pr
         let each: Vec<_> = some.iter().map(|its| (its, asks_for_newest(its))).collect();
         let said = match of_each(github, 'b', &each).await {
             Ok(said) => said.into_iter(),
-            Err(trouble) => {
-                rest_failed(&mut found, &branches[at * FOUND_AT_ONCE..], trouble)?;
+            Err(error) => {
+                rest_failed(&mut found, &branches[at * FOUND_AT_ONCE..], error)?;
                 break;
             }
         };
@@ -337,12 +333,12 @@ async fn with_checks<K: Ord + Clone + fmt::Display>(
             let page = said.and_then(|said| reads(of, said));
             let page = page.and_then(|page| match is_there(&page) {
                 true => Ok(page),
-                false => Err(Trouble::Unreachable("GitHub")),
+                false => Err(Error::Unreachable("GitHub")),
             });
             let Page { is, contexts } = match page {
                 Ok(page) => page,
-                Err(trouble) => {
-                    found.insert(of.clone(), Err(trouble));
+                Err(error) => {
+                    found.insert(of.clone(), Err(error));
                     continue;
                 }
             };
@@ -414,8 +410,8 @@ pub async fn peek(github: &GitHub, ids: &[PrId]) -> Result<Each<String>> {
         let each: Vec<_> = each.collect();
         let some = match of_each(github, 'p', &each).await {
             Ok(some) => some,
-            Err(trouble) => {
-                rest_failed(&mut found, &ids[at * PEEKED_AT_ONCE..], trouble)?;
+            Err(error) => {
+                rest_failed(&mut found, &ids[at * PEEKED_AT_ONCE..], error)?;
                 break;
             }
         };
@@ -433,8 +429,8 @@ pub async fn read(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
     for (at, some) in ids.chunks(READ_AT_ONCE).enumerate() {
         match read_some(github, some).await {
             Ok(some) => found.extend(some),
-            Err(trouble) => {
-                rest_failed(&mut found, &ids[at * READ_AT_ONCE..], trouble)?;
+            Err(error) => {
+                rest_failed(&mut found, &ids[at * READ_AT_ONCE..], error)?;
                 break;
             }
         }
@@ -495,8 +491,8 @@ pub async fn built(github: &GitHub, all: impl Iterator<Item = &Watched>) -> Each
     for some in commits.chunks(BUILT_AT_ONCE) {
         match checks_of_commits(github, some).await {
             Ok(built) => found.extend(built),
-            Err(trouble) => {
-                let failed = some.iter().map(|of| ((*of).clone(), Err(trouble.clone())));
+            Err(error) => {
+                let failed = some.iter().map(|of| ((*of).clone(), Err(error.clone())));
                 found.extend(failed);
                 break;
             }
@@ -544,7 +540,7 @@ fn commit_in(of: &Watched, Said { mut is, errors }: Said) -> Result<Page> {
             is: Value::Null,
             contexts: Value::Null,
         }),
-        false => Err(Trouble::Unreachable("GitHub")),
+        false => Err(Error::Unreachable("GitHub")),
     }
 }
 
@@ -592,7 +588,7 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
     };
     let path = format!("/repos/{repository}/actions/runs/{run}");
     let its = match read_json(github, &path).await {
-        Err(Trouble::Refused(_) | Trouble::NotFound(_)) => return Ok(not_found(of)),
+        Err(Error::Refused(_) | Error::NotFound(_)) => return Ok(not_found(of)),
         its => its?,
     };
     let ended = match (its["status"].as_str(), its["conclusion"].as_str()) {
@@ -604,7 +600,7 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
     let approval = match (its["status"].as_str(), its["conclusion"].as_str()) {
         (Some("waiting"), _) => {
             match read_json(github, &format!("{path}/pending_deployments")).await {
-                Err(Trouble::Refused(_) | Trouble::NotFound(_)) => Some(vec![]),
+                Err(Error::Refused(_) | Error::NotFound(_)) => Some(vec![]),
                 waiting => Some(for_a_reviewer(&waiting?)).filter(|all| !all.is_empty()),
             }
         }
@@ -662,8 +658,8 @@ fn failed_job(job: &Value) -> Check {
 async fn read_json(github: &GitHub, path: &str) -> Result<Value> {
     let reply = github.answered(github.rest(path)).await?;
     let bytes = reply.bytes().await;
-    let bytes = bytes.map_err(|_| Trouble::Unreachable("GitHub"))?;
-    serde_json::from_slice(&bytes).map_err(|_| Trouble::Unreachable("GitHub"))
+    let bytes = bytes.map_err(|_| Error::Unreachable("GitHub"))?;
+    serde_json::from_slice(&bytes).map_err(|_| Error::Unreachable("GitHub"))
 }
 
 fn contexts(pr: &Value) -> &Value {

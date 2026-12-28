@@ -2,7 +2,7 @@ use super::{
     super::tests::{HOUR, LaterPages, Pretend, has_a_project, is_signed_in, with},
     *,
 };
-use crate::gateway::shared::trouble::Trouble;
+use crate::gateway::shared::error::Error;
 use crate::{
     gateway::bench::{Bench, Worker},
     now_ms,
@@ -222,7 +222,7 @@ async fn checks_that_cant_all_be_read_arent_taken_for_all_of_them() {
         });
         let built = asking::built(&github, all.iter()).await.remove(&all[0]);
         let built = built.unwrap().unwrap_err();
-        let is_lost = matches!(built, Trouble::Unreachable(_));
+        let is_lost = matches!(built, Error::Unreachable(_));
         assert_eq!(is_lost, later_pages == LaterPages::Lost, "{built:?}");
         let read = asking::read(&github, &pr).await.unwrap();
         assert!(read[&pr[0]].is_err(), "{:?}", read[&pr[0]]);

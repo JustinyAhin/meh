@@ -4,7 +4,7 @@ use crate::gateway::{
 };
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
-pub enum Trouble {
+pub enum Error {
     #[error("{0} isn't signed in. Sign in under Settings > Extensions")]
     SignedOut(&'static str),
     #[error("couldn't reach {0}")]
@@ -24,22 +24,22 @@ pub enum Trouble {
     NotFound(String),
 }
 
-pub type Result<T> = std::result::Result<T, Trouble>;
+pub type Result<T> = std::result::Result<T, Error>;
 
-impl From<Trouble> for GatewayError {
-    fn from(trouble: Trouble) -> Self {
-        Self::Worker(trouble.to_string().into())
+impl From<Error> for GatewayError {
+    fn from(error: Error) -> Self {
+        Self::Worker(error.to_string().into())
     }
 }
 
-impl From<Trouble> for Failed {
-    fn from(trouble: Trouble) -> Self {
-        let until_ms = match trouble {
-            Trouble::LimitedUntil(_, until_ms) => Some(until_ms),
-            Trouble::LimitedAnonymously(until_ms) => until_ms,
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        let until_ms = match error {
+            Error::LimitedUntil(_, until_ms) => Some(until_ms),
+            Error::LimitedAnonymously(until_ms) => until_ms,
             _ => None,
         };
-        let failed = Self::from(GatewayError::from(trouble));
+        let failed = Self::from(GatewayError::from(error));
         Self {
             then: until_ms.map_or(failed.then, Then::NotBefore),
             ..failed

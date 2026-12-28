@@ -4,7 +4,7 @@ use super::{
     held::{Answer, Held, LookedFor, Took},
     *,
 };
-use crate::gateway::shared::trouble::Trouble;
+use crate::gateway::shared::error::Error;
 use meh_proto::{
     event::{Awaited, Checks, PrState, PrStatus},
     id::ThreadId,
@@ -71,7 +71,7 @@ fn it_knows_since_when_nothing_happened() {
     assert_eq!(after(1, read("one")), 1000);
     assert_eq!(after(2, Answer::Peeked("one".into())), 1000);
     assert_eq!(after(3, read("one")), 1000, "only its mark changed");
-    let down = Answer::Failed(Trouble::Unreachable("GitHub"));
+    let down = Answer::Failed(Error::Unreachable("GitHub"));
     assert_eq!(after(4, down), 1000);
     assert_eq!(after(5, read("two")), 5000);
 }
@@ -79,7 +79,7 @@ fn it_knows_since_when_nothing_happened() {
 #[test]
 fn an_old_answer_with_its_trouble_is_better_than_none() {
     let mut pulls = Pulls::default();
-    let down = || Answer::Failed(Trouble::Unreachable("GitHub"));
+    let down = || Answer::Failed(Error::Unreachable("GitHub"));
     let none = takes(&mut pulls, 1, down());
     assert!(none.news.is_empty() && pulls.known(&id(1)).is_none());
     takes(&mut pulls, 2, read("one"));
@@ -100,7 +100,7 @@ fn the_answer_to_a_later_look_stays_whichever_comes_last() {
     for late in [
         read("late"),
         Answer::Peeked("late".into()),
-        Answer::Failed(Trouble::Unreachable("GitHub")),
+        Answer::Failed(Error::Unreachable("GitHub")),
     ] {
         let took = takes(&mut pulls, 2, late);
         assert!(took.news.is_empty() && took.to_read.is_empty());
@@ -112,7 +112,7 @@ fn the_answer_to_a_later_look_stays_whichever_comes_last() {
 fn a_later_look_that_failed_loses_no_answer_and_its_trouble_stays() {
     let mut pulls = Pulls::default();
     takes(&mut pulls, 1, read("open"));
-    let down = || Answer::Failed(Trouble::Unreachable("GitHub"));
+    let down = || Answer::Failed(Error::Unreachable("GitHub"));
     takes(&mut pulls, 4, down());
     let took = takes(&mut pulls, 3, Answer::Peeked("merged".into()));
     assert_eq!(took.to_read.len(), 1);
@@ -169,7 +169,7 @@ fn only_a_look_that_worked_says_what_it_looked_for() {
     };
     let nothing = BTreeMap::new();
     let same = || Answer::Peeked("one".into());
-    let down = || Answer::Failed(Trouble::Unreachable("GitHub"));
+    let down = || Answer::Failed(Error::Unreachable("GitHub"));
     assert_eq!(
         looks(1, &nothing, read("one")),
         (true, Some(LookedFor::new()))

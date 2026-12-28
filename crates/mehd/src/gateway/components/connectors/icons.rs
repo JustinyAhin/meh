@@ -17,7 +17,7 @@ use crate::{
             kept::{self, KeptKind},
             work::{Did, Every, Failed, Job, Next, Then},
         },
-        shared::{access::Caller, trouble::Trouble},
+        shared::{access::Caller, error::Error},
     },
     now_ms,
 };
@@ -221,7 +221,7 @@ async fn looks(gateway: Gateway, site: String) -> Did {
                 then: Then::Next(Next::Never),
             })?;
         }
-        Err(Trouble::Limited(_)) => gateway.with(|core| {
+        Err(Error::Limited(_)) => gateway.with(|core| {
             let next = after(now_ms(), DAY);
             let mut view = core.view();
             view.mine_mut::<State>()

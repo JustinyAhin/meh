@@ -8,7 +8,7 @@ use crate::{
         Gateway, Keep, While,
         base::work::{Next, Then},
         bench::{Adds, Bench, Worker, at_once, project, remote_repository::RemoteRepository},
-        shared::{access::Caller, trouble::Trouble},
+        shared::{access::Caller, error::Error},
     },
     packs::copy::Copy,
 };
@@ -401,7 +401,7 @@ async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
         };
         gateway.with(|core| {
             let token = who.map(|who| Hidden(token(who)));
-            let signed_out = Trouble::SignedOut("GitHub");
+            let signed_out = Error::SignedOut("GitHub");
             core.view().github().use_token(token.ok_or(signed_out));
             core.view().show(News::GitHub { github });
             github_changed(&mut core.view());

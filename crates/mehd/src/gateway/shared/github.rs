@@ -7,8 +7,8 @@ pub use identity::{KnownRepository, LookError, github_id};
 
 use crate::{
     gateway::shared::{
+        error::{Error, Result},
         repositories::Looks,
-        trouble::{Result, Trouble},
     },
     git_credentials::CredentialHelper,
     now_ms,
@@ -36,7 +36,7 @@ use std::{
 use url::Url;
 
 const NAME: &str = "GitHub";
-const SIGNED_OUT: Trouble = Trouble::SignedOut(NAME);
+const SIGNED_OUT: Error = Error::SignedOut(NAME);
 const NAMED_AT_ONCE: usize = 100;
 const MOST_OF_RELEASES: usize = 8 * 1024 * 1024;
 const NAMES_LAST: Duration = Duration::from_secs(60 * 60);
@@ -151,16 +151,16 @@ pub fn whose() -> Whose {
     id.expect("it's the ID of what ships").into()
 }
 
-pub fn is_off() -> Trouble {
+pub fn is_off() -> Error {
     refused(GITHUB_IS_OFF)
 }
 
-pub fn refused(why: impl Into<String>) -> Trouble {
-    Trouble::Refused(why.into())
+pub fn refused(why: impl Into<String>) -> Error {
+    Error::Refused(why.into())
 }
 
-fn unreachable<E>(_: E) -> Trouble {
-    Trouble::Unreachable(NAME)
+fn unreachable<E>(_: E) -> Error {
+    Error::Unreachable(NAME)
 }
 
 impl GitHub {
@@ -299,7 +299,7 @@ impl GitHub {
         self.token().is_ok()
     }
 
-    pub fn why_not(&self) -> Trouble {
+    pub fn why_not(&self) -> Error {
         self.token().err().unwrap_or(SIGNED_OUT)
     }
 
@@ -350,11 +350,11 @@ impl GitHub {
         points.filter(|_| is_stopped).map(|points| points.until_ms)
     }
 
-    fn limited(&self, is_signed_in: bool) -> Trouble {
+    fn limited(&self, is_signed_in: bool) -> Error {
         match (is_signed_in, self.limited_until(is_signed_in)) {
-            (false, until_ms) if !self.is_signed_in() => Trouble::LimitedAnonymously(until_ms),
-            (_, None) => Trouble::Limited(NAME),
-            (_, Some(until_ms)) => Trouble::LimitedUntil(NAME, until_ms),
+            (false, until_ms) if !self.is_signed_in() => Error::LimitedAnonymously(until_ms),
+            (_, None) => Error::Limited(NAME),
+            (_, Some(until_ms)) => Error::LimitedUntil(NAME, until_ms),
         }
     }
 
@@ -368,9 +368,9 @@ impl GitHub {
     pub async fn releases(&self, repository: &str) -> Result<Vec<Value>> {
         let ask = self.rest_anonymously(&format!("/repos/{repository}/releases?per_page=30"));
         let mut reply = self.answered(ask).await.map_err(|why| match why {
-            Trouble::NotFound(_) => refused(format!("GitHub can't find {repository}")),
-            Trouble::LimitedAnonymously(Some(until_ms)) => Trouble::LimitedUntil(NAME, until_ms),
-            Trouble::LimitedAnonymously(None) => Trouble::Limited(NAME),
+            Error::NotFound(_) => refused(format!("GitHub can't find {repository}")),
+            Error::LimitedAnonymously(Some(until_ms)) => Error::LimitedUntil(NAME, until_ms),
+            Error::LimitedAnonymously(None) => Error::Limited(NAME),
             why => why,
         })?;
         let mut all = vec![];
@@ -412,18 +412,18 @@ impl GitHub {
                     Ok(_) => "GitHub can't find that, or your account can't see it".to_owned(),
                 };
                 Err(match status {
-                    404 | 410 | 422 => Trouble::NotFound(why),
+                    404 | 410 | 422 => Error::NotFound(why),
                     _ => refused(why),
                 })
             }
-            _ => Err(Trouble::Unreachable(NAME)),
+            _ => Err(Error::Unreachable(NAME)),
         }
     }
 
     pub async fn ask(&self, query: &str, variables: Value) -> Result<(Value, Vec<Value>)> {
         let token = self.token()?;
         if self.pace() == Pace::Stopped {
-            return Err(Trouble::Limited(NAME));
+            return Err(Error::Limited(NAME));
         }
         let post = self
             .0
@@ -442,14 +442,16 @@ impl GitHub {
         match status.as_u16() {
             200 => {}
             401 => return Err(SIGNED_OUT),
-            403 | 429 if self.pace() == Pace::Stopped => return Err(Trouble::Limited(NAME)),
-            _ => return Err(Trouble::Unreachable(NAME)),
+            403 | 429 if self.pace() == Pace::Stopped => {
+                return Err(Error::Limited(NAME));
+            }
+            _ => return Err(Error::Unreachable(NAME)),
         }
         let bytes = reply.bytes().await.map_err(unreachable)?;
         let mut said: Value = serde_json::from_slice(&bytes).map_err(unreachable)?;
         let errors = said["errors"].as_array().cloned().unwrap_or_default();
         if errors.iter().any(|error| error["type"] == "RATE_LIMITED") {
-            return Err(Trouble::Limited(NAME));
+            return Err(Error::Limited(NAME));
         }
         Ok((said["data"].take(), errors))
     }

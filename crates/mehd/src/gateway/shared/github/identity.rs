@@ -8,7 +8,7 @@ use super::{
     unreachable,
 };
 use crate::{
-    gateway::shared::trouble::{self, Trouble},
+    gateway::shared::error::{self, Error},
     git_credentials::CredentialSource::{self, Anonymous, CredentialHelper, SignIn},
 };
 use serde::{Deserialize, Serialize};
@@ -36,22 +36,22 @@ type Result<T> = std::result::Result<T, LookError>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LookError {
-    Trouble(Trouble),
+    Error(Error),
     AnotherRepository(String),
     Unproven { name: String, commit: String },
 }
 
-impl From<Trouble> for LookError {
-    fn from(trouble: Trouble) -> Self {
-        Self::Trouble(trouble)
+impl From<Error> for LookError {
+    fn from(error: Error) -> Self {
+        Self::Error(error)
     }
 }
 
 impl From<CloneError> for LookError {
     fn from(error: CloneError) -> Self {
-        Self::Trouble(match error {
-            CloneError::ForNow(trouble) => trouble,
-            error => Trouble::Refused(error.to_string()),
+        Self::Error(match error {
+            CloneError::ForNow(error) => error,
+            error => Error::Refused(error.to_string()),
         })
     }
 }
@@ -123,7 +123,7 @@ impl GitHub {
         path: &str,
         head: &RemoteHead,
         may_sign_in: bool,
-    ) -> trouble::Result<About> {
+    ) -> error::Result<About> {
         let mut asks = vec![];
         if may_sign_in && self.is_signed_in() {
             asks.push(self.rest(path));
@@ -171,7 +171,7 @@ impl GitHub {
                 let path = format!("/repositories/{id}");
                 self.about(&path, &head, may_sign_in).await
             }
-            None if head.source == CredentialHelper => Err(Trouble::NotFound(String::new())),
+            None if head.source == CredentialHelper => Err(Error::NotFound(String::new())),
             None => {
                 let path = format!("/repos/{}", head.name);
                 self.about(&path, &head, may_sign_in).await
@@ -189,14 +189,14 @@ impl GitHub {
                     false => Err(unproven()),
                 }
             }
-            Err(why @ (Trouble::NotFound(_) | Trouble::SignedOut(_) | Trouble::Refused(_)))
+            Err(why @ (Error::NotFound(_) | Error::SignedOut(_) | Error::Refused(_)))
                 if head.source == CredentialHelper =>
             {
-                let is_gone = matches!(why, Trouble::NotFound(_));
+                let is_gone = matches!(why, Error::NotFound(_));
                 let anonymous = self.remote_head(&head.name, &[Anonymous], None, false);
                 let became_public = match anonymous.await {
                     Ok(_) => true,
-                    Err(Trouble::NotFound(_)) => false,
+                    Err(Error::NotFound(_)) => false,
                     Err(why) => return Err(why.into()),
                 };
                 match !became_public && self.descends(known, &head).await? {
@@ -207,7 +207,7 @@ impl GitHub {
                     false => Err(unproven()),
                 }
             }
-            Err(Trouble::NotFound(_)) if known.github_id.is_some() => {
+            Err(Error::NotFound(_)) if known.github_id.is_some() => {
                 Err(LookError::AnotherRepository(head.name))
             }
             Err(why) => Err(why.into()),

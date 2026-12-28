@@ -148,7 +148,7 @@ async fn the_sign_in_is_left_when_git_here_cant_read_it() {
         let home = Home::with_helper(helper).await;
         home.repository.is_only_readable_with(&[TOKEN]);
         let looked = home.looks(&KnownRepository::default()).await;
-        let Err(LookError::Trouble(Trouble::NotFound(why))) = looked else {
+        let Err(LookError::Error(Error::NotFound(why))) = looked else {
             panic!("{looked:?}");
         };
         assert!(why.contains("git on the gateway's computer can't read"));
@@ -160,7 +160,7 @@ async fn the_sign_in_is_left_when_git_here_cant_read_it() {
         assert_eq!(home.looks(&known).await.unwrap().commit, home.commit());
         let only_anonymous = home.looks_with(&known, &[Anonymous]).await;
         let why = only_anonymous.unwrap_err();
-        assert!(matches!(why, LookError::Trouble(Trouble::NotFound(_))));
+        assert!(matches!(why, LookError::Error(Error::NotFound(_))));
     }
 }
 
@@ -247,7 +247,7 @@ async fn one_added_at_the_limit_is_there_and_waits_with_its_next_commit() {
     let known = home.first().await;
     assert_eq!((known.github_id, github_id(known.id)), (None, None));
     home.repository.pushes(&[SECOND]);
-    let limited = LookError::Trouble(Trouble::LimitedAnonymously(Some(ends_s * 1000)));
+    let limited = LookError::Error(Error::LimitedAnonymously(Some(ends_s * 1000)));
     assert_eq!(home.looks(&known).await, Err(limited));
     assert_eq!(home.repository.requests().0, 0, "it waits");
     home.signs_in();

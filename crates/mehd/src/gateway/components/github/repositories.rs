@@ -4,8 +4,8 @@ use crate::{
         Gateway, Result, View,
         shared::{
             access::Caller,
+            error::{Error, Result as Asked},
             github::GitHub,
-            trouble::{Result as Asked, Trouble},
         },
     },
     now_ms,
@@ -122,16 +122,16 @@ async fn looks(gateway: Gateway) -> Asked<()> {
     })
 }
 
-fn failed(gateway: &Gateway, look: &Look, trouble: Trouble) -> Asked<()> {
+fn failed(gateway: &Gateway, look: &Look, error: Error) -> Asked<()> {
     gateway.with(|core| {
         let mut view = core.view();
         if !look.counts(&view) {
             return Err(view.github().why_not());
         }
         let Some(listed) = &mut view.mine_mut::<State>().repositories else {
-            return Err(trouble);
+            return Err(error);
         };
-        listed.known.trouble = Some(trouble.to_string());
+        listed.known.trouble = Some(error.to_string());
         listed.look = look.number;
         Ok(())
     })
@@ -144,7 +144,7 @@ async fn page(github: &GitHub, after: Option<&str>) -> Asked<Value> {
     if !viewer.is_object() {
         let why = errors.first().and_then(|error| error["message"].as_str());
         let why = why.unwrap_or("GitHub didn't say what's yours");
-        return Err(Trouble::Refused(why.to_owned()));
+        return Err(Error::Refused(why.to_owned()));
     }
     Ok(viewer["repositories"].take())
 }

@@ -7,9 +7,9 @@ use crate::{
         Gateway, Result, View,
         shared::{
             cut_off::{CHANGED, once_it_may_not},
+            error::{Error, Result as Sent},
             github::{GitHub, whose},
             sign_ins,
-            trouble::{Result as Sent, Trouble},
         },
     },
     git_request::{GitRequest, NOT_ALLOWED, UNREADABLE_PUSH, forward_response, request_headers},
@@ -107,7 +107,7 @@ pub fn has_pushed(
     let is_plain = (1..=LONGEST_BRANCH).contains(&branch.len())
         && !branch.contains(|c: char| c.is_control() || c.is_whitespace());
     if its.as_deref() != Some(repository) || !is_plain {
-        return Err(Trouble::Refused("that's no branch on GitHub".into()).into());
+        return Err(Error::Refused("that's no branch on GitHub".into()).into());
     }
     let did = format!("says it pushed refs/heads/{branch} to {repository} with its own git");
     note(gateway, worker, &[did]);
@@ -198,7 +198,7 @@ async fn git(
     body: Option<reqwest::Body>,
 ) -> Sent<reqwest::Response> {
     let at = format!("{}/{repository}.git/{path}", github.site());
-    let unreachable = || Trouble::Unreachable("GitHub");
+    let unreachable = || Error::Unreachable("GitHub");
     let site = Url::parse(github.site()).map_err(|_| unreachable())?;
     let sender = github.git_sender();
     let keyed = sender.with_basic(&site, "x-access-token", &token.0);

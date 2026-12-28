@@ -209,7 +209,7 @@ pub fn github_changed(view: &View) {
 
 fn failed(error: LookError, looked_ms: u64) -> Failed {
     let why = match error {
-        LookError::Trouble(trouble) => return trouble.into(),
+        LookError::Error(error) => return error.into(),
         LookError::AnotherRepository(name) => format!("another repository is called {name} now"),
         LookError::Unproven { name, .. } => format!(
             "{name} may be another repository than before, so nothing from it was updated. If it's \

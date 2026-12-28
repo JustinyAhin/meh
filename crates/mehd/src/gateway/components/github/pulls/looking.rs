@@ -13,8 +13,8 @@ use crate::{
             work::{Did, Every, Job, Next},
         },
         shared::{
+            error::{Error, Result},
             github::{GitHub, Pace, refused},
-            trouble::{Result, Trouble},
         },
     },
     log_error, now_ms,
@@ -264,13 +264,13 @@ fn forgets_the_unused(gateway: &Gateway) {
 }
 
 pub async fn looks_at_one(gateway: Gateway, id: PrId) -> Result<()> {
-    let mut troubles = look(&gateway, std::slice::from_ref(&id)).await;
+    let mut errors = look(&gateway, std::slice::from_ref(&id)).await;
     let is_known = gateway.with(|core| {
         let view = core.view();
         view.mine::<State>().pulls.known(&id).is_some()
     });
-    match troubles.remove(&id).filter(|_| !is_known) {
-        Some(trouble) => Err(trouble),
+    match errors.remove(&id).filter(|_| !is_known) {
+        Some(error) => Err(error),
         None => Ok(()),
     }
 }
@@ -287,7 +287,7 @@ pub async fn only_reads(gateway: &Gateway, id: &PrId) -> crate::gateway::Result<
     })
 }
 
-async fn look(gateway: &Gateway, ids: &[PrId]) -> BTreeMap<PrId, Trouble> {
+async fn look(gateway: &Gateway, ids: &[PrId]) -> BTreeMap<PrId, Error> {
     let (github, look, looked_for) = gateway.with(|core| {
         let mut view = core.view();
         let now = now_ms();
@@ -298,41 +298,41 @@ async fn look(gateway: &Gateway, ids: &[PrId]) -> BTreeMap<PrId, Trouble> {
         let look = Look::begins(&mut view, now);
         (view.github().clone(), look, looked_for)
     });
-    let mut troubles = BTreeMap::new();
+    let mut errors = BTreeMap::new();
     let peeked = of_each(ids, asking::peek(&github, ids).await);
-    let answers = said(peeked, &mut troubles, |_, mark| Some(Answer::Peeked(mark)));
-    let takes = |answers, troubles: &mut _| takes(gateway, &look, &looked_for, answers, troubles);
-    let mut marks = takes(answers, &mut troubles);
+    let answers = said(peeked, &mut errors, |_, mark| Some(Answer::Peeked(mark)));
+    let takes = |answers, errors: &mut _| takes(gateway, &look, &looked_for, answers, errors);
+    let mut marks = takes(answers, &mut errors);
     if !marks.is_empty() {
         let ids: Vec<_> = marks.keys().cloned().collect();
         let read = of_each(&ids, asking::read(&github, &ids).await);
-        let answers = said(read, &mut troubles, |id, pr| {
+        let answers = said(read, &mut errors, |id, pr| {
             Some(Answer::Read(Box::new(pr), marks.remove(id)?))
         });
-        takes(answers, &mut troubles);
+        takes(answers, &mut errors);
     }
-    troubles
+    errors
 }
 
 fn of_each<T>(ids: &[PrId], said: Result<asking::Each<T>>) -> asking::Each<T> {
-    said.unwrap_or_else(|trouble| {
-        let each = ids.iter().map(|id| (id.clone(), Err(trouble.clone())));
+    said.unwrap_or_else(|error| {
+        let each = ids.iter().map(|id| (id.clone(), Err(error.clone())));
         each.collect()
     })
 }
 
 fn said<T>(
     each: asking::Each<T>,
-    troubles: &mut BTreeMap<PrId, Trouble>,
+    errors: &mut BTreeMap<PrId, Error>,
     mut is: impl FnMut(&PrId, T) -> Option<Answer>,
 ) -> BTreeMap<PrId, Answer> {
     let mut answers = BTreeMap::new();
     for (id, said) in each {
         let answer = match said {
             Ok(said) => is(&id, said),
-            Err(trouble) => {
-                troubles.insert(id.clone(), trouble.clone());
-                Some(Answer::Failed(trouble))
+            Err(error) => {
+                errors.insert(id.clone(), error.clone());
+                Some(Answer::Failed(error))
             }
         };
         answers.extend(answer.map(|answer| (id, answer)));
@@ -345,13 +345,13 @@ fn takes(
     look: &Look,
     looked_for: &BTreeMap<PrId, LookedFor>,
     answers: BTreeMap<PrId, Answer>,
-    troubles: &mut BTreeMap<PrId, Trouble>,
+    errors: &mut BTreeMap<PrId, Error>,
 ) -> BTreeMap<PrId, String> {
     gateway.with(|core| {
         let mut view = core.view();
         if !look.counts(&view) {
             let why = view.github().why_not();
-            troubles.extend(answers.into_keys().map(|id| (id, why.clone())));
+            errors.extend(answers.into_keys().map(|id| (id, why.clone())));
             return BTreeMap::new();
         }
         let took = view

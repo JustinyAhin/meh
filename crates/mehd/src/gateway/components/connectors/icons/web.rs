@@ -4,7 +4,7 @@ use super::{
     whose,
 };
 use crate::{
-    gateway::shared::trouble::{self, Trouble},
+    gateway::shared::error::{self, Error},
     internet::{Internet, at_most},
 };
 use meh_link::address::is_usual;
@@ -25,8 +25,8 @@ const GOOD_SIDE: u32 = 32;
 const AGENT: &str = "Mozilla/5.0 (compatible; icons/1.0)";
 const FOR_A_SERVICE: [&str; 3] = ["mcp.", "api.", "www."];
 
-const REFUSED: Trouble = Trouble::Limited("the site");
-const UNREACHABLE: Trouble = Trouble::Unreachable("the site");
+const REFUSED: Error = Error::Limited("the site");
+const UNREACHABLE: Error = Error::Unreachable("the site");
 
 #[derive(Clone, Debug)]
 pub struct Web {
@@ -59,7 +59,7 @@ impl Web {
     }
 
     #[tracing::instrument(name = "icon.find", skip_all, fields(meh.found = Empty, meh.requests = Empty))]
-    pub async fn icon_of(&self, site: &str) -> trouble::Result<Option<Drawn>> {
+    pub async fn icon_of(&self, site: &str) -> error::Result<Option<Drawn>> {
         if self.asks_nobody() {
             return Err(UNREACHABLE);
         }

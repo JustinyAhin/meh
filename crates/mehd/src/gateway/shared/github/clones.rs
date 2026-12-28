@@ -1,6 +1,6 @@
 use super::GitHub;
 use crate::{
-    gateway::shared::trouble::Trouble,
+    gateway::shared::error::Error,
     git_command::{self, GitError, fed, is_full_id, limited, run_within},
     git_credentials::{Credential, CredentialSource},
     patience::answer_within,
@@ -42,7 +42,7 @@ pub enum CloneError {
     #[error("its repository doesn't have that version any more")]
     NoSuchCommit,
     #[error("{0}")]
-    ForNow(Trouble),
+    ForNow(Error),
 }
 
 type Result<T> = std::result::Result<T, CloneError>;
@@ -89,11 +89,11 @@ fn git() -> Command {
 
 fn unsaved(error: io::Error) -> CloneError {
     let why = format!("the gateway couldn't save a repository: {error}");
-    CloneError::ForNow(Trouble::Refused(why))
+    CloneError::ForNow(Error::Refused(why))
 }
 
 fn unreachable() -> CloneError {
-    CloneError::ForNow(Trouble::Unreachable("GitHub"))
+    CloneError::ForNow(Error::Unreachable("GitHub"))
 }
 
 async fn blocking<T: Send + 'static>(

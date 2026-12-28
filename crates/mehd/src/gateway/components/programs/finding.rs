@@ -4,8 +4,8 @@ use crate::{
         ReleaseSources, npm_registry::PackageVersions, release_policy::ReleasePolicy,
     },
     gateway::shared::{
+        error::{Error, Result},
         github::GitHub,
-        trouble::{Result, Trouble},
     },
 };
 use meh_link::release::Version;
@@ -40,8 +40,8 @@ pub struct Newest {
     pub get: BTreeMap<String, Download>,
 }
 
-fn refused(error: impl ToString) -> Trouble {
-    Trouble::Refused(error.to_string())
+fn refused(error: impl ToString) -> Error {
+    Error::Refused(error.to_string())
 }
 
 impl From {

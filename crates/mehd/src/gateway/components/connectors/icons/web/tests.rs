@@ -104,7 +104,7 @@ fn png(side: u32, colour: [u8; 4]) -> Vec<u8> {
 
 const BLUE: [u8; 4] = [30, 40, 220, 255];
 
-fn colour_of(found: &trouble::Result<Option<Drawn>>) -> Option<[u8; 4]> {
+fn colour_of(found: &error::Result<Option<Drawn>>) -> Option<[u8; 4]> {
     let png = &found.as_ref().ok()?.as_ref()?.png.0;
     let picture = image::load_from_memory(png).unwrap().into_rgba8();
     Some(

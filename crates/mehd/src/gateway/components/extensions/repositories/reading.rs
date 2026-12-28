@@ -1,8 +1,8 @@
 use super::{super::validate_package_migrations, Entry};
 use crate::gateway::shared::{
+    error::Error,
     github::{CloneError, Contents, EntryKind, RepositoryClone, TreeEntry},
     repositories::Head,
-    trouble::Trouble,
 };
 use meh_extensions::Extension;
 use meh_proto::extension::{
@@ -20,7 +20,7 @@ const FOLDER: &str = "extensions/";
 const SKILL: &str = "SKILL.md";
 
 pub enum Unreadable {
-    ForNow(Trouble),
+    ForNow(Error),
     AsLongAsItsThis(String),
 }
 
@@ -30,8 +30,8 @@ impl From<CloneError> for Unreadable {
             CloneError::TooBig | CloneError::TooManyFiles => {
                 Self::AsLongAsItsThis(error.to_string())
             }
-            CloneError::NoSuchCommit => Self::ForNow(Trouble::NotFound(error.to_string())),
-            CloneError::ForNow(trouble) => Self::ForNow(trouble),
+            CloneError::NoSuchCommit => Self::ForNow(Error::NotFound(error.to_string())),
+            CloneError::ForNow(error) => Self::ForNow(error),
         }
     }
 }
@@ -257,7 +257,7 @@ pub async fn read(clone: &RepositoryClone, head: &Head) -> Result<Reading, Unrea
     let read = meh_telemetry::blocking(reads).await;
     let read = read.map_err(|error| {
         let why = format!("the gateway couldn't read its extensions: {error}");
-        Unreadable::ForNow(Trouble::Refused(why))
+        Unreadable::ForNow(Error::Refused(why))
     })?;
     Ok(Reading { has_skills, ..read })
 }

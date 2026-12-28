@@ -14,7 +14,7 @@ use crate::{
     gateway::{
         Gateway, Result, Step, View,
         base::{Tx, work::Asking},
-        shared::trouble::{Result as Asked, Trouble},
+        shared::error::{Error, Result as Asked},
     },
     log_error, now_ms,
 };
@@ -165,12 +165,12 @@ async fn found<T>(
             Found::Comes(asking) | Found::Asked(asking) => ends(asking).await??,
         }
     }
-    Err(Trouble::Refused(NO_ANSWER.into()).into())
+    Err(Error::Refused(NO_ANSWER.into()).into())
 }
 
 async fn ends(asking: Asking) -> Asked<std::result::Result<(), Failure>> {
     let ended = timeout(LONGEST_WAIT, asking.ends()).await;
-    ended.map_err(|_| Trouble::Refused(TOO_SLOW.into()))
+    ended.map_err(|_| Error::Refused(TOO_SLOW.into()))
 }
 
 fn asks<T>(

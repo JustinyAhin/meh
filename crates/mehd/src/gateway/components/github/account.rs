@@ -6,9 +6,9 @@ use crate::gateway::{
     Gateway, Result, View,
     shared::{
         access::Caller,
+        error::Error,
         github::{is_off, refused, whose},
         sign_ins,
-        trouble::Trouble,
     },
 };
 use meh_link::{
@@ -39,11 +39,11 @@ pub(super) fn is_used(view: &mut View) {
     }
 }
 
-fn why_not(view: &View) -> Trouble {
+fn why_not(view: &View) -> Error {
     let its = sign_ins::of(view, whose());
     match its.filter(|its| !its.is_over) {
-        None => Trouble::SignedOut("GitHub"),
-        Some(_) if can_sign_in(&view.index().state) => Trouble::Unreachable("GitHub"),
+        None => Error::SignedOut("GitHub"),
+        Some(_) if can_sign_in(&view.index().state) => Error::Unreachable("GitHub"),
         Some(_) => refused("This build of meh can't sign in to GitHub"),
     }
 }

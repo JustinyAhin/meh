@@ -1,6 +1,6 @@
 use super::{GitHub, clones::Remote, unreachable};
 use crate::{
-    gateway::shared::trouble::{Result, Trouble},
+    gateway::shared::error::{Error, Result},
     git_command::is_full_id,
     git_credentials::{Credential, CredentialSource, Denied, first_with_access},
     patience::answer_within,
@@ -34,9 +34,9 @@ enum Said {
     Moved,
 }
 
-type Attempt<T> = std::result::Result<T, Denied<Trouble>>;
+type Attempt<T> = std::result::Result<T, Denied<Error>>;
 
-fn failed(why: Trouble) -> Denied<Trouble> {
+fn failed(why: Error) -> Denied<Error> {
     Denied::Failed(why)
 }
 
@@ -90,7 +90,7 @@ impl GitHub {
         let answer = answer.ok_or_else(|| failed(unreachable(())))?;
         let answer = answer.map_err(|_| {
             let why = "git can't be run on the gateway's computer";
-            failed(Trouble::Refused(why.into()))
+            failed(Error::Refused(why.into()))
         })?;
         meh_telemetry::answered(&span, answer.status.code());
         if !answer.status.success() {
@@ -99,7 +99,7 @@ impl GitHub {
         let listed = String::from_utf8_lossy(&answer.stdout);
         let commit = head_in(&listed).ok_or_else(|| {
             let why = format!("{name} has no commits on its default branch");
-            failed(Trouble::Refused(why))
+            failed(Error::Refused(why))
         })?;
         Ok(Said::Commit(commit.to_owned()))
     }
@@ -141,9 +141,9 @@ impl GitHub {
         Err(failed(unreachable(())))
     }
 
-    fn no_access(&self, name: &str) -> Trouble {
+    fn no_access(&self, name: &str) -> Error {
         let git = format!("git on the gateway's computer can't read {name}");
-        Trouble::NotFound(match self.is_signed_in() {
+        Error::NotFound(match self.is_signed_in() {
             true => format!("{git}, and neither can your GitHub account"),
             false => format!("{git}. If it's private, signing in to GitHub in meh can fix that"),
         })

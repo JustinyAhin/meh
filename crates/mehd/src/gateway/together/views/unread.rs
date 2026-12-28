@@ -8,7 +8,7 @@ use crate::{
         Gateway, Keep, Result, View, While,
         base::work::{Did, Every, Job, Next},
         components::views::{self, PageIdentity},
-        shared::trouble::Trouble,
+        shared::error::Error,
     },
     now_ms,
 };
@@ -234,7 +234,7 @@ async fn run_glance(
         let runs = Runs::loads(gw, None, given, Clicks::None, cancel)?;
         let runs = match runs {
             Ok(runs) => runs,
-            Err(why) => return Err(Trouble::Refused(why).into()),
+            Err(why) => return Err(Error::Refused(why).into()),
         };
         let account = match &runs.given.about {
             About::Account(its) => Some(its),
@@ -243,19 +243,19 @@ async fn run_glance(
         let has_glance = runs
             .it
             .has_page_glance_for(page, account)
-            .map_err(Trouble::Refused)?;
+            .map_err(Error::Refused)?;
         if !has_glance {
             return Ok(Err(runs.mark.clone()));
         }
         let ran = match timeout(GLANCE_WITHIN, runs.page_glance(of)).await {
             Ok(ran) => ran?,
             Err(_) => {
-                return Err(Trouble::Refused("page.glance took too long".to_owned()).into());
+                return Err(Error::Refused("page.glance took too long".to_owned()).into());
             }
         };
         match ran.said {
             Ok(glance) => Ok(Ok(glance)),
-            Err(why) => Err(Trouble::Refused(why).into()),
+            Err(why) => Err(Error::Refused(why).into()),
         }
     };
     let ran = if require_open {

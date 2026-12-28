@@ -3,8 +3,8 @@ use crate::{
     gateway::{
         base::work::{Failed, Next, Then},
         shared::{
+            error::Error,
             github::{CloneError, GitHub},
-            trouble::Trouble,
         },
     },
     git_credentials::CredentialSource,
@@ -25,22 +25,22 @@ pub(super) struct Opened {
 }
 
 pub(super) enum Unusable {
-    ForNow(Trouble),
-    CantSee(Trouble),
+    ForNow(Error),
+    CantSee(Error),
     HasNone(String),
     AsLongAsItsThis(String),
 }
 
-impl From<Trouble> for Unusable {
-    fn from(trouble: Trouble) -> Self {
-        Self::ForNow(trouble)
+impl From<Error> for Unusable {
+    fn from(error: Error) -> Self {
+        Self::ForNow(error)
     }
 }
 
 impl From<Unusable> for Failed {
     fn from(unusable: Unusable) -> Self {
         match unusable {
-            Unusable::ForNow(trouble) | Unusable::CantSee(trouble) => trouble.into(),
+            Unusable::ForNow(error) | Unusable::CantSee(error) => error.into(),
             Unusable::HasNone(why) | Unusable::AsLongAsItsThis(why) => Self {
                 why: why.into(),
                 then: Then::Next(Next::Usual),
@@ -49,8 +49,8 @@ impl From<Unusable> for Failed {
     }
 }
 
-pub(super) fn unsaved(error: io::Error) -> Trouble {
-    Trouble::Refused(format!("the gateway couldn't save its skills: {error}"))
+pub(super) fn unsaved(error: io::Error) -> Error {
+    Error::Refused(format!("the gateway couldn't save its skills: {error}"))
 }
 
 impl From<CloneError> for Unusable {
@@ -59,8 +59,8 @@ impl From<CloneError> for Unusable {
             CloneError::TooBig | CloneError::TooManyFiles => {
                 Self::AsLongAsItsThis(error.to_string())
             }
-            CloneError::NoSuchCommit => Self::CantSee(Trouble::NotFound(error.to_string())),
-            CloneError::ForNow(trouble) => Self::ForNow(trouble),
+            CloneError::NoSuchCommit => Self::CantSee(Error::NotFound(error.to_string())),
+            CloneError::ForNow(error) => Self::ForNow(error),
         }
     }
 }
