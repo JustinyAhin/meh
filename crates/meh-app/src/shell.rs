@@ -805,6 +805,7 @@ impl Shell {
             Status::Online => true,
             Status::Connecting | Status::Offline(_) => !hub.index.state.devices.is_empty(),
         };
+        self.follow_review(window, cx);
         self.see_if_it_came(window, cx);
         let is_nowhere = self.at == At::Nothing && self.coming.is_none();
         if known && self.setup.is_none() && is_nowhere {
@@ -1459,7 +1460,10 @@ impl Shell {
                     .update(cx, |hub, _| hub.answered_in.insert(*question, from));
                 self.follow_draft(window, cx);
             }
-            Wants::Queues { .. } | Wants::ReviewPermission(_) => cx.notify(),
+            Wants::Queues { .. } => cx.notify(),
+            Wants::ReviewPermission(permission) => {
+                self.review_permission(thread, *permission, window, cx);
+            }
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::ThreadThing {
                 thread,

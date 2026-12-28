@@ -1,3 +1,5 @@
+mod permission;
+
 use crate::{
     emblem,
     jump::{self, Search},
@@ -33,6 +35,7 @@ use meh_link::{api::permissions::Question, client::ClientError, find::score};
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::drawn::Tone, profile::Harness, thread::State,
 };
+use permission::Review;
 use std::{
     cmp::Reverse,
     pin::Pin,
@@ -380,6 +383,7 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     question: Option<Box<Question>>,
+    review: Option<Review>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
@@ -395,6 +399,10 @@ pub struct Dialog {
 impl Dialog {
     fn is_ready(&self) -> bool {
         !self.waits
+            && self
+                .review
+                .as_ref()
+                .is_none_or(|its| its.can_approve() || its.has_failed())
     }
 
     pub fn just_opened(&self) -> bool {
@@ -828,6 +836,7 @@ impl Shell {
             title: title.into(),
             text: text.into(),
             question: None,
+            review: None,
             commands,
             scroll: ScrollHandle::new(),
             field: None,
@@ -946,6 +955,7 @@ impl Shell {
             title: title.into(),
             text: String::new(),
             question: None,
+            review: None,
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: Some(field),
@@ -1128,6 +1138,9 @@ impl Shell {
             || typed.as_ref().is_some_and(String::is_empty)
         {
             return;
+        }
+        if dialog.review.is_some() {
+            return self.answer_review(window, cx);
         }
         let Some(Over::Dialog(mut dialog)) = self.over.take() else {
             return;
@@ -1803,9 +1816,10 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = match dialog.question {
-            None => px(400.),
-            Some(_) => px(480.),
+        let review = dialog.review.as_ref();
+        let width = match dialog.question.is_some() || review.is_some() {
+            false => px(400.),
+            true => px(480.),
         };
         let height = window.viewport_size().height;
         let top = px(160.).min((height - px(400.)).max(AROUND_A_DIALOG));
@@ -1815,6 +1829,9 @@ impl Shell {
             details,
             button,
         } = match dialog.question.as_deref() {
+            _ if let Some(drawn) = review.and_then(|it| it.draws(&dialog.title, window, cx)) => {
+                drawn
+            }
             Some(question) => DrawnQuestion::of(question, window, cx),
             None => DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx),
         };
@@ -1830,6 +1847,11 @@ impl Shell {
                 .child(self.command_box(command.clone(), cx))
                 .into_any_element()
         });
+        let agree = match review {
+            Some(review) if review.has_failed() => Some("Try again".to_owned()),
+            Some(review) if !review.can_approve() => None,
+            _ => Some(button),
+        };
         let details: Vec<_> = details.into_iter().chain(commands).collect();
         let has_details = !details.is_empty();
         let text = text.map(|text| text.when(has_details, |text| text.pb(px(8.))));
@@ -1839,6 +1861,7 @@ impl Shell {
             .focus_trap("over", &self.list_focus)
             .key_context("List")
             .role(Role::Dialog)
+            .aria_label(dialog.title.clone())
             .w(width)
             .p(px(18.))
             .gap(px(8.))
@@ -1853,6 +1876,7 @@ impl Shell {
                 popup.child(field.flex_none().py(px(4.)))
             })
             .children(dialog.trouble.as_deref().map(|why| dialog_trouble(why, cx)))
+            .children(review.and_then(|it| it.says(cx)))
             .child(
                 div()
                     .flex()
@@ -1862,7 +1886,12 @@ impl Shell {
                     .pt(px(8.))
                     .children(match dialog.other.clone() {
                         Other::Cancel => {
-                            let leave = if dialog.waits { "Close" } else { "Cancel" };
+                            let is_over = review.is_some_and(Review::is_over);
+                            let leave = if dialog.waits || is_over {
+                                "Close"
+                            } else {
+                                "Cancel"
+                            };
                             Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
                                 cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
                             ))
@@ -1876,13 +1905,13 @@ impl Shell {
                             )),
                         ),
                     })
-                    .child(
+                    .children(agree.map(|button| {
                         ui::button("agree", button, Weight::Main, cx)
                             .when(!dialog.is_ready(), |button| button.opacity(0.5))
                             .children(names::off(!dialog.is_ready()))
                             .children(ui::working(dialog.waits, Weight::Main, cx))
-                            .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx))),
-                    ),
+                            .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
+                    })),
             )
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
                 let just_opened =
