@@ -6,22 +6,36 @@
 | --- | --- |
 | **A bug** | [Open an issue](https://github.com/dcramer/meh/issues). A report we can follow helps as much as a fix |
 | **A fix for a bug** | Open a pull request, as below. If it changes how something is designed, or what people see beyond the bug, agree on it in the issue first |
-| **An idea** | [Open an issue](https://github.com/dcramer/meh/issues), and say what you were trying to do. **We don't take pull requests that add features,** however good they are. That includes a new setting, a new agent, a redesign and a refactor |
+| **A feature or idea** | [Open an issue](https://github.com/dcramer/meh/issues), or send a small, focused pull request that fits [how meh is designed](#on-features) |
 | **Something only you need** | [Build an extension](https://meh.tools/docs/extensions/building/). It needs nothing from us |
 | **A security hole** | [Report it privately](https://github.com/dcramer/meh/security/advisories/new), never in an issue |
 
-Why no features: each one has to fit the gateway, the desktop app and both phones, and be kept working for years. We'd
-rather hear what you need and work out where it belongs.
+### On features
+
+We do look at feature pull requests, though we say no to most of them. meh is [minimal on purpose](https://meh.tools/docs/design/):
+the conversation comes first, the app is made to be glanced at, and we'd rather pick a good default than add a setting. Everything
+we merge has to fit the gateway, the desktop app and both phones, and be kept working for years.
+
+We aren't looking for big UI features: new views, sidebars, dashboards, visual redesigns, or anything that crowds the conversation.
+Every extra screen or option makes meh heavier for everyone, even when the code is solid. If what you want is a richer workflow, a
+custom panel or something tailored to how you work, an [extension](https://meh.tools/docs/extensions/building/) is usually where it
+belongs.
+
+Small, focused improvements that fit how meh already works and keep the interface quiet have the best chance. Before writing code
+for anything that changes the UI, adds an agent or setting, touches stored data or the gateway API, or refactors a large area, open
+an issue first and say what you're trying to do. Talking it through takes less time than building a pull request we can't merge.
 
 ## Before you open a pull request
 
-A fix that works on your computer is a good start, but not yet one we can merge. Agents write most of meh, and yours may write
-your fix too. We hold it to what we hold ours to:
+A change that works on your computer is a good start, but not yet one we can merge. Agents write most of meh, and yours may write
+your change too. We hold it to what we hold ours to:
 
-1. **It fixes the cause, where the decision is made.** Hiding a symptom, trying again or waiting longer isn't a fix. The same
-   mistake may be in the other apps too. [docs/architecture.md](docs/architecture.md#who-decides) says who decides what.
-2. **It does one thing.** Leave out what you'd also like to tidy up.
-3. **A test fails without it,** and `mise test` passes. No checks run on GitHub, so say which system you ran it on.
+1. **It makes the decision in the right place.** For a bug, fix the cause instead of hiding a symptom, trying again or waiting
+   longer, and check the other apps for the same mistake. For a feature, put shared state and rules in the gateway rather than one
+   client. [docs/architecture.md](docs/architecture.md#who-decides) says who decides what.
+2. **It does one thing.** Don't mix a feature into a bug fix, and leave out what you'd also like to tidy up.
+3. **Tests cover it.** For a bug, include a test that fails without the fix. `mise test` must pass; no checks run on GitHub, so say
+   which system you ran it on.
 4. **Someone else reviewed it,** if it's more than a few lines: a person, or an agent that hasn't seen your reasoning, on another
    model if you have one. The skill [review-change](.agents/skills/review-change/SKILL.md) says how. Fix what they find before you
    open the pull request.
@@ -30,8 +44,8 @@ your fix too. We hold it to what we hold ours to:
 The description answers what [the template](.github/pull_request_template.md) asks. GitHub's website puts it there. With
 `gh pr create`, write the answers to a file outside the repository and pass it with `--body-file`.
 
-**Then we review it ourselves,** with the same skill. We merge it, say what's missing, or fix it in another place and name you
-as co-author. We close one that's a feature and carry on in an issue. If a fix has a feature in it, we ask you to take that out.
+**Then we review it ourselves,** with the same skill. We merge it, say what's missing, or land the change another way and name you
+as co-author. If a change doesn't fit how meh is designed, or adds more to maintain than it's worth, we'll say why and close it.
 What you send is under the [license](LICENSE) of the rest.
 
 ## How we work
