@@ -604,8 +604,10 @@ impl Board {
         let row = self.permission(permission);
         let can_decline = row.is_some_and(|row| row.can_decline);
         if can_decline {
-            let declines = DeclinePermission { permission };
-            self.waits(Change::DeclinePermission(declines), By::Someone, None);
+            let asked = DeclinePermission { permission };
+            let thread = self.index.permissions[&permission].thread;
+            let change = Change::DeclinePermission { thread, asked };
+            self.waits(change, By::Someone, None);
         }
         can_decline
     }
@@ -641,7 +643,9 @@ impl Board {
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
             Change::PutOff(its) => self.put_off(its.what),
             Change::NoteOpened(its) => self.note_opened(&its.panel),
-            Change::DeclinePermission(its) => drop(self.decline_permission(its.permission)),
+            Change::DeclinePermission { asked, .. } => {
+                self.decline_permission(asked.permission);
+            }
         }
     }
 

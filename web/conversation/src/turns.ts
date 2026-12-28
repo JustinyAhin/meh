@@ -306,8 +306,8 @@ export class Turns {
         break;
       }
       case "note":
-        if (event.permission?.end) this.#permissionIsOver(event.permission.id, { key, is: "note", text: event.text, mark: PERMISSION_MARKS[event.permission.end] }, at, seq);
-        else if (event.permission && !this.#permissionItems.has(event.permission.id)) this.#asksPermission(event.permission.id, { key, text: event.text }, at, seq);
+        if (event.permission?.end) this.#permissionIsOver(event.permission.id, { key, is: "note", text: event.text, mark: PERMISSION_MARKS[event.permission.end], isOutcome: true }, at, seq);
+        else if (event.permission) this.#asksPermission(event.permission.id, { key, text: event.text }, at, seq);
         else if (event.waits_for_you) this.#handToYou({ key, is: "yourTurn", text: event.text }, at, seq);
         else this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
         break;
@@ -671,7 +671,7 @@ export class Turns {
       turn.begun = true;
       turn.sinceLastMs = this.#finishedAt === null ? null : at - this.#finishedAt;
       for (const item of turn.items.slice(turn.leadCount)) {
-        if (item.is !== "note") continue;
+        if (item.is !== "note" || item.isOutcome) continue;
         item.isWork = true;
         this.#touch(turn, item);
       }
@@ -956,11 +956,14 @@ export class Turns {
     }
   }
 
+  isPermissionOver = (id: Id) => this.#permissionsOver.has(id);
+
   get permissionsWithoutNote(): PermissionRow[] {
     return [...this.#permissions.values()].filter(({ id }) => !this.#permissionItems.has(id) && !this.#permissionsOver.has(id));
   }
 
   #asksPermission(id: Id, note: { key: string; text: string }, at: number, seq: number) {
+    if (this.#permissionItems.has(id)) return;
     this.news++;
     const [row, isOver] = [this.#permissions.get(id) ?? null, this.#permissionsOver.has(id)];
     this.#permissionItems.set(id, this.#say({ ...note, is: "permission", id, row, isOver }, at, this.#between(seq)));

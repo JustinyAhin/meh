@@ -30,6 +30,7 @@ const permission = (change: Partial<PermissionRow>, now: number, ...more: Line[]
   ...scene("Fix the slow query", [...permissionLines(), ...more], now),
   permissions: [{ ...waitingPermission, ...change }],
 });
+const withoutEvents = (its: Scene): Scene => ({ ...its, events: [], summary: { ...its.summary, seq: 0 } });
 
 export const usage: Usage = { input: 1200, output: 800, cache_read: 40_000, cache_write: 900 };
 const choice = { model: "claude-opus-5-5", effort: "high" };
@@ -876,6 +877,7 @@ export function scenes(now: number): Record<string, Scene> {
       ...scene("Fix the slow query", permissionLines().slice(0, -1), now),
       permissions: [waitingPermission, { ...waitingPermission, id: "p2", title: "Add the connector Linear?" }],
     },
+    permissionOutOfReach: withoutEvents(permission({}, now)),
     permissionForgotten: { ...scene("Fix the slow query", permissionLines(), now), permissions: [] },
     permissionOver: {
       ...scene("Fix the slow query", [

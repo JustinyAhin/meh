@@ -19,7 +19,7 @@ use crate::{
     on_page::{AwaitedThread, OnPage, OutOfReach},
     opening::{Opening, Screen},
     outbox::is_starting,
-    permissions::{self, PermissionRow},
+    permissions::{self, PermissionRow, PermissionStage},
     printed::Printed,
     read_link,
     said::{self, About, BlockRef, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place, Said},
@@ -1033,6 +1033,7 @@ impl<V: View> Conversation<V> {
                 self.listed = Some(listed.clone());
                 self.away_since_ms = away_since_ms(index, listed);
                 self.goes_by_the_list();
+                self.shows_permission_while_offline();
                 self.tell_summary();
                 self.keep_at_rest();
                 self.starts_now(thread);
@@ -1105,6 +1106,21 @@ impl<V: View> Conversation<V> {
             self.started = Some(thread);
             self.follow(thread, Since::Start);
         }
+    }
+
+    fn shows_permission_while_offline(&mut self) {
+        let asks = self.permissions.as_ref().is_some_and(|(thread, rows)| {
+            let mut waiting = rows.iter().map(|row| row.stage);
+            self.thread() == Some(*thread) && waiting.any(|it| it == PermissionStage::Waiting)
+        });
+        if !asks || self.shown || self.waiting != Waiting::Offline {
+            return;
+        }
+        let Some(listed) = &self.listed else { return };
+        let mut summary = listed.summary.clone();
+        summary.seq = 0;
+        self.lock().copy = Some(Copy::starting(summary));
+        self.load();
     }
 
     fn goes_by_the_list(&mut self) {
@@ -1428,6 +1444,10 @@ impl<V: View> Conversation<V> {
         self.lock().only = vec![event];
         self.only = Some((at, block));
         self.load();
+    }
+
+    fn shows_a_thread(&self) -> bool {
+        self.lock().copy.is_some() && !self.shows_only_one()
     }
 
     pub fn shows_only_one(&self) -> bool {
@@ -1792,6 +1812,9 @@ impl<V: View> Conversation<V> {
                 if !self.shown && self.lock().copy.is_some() {
                     self.load();
                 } else if !self.shown {
+                    self.shows_permission_while_offline();
+                }
+                if !self.shown {
                     self.opening_failed("offline");
                 }
                 self.finds = None;
@@ -2095,6 +2118,11 @@ impl<V: View> Conversation<V> {
             Said::Resume | Said::AskToFix { .. } => {
                 let content = said.message(self.lock().events());
                 self.write(board, thread, content?);
+                return None;
+            }
+            Said::ReviewPermission { .. } | Said::DeclinePermission { .. }
+                if !self.shows_a_thread() =>
+            {
                 return None;
             }
             Said::ReviewPermission { permission } => {

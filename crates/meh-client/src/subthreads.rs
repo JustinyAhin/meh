@@ -399,8 +399,7 @@ pub(crate) fn asks(index: &Index, thread: ThreadId, listed: &Listed) -> Option<S
     let summary = &listed.summary;
     let needs = listed.status.needs?;
     let permission = permissions::waiting_title(index, thread);
-    if let Some(title) = permission.filter(|_| needs != Needs::SignIn && !summary.asks_something())
-    {
+    if let Some(title) = permission.filter(|_| needs != Needs::SignIn) {
         return Some(title.to_owned());
     }
     match needs {
@@ -417,10 +416,29 @@ mod tests {
     use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
     use meh_proto::{
         event::{Awaited, Wait},
-        id::{DeviceId, QuestionId, WaitId},
+        id::{DeviceId, PermissionId, QuestionId, WaitId},
     };
     use meh_testing::Pretend as _;
     use serde_json::json;
+
+    #[test]
+    fn a_thread_asks_for_a_permission_before_its_question() {
+        let mut bench = Bench::new();
+        let question = QuestionId::made_at(1);
+        let thread = bench.thread("a", |summary| {
+            (summary.question, summary.said) = (Some(question), Some("Which one?".into()));
+        });
+        let asked = |bench: &Bench| asks(&bench.index, thread, &bench.index.threads[&thread]);
+        assert_eq!(asked(&bench).as_deref(), Some("Which one?"));
+        let request = json!({"thread": thread, "state": "waiting",
+            "scopes": ["admin"], "format": 1, "title": "Add Toy?"});
+        let request = serde_json::from_value(request).unwrap();
+        bench
+            .index
+            .permissions
+            .insert(PermissionId::made_at(1), request);
+        assert_eq!(asked(&bench).as_deref(), Some("Add Toy?"));
+    }
 
     #[test]
     fn nested_subthreads_list_their_children() {

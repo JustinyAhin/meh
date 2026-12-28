@@ -1,3 +1,4 @@
+use crate::permissions::waiting_title;
 use crate::{queue::Lane, settings::Wanted, to_thread::ToThread};
 use meh_link::{
     api::{
@@ -15,7 +16,7 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, EventKind},
     id::{DeviceId, PermissionId, ThreadId},
-    thread::Summary,
+    thread::{Needs, Summary},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -35,7 +36,10 @@ pub enum Change {
     #[serde(alias = "put_off_sign_in")]
     PutOff(PutOff),
     NoteOpened(NoteOpened),
-    DeclinePermission(DeclinePermission),
+    DeclinePermission {
+        thread: ThreadId,
+        asked: DeclinePermission,
+    },
 }
 
 impl Change {
@@ -48,7 +52,7 @@ impl Change {
             | Self::ClearNotifications(_)
             | Self::PutOff(_) => Lane::Notifications,
             Self::NoteOpened(_) => Lane::Panels,
-            Self::DeclinePermission(_) => Lane::Permissions,
+            Self::DeclinePermission { thread, .. } => Lane::Thread(*thread),
         }
     }
 
@@ -60,7 +64,7 @@ impl Change {
             | Self::ClearNotifications(_)
             | Self::PutOff(_)
             | Self::NoteOpened(_)
-            | Self::DeclinePermission(_) => true,
+            | Self::DeclinePermission { .. } => true,
             Self::SeeNotifications(_) => false,
         }
     }
@@ -90,7 +94,11 @@ impl Change {
 
     pub fn decides_about_messages(&self) -> bool {
         use ToThread::{ChooseModel, RestoreThread};
-        self.puts_away() || matches!(self, Self::Thread(ChooseModel(_) | RestoreThread(_)))
+        self.puts_away()
+            || matches!(
+                self,
+                Self::DeclinePermission { .. } | Self::Thread(ChooseModel(_) | RestoreThread(_))
+            )
     }
 
     pub fn is_like(&self, other: &Self) -> bool {
@@ -275,7 +283,7 @@ impl Real {
             }
             Change::PutOff(asked) => self.put_off(index, asked),
             Change::NoteOpened(asked) => self.note_opened(index, asked),
-            Change::DeclinePermission(asked) => self.decline(index, asked.permission),
+            Change::DeclinePermission { asked, .. } => self.decline(index, asked.permission),
             Change::Thread(told) => self.tell(index, told, at_ms),
         }
     }
@@ -429,14 +437,36 @@ impl Real {
     }
 
     fn decline(&mut self, index: &mut Index, permission: PermissionId) -> bool {
-        let its = index.permissions.get(&permission);
-        if its.is_none_or(|its| its.state != PermissionState::Waiting) {
+        let before = index.permissions.clone();
+        let its = index.permissions.get_mut(&permission);
+        let Some(its) = its.filter(|its| its.state == PermissionState::Waiting) else {
             return false;
+        };
+        its.state = PermissionState::Declined;
+        its.says.clear();
+        let thread = its.thread;
+        self.permissions.get_or_insert(before);
+        if waiting_title(index, thread).is_none() {
+            self.changes(index, thread, |listed| {
+                if listed.status.needs == Some(Needs::Answer) {
+                    listed.changes(|_| ());
+                }
+            });
+            self.put_away_answered(index, thread);
         }
-        self.permissions
-            .get_or_insert_with(|| index.permissions.clone());
-        index.permissions.remove(&permission);
         true
+    }
+
+    fn put_away_answered(&mut self, index: &mut Index, thread: ThreadId) {
+        let listed = index.threads.get(&thread);
+        let still_needs_you = listed.is_some_and(|its| its.status.needs.is_some());
+        let news = index.notifications.unread.get(&thread);
+        if still_needs_you || news.is_none_or(|news| !news.what.needs_you()) {
+            return;
+        }
+        self.notifications
+            .get_or_insert_with(|| index.notifications.clone());
+        index.notifications.unread.remove(&thread);
     }
 
     fn note_opened(&mut self, index: &mut Index, asked: &NoteOpened) -> bool {
@@ -484,6 +514,7 @@ impl Real {
         at_ms: u64,
         what: impl FnOnce(&Listed) -> Vec<EventKind>,
     ) -> bool {
+        let waits_for_permission = waiting_title(index, thread).is_some();
         let Some(listed) = index.threads.get_mut(&thread) else {
             return false;
         };
@@ -494,7 +525,14 @@ impl Real {
         self.threads
             .entry(thread)
             .or_insert_with(|| Some(listed.clone()));
+        let before = listed.status;
         listed.happens(events, at_ms);
+        let is_open = listed.summary.archived.is_none();
+        if waits_for_permission && is_open && listed.status.needs.is_none() {
+            listed.status.is = before.is;
+            listed.status.needs = before.needs;
+            listed.status.needs_since_ms = before.needs_since_ms;
+        }
         true
     }
 }
@@ -578,7 +616,7 @@ impl Change {
             }
             Self::PutOff(_) => return "Couldn't put that off".into(),
             Self::NoteOpened(_) => return "Couldn't remember which panels you open".into(),
-            Self::DeclinePermission(_) => return "Couldn't say no to that".into(),
+            Self::DeclinePermission { .. } => return "Couldn't say no to that".into(),
         };
         let listed = index.threads.get(&told.thread());
         let it = listed.map_or_else(
@@ -645,7 +683,7 @@ mod tests {
         },
     };
     use meh_link::{concern::Concern, keys::DeviceKey, pairing::DeviceKind, shared::Device};
-    use meh_proto::event::ModelChoice;
+    use meh_proto::{event::ModelChoice, thread::State};
     use meh_testing::Pretend as _;
 
     const NOW: u64 = 5;
@@ -703,11 +741,14 @@ mod tests {
     }
 
     #[test]
-    fn a_declined_request_goes_at_once_and_comes_back_only_if_that_failed() {
-        let (thread, permission) = (ThreadId::made_at(1), PermissionId::made_at(1));
+    fn a_declined_request_is_over_at_once_and_comes_back_only_if_that_failed() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let permission = PermissionId::made_at(1);
         let request = |state| -> PermissionRequest {
             let its = serde_json::json!({"thread": thread, "state": state,
-                "scopes": ["admin"], "format": 1, "title": "Add Toy?"});
+                "scopes": ["admin"], "format": 1, "title": "Add Toy?",
+                "says": "Claude needs your permission"});
             serde_json::from_value(its).unwrap()
         };
         let says = |app: &mut App, state| {
@@ -716,17 +757,60 @@ mod tests {
                 permission,
                 request,
             };
-            app.shown.beneath(|index| index.apply(news));
+            app.shown.beneath(|index| {
+                index.apply(news);
+                let needs_you = state == "waiting";
+                let status = &mut index.threads.get_mut(&thread).unwrap().status;
+                status.needs = needs_you.then_some(Needs::Answer);
+                status.is = if needs_you {
+                    State::NeedsYou
+                } else {
+                    State::Quiet
+                };
+                let its = Notification {
+                    id: "asked".into(),
+                    thread,
+                    came_ms: 1,
+                    at_ms: 1,
+                    read_ms: None,
+                    what: Happened::NeedsYou {
+                        text: String::new(),
+                        sign_in: false,
+                    },
+                };
+                index.notifications.unread.clear();
+                if needs_you {
+                    index.notifications.unread.insert(thread, its);
+                }
+            });
         };
-        let decline = || Change::DeclinePermission(DeclinePermission { permission });
-        let mut app = App::new(Bench::new());
+        let asks = |app: &App| {
+            let status = app.shown.threads[&thread].status;
+            let is_in_inbox = app.shown.notifications.unread.contains_key(&thread);
+            (
+                status.is == State::NeedsYou,
+                status.needs.is_some(),
+                is_in_inbox,
+            )
+        };
+        let decline = || Change::DeclinePermission {
+            thread,
+            asked: DeclinePermission { permission },
+        };
+        let mut app = App::new(bench);
         assert_eq!(app.shown.add(decline(), NOW), None, "there's none");
         says(&mut app, "approved");
         assert_eq!(app.shown.add(decline(), NOW), None, "it's answered");
         says(&mut app, "waiting");
+        app.tell(pin(thread, true)).unwrap();
+        assert_eq!(asks(&app), (true, true, true), "pinning it answers nothing");
         let refused = app.shown.add(decline(), NOW).unwrap();
-        assert!(app.shown.permissions.is_empty());
+        let shown = &app.shown.permissions[&permission];
+        assert_eq!(shown.state, PermissionState::Declined);
+        assert_eq!(shown.says, "", "it needs nothing any more");
+        assert_eq!(asks(&app), (false, false, false));
         assert!(app.shown.forget(refused));
+        assert_eq!(asks(&app), (true, true, true));
         assert_eq!(app.shown.permissions[&permission], request("waiting"));
 
         app.shown.add(decline(), NOW).unwrap();

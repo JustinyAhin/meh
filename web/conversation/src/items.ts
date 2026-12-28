@@ -27,7 +27,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
-  | { is: "note"; text: string; by?: Sender; mark?: "done" | "close" | "goal"; isWork?: boolean }
+  | { is: "note"; text: string; by?: Sender; mark?: "done" | "close" | "goal"; isWork?: boolean; isOutcome?: boolean }
   | { is: "permission"; id: Id; text: string; row: PermissionRow | null; isOver: boolean }
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }

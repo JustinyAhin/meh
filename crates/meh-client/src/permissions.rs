@@ -29,6 +29,12 @@ pub enum PermissionStage {
     Unknown,
 }
 
+impl PermissionStage {
+    pub fn has_ended(self) -> bool {
+        matches!(self, Self::Done | Self::Declined | Self::Over)
+    }
+}
+
 impl From<PermissionState> for PermissionStage {
     fn from(state: PermissionState) -> Self {
         match state {
@@ -84,17 +90,14 @@ impl PermissionRow {
             MayApprove::NeedsANewerApp => Some(NEEDS_A_NEWER_APP.to_owned()),
             MayApprove::Elsewhere => Some(where_to_answer.clone()),
         };
-        let (title, says) = match state {
-            PermissionState::Done | PermissionState::Declined | PermissionState::Over
-                if !says.is_empty() =>
-            {
-                (says.clone(), String::new())
-            }
-            _ => (title.clone(), says.clone()),
+        let stage = PermissionStage::from(*state);
+        let (title, says) = match stage.has_ended() && !says.is_empty() {
+            true => (says.clone(), String::new()),
+            false => (title.clone(), says.clone()),
         };
         Self {
             id,
-            stage: (*state).into(),
+            stage,
             title,
             says,
             trouble: trouble.clone().filter(|_| is_waiting),

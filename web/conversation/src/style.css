@@ -84,6 +84,7 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 :root[data-strip] .strip .tray-reason::before { display: none; }
 .aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
+.out-of-reach { padding-top: 24px; }
 .log { padding-top: 6px; --hang: calc(-1 * var(--bleed)); }
 :is(.codebox, .plan, .card, .card-button, .app, .made > .thing, .output > .code, .output > .widget) { margin-right: var(--hang, 0px); }
 :is(.you .what, .theirs .what, .card > *, .question) { --hang: 0px; }

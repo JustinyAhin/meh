@@ -67,3 +67,13 @@ test("a request shows beside a tab, too", async () => {
   assert.equal(await tab.run("return document.querySelectorAll('.strip .permission').length"), 0);
   assert.equal(await height(), 0);
 });
+
+test("a request can be answered while its conversation is out of reach", async () => {
+  const { tab, scene } = await host.open("permissionOutOfReach");
+  await tab.run(`meh.hear({ tell: "absent", thread: ${JSON.stringify(scene.thread)}, absent: { name: "linux-02", why: "offline", since_ms: null } }); ${frame}`);
+  const lines = () => tab.run<string[]>("return [...document.querySelectorAll('main .entry')].filter((node) => node.checkVisibility()).map((node) => node.innerText.replace(/\\s+/g, ' ').trim())");
+  const [why, asks, ...more] = await lines();
+  assert.match(why!, /^linux-02 is offline, and this conversation lives there\./);
+  assert.match(asks!, /Add Postgres from acme\/tools\? Not now Review$/);
+  assert.deepEqual(more, []);
+});

@@ -1234,6 +1234,14 @@ test("an outcome's note says how a permission request ended, also without the re
   assert.equal((items[1] as ItemOf<"permission">).row?.id, "q");
 });
 
+test("a permission's outcome stays in sight as its agent goes on", () => {
+  const turns = reduced(log(you("Add it"), started, permissionNote(), said("a", "I'll wait."), finished, permissionNote("You added Toy", "done"), started, said("b", "It works.")));
+  const all = turns.all.flatMap((turn) => stretches(turn));
+  const outcome = turns.all.flatMap(({ items }) => items).find((item) => item.is === "note");
+  assert.ok(outcome);
+  assert.ok(!all.some(({ work }) => work.has(outcome)), "it isn't folded with the work");
+});
+
 test("a permission request without a note comes at the end", () => {
   const turns = reduced(log(you("Add it"), started));
   const [first, second] = [permissionRow({ id: "x" }), permissionRow({ id: "y", stage: "approved" })];

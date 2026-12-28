@@ -91,8 +91,9 @@ function received(message: Posted) {
       push({ kind: "question_withdrawn", id: message.question, question: "", dismissed: true });
       break;
     case "declinePermission":
-      page.meh.hear({ tell: "permissions", thread: scene.thread, rows: [] });
-      return push({ kind: "note", text: "You didn't add Postgres", permission: message.permission });
+      scene.permissions = scene.permissions?.filter(({ id }) => id !== message.permission);
+      page.meh.hear({ tell: "permissions", thread: scene.thread, rows: scene.permissions ?? [] });
+      return push({ kind: "note", text: "You didn't add Postgres", permission: { id: message.permission, end: "declined" } });
     case "dontResume":
       push({ kind: "paused", window: "", until_ms: Date.now(), auto_resume: false, tries_again: false });
       break;

@@ -74,6 +74,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "permission-done", scene: "permissionDone", height: 240 },
   { name: "permission-declined", scene: "permissionDeclined", height: 240 },
   { name: "permission-without-note", scene: "permissionWithoutNote", height: 360 },
+  { name: "permission-out-of-reach", scene: "permissionOutOfReach", height: 240, do: IS_OFF },
   { name: "permission-forgotten", scene: "permissionForgotten", height: 280 },
   { name: "permission-over", scene: "permissionOver", height: 300 },
   { name: "permission-on-a-phone", scene: "permissionElsewhere", height: 340, platform: "mobile" },

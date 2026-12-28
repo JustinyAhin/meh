@@ -479,28 +479,38 @@ async fn a_dismissed_question_is_gone_from_the_page_before_its_device_hears() {
     assert_eq!(told[0]["summary"]["asks_nothing"], true);
 }
 
-#[tokio::test]
-async fn a_page_can_only_ask_to_review_a_request_of_its_own_thread_and_say_no() {
-    let mut threads = Threads::new();
-    let [thread, other] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
-    let [mine, newer, elsewhere] = [1, 2, 3].map(PermissionId::made_at);
-    for (id, thread, format, asked_ms) in [
-        (mine, thread, 1, 1),
-        (newer, thread, 99, 2),
-        (elsewhere, other, 1, 3),
-    ] {
-        let request = json!({"thread": thread, "state": "waiting", "scopes": ["admin"],
-            "format": format, "title": "Add Toy?", "asked_ms": asked_ms});
-        let request = serde_json::from_value(request).unwrap();
-        threads.index.permissions.insert(id, request);
-    }
-    let mut bench = bench(threads);
+fn asks_permission(
+    threads: &mut Threads,
+    thread: ThreadId,
+    format: u32,
+    asked_ms: u64,
+) -> PermissionId {
+    let id = PermissionId::made_at(asked_ms);
+    let request = json!({"thread": thread, "state": "waiting", "scopes": ["admin"],
+        "format": format, "title": "Add Toy?", "asked_ms": asked_ms});
+    let request = serde_json::from_value(request).unwrap();
+    threads.index.permissions.insert(id, request);
+    id
+}
+
+fn is_the_desktop_app(bench: &mut Bench) {
     let app = bench.board.this_app().unwrap();
     let key = DeviceKey::generate().public();
     let its = Device::new("desk".into(), DeviceKind::App, key);
     bench.board.index.beneath(|index| {
         index.state.devices.insert(app, its);
     });
+}
+
+#[tokio::test]
+async fn a_page_can_only_ask_to_review_a_request_of_its_own_thread_and_say_no() {
+    let mut threads = Threads::new();
+    let [thread, other] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
+    let mine = asks_permission(&mut threads, thread, 1, 1);
+    let newer = asks_permission(&mut threads, thread, 99, 2);
+    let elsewhere = asks_permission(&mut threads, other, 1, 3);
+    let mut bench = bench(threads);
+    is_the_desktop_app(&mut bench);
     bench.ready();
     bench.page.open(&bench.board, thread, None);
     let told = |bench: &Bench| -> Vec<Value> {
@@ -526,7 +536,83 @@ async fn a_page_can_only_ask_to_review_a_request_of_its_own_thread_and_say_no() 
     assert!(bench.board.index.permissions.contains_key(&elsewhere));
     bench.told_all();
     assert_eq!(bench.says(decline(mine)), None);
-    assert_eq!(told(&bench), [json!(newer)]);
+    let told = bench.told("permissions").pop().unwrap();
+    let its = |at: usize| {
+        (
+            told["rows"][at]["stage"].clone(),
+            told["rows"][at]["id"].clone(),
+        )
+    };
+    assert_eq!(its(0), (json!("declined"), json!(mine)));
+    assert_eq!(its(1), (json!("waiting"), json!(newer)));
+}
+
+#[tokio::test]
+async fn a_request_can_be_answered_while_its_conversation_is_out_of_reach() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |summary| summary.seq = 7);
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.page.open(&bench.board, thread, None);
+    bench.comes(What::News(ThreadNews::Offline));
+    assert!(!bench.page.is_shown(), "there's nothing to show");
+
+    is_the_desktop_app(&mut bench);
+    let permission = PermissionId::made_at(1);
+    let request = json!({"thread": thread, "state": "waiting", "scopes": ["admin"],
+        "format": 1, "title": "Add Toy?"});
+    let request = serde_json::from_value(request).unwrap();
+    bench.board.index.beneath(|index| {
+        index.permissions.insert(permission, request);
+    });
+    bench.page.shows(&bench.board);
+    assert!(bench.page.is_shown());
+    assert_eq!(
+        bench.told("load")[0]["summary"]["seq"],
+        0,
+        "nothing is missing"
+    );
+    let review = json!({"call": "reviewPermission", "permission": permission});
+    assert_eq!(
+        bench.says(review),
+        Some(Wants::ReviewPermission(permission))
+    );
+
+    let page = bench.page_of(thread, vec![skips(1, 7)], None);
+    bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
+    let load = bench.told("load");
+    assert_eq!(load[0]["events"].as_array().unwrap().len(), 1, "it's back");
+}
+
+#[tokio::test]
+async fn an_attachment_or_gallery_cant_ask_about_a_permission() {
+    type Opens = fn(&mut Conversation<Page>, &Link, ThreadId);
+    const AT: BlockRef = BlockRef { seq: 4, index: 0 };
+    let opens: [Opens; 4] = [
+        |page, link, thread| page.open_only(link, thread, AT, Some(shows_a_page(4))),
+        |page, link, thread| page.open_only(link, thread, AT, None),
+        |page, link, thread| page.open_file(link, thread, "a.txt".into(), "text/plain".into(), 1),
+        |page, link, thread| {
+            let items = vec![GalleryItem::Block { at: AT }];
+            page.open_gallery(link, thread, items, 0, vec![shows_a_page(4)]);
+        },
+    ];
+    let link = Mock::new(Scenario::Typical, Pacing::Instant).link(Handle::current());
+    for opens in opens {
+        let mut threads = Threads::new();
+        let thread = threads.thread("a", |_| {});
+        let permission = asks_permission(&mut threads, thread, 1, 1);
+        let mut bench = bench(threads);
+        is_the_desktop_app(&mut bench);
+        opens(&mut bench.page, &link, thread);
+        bench.ready();
+        assert!(bench.board.permission(permission).unwrap().can_review);
+        for call in ["reviewPermission", "declinePermission"] {
+            let said = json!({"call": call, "permission": permission});
+            assert_eq!(bench.says(said), None, "{call}");
+        }
+        assert!(bench.board.permission(permission).unwrap().can_decline);
+    }
 }
 
 #[tokio::test]

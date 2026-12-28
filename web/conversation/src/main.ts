@@ -219,7 +219,8 @@ const silence = new Silence(draw);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
-const column = el("main", {}, earlier, conversation.el, permissionsWithoutNote.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
+const outOfReach = el("div", { class: "entry line out-of-reach", hidden: true }, el("div"));
+const column = el("main", {}, earlier, outOfReach, conversation.el, permissionsWithoutNote.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -276,7 +277,7 @@ function syncStrip() {
   for (const child of [...stripInner.children]) {
     if (child !== tray.el && child !== card && child !== permissionsInStrip.el) child.remove();
   }
-  permissionsInStrip.update(permissionRows().filter(({ stage }) => stage === "waiting"));
+  permissionsInStrip.update(permissionRows().filter(({ id, stage }) => stage === "waiting" && !turns.isPermissionOver(id)));
   if (permissionsInStrip.el.parentElement !== stripInner) stripInner.prepend(permissionsInStrip.el);
   if (card && card.parentElement !== stripInner) {
     if (card.parentElement?.classList.contains("entry")) askHost = card.parentElement;
@@ -454,6 +455,7 @@ function drawNow() {
     asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
     permissionsWithoutNote.update(turns.permissionsWithoutNote, !opening);
+    drawOutOfReach();
     drawSending();
     drawHeld();
   });
@@ -545,6 +547,12 @@ function drawAside() {
   tray.update([...queue, ...late], agent, does);
   waits.update(isInATurn ? [] : waitingFor);
   going.update(turns.going, background);
+}
+
+function drawOutOfReach() {
+  const its = absent?.of === thread ? absent.now : null;
+  outOfReach.hidden = !its || log.events.length > 0 || summary!.is_about_to_start || !permissionRows().length;
+  if (its) outOfReach.firstElementChild!.textContent = `${its.name} is offline, and this conversation lives there. It'll open once ${its.name} is back.`;
 }
 
 let saidWhy = false;
