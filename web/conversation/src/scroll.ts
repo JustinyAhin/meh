@@ -183,6 +183,7 @@ export class Scroll {
 
   toBottom() {
     this.#follow(true);
+    this.#lastTop = 0;
     this.#land();
   }
 
