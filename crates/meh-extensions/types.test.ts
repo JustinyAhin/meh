@@ -43,7 +43,7 @@ export const onlyWidgets: Extension = extension({
   },
 });
 extension<Account>({ page: { render: async ({ account, get }) => ui.text(account.signed_in ? await get<string>("https://acme.dev/me") : "") } });
-extension<Account>({ settings: { render: () => start }, page: { render: async (its) => ui.text(await its.get<string>("https://acme.dev/me")) } });
+extension<Account>({ settings: { render: () => start }, page: { render: async (its) => ui.text(await its.get<string>("https://acme.dev/me", { pages: 1 })) } });
 // @ts-expect-error
 extension({ page: { render: async (its) => ui.text(await its.get<string>("https://acme.dev/me")) } });
 

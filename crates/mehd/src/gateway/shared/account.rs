@@ -139,18 +139,26 @@ async fn all_pages(
         extension,
         drawn_for,
         most_requests,
+        max_pages,
         ..
     } = asked;
+    if *max_pages == Some(0) {
+        return Err(refused("max_pages must be at least 1"));
+    }
     let host = at.host_str().unwrap_or_default().to_owned();
+    let limit = (*most_requests).clamp(1, MOST_REQUESTS);
     let mut so_far = vec![];
     let mut room = LARGEST_ANSWER;
     let mut look = async |at: &Url| page(gateway, *extension, drawn_for, at, &mut room).await;
-    while *requests < (*most_requests).clamp(1, MOST_REQUESTS) {
+    while *requests < limit {
         *requests += 1;
         let Page { status, json, next } = look(&at).await?;
         match json {
             Value::Array(more) => so_far.extend(more),
             other => return Ok((status, other)),
+        }
+        if max_pages.is_some_and(|n| *requests >= n) {
+            return Ok((status, Value::Array(so_far)));
         }
         let Some(next) = next else {
             return Ok((status, Value::Array(so_far)));

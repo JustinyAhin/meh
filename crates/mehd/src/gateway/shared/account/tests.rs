@@ -12,6 +12,7 @@ fn asks(acme: &Acme, url: &str) -> ReadAccount {
         url: url.to_owned(),
         most_requests: 20,
         within_ms: 30_000,
+        max_pages: None,
     }
 }
 
@@ -189,6 +190,80 @@ async fn a_list_comes_with_every_page_on_the_accounts_hosts() {
     let endless = why(&acme, THINGS).await;
     assert!(endless.contains("more than meh reads at once"), "{endless}");
     assert_eq!(acme.asked().len(), 20);
+}
+
+#[tokio::test]
+async fn max_pages_caps_paginated_reads_cleanly_while_respecting_request_budget() {
+    let (acme, _bench) = Acme::opens().await;
+    acme.signs_in().await;
+    let next = |to: &str| format!("<{to}>; rel=\"next\"; results=\"true\"");
+    let page = |at: usize| format!("{THINGS}?page={at}");
+    acme.says(THINGS, 200, Some(&next(&page(2))), json!([1]));
+    acme.says(&page(2), 200, Some(&next(&page(3))), json!([2]));
+    acme.says(&page(3), 200, Some(&next(&page(4))), json!([3]));
+    acme.says(&page(4), 200, None, json!([4]));
+
+    let one = read(
+        &acme.gateway,
+        ReadAccount {
+            most_requests: 5,
+            max_pages: Some(1),
+            ..asks(&acme, THINGS)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(one.failed, None);
+    assert_eq!((one.status, one.json, one.requests), (200, json!([1]), 1));
+    assert_eq!(acme.asked().len(), 1);
+
+    let two = read(
+        &acme.gateway,
+        ReadAccount {
+            most_requests: 5,
+            max_pages: Some(2),
+            ..asks(&acme, THINGS)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(two.failed, None);
+    assert_eq!(
+        (two.status, two.json, two.requests),
+        (200, json!([1, 2]), 2)
+    );
+    assert_eq!(acme.asked().len(), 2);
+
+    let over_budget = read(
+        &acme.gateway,
+        ReadAccount {
+            most_requests: 2,
+            max_pages: Some(5),
+            ..asks(&acme, THINGS)
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        over_budget
+            .failed
+            .as_deref()
+            .is_some_and(|why| why.contains("more than meh reads at once")),
+        "{over_budget:?}"
+    );
+    assert_eq!(over_budget.requests, 2);
+    assert_eq!(acme.asked().len(), 2);
+
+    let zero = read(
+        &acme.gateway,
+        ReadAccount {
+            max_pages: Some(0),
+            ..asks(&acme, THINGS)
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(zero.to_string().contains("max_pages"), "{zero}");
 }
 
 #[tokio::test]

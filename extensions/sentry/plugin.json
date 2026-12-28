@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "sentry",
-  "description": "Its tools for your agents, your meh usage, and production traces",
+  "description": "Its tools for your agents, your meh usage, production traces, and investigations",
   "homepage": "https://meh.tools/docs/extensions/sentry/",
   "extensions": {
     "tools.meh": {
@@ -12,7 +12,8 @@
       "scopes": { "database": true },
       "page": { "name": "meh usage", "icon": "chart-line", "of": "account" },
       "pages": {
-        "traces": { "name": "Traces", "icon": "activity", "of": "account" }
+        "traces": { "name": "Traces", "icon": "activity", "of": "account" },
+        "investigations": { "name": "Investigations", "icon": "radar", "of": "account" }
       },
       "settings": { "writes": true, "exports": "sentry" },
       "widgets": ["get_issue_details", "search_issues", "get_trace_details"],

@@ -379,6 +379,7 @@ async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
             drawn_for: drawn_for.clone(),
             most_requests: 20,
             within_ms: 30_000,
+            max_pages: None,
         };
         remote.app.ask(asked)
     };

@@ -335,6 +335,8 @@ pub struct Need {
     method: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     body: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pages: Option<u32>,
 }
 
 #[derive(Default)]
@@ -543,13 +545,13 @@ impl<'a> Host<'a> {
             return Some(Err("sign in first".to_owned()));
         }
         match ask {
-            OfAccount::Get { url, .. } => {
+            OfAccount::Get { url, max_pages, .. } => {
                 let host = match self.may_go_to(&url) {
                     Ok(host) => host,
                     Err(why) => return Some(Err(why)),
                 };
                 self.seen.lock().unwrap().requests.push(url.clone());
-                let answer = self.answers(its, "GET", url, None).await?;
+                let answer = self.answers(its, "GET", url, None, max_pages).await?;
                 Some(
                     answer.read(&host).map(
                         |(status, json)| json!({"status": status, "json": json, "requests": 1}),
@@ -566,7 +568,9 @@ impl<'a> Host<'a> {
                     return Some(Err(format!("it can send {most} KB at most")));
                 }
                 let its_body = Some(body.clone());
-                let answer = self.answers(its, "POST", url.clone(), its_body).await?;
+                let answer = self
+                    .answers(its, "POST", url.clone(), its_body, None)
+                    .await?;
                 self.does(|effects| effects.posted.push(Posted { url, body }));
                 Some(match answer.status {
                     500.. => Err(format!("{host} answered {}", answer.status)),
@@ -603,7 +607,7 @@ impl<'a> Host<'a> {
             Ok(host) => host,
             Err(why) => return Some(Err(why)),
         };
-        let answer = self.answers(its, "GET", url.clone(), None).await?;
+        let answer = self.answers(its, "GET", url.clone(), None, None).await?;
         Some(answer.read(&host).and_then(|(status, json)| {
             if !(200..300).contains(&status) {
                 return Err(format!("{host} answered {status}"));
@@ -619,6 +623,7 @@ impl<'a> Host<'a> {
         method: &'static str,
         url: String,
         body: Option<Value>,
+        pages: Option<u32>,
     ) -> Option<Answer> {
         let Some(known) = &self.known else {
             let said = its.responses.get(&format!("{method} {url}"));
@@ -634,6 +639,7 @@ impl<'a> Host<'a> {
                 url,
                 method,
                 body,
+                pages,
             });
             id
         };

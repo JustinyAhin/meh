@@ -103,9 +103,21 @@
     batch: async (statements) => wants("db_batch", { statements: checkStatements(statements) }),
   });
 
+  const checkGetOptions = (options) => {
+    if (options === undefined) return {};
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      throw new Error("get options must be an object");
+    }
+    if (options.pages === undefined) return {};
+    if (typeof options.pages !== "number" || !Number.isSafeInteger(options.pages) || options.pages < 1 || options.pages > 0xffffffff) {
+      throw new Error("get options.pages must be a positive integer");
+    }
+    return { max_pages: options.pages };
+  };
+
   const readsOf = (known) => ({
     ...knownTo(known),
-    get: async (url) => answered(String(url), await wants("get", { url: String(url) })),
+    get: async (url, options) => answered(String(url), await wants("get", { url: String(url), ...checkGetOptions(options) })),
   });
 
   const clickedOf = (known) => ({

@@ -245,6 +245,8 @@ pub enum DbAsk {
 pub enum OfAccount {
     Get {
         url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_pages: Option<u32>,
         #[serde(skip)]
         most_requests: u32,
         #[serde(skip)]
@@ -1291,6 +1293,14 @@ impl Extension {
         let posts = matches!(ask, Ask::Account(OfAccount::Post { .. }));
         if posts && std::mem::replace(&mut so_far.has_posted, true) {
             return Err("a click can post once".to_owned());
+        }
+        if let Ask::Account(OfAccount::Get {
+            max_pages: Some(pages),
+            ..
+        }) = &ask
+            && *pages == 0
+        {
+            return Err("get options.pages must be a positive integer".to_owned());
         }
         Ok(ask)
     }

@@ -179,7 +179,25 @@ async fn an_older_client_gets_each_extension_as_it_knows_it() {
     assert_eq!(index.state.extension_facts, None);
 
     let now = gateway.index().state;
+    let asked_18: GetIndex = serde_json::from_str(r#"{"knows_extensions": 18}"#).unwrap();
+    let index_18 = get_index(gateway.clone(), caller(), asked_18)
+        .await
+        .unwrap();
     for (id, kept) in &index.state.extensions {
+        if id == "sentry" && !kept.is_known_to(BEFORE_CLIENTS_SAID) {
+            assert_eq!(kept.mark, now.extensions[id].mark, "{id}");
+            let kept_18 = &index_18.state.extensions[id];
+            assert!(kept_18.is_known_to(18), "{id}");
+            assert_ne!(kept_18.mark, now.extensions[id].mark, "{id}");
+            let asked = GetExtensionPackage {
+                mark: kept_18.mark.clone(),
+            };
+            let file = get_package(gateway.clone(), caller(), asked).await.unwrap();
+            let package: Package = serde_json::from_slice(&file.bytes.0).unwrap();
+            assert_eq!(package.mark(), kept_18.mark, "{id}");
+            assert_eq!(package.manifest, kept_18.manifest, "{id}");
+            continue;
+        }
         assert!(kept.is_known_to(BEFORE_CLIENTS_SAID), "{id}");
         let is_same = now.extensions[id].is_known_to(BEFORE_CLIENTS_SAID);
         assert_eq!(kept.mark == now.extensions[id].mark, is_same, "{id}");

@@ -113,7 +113,7 @@ declare module "meh" {
     readonly sends_to?: Readonly<Choice>;
   }
   export interface Account extends AccountKnows {
-    get<T = Json>(url: string): Promise<T>;
+    get<T = Json>(url: string, options?: { pages?: number }): Promise<T>;
   }
   export interface AccountPage extends Account {
     readonly db: Database;
@@ -290,7 +290,7 @@ declare module "meh/test" {
     signed_in?: boolean;
     user_id?: string;
     sends_to?: Choice;
-    responses?: Record<string, MockResponse> | ((url: string, request: { method: "GET" | "POST"; body?: Json }) => MockResponse | undefined);
+    responses?: Record<string, MockResponse> | ((url: string, request: { method: "GET" | "POST"; body?: Json; pages?: number }) => MockResponse | undefined);
   };
 
   export interface TestDatabase extends Database {

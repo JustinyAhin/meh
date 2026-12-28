@@ -752,15 +752,82 @@ async fn settings_read_the_account_and_say_what_it_answered() {
     for ask in asked {
         let Ask::Account(OfAccount::Get {
             url,
+            max_pages,
             most_requests,
             within_ms,
         }) = ask
         else {
             panic!("{ask:?}")
         };
-        assert_eq!((&*url, most_requests), ("https://acme.dev/me", 20));
+        assert_eq!(
+            (&*url, max_pages, most_requests),
+            ("https://acme.dev/me", None, 20)
+        );
         assert!((1..=30_000).contains(&within_ms), "{within_ms}");
     }
+}
+
+#[tokio::test]
+async fn get_options_pages_passes_max_pages_and_rejects_invalid_values() {
+    let it = with_settings(
+        false,
+        "settings: { render: async ({ get }) => {
+            const first = await get(\"https://acme.dev/list\", { pages: 1 });
+            const two = await get(\"https://acme.dev/list\", { pages: 2 });
+            const all = await get(\"https://acme.dev/list\", {});
+            return ui.text([first.length, two.length, all.length].join());
+        } }",
+    );
+    let seen = RefCell::new(vec![]);
+    let host = |ask| {
+        let Ask::Account(OfAccount::Get { max_pages, .. }) = ask else {
+            panic!("{ask:?}")
+        };
+        seen.borrow_mut().push(max_pages);
+        async { answers(200, json!([1])) }
+    };
+    assert_eq!(
+        it.settings(&signed_in(), None, host).await,
+        Ok(text("1,1,1"))
+    );
+    assert_eq!(seen.into_inner(), [Some(1), Some(2), None]);
+
+    for bad in [
+        "{ pages: 0 }",
+        "{ pages: -1 }",
+        "{ pages: 1.5 }",
+        "{ pages: NaN }",
+        "{ pages: Infinity }",
+        "{ pages: \"1\" }",
+        "{ pages: null }",
+        "1",
+        "[]",
+    ] {
+        let it = with_settings(
+            false,
+            &format!(
+                "settings: {{ render: async ({{ get }}) => {{
+                    await get(\"https://acme.dev/list\", {bad});
+                    return ui.text(\"ok\");
+                }} }}"
+            ),
+        );
+        let err = it
+            .settings(&signed_in(), None, |_| async { answers(200, json!([])) })
+            .await
+            .unwrap_err();
+        assert!(err.contains("get options"), "{bad}: unexpected error {err}");
+    }
+
+    let mut so_far = SoFar::default();
+    let zero_err = it
+        .may_ask(
+            &Call::Settings { at: None },
+            r#"{"look":"get","url":"https://acme.dev/list","max_pages":0}"#,
+            &mut so_far,
+        )
+        .unwrap_err();
+    assert!(zero_err.contains("positive integer"), "{zero_err}");
 }
 
 #[tokio::test]
@@ -1070,6 +1137,7 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
     let url = "https://acme.dev".to_owned();
     let get = Ask::Account(OfAccount::Get {
         url,
+        max_pages: None,
         most_requests: 0,
         within_ms: 0,
     });

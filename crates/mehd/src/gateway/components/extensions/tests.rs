@@ -759,9 +759,28 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
         KNOWN_TO_0_2_0,
         KNOWN_TO_THE_NIGHTLY_AFTER,
         KNOWN_SINCE_THE_NEW_SHAPE,
+        18,
     ] {
         let [device, app] = as_an_older_one_gets_it(gateway, api);
         for (id, kept) in &now.extensions {
+            let (full, package_size) = {
+                let mut core = gateway.core();
+                let view = core.view();
+                let package = full_package(&view, &kept.mark).unwrap();
+                let files_size: usize = package
+                    .files
+                    .iter()
+                    .map(|(path, text)| path.len() + text.len())
+                    .sum();
+                let size = package.manifest.len() + package.code.len() + files_size;
+                (kept.clone().with_files_of(&package), size)
+            };
+            if api < 18 && id == SENTRY && package_size > Package::LARGEST_SENT_WHOLE {
+                assert_eq!(full.as_known_to(api), None, "{id} api {api}");
+                assert!(!device.has_on(id), "{id} should be off on api {api}");
+                assert!(!app.extensions[id].is_known_to(api), "{id}");
+                continue;
+            }
             for gets in [&device, &app] {
                 let older = gets.extensions.get(id);
                 let older = older.unwrap_or_else(|| panic!("{id} is gone"));
@@ -777,6 +796,9 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
                     let mut known = vec!["in_meh", "makers", "speaks"];
                     if api >= KNOWN_SINCE_THE_NEW_SHAPE {
                         known.extend(["sandbox", "sign_in", "local"]);
+                    }
+                    if api >= 13 {
+                        known.push("program");
                     }
                     assert!(all.all(|field| known.contains(&&**field)), "{its}");
                 }
@@ -1347,12 +1369,14 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
         assert!(version.is_none_or(|it| commands[SENTRY].version() == it));
         assert_eq!(commands.len(), 1);
         assert_eq!(has(), had);
-        for older in as_an_older_one_gets_it(gateway, KNOWN_TO_0_2_0) {
+        for older in as_an_older_one_gets_it(gateway, 18) {
             let its = &older.extensions[SENTRY];
-            assert!(its.is_known_to(KNOWN_TO_0_2_0) && its.commands().is_empty());
+            assert!(its.is_known_to(18) && its.commands().len() == 1);
             assert_eq!(older.threads_go_to(), had.3, "the export stays on");
             assert_eq!(older.drawn_for(id), had.2);
         }
+        let [older_device, _] = as_an_older_one_gets_it(gateway, KNOWN_TO_0_2_0);
+        assert!(!older_device.has_on(SENTRY));
     }
 }
 

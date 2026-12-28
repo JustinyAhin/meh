@@ -106,6 +106,7 @@ impl Host {
             Ask::List(_) => Ok(json!(self.listed)),
             Ask::Account(OfAccount::Get {
                 url,
+                max_pages,
                 most_requests,
                 within_ms,
             }) => {
@@ -119,6 +120,7 @@ impl Host {
                     url,
                     most_requests,
                     within_ms,
+                    max_pages,
                 };
                 let answer = account::read(&self.gateway, asked).await;
                 let answer = answer.map(|answer| json!(answer));

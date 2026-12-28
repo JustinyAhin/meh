@@ -152,7 +152,12 @@
   const asked = async (what, given, stack) => {
     const answers = given?.account?.responses;
     const has_a_function = isFunction(answers);
-    const goesOn = (needs) => ({ does: "goes_on", answers: Object.fromEntries(needs.map(({ id, url, method, body }) => [id, answers(url, { method, body }) ?? null])) });
+    const goesOn = (needs) => ({
+      does: "goes_on",
+      answers: Object.fromEntries(
+        needs.map(({ id, url, method, body, pages }) => [id, answers(url, { method, body, ...(pages !== undefined ? { pages } : {}) }) ?? null]),
+      ),
+    });
     let now = { ...what, given, has_a_function };
     for (;;) {
       const its = await wants(now).catch((error) => {

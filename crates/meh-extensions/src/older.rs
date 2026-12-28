@@ -310,7 +310,13 @@ async fn ours_draw_the_same_in_an_older_engine() {
     let mut drawn = 0;
     for name in meh_bundle::names() {
         let package = meh_bundle::package(name);
-        if package.code.is_empty() || package.view.is_some() {
+        if package.code.is_empty()
+            || package.view.is_some()
+            || extension::Kept::without_files(&package)
+                .with_files_of(&package)
+                .as_known_to(KNOWN_TO_0_2_0)
+                .is_none()
+        {
             continue;
         }
         let shown = async |it: &Extension| {
@@ -347,7 +353,7 @@ async fn ours_draw_the_same_in_an_older_engine() {
         }
         drawn += 1;
     }
-    assert_eq!(drawn, 3);
+    assert_eq!(drawn, 2);
 }
 
 #[tokio::test]
@@ -375,7 +381,23 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_18_and_19() {
     };
     let expected = shown(&current).await;
 
-    for api in [KNOWN_TO_0_2_0, 17, 18, 19] {
+    let files_size: usize = package
+        .files
+        .iter()
+        .map(|(path, text)| path.len() + text.len())
+        .sum();
+    let base_size = package.manifest.len() + package.code.len() + files_size;
+    assert!(
+        base_size > Package::LARGEST_SENT_WHOLE,
+        "sentry package size ({base_size}) should exceed LARGEST_SENT_WHOLE"
+    );
+
+    for api in [KNOWN_TO_0_2_0, 17] {
+        assert_eq!(kept.as_known_to(api), None, "api {api}");
+        assert_eq!(kept.package_known_to(api), None, "api {api}");
+    }
+
+    for api in [18, 19] {
         let projected = kept.as_known_to(api).unwrap();
         assert!(projected.is_known_to(api), "api {api}");
         let ours = extension::ours_in(&projected.manifest).unwrap();
@@ -383,32 +405,20 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_18_and_19() {
         assert!(ours.page_of_its_account().is_some(), "api {api}");
         assert!(ours.settings.is_some(), "api {api}");
         assert!(projected.service.is_some(), "api {api}");
+        assert!(!ours.commands.is_empty(), "api {api}");
         let downgraded = kept.package_known_to(api).unwrap();
         if api == 19 {
-            assert!(!ours.pages.is_empty());
-            assert!(ours.scopes.database);
-            assert!(!downgraded.migrations.is_empty());
-            assert!(!ours.commands.is_empty());
-        } else if api == 17 {
-            assert!(ours.pages.is_empty());
-            assert!(downgraded.view.is_none());
-            assert!(!ours.scopes.html && !ours.scopes.database);
-            assert!(!ours.commands.is_empty());
-        } else if api == 18 {
-            assert!(ours.pages.is_empty());
-            assert!(!ours.commands.is_empty());
+            assert!(!ours.pages.is_empty(), "api 19");
+            assert!(ours.scopes.database, "api 19");
+            assert!(!downgraded.migrations.is_empty(), "api 19");
         } else {
-            assert!(ours.pages.is_empty());
-            assert!(downgraded.view.is_none());
-            assert!(ours.is_in_the_old_shape());
+            assert!(ours.pages.is_empty(), "api 18");
+            assert!(!ours.scopes.database, "api 18");
+            assert!(downgraded.migrations.is_empty(), "api 18");
         }
 
         let ext = Extension::read(&downgraded).unwrap();
         assert_eq!(shown(&ext).await, expected, "api {api}");
-        if api == KNOWN_TO_0_2_0 {
-            let old = in_the_engine_of_0_2_0(&downgraded);
-            assert_eq!(shown(&old).await, expected, "api {api} in 0.2.0 engine");
-        }
     }
 }
 

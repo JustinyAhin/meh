@@ -271,6 +271,8 @@ pub struct ReadAccount {
     pub url: String,
     pub most_requests: u32,
     pub within_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_pages: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
