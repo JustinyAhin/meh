@@ -1,4 +1,6 @@
 mod pages;
+mod selection;
+pub use selection::ChatSelection;
 
 use crate::{
     edge::Edge,
@@ -44,6 +46,7 @@ const PROJECT_BUTTONS: Pixels = px(54.);
 struct Dragged {
     thread: ThreadId,
     title: SharedString,
+    chats: std::rc::Rc<[ThreadId]>,
 }
 
 impl Render for Dragged {
@@ -146,9 +149,64 @@ impl Shell {
         let hub = self.hub.read(cx);
         self.showing.open = self.at.thread();
         self.showing.unsent = hub.not_sent();
-        sidebar::sections_by(&hub.index, &self.showing, |thread| {
-            hub.copies.sent_ms(thread)
-        })
+        let sections = sidebar::grouped_sections(
+            &hub.index,
+            &self.showing,
+            |thread| hub.copies.sent_ms(thread),
+            &hub.chat_groups,
+        );
+        if cfg!(target_os = "macos") {
+            let visible = sections
+                .iter()
+                .filter(|s| s.group == Group::Chats && !s.is_folded)
+                .flat_map(|s| &s.rows)
+                .filter(|row| row.is_top() && sidebar::ordinary_chat(&hub.index, row.thread))
+                .map(|row| row.thread)
+                .collect();
+            self.chat_selection.update(visible);
+        }
+        sections
+    }
+
+    fn change_groups(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut sidebar::ChatGroups),
+    ) {
+        let result = self.hub.update(cx, |hub, cx| {
+            let mut next = hub.chat_groups.clone();
+            change(&mut next);
+            if next != hub.chat_groups {
+                if !hub.is_mock() {
+                    hub.folder.save_chat_groups(&hub.chat_groups, &next)?;
+                }
+                hub.chat_groups = next;
+                cx.notify();
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        if let Err(error) = result {
+            self.failed("Couldn't save chat groups", &error.to_string(), cx);
+        }
+        self.chat_selection.clear();
+        cx.notify();
+    }
+
+    fn drop_chat(
+        &mut self,
+        target: ThreadId,
+        dragged: &Dragged,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged.chats.is_empty() {
+            self.drop_row(dragged, false, window, cx);
+            return;
+        }
+        self.listed(cx);
+        if self.chat_selection.can_drop(target, &dragged.chats) {
+            self.change_groups(cx, |groups| groups.group(target, &dragged.chats));
+        }
     }
 
     pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -274,7 +332,7 @@ impl Shell {
             .child("Drop here to pin")
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.raise_3))
             .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
-                shell.drop_row(dragged.thread, true, window, cx)
+                shell.drop_row(dragged, true, window, cx)
             }))
     }
 
@@ -308,7 +366,7 @@ impl Shell {
             }))
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
-                shell.drop_row(dragged.thread, is_pinned, window, cx)
+                shell.drop_row(dragged, is_pinned, window, cx)
             }))
     }
 
@@ -444,7 +502,33 @@ impl Shell {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
-        let selected = self.at == At::Thread(thread) && !self.shows_trouble;
+        let selected = if self.chat_selection.selected.is_empty() {
+            self.at == At::Thread(thread) && !self.shows_trouble
+        } else {
+            self.chat_selection.selected.contains(&thread)
+        };
+        let chats = self.chat_selection.dragged(thread);
+        let chat = !chats.is_empty();
+        let group_fold = row.group_folded.map(|folded| {
+            let action = if folded { "Expand" } else { "Collapse" };
+            div()
+                .id(SharedString::from(format!("chat-group-{thread}")))
+                .role(Role::Button)
+                .named(format!("{action} group {}", row.title))
+                .aria_expanded(!folded)
+                .flex_none()
+                .w(INDENT)
+                .h(ROW)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(arrow(folded, &look))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.change_groups(cx, |groups| groups.toggle(thread));
+                }))
+        });
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
         let within = row.project.as_ref();
@@ -551,7 +635,7 @@ impl Shell {
             .flex()
             .items_center()
             .h(height(&row))
-            .pl(AROUND_WORDS + INDENT * row.depth as f32)
+            .pl(AROUND_WORDS + INDENT * row.display_depth() as f32)
             .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
@@ -568,6 +652,7 @@ impl Shell {
             .ring(look.focus)
             .child(self.spots.record(id.clone().into()))
             .children(bent_line(&row, &look))
+            .children(group_fold)
             .child(
                 div().flex_1().min_w_0().child(
                     div()
@@ -622,7 +707,17 @@ impl Shell {
                     shell.menu_is_of(thread);
                 }
             }))
-            .on_click(cx.listener(move |shell, _, window, cx| {
+            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                let modifiers = event.modifiers();
+                let selecting =
+                    shell
+                        .chat_selection
+                        .click(thread, modifiers.platform, modifiers.shift);
+                cx.notify();
+                if selecting {
+                    cx.stop_propagation();
+                    return;
+                }
                 shell.go(At::Thread(thread), window, cx);
             }))
             .on_mouse_down(
@@ -633,12 +728,36 @@ impl Shell {
                     shell.menu_is_of(thread);
                 }),
             )
-            .when(row.is_top(), |line| {
-                line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
-                    cx.new(|_| dragged.clone())
+            .when(chat && !row.in_chat_group, |line| {
+                line.drag_over::<Dragged>(move |style, dragged, _, _| {
+                    if !dragged.chats.is_empty() && !dragged.chats.contains(&thread) {
+                        style.bg(look.raise_3)
+                    } else {
+                        style
+                    }
                 })
+                .on_drop(cx.listener(
+                    move |shell, dragged: &Dragged, window, cx| {
+                        shell.drop_chat(thread, dragged, window, cx);
+                    },
+                ))
+            })
+            .when(row.is_top(), |line| {
+                let title = if chats.len() > 1 {
+                    format!("{} chats", chats.len()).into()
+                } else {
+                    title
+                };
+                line.on_drag(
+                    Dragged {
+                        thread,
+                        title,
+                        chats,
+                    },
+                    |dragged, _, _, cx| cx.new(|_| dragged.clone()),
+                )
             });
-        let ends = !row.is_top() && !row.goes_on;
+        let ends = row.display_depth() > 0 && !row.goes_on;
         let row = div().when(ends, |it| it.pb(BELOW_FAMILY)).child(line);
         self.places
             .row(thread.to_string(), row, look.rail, cx)
@@ -674,11 +793,15 @@ impl Shell {
 
     fn drop_row(
         &mut self,
-        thread: ThreadId,
+        dragged: &Dragged,
         pinned: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let thread = dragged.thread;
+        if !dragged.chats.is_empty() && (!pinned || dragged.chats.len() > 1) {
+            return;
+        }
         self.places
             .dropped(thread.to_string(), window.mouse_position());
         self.pin(thread, pinned, cx);
@@ -754,6 +877,14 @@ impl Shell {
             .by_key('o'),
             Line::default(),
         ];
+        if sidebar::ordinary_chat(&hub.index, thread) && hub.chat_groups.contains(thread) {
+            lines.insert(
+                1,
+                Line::new("Ungroup", move |shell, _, cx| {
+                    shell.change_groups(cx, |groups| groups.ungroup(thread));
+                }),
+            );
+        }
         if let Some(marks) = marks {
             lines.insert(1, marks.by_key('u'));
         }
@@ -856,7 +987,7 @@ fn arrow(is_folded: bool, look: &Look) -> Svg {
 }
 
 fn bent_line(row: &Row, look: &Look) -> Option<Div> {
-    let left = AROUND_WORDS + INDENT * row.depth.checked_sub(1)? as f32;
+    let left = AROUND_WORDS + INDENT * row.display_depth().checked_sub(1)? as f32;
     let line = ui::icon("bent-line").size(BENT_LINE);
     Some(
         div()

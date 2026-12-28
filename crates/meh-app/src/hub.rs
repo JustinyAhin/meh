@@ -21,7 +21,7 @@ use meh_client::{
     on_page::OutOfReach,
     reach::Reach,
     settings::Wanted,
-    sidebar::is_archived,
+    sidebar::{ChatGroups, is_archived},
     sign_ins,
     tabs::Key,
     to_thread::ToThread,
@@ -89,6 +89,7 @@ pub struct MockLaunch {
 
 pub struct Hub {
     pub folder: Folder,
+    pub chat_groups: ChatGroups,
     mock: Option<Mock>,
     pub prefs: Prefs,
     pub key: DeviceKey,
@@ -179,6 +180,14 @@ impl Hub {
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let (board, mut happened) = Board::new(stores);
         let hub = cx.new(|_| Self {
+            chat_groups: if cfg!(target_os = "macos") {
+                folder.chat_groups().unwrap_or_else(|error| {
+                    tracing::warn!(%error, "Could not load chat groups");
+                    ChatGroups::default()
+                })
+            } else {
+                ChatGroups::default()
+            },
             folder,
             mock: None,
             prefs,
@@ -264,6 +273,7 @@ impl Hub {
         let link = mock.link(network.handle());
         let mut following = link.follow();
         let hub = cx.new(|_| Self {
+            chat_groups: ChatGroups::default(),
             folder,
             mock: Some(mock),
             prefs,
@@ -332,6 +342,7 @@ impl Hub {
     pub fn enter_mock(&mut self, scenario: Scenario, cx: &mut Context<Self>) {
         let mock = Mock::new(scenario, Pacing::Interactive);
         let paired = mock.paired().clone();
+        self.chat_groups = ChatGroups::default();
         self.mock = Some(mock.clone());
         self.following = None;
         self.saving = None;

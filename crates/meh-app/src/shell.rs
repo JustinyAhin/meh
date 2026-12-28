@@ -216,6 +216,7 @@ pub struct Shell {
     pub adding: Vec<Added>,
     pub settling: Option<Settling>,
     pub fields: Fields,
+    pub chat_selection: crate::sidebar::ChatSelection,
     pub showing: Showing,
     pub kept: prefs::Window,
     pub opened_while_narrow: bool,
@@ -476,6 +477,7 @@ impl Shell {
             adding: vec![],
             settling: None,
             fields: Fields::default(),
+            chat_selection: Default::default(),
             showing: Showing {
                 folded: kept.folded.clone(),
                 folded_threads: kept.folded_threads.clone(),
@@ -790,6 +792,10 @@ impl Shell {
     }
 
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chat_selection.selected.is_empty() {
+            self.chat_selection.clear();
+            cx.notify();
+        }
         self.chooses(at, cx);
         self.moves_to(at, window, cx);
     }

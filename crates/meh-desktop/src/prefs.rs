@@ -2,6 +2,7 @@ use crate::{
     placement::Placement,
     wsl::{Awake, InWsl},
 };
+use meh_client::sidebar::ChatGroups;
 use meh_client::{drafts::Of, look::Theme, said::Place, speech::Listener, tabs::Tabs};
 use meh_link::{
     client::Paired,
@@ -135,6 +136,34 @@ impl Folder {
         replace_private(&self.file(), &serde_json::to_vec_pretty(prefs)?)
     }
 
+    fn chat_groups_file(&self) -> PathBuf {
+        self.0.join("chat-groups-v1.json")
+    }
+
+    pub fn chat_groups(&self) -> io::Result<ChatGroups> {
+        let groups: ChatGroups = match std::fs::read(self.chat_groups_file()) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => ChatGroups::default(),
+            Err(error) => return Err(error),
+        };
+        if !groups.valid() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid chat groups",
+            ));
+        }
+        Ok(groups)
+    }
+
+    pub fn save_chat_groups(&self, before: &ChatGroups, groups: &ChatGroups) -> io::Result<()> {
+        if &self.chat_groups()? != before {
+            return Err(io::Error::other(
+                "Chat groups changed in another app. Restart the app.",
+            ));
+        }
+        replace_private(&self.chat_groups_file(), &serde_json::to_vec(groups)?)
+    }
+
     pub fn key(&self) -> io::Result<DeviceKey> {
         std::fs::create_dir_all(&self.0)?;
         DeviceKey::load_or_create(&self.0.join("device.key"))
@@ -168,6 +197,29 @@ mod tests {
             folder.key().unwrap().public(),
             folder.key().unwrap().public()
         );
+    }
+
+    #[test]
+    fn chat_groups_survive_restart_and_older_preference_writes() {
+        let folder = folder();
+        let prefs = folder.load().unwrap();
+        let (root, child) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let mut groups = ChatGroups::default();
+        groups.group(root, &[child]);
+        groups.toggle(root);
+        folder
+            .save_chat_groups(&ChatGroups::default(), &groups)
+            .unwrap();
+        folder.save(&prefs).unwrap();
+        assert_eq!(Folder(folder.0.clone()).chat_groups().unwrap(), groups);
+        let file = folder.chat_groups_file();
+        std::fs::write(&file, b"bad").unwrap();
+        assert!(
+            folder
+                .save_chat_groups(&ChatGroups::default(), &groups)
+                .is_err()
+        );
+        assert_eq!(std::fs::read(file).unwrap(), b"bad");
     }
 
     #[test]

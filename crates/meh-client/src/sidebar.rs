@@ -1,3 +1,6 @@
+mod chat_groups;
+pub use chat_groups::{ChatGroups, ordinary_chat};
+
 use crate::{
     project_name,
     pull_request::Together,
@@ -58,13 +61,14 @@ impl Section {
         let mut kept_depth = None;
         let (mut kept, mut hidden) = (vec![], vec![]);
         for row in self.rows.into_iter().rev() {
-            let depth = row.depth;
+            let depth = row.display_depth();
             if open != Some(row.thread) && kept_depth != Some(depth + 1) {
                 hidden.push(row);
                 continue;
             }
             kept_depth = Some(depth);
             kept.push(Row {
+                group_folded: None,
                 can_fold: false,
                 is_folded: false,
                 ..row
@@ -79,7 +83,7 @@ impl Section {
 }
 
 fn joined(mut rows: Vec<Row>) -> Vec<Row> {
-    let below = rows.iter().skip(1).map(|row| !row.is_top());
+    let below = rows.iter().skip(1).map(|row| row.display_depth() > 0);
     let below: Vec<_> = below.chain([false]).collect();
     for (row, goes_on) in rows.iter_mut().zip(below) {
         row.goes_on = goes_on;
@@ -117,6 +121,8 @@ pub struct Row {
     pub detail: String,
     pub pr: Option<Together>,
     pub depth: usize,
+    pub in_chat_group: bool,
+    pub group_folded: Option<bool>,
     pub goes_on: bool,
     pub can_fold: bool,
     pub is_folded: bool,
@@ -166,6 +172,15 @@ pub fn sections_by(
     showing: &Showing,
     chat_time: impl Fn(ThreadId) -> u64,
 ) -> Vec<Section> {
+    grouped_sections(index, showing, chat_time, &ChatGroups::default())
+}
+
+pub fn grouped_sections(
+    index: &Index,
+    showing: &Showing,
+    chat_time: impl Fn(ThreadId) -> u64,
+    groups: &ChatGroups,
+) -> Vec<Section> {
     let families = families(index, showing);
     let (mut pinned, mut pinned_in) = (vec![], BTreeSet::new());
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
@@ -213,7 +228,11 @@ pub fn sections_by(
         return sections;
     }
     threads.sort_by_cached_key(|top| Reverse((chat_time(*top), *top)));
-    let section = Section::new(Group::Chats, "Chats".to_owned(), rows(threads));
+    let section = Section::new(
+        Group::Chats,
+        "Chats".to_owned(),
+        groups.rows(index, showing, threads, &families),
+    );
     sections.push(match chats.iter().any(|id| showing.folded.contains(id)) {
         true => section.folded(showing.open),
         false => section,
@@ -329,10 +348,7 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
     let first = &mut rows[0];
     first.can_fold = can_fold;
     first.is_folded = is_folded && can_fold;
-    if let Some(hidden) = Hidden::most_urgent(&hidden).filter(|it| it.state < first.state) {
-        (first.state, first.is_working, first.says) =
-            (hidden.state, hidden.is_working, hidden.says);
-    }
+    first.include_hidden(&hidden);
     rows
 }
 
@@ -355,6 +371,8 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
         detail: detail.unwrap_or_default(),
         pr,
         depth: 0,
+        in_chat_group: false,
+        group_folded: None,
         goes_on: false,
         can_fold: false,
         is_folded: false,
@@ -763,6 +781,83 @@ pub(crate) mod tests {
                 "  Retry on 502s #479",
             ],
         );
+    }
+
+    #[test]
+    fn chat_groups_follow_sends_without_changing_families_or_child_order() {
+        let mut bench = Bench::new();
+        let chats = bench.chats_in(None);
+        let [root, a, b, other] = ["Main", "A", "B", "Other"].map(|name| bench.chat(chats, name));
+        let sub = bench.thread("Real child", |s| {
+            s.parent = Some(a);
+            s.pretend("running", true);
+        });
+        let mut groups = ChatGroups::default();
+        groups.group(root, &[a, b]);
+        let mut showing = Showing::default();
+        let list = |groups: &ChatGroups, showing: &Showing, latest| {
+            grouped_sections(
+                &bench.index,
+                showing,
+                |id| if id == latest { 999 } else { id.created_ms() },
+                groups,
+            )
+        };
+        let ids = |latest| top_threads(&list(&groups, &showing, latest)).collect::<Vec<_>>();
+        assert_eq!(ids(other), [other, root, a, b]);
+        assert_eq!(ids(b), [root, a, b, other]);
+        let sections = list(&groups, &showing, a);
+        let rows = &sections[0].rows;
+        assert_eq!(rows[2].thread, sub);
+        assert_eq!(rows[2].depth, 1);
+        assert_eq!(rows[2].display_depth(), 2);
+        assert_eq!(next(&sections, Some(a), Way::Down, Row::is_top), Some(b));
+        groups.toggle(root);
+        let folded = list(&groups, &showing, b);
+        assert_eq!(top_threads(&folded).collect::<Vec<_>>(), [root, other]);
+        assert_eq!(folded[0].rows[0].group_folded, Some(true));
+        showing.open = Some(sub);
+        showing.folded.insert(chats);
+        let open = list(&groups, &showing, b);
+        assert_eq!(
+            open[0].rows.iter().map(|r| r.thread).collect::<Vec<_>>(),
+            [root, a, sub]
+        );
+        assert_eq!(bench.index.threads[&sub].summary.parent, Some(a));
+        assert_eq!(bench.index.threads[&a].summary.parent, None);
+    }
+
+    #[test]
+    fn chat_groups_suspend_pins_and_archives_and_reject_cycles() {
+        let mut bench = Bench::new();
+        let chats = bench.chats_in(None);
+        let [root, a, b] = ["Main", "A", "B"].map(|name| bench.chat(chats, name));
+        let mut groups = ChatGroups::default();
+        groups.group(root, &[a, b]);
+        let before = groups.clone();
+        groups.group(a, &[root]);
+        groups.group(root, &[root]);
+        assert_eq!(groups, before);
+        let ids = |bench: &Bench, groups: &ChatGroups| {
+            let sections = grouped_sections(
+                &bench.index,
+                &Showing::default(),
+                |id| id.created_ms(),
+                groups,
+            );
+            top_threads(&sections).collect::<Vec<_>>()
+        };
+        bench.index.threads.get_mut(&a).unwrap().summary.pinned = true;
+        assert_eq!(ids(&bench, &groups), [a, root, b]);
+        bench.index.threads.get_mut(&a).unwrap().summary.pinned = false;
+        bench.index.threads.get_mut(&root).unwrap().summary.archived = Some(Archived::ByHand);
+        assert_eq!(ids(&bench, &groups), [b, a]);
+        bench.index.threads.get_mut(&root).unwrap().summary.archived = None;
+        assert_eq!(ids(&bench, &groups), [root, a, b]);
+        groups.ungroup(b);
+        assert_eq!(ids(&bench, &groups), [b, root, a]);
+        groups.ungroup(root);
+        assert_eq!(groups, ChatGroups::default());
     }
 
     #[test]
