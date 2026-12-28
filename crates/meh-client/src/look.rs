@@ -275,8 +275,8 @@ impl Look {
             let words = step(at).readable(WORDS, &grounds);
             words.readable(WORDS_ON_CHOSEN, &chosen)
         };
-        let mark = |colour: Colour| colour.readable(MARK, &[ink, rail]);
-        let says = |colour: Colour| mark(colour).readable(WORDS, &[ink]);
+        let mark = |colour: Colour| colour.readable(MARK, &[ink, rail, panel]);
+        let says = |colour: Colour| mark(colour).readable(WORDS, &[ink, panel]);
         let counts = |colour: Colour| says(colour).readable(WORDS, &[raise]);
         let row = |colour: Colour| ink.towards(colour, steps.row);
         let word = |colour: Colour| {

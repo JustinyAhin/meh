@@ -202,7 +202,8 @@ pub enum Tells<'a> {
         on: bool,
     },
     Corners {
-        bottom: bool,
+        bottom_left: bool,
+        bottom_right: bool,
     },
     Choose {
         number: Option<usize>,

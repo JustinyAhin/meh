@@ -4,7 +4,7 @@ mod work;
 use self::work::Up;
 pub(crate) use self::work::render_pull_request_row;
 use crate::{
-    look::{Look, MONO, look},
+    look::{Look, MONO, button_ground, button_pointed_at, look},
     names::Named as _,
     over::{Kind, Line},
     shell::Shell,
@@ -539,10 +539,10 @@ fn button(
         .h(px(32.))
         .px(px(9.))
         .rounded(px(6.))
-        .bg(look.raise)
+        .bg(button_ground(&look))
         .text_size(ui::CONTROL)
         .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
+        .hover(move |style| style.bg(button_pointed_at(&look)))
         .ring(look.focus)
         .child(ui::icon(icon).size(px(14.)).text_color(look.quiet))
         .child(div().min_w_0().truncate().child(name))

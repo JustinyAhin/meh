@@ -512,7 +512,7 @@ pub struct Conversation<V> {
     inset: (f32, bool),
     strip: bool,
     strip_height: f32,
-    bottom_corners: bool,
+    bottom_corners: (bool, bool),
     number: Option<usize>,
     closable: bool,
     queues: bool,
@@ -622,7 +622,7 @@ impl<V: View> Conversation<V> {
             inset: (0., false),
             strip: false,
             strip_height: 0.,
-            bottom_corners: true,
+            bottom_corners: (true, true),
             number: None,
             closable: false,
             queues: false,
@@ -731,9 +731,10 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn set_bottom_corners(&mut self, bottom: bool) {
-        if self.bottom_corners != bottom {
-            self.bottom_corners = bottom;
+    pub fn set_bottom_corners(&mut self, left: bool, right: bool) {
+        let next = (left, right);
+        if self.bottom_corners != next {
+            self.bottom_corners = next;
             self.tell_bottom_corners();
         }
     }
@@ -802,7 +803,7 @@ impl<V: View> Conversation<V> {
         if self.strip {
             self.tell_strip();
         }
-        if !self.bottom_corners {
+        if self.bottom_corners != (true, true) {
             self.tell_bottom_corners();
         }
         self.tell_computer();
@@ -833,8 +834,10 @@ impl<V: View> Conversation<V> {
     }
 
     fn tell_bottom_corners(&self) {
+        let (bottom_left, bottom_right) = self.bottom_corners;
         self.tell(&Tells::Corners {
-            bottom: self.bottom_corners,
+            bottom_left,
+            bottom_right,
         });
     }
 

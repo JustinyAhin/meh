@@ -1450,7 +1450,7 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
+        let look = self.surface_look(cx);
         let entity = cx.entity();
         match row {
             DiffListRow::Preamble { view, key } => {

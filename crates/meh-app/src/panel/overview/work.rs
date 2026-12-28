@@ -356,7 +356,7 @@ impl Shell {
             .flex_col()
             .p(px(6.))
             .rounded(px(8.))
-            .bg(look.raise)
+            .bg(look.ink)
             .children(prs.into_iter().flatten())
             .children(between)
             .children(changed)

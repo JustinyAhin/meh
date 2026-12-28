@@ -114,7 +114,7 @@ impl Shell {
             .mx(px(8.))
             .mb(px(8.))
             .rounded(px(8.))
-            .bg(look.raise)
+            .bg(look.ink)
             .child(head)
             .children(more);
         Some(card.into_any_element())

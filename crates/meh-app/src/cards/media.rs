@@ -251,6 +251,13 @@ impl MediaView {
             || div().into_any_element(),
             |large| large.read(cx).render(cx),
         );
+        let body = if !ctx.in_tab {
+            div().size_full().pb(px(8.)).child(body).into_any_element()
+        } else if save.is_none() {
+            div().size_full().pt(px(10.)).child(body).into_any_element()
+        } else {
+            body
+        };
         match save {
             Some(save) => div()
                 .size_full()
@@ -317,9 +324,6 @@ impl OpenCard for MediaCard {
         _window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        if let Some(large) = self.entity.read(cx).large.clone() {
-            large.update(cx, |large, cx| large.set_bottom_corners(!ctx.in_tab, cx));
-        }
         self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
     }
 

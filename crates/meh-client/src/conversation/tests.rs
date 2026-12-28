@@ -1685,8 +1685,19 @@ async fn strip_mode_tracks_height_per_thread_and_toggles_bottom_corners() {
     assert_eq!(bench.told("strip").last().unwrap()["on"], false);
     assert_eq!(bench.page.strip_height(), 0.);
 
-    bench.page.set_bottom_corners(false);
-    assert_eq!(bench.told("corners").last().unwrap()["bottom"], false);
-    bench.page.set_bottom_corners(true);
-    assert_eq!(bench.told("corners").last().unwrap()["bottom"], true);
+    bench.page.set_bottom_corners(true, false);
+    let told = bench.told("corners");
+    let last = told.last().unwrap();
+    assert_eq!(last["bottomLeft"], true);
+    assert_eq!(last["bottomRight"], false);
+    bench.page.set_bottom_corners(false, false);
+    let told = bench.told("corners");
+    let last = told.last().unwrap();
+    assert_eq!(last["bottomLeft"], false);
+    assert_eq!(last["bottomRight"], false);
+    bench.page.set_bottom_corners(true, true);
+    let told = bench.told("corners");
+    let last = told.last().unwrap();
+    assert_eq!(last["bottomLeft"], true);
+    assert_eq!(last["bottomRight"], true);
 }

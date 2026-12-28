@@ -152,6 +152,7 @@ pub(super) struct PanelView {
     files_to_come: VecDeque<String>,
     html: Option<(Entity<HtmlView>, [Subscription; 2])>,
     pub(super) is_shown: bool,
+    pub(super) in_tab: bool,
 }
 
 impl EventEmitter<CardEvent> for PanelView {}
@@ -216,7 +217,13 @@ impl PanelView {
             files_to_come: VecDeque::new(),
             html: None,
             is_shown: false,
+            in_tab: false,
         }
+    }
+
+    pub(super) fn surface_look(&self, cx: &App) -> crate::look::Look {
+        let look = look(cx);
+        if self.in_tab { look } else { look.on_panel() }
     }
 
     pub(super) fn view(&self) -> Option<&View> {
@@ -860,10 +867,15 @@ impl PanelView {
         if let Some((shown, large, _)) = &self.file_view
             && shown == path
         {
-            return large.read(cx).render(cx);
+            let body = large.read(cx).render(cx);
+            return if self.in_tab {
+                body
+            } else {
+                div().size_full().pb(px(8.)).child(body).into_any_element()
+            };
         }
         match self.files.get(path) {
-            Some(Ok(picture)) => in_the_middle(picture, cx),
+            Some(Ok(picture)) => in_the_middle(picture),
             Some(Err(_)) => div()
                 .px(px(AROUND))
                 .child(self.render_file(path, cx))
@@ -1010,6 +1022,7 @@ impl PanelView {
         if let Some(look) = &self.look {
             look.now();
         }
+        self.in_tab = ctx.in_tab;
         self.sync_html(window, cx);
         self.marks_whats_chosen(window, cx);
         let look = look(cx);
@@ -1216,6 +1229,10 @@ impl ViewHost for PanelViewHost<'_> {
 
     fn waits_in_view(&self, cx: &App) -> bool {
         self.panel.is_waits(cx)
+    }
+
+    fn on_panel_ground(&self) -> bool {
+        !self.panel.in_tab
     }
 
     fn inputs_in_view(&mut self) -> &mut InputsInView {
@@ -1440,7 +1457,7 @@ impl ViewHost for PanelViewHost<'_> {
         key: &str,
         cx: &App,
     ) -> Option<AnyElement> {
-        let look = look(cx);
+        let look = self.panel.surface_look(cx);
         let wrap = !self.panel.diff_nowrap;
         let limit = self.panel.diff_limit_for(key);
         let expand_key = key.to_owned();
@@ -1538,7 +1555,7 @@ fn emit_from_page(
     });
 }
 
-fn in_the_middle(picture: &Arc<Image>, cx: &App) -> AnyElement {
+fn in_the_middle(picture: &Arc<Image>) -> AnyElement {
     let picture = img(picture.clone())
         .max_w_full()
         .max_h_full()
@@ -1549,7 +1566,6 @@ fn in_the_middle(picture: &Arc<Image>, cx: &App) -> AnyElement {
         .items_center()
         .justify_center()
         .p(px(AROUND))
-        .bg(look(cx).ink)
         .child(picture)
         .into_any_element()
 }

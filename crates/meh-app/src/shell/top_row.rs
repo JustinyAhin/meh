@@ -21,10 +21,20 @@ use meh_proto::{id::ThreadId, thread::State};
 
 const SIDEBAR_PAD: f32 = 14.;
 const SIDEBAR_TRAILING: f32 = 10.;
-const HIDDEN_GAP: f32 = 6.;
+const SEARCH_GAP: f32 = 2.;
+const HIDDEN_GAP: f32 = 12.;
+const HIDDEN_COMPACT_GAP: f32 = 10.;
+const MIN_RIGHT_FOR_SEARCH: f32 = 160.;
 const ICON_BUTTON: f32 = 28.;
-const TAB_HEIGHT: f32 = 30.;
-const TAB_RADIUS: f32 = 8.;
+const CONTROL_BOTTOM: f32 = 8.;
+const ACTIVE_TAB_HEIGHT: f32 = 38.;
+const INACTIVE_TAB_HEIGHT: f32 = 32.;
+const INACTIVE_TAB_BOTTOM: f32 = 6.;
+const ACTIVE_TAB_RADIUS: f32 = 10.;
+const INACTIVE_TAB_RADIUS: f32 = 8.;
+const FOOT_RADIUS: f32 = 10.;
+const FOOT_OVERLAP: f32 = 1.;
+const FOOT_BEZIER: f32 = 0.552_284_8;
 const THREAD_TAB_MAX: f32 = 260.;
 const PAGE_TAB_MAX: f32 = 180.;
 const TAB_MORE: f32 = 22.;
@@ -43,6 +53,7 @@ struct Layout {
     left_right_pad: f32,
     show_brand: bool,
     show_search: bool,
+    search_beside_toggle: bool,
     right_pad: f32,
     compact_trouble: bool,
 }
@@ -69,29 +80,60 @@ impl Layout {
                 (input.window_width - right_pad - ICON_BUTTON - 4.).max(left_pad + ICON_BUTTON);
             input.sidebar_width.min(max_left)
         });
+        let show_search = match left_width {
+            Some(width) => {
+                width >= left_pad + ICON_BUTTON + SEARCH_GAP + ICON_BUTTON + SIDEBAR_TRAILING
+            }
+            None => {
+                let left_with_search =
+                    left_pad + ICON_BUTTON + SEARCH_GAP + ICON_BUTTON + HIDDEN_GAP;
+                input.window_width - left_with_search - right_pad >= MIN_RIGHT_FOR_SEARCH
+            }
+        };
+        let left_right_pad = if !input.sidebar_hidden {
+            SIDEBAR_TRAILING
+        } else if show_search {
+            HIDDEN_GAP
+        } else {
+            HIDDEN_COMPACT_GAP
+        };
         Self {
             left_pad,
             left_width,
-            left_right_pad: if input.sidebar_hidden {
-                HIDDEN_GAP
-            } else {
-                SIDEBAR_TRAILING
-            },
+            left_right_pad,
             show_brand: !input.is_macos && !input.sidebar_hidden,
-            show_search: !input.sidebar_hidden,
+            show_search,
+            search_beside_toggle: input.sidebar_hidden && show_search,
             right_pad,
             compact_trouble: input.is_narrow,
         }
     }
 
     fn left_used(self) -> f32 {
-        self.left_width
-            .unwrap_or(self.left_pad + ICON_BUTTON + self.left_right_pad)
+        self.left_width.unwrap_or_else(|| {
+            let search = if self.search_beside_toggle {
+                SEARCH_GAP + ICON_BUTTON
+            } else {
+                0.
+            };
+            self.left_pad + ICON_BUTTON + search + self.left_right_pad
+        })
     }
 
     #[cfg(test)]
     fn sidebar_toggle_x(self) -> f32 {
         self.left_pad
+    }
+
+    #[cfg(test)]
+    fn search_x(self) -> Option<f32> {
+        if !self.show_search {
+            return None;
+        }
+        Some(match self.left_width {
+            Some(width) => width - self.left_right_pad - ICON_BUTTON,
+            None => self.left_pad + ICON_BUTTON + SEARCH_GAP,
+        })
     }
 
     #[cfg(test)]
@@ -126,10 +168,62 @@ fn estimate_subthread_tab_width(title: &str, has_mark: bool, active: bool) -> f3
 
 struct TabShell {
     active: bool,
+    left_foot: bool,
+    right_foot: bool,
     max_width: f32,
     leading: Option<AnyElement>,
     title: String,
     trailing: Option<AnyElement>,
+}
+
+#[derive(Clone, Copy)]
+enum FootSide {
+    Left,
+    Right,
+}
+
+fn render_tab_foot(side: FootSide, color: Rgba) -> AnyElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let r = px(FOOT_RADIUS);
+        let o = px(FOOT_OVERLAP);
+        let k = px(FOOT_RADIUS * FOOT_BEZIER);
+        let mut path = PathBuilder::fill();
+        match side {
+            FootSide::Left => {
+                let (x, y) = (bounds.origin.x, bounds.origin.y);
+                path.move_to(point(x + r, y));
+                path.line_to(point(x + r + o, y));
+                path.line_to(point(x + r + o, y + r));
+                path.line_to(point(x, y + r));
+                path.cubic_bezier_to(point(x + r, y), point(x + k, y + r), point(x + r, y + k));
+            }
+            FootSide::Right => {
+                let x = bounds.origin.x + o;
+                let y = bounds.origin.y;
+                path.move_to(point(x - o, y));
+                path.line_to(point(x, y));
+                path.cubic_bezier_to(
+                    point(x + r, y + r),
+                    point(x, y + k),
+                    point(x + r - k, y + r),
+                );
+                path.line_to(point(x - o, y + r));
+                path.line_to(point(x - o, y));
+            }
+        }
+        if let Ok(built) = path.build() {
+            window.paint_path(built, color);
+        }
+    };
+    let foot = canvas(|_, _, _| {}, paint)
+        .absolute()
+        .bottom_0()
+        .w(px(FOOT_RADIUS + FOOT_OVERLAP))
+        .h(px(FOOT_RADIUS));
+    match side {
+        FootSide::Left => foot.left(px(-FOOT_RADIUS)).into_any_element(),
+        FootSide::Right => foot.right(px(-FOOT_RADIUS)).into_any_element(),
+    }
 }
 
 enum RestKind {
@@ -197,8 +291,9 @@ fn render_tab_slot(cx: &App) -> AnyElement {
         .id("tab-drop-slot")
         .flex_none()
         .w(px(SLOT_WIDTH))
-        .h(px(TAB_HEIGHT))
-        .rounded(px(TAB_RADIUS))
+        .h(px(INACTIVE_TAB_HEIGHT))
+        .mb(px(INACTIVE_TAB_BOTTOM))
+        .rounded(px(INACTIVE_TAB_RADIUS))
         .bg(look.raise_2)
         .into_any_element()
 }
@@ -211,6 +306,8 @@ fn tab_shell(
 ) -> Stateful<Div> {
     let TabShell {
         active,
+        left_foot,
+        right_foot,
         max_width,
         leading,
         title,
@@ -220,18 +317,32 @@ fn tab_shell(
     let hover_bg = button_ground(&look);
     div()
         .id(id.into())
+        .relative()
         .flex()
         .flex_shrink(1.)
         .min_w_0()
         .max_w(px(max_width))
-        .h(px(TAB_HEIGHT))
         .px(px(9.))
         .gap(px(7.))
         .items_center()
-        .rounded(px(TAB_RADIUS))
-        .when(active, |tab| tab.bg(look.ink).text_color(look.text))
+        .when(active, |tab| {
+            tab.h(px(ACTIVE_TAB_HEIGHT))
+                .pb(px(4.))
+                .rounded_t(px(ACTIVE_TAB_RADIUS))
+                .bg(look.ink)
+                .text_color(look.text)
+                .when(left_foot, |tab| {
+                    tab.child(render_tab_foot(FootSide::Left, look.ink))
+                })
+                .when(right_foot, |tab| {
+                    tab.child(render_tab_foot(FootSide::Right, look.ink))
+                })
+        })
         .when(!active, |tab| {
-            tab.text_color(look.quiet)
+            tab.h(px(INACTIVE_TAB_HEIGHT))
+                .mb(px(INACTIVE_TAB_BOTTOM))
+                .rounded(px(INACTIVE_TAB_RADIUS))
+                .text_color(look.quiet)
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg))
         })
@@ -243,6 +354,39 @@ fn tab_shell(
 }
 
 impl Shell {
+    fn non_thread_tab(&self, cx: &App) -> Option<(&'static str, String)> {
+        if let Some(page) = self.page_tab(cx) {
+            return Some(page);
+        }
+        match self.at {
+            At::New(_) => Some(("plus", "New thread".to_owned())),
+            At::Notifications => Some(("bell", "Inbox".to_owned())),
+            At::Activity => Some(("chart-column", "Activity".to_owned())),
+            at if at.page().is_some() => Some(("settings", "Settings".to_owned())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_joined_tab_at_pane_edge(&self, window: &Window, cx: &App) -> bool {
+        if self.is_sidebar_hidden(window) {
+            return false;
+        }
+        let hub = self.hub.read(cx);
+        let refused = matches!(
+            hub.status,
+            Status::Refused(_) | Status::Suspended | Status::TooOld
+        );
+        if refused || self.shows_trouble {
+            return false;
+        }
+        if let Some((root, _)) = self.row_tabs(cx) {
+            return self
+                .current_row_tab()
+                .is_some_and(|cur| is_same_row_tab(&cur, &RowTab::Thread(root)));
+        }
+        self.non_thread_tab(cx).is_some()
+    }
+
     pub(super) fn render_top_row(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let widths = self.widths(window);
@@ -269,7 +413,8 @@ impl Shell {
             At::Thread(thread) if show_content => Some(thread),
             _ => None,
         };
-        let page = show_content.then(|| self.page_tab(cx)).flatten();
+        let extension_page = show_content.then(|| self.page_tab(cx)).flatten();
+        let non_thread = show_content.then(|| self.non_thread_tab(cx)).flatten();
         let index = &hub.index;
         let unread = || {
             let unread = sidebar::unread(index);
@@ -285,6 +430,7 @@ impl Shell {
             .map_or(0., |(_, words)| 28. + words.len() as f32 * 7. + TAB_GAP);
         let waits = waits_info.map(|(state, words)| {
             ui::button("waiting", words, Weight::Quiet, cx)
+                .mb(px(CONTROL_BOTTOM))
                 .occlude()
                 .flex_row_reverse()
                 .text_color(look.quiet)
@@ -307,8 +453,11 @@ impl Shell {
         });
         let trouble = hidden
             .then(|| self.render_top_trouble(layout.compact_trouble, cx))
-            .flatten();
-        let side_toggle = self.render_side_toggle(cx);
+            .flatten()
+            .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
+        let side_toggle = self
+            .render_side_toggle(cx)
+            .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
         let side_toggle_width = if side_toggle.is_some() {
             ICON_BUTTON + TAB_GAP
         } else {
@@ -321,8 +470,8 @@ impl Shell {
             .as_ref()
             .is_some_and(|(_, entries)| entries.len() > 1);
         let tabs: Vec<AnyElement> = if let Some((root, entries)) = row_tabs {
-            self.render_thread_tabs(root, &entries, tabs_available, window, cx)
-        } else if let Some((icon, name)) = page.as_ref() {
+            self.render_thread_tabs(root, &entries, tabs_available, hidden, window, cx)
+        } else if let Some((icon, name)) = non_thread.as_ref() {
             let leading = ui::icon(icon)
                 .size(px(14.))
                 .text_color(look.quiet)
@@ -332,6 +481,8 @@ impl Shell {
                     "open-tab",
                     TabShell {
                         active: true,
+                        left_foot: hidden,
+                        right_foot: true,
                         max_width: PAGE_TAB_MAX,
                         leading: Some(leading),
                         title: name.clone(),
@@ -345,21 +496,42 @@ impl Shell {
         } else {
             vec![]
         };
-        let why_old = page
+        let why_old = extension_page
             .as_ref()
             .and_then(|_| self.why_page_is_old())
-            .map(|why| ui::why_old(why, &self.holes, cx).pl(px(4.)));
-        let picks = match page {
-            Some(_) => self.render_picks_on_top(self.at, cx),
+            .map(|why| {
+                ui::why_old(why, &self.holes, cx)
+                    .pl(px(4.))
+                    .mb(px(CONTROL_BOTTOM))
+            });
+        let picks: Vec<AnyElement> = match extension_page {
+            Some(_) => self
+                .render_picks_on_top(self.at, cx)
+                .into_iter()
+                .map(|el| {
+                    div()
+                        .flex_none()
+                        .mb(px(CONTROL_BOTTOM))
+                        .child(el)
+                        .into_any_element()
+                })
+                .collect(),
             None => vec![],
         };
         let back_to_threads = self.at.page().filter(|_| hidden).map(|_| {
             ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
+                .mb(px(CONTROL_BOTTOM))
+                .when(!tabs.is_empty(), |button| button.mr(px(8.)))
                 .occlude()
                 .text_color(look.quiet)
                 .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)))
         });
         let jump = format!("Jump to anything, {}", shortcut("K"));
+        let make_search = |cx: &mut Context<Self>| {
+            ui::icon_button("jump", "search", jump.clone(), &self.holes, cx)
+                .occlude()
+                .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx)))
+        };
         let left = div()
             .flex()
             .flex_none()
@@ -369,15 +541,14 @@ impl Shell {
             .pl(px(layout.left_pad))
             .pr(px(layout.left_right_pad))
             .child(self.render_sidebar_toggle(window, cx))
+            .when(layout.search_beside_toggle, |row| {
+                row.child(div().pl(px(SEARCH_GAP)).child(make_search(cx)))
+            })
             .when(layout.show_brand, |row| {
                 row.child(div().pl(px(8.)).child(logo_with_face(is_asleep, cx)))
             })
-            .when(layout.show_search, |row| {
-                row.child(div().flex_1()).child(
-                    ui::icon_button("jump", "search", jump, &self.holes, cx)
-                        .occlude()
-                        .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
-                )
+            .when(layout.show_search && !layout.search_beside_toggle, |row| {
+                row.child(div().flex_1()).child(make_search(cx))
             });
         let min_drag = if has_extra_tabs { px(24.) } else { px(8.) };
         let row_bounds = self.tab_drag_row.clone();
@@ -387,7 +558,7 @@ impl Shell {
             .min_w_0()
             .h_full()
             .flex()
-            .items_center()
+            .items_end()
             .gap(px(TAB_GAP))
             .pr(px(layout.right_pad))
             .child(
@@ -423,6 +594,7 @@ impl Shell {
         root: ThreadId,
         entries: &[RowTab],
         available: f32,
+        sidebar_hidden: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -518,6 +690,8 @@ impl Shell {
             "open-tab",
             TabShell {
                 active: root_active,
+                left_foot: root_active && sidebar_hidden,
+                right_foot: root_active,
                 max_width: THREAD_TAB_MAX,
                 leading,
                 title: root_title.clone(),
@@ -783,6 +957,8 @@ impl Shell {
             ("thread-tab", elem_idx),
             TabShell {
                 active,
+                left_foot: active,
+                right_foot: active,
                 max_width: THREAD_TAB_MAX,
                 leading,
                 title: title.clone(),
@@ -791,7 +967,6 @@ impl Shell {
             &self.holes,
             cx,
         )
-        .relative()
         .role(Role::Button)
         .named(title)
         .occlude()
@@ -886,6 +1061,8 @@ impl Shell {
             ("thread-tab", elem_idx),
             TabShell {
                 active,
+                left_foot: active,
+                right_foot: active,
                 max_width: PAGE_TAB_MAX,
                 leading: Some(icon),
                 title: title.clone(),
@@ -894,7 +1071,6 @@ impl Shell {
             &self.holes,
             cx,
         )
-        .relative()
         .role(Role::Button)
         .named(title)
         .occlude()
@@ -985,9 +1161,10 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(4.))
-            .h(px(TAB_HEIGHT))
+            .h(px(INACTIVE_TAB_HEIGHT))
+            .mb(px(INACTIVE_TAB_BOTTOM))
             .px(px(9.))
-            .rounded(px(TAB_RADIUS))
+            .rounded(px(INACTIVE_TAB_RADIUS))
             .text_size(px(13.))
             .text_color(look.quiet)
             .cursor_pointer()
@@ -1165,12 +1342,49 @@ mod tests {
             });
             assert_eq!(shown.sidebar_toggle_x(), hidden.sidebar_toggle_x());
             assert_eq!(shown.tab_x(), 280.);
-            assert!(hidden.tab_x() > hidden.sidebar_toggle_x() + ICON_BUTTON);
+            assert_eq!(
+                hidden.search_x(),
+                Some(hidden.sidebar_toggle_x() + ICON_BUTTON + SEARCH_GAP)
+            );
+            assert!(hidden.tab_x() >= hidden.search_x().unwrap() + ICON_BUTTON + FOOT_RADIUS);
             assert!(shown.show_search);
-            assert!(!hidden.show_search);
+            assert!(hidden.show_search);
+            assert!(!shown.search_beside_toggle);
+            assert!(hidden.search_beside_toggle);
             assert_eq!(shown.show_brand, !is_macos);
             assert!(!hidden.show_brand);
         }
+    }
+
+    #[test]
+    fn search_gives_way_in_cramped_windows_on_windows() {
+        let cramped = Layout::compute(LayoutInput {
+            is_macos: false,
+            is_fullscreen: false,
+            has_window_buttons: true,
+            zoom: 2.0,
+            window_width: 340.,
+            sidebar_width: 280.,
+            sidebar_hidden: true,
+            is_narrow: true,
+        });
+        assert!(!cramped.show_search);
+        assert!(!cramped.search_beside_toggle);
+        assert_eq!(cramped.search_x(), None);
+        assert!(340. - cramped.left_used() - cramped.right_pad >= MIN_RIGHT_FOR_SEARCH);
+
+        let narrow_regular = Layout::compute(LayoutInput {
+            is_macos: false,
+            is_fullscreen: false,
+            has_window_buttons: true,
+            zoom: 1.0,
+            window_width: 700.,
+            sidebar_width: 280.,
+            sidebar_hidden: true,
+            is_narrow: true,
+        });
+        assert!(narrow_regular.show_search);
+        assert!(narrow_regular.search_beside_toggle);
     }
 
     #[test]

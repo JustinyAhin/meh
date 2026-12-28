@@ -69,6 +69,11 @@ impl Look {
     pub fn other_way_round(&self) -> Colours<Rgba> {
         self.its.other_way_round().each(drawn)
     }
+
+    pub fn on_panel(mut self) -> Self {
+        self.colours.panel = self.colours.ink;
+        self
+    }
 }
 
 const FAINT_ON_ANY_GROUND: f32 = 0.065;

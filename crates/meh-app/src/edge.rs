@@ -75,14 +75,18 @@ impl Widths {
         self.window - sidebar - GAP * 2.
     }
 
+    fn room_for_both(self) -> f32 {
+        self.beside_sidebar() - GAP
+    }
+
     pub fn panel(self) -> f32 {
-        let most = self.beside_sidebar() * MOST_BESIDE_THE_SIDEBAR;
+        let most = self.room_for_both() * MOST_BESIDE_THE_SIDEBAR;
         let wanted = self.panel.unwrap_or(USUAL_PANEL);
         wanted.clamp(NARROWEST_PANEL, most.max(NARROWEST_PANEL))
     }
 
     pub fn has_room_for_both(self) -> bool {
-        self.beside_sidebar() >= READABLE + NARROWEST_PANEL
+        self.room_for_both() >= READABLE + NARROWEST_PANEL
     }
 
     fn dragged(mut self, edge: Edge, pointer: f32, shows_both: bool) -> f32 {
@@ -90,12 +94,12 @@ impl Widths {
         match edge {
             Edge::Sidebar => {
                 let wanted = pointer + INSIDE_THE_SIDEBAR / 2.;
-                let most = self.window - GAP * 2. - READABLE - NARROWEST_PANEL;
+                let most = self.window - GAP * 3. - READABLE - NARROWEST_PANEL;
                 self.sidebar = Some(if shows_both { wanted.min(most) } else { wanted });
                 self.sidebar()
             }
             Edge::Panel => {
-                self.panel = Some(self.window - GAP - pointer - GAP / 2.);
+                self.panel = Some(self.window - GAP * 2. - pointer - GAP / 2.);
                 self.panel()
             }
         }
@@ -162,9 +166,10 @@ impl Shell {
         let line = div()
             .w(px(LINE))
             .rounded_full()
-            .map(|line| match is_held {
-                true => line.h_full().bg(look.bar),
-                false => line.h(px(GRIP)).bg(look.line),
+            .map(|line| match (is_held, edge) {
+                (true, _) => line.h_full().bg(look.bar),
+                (false, Edge::Sidebar) => line.h(px(GRIP)).bg(look.line),
+                (false, Edge::Panel) => line.h_full().bg(transparent_black()),
             })
             .group_hover(id, |line| line.h_full().bg(look.bar));
         div()
@@ -177,7 +182,7 @@ impl Shell {
             .bottom_0()
             .map(|handle| match edge {
                 Edge::Sidebar => handle.right_0().w(px(INSIDE_THE_SIDEBAR)),
-                Edge::Panel => handle.left(px(-GAP)).w(px(GAP)),
+                Edge::Panel => handle.left_0().w(px(GAP)),
             })
             .py(px(10.))
             .flex()
@@ -220,7 +225,7 @@ mod tests {
         assert_eq!(drag(Edge::Sidebar, 350.), 353.);
         assert_eq!(drag(Edge::Sidebar, 20.), 240.);
         assert_eq!(drag(Edge::Sidebar, 1300.), 480.);
-        assert_eq!(drag(Edge::Panel, 888.), 500.);
+        assert_eq!(drag(Edge::Panel, 880.), 500.);
         assert_eq!(drag(Edge::Panel, 1390.), 300.);
         let widest = drag(Edge::Panel, 0.);
         assert!(widest < window(1400.).beside_sidebar() - 300.);
@@ -232,7 +237,7 @@ mod tests {
         assert!(both.has_room_for_both());
         both.sidebar = Some(both.dragged(Edge::Sidebar, 900., true));
         assert!(both.has_room_for_both());
-        assert_eq!(both.sidebar(), 364.);
+        assert_eq!(both.sidebar(), 356.);
     }
 
     #[test]

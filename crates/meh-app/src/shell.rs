@@ -2166,6 +2166,12 @@ impl Shell {
                 self.page.read(cx).strip_height().min(max_strip)
             })
             .filter(|height| *height > 1.);
+        let pane_info = self.render_pane_info(cx);
+        let note = self.render_note(cx);
+        let web_below_top_corners = pane_info.is_none()
+            && note.is_none()
+            && ((!on_tab && self.is_page_shown(cx))
+                || matches!(self.at, At::Extension(..) | At::PageOfAccount(..)));
         div()
             .flex_1()
             .min_w_0()
@@ -2181,11 +2187,10 @@ impl Shell {
                 .absolute()
                 .inset_0(),
             )
-            .bg(look(cx).ink)
-            .rounded(px(10.))
             .overflow_hidden()
-            .children(self.render_pane_info(cx))
-            .children(self.render_note(cx))
+            .children(pane_info)
+            .children(note)
+            .when(web_below_top_corners, |main| main.pt(px(10.)))
             .child(
                 div()
                     .relative()
@@ -2369,6 +2374,7 @@ impl Render for Shell {
                 )
                 .into_any_element();
         }
+        let square_tl = self.has_joined_tab_at_pane_edge(window, cx);
         let body = if self.is_covered(cx) {
             self.render_setup(window, cx)
         } else {
@@ -2387,13 +2393,20 @@ impl Render for Shell {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .h_full()
                         .flex()
-                        .gap(px(GAP))
+                        .bg(look.ink)
+                        .rounded_tr(px(10.))
+                        .rounded_bl(px(10.))
+                        .rounded_br(px(10.))
+                        .when(!square_tl, |pane| pane.rounded_tl(px(10.)))
+                        .overflow_hidden()
                         .when(!alone, |area| area.child(self.render_main(window, cx)))
                         .children(self.render_side(window, cx)),
                 )
                 .into_any_element()
         };
+        let side_beside_main = !alone && (self.is_side_open() || self.is_side_drop_lit(window, cx));
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
@@ -2410,6 +2423,7 @@ impl Render for Shell {
                     let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
                     page.update(cx, |page, _| {
                         page.set_inset(under.get().into(), can_join);
+                        page.set_bottom_corners(true, !side_beside_main);
                         if strip_on {
                             page.set_strip(true);
                         }

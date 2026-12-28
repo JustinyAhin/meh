@@ -92,6 +92,7 @@ impl Large {
     }
 
     fn setup(page: Entity<Page>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        page.update(cx, |page, _| page.set_bottom_corners(false, false));
         cx.new(|cx: &mut Context<Self>| {
             cx.spawn(async move |large, cx| {
                 cx.background_executor().timer(SAYS_LOADING_AFTER).await;
@@ -121,11 +122,6 @@ impl Large {
 
     pub fn show_at(&self, at: usize, cx: &mut Context<Self>) {
         self.page.update(cx, |page, _| page.show_at(at));
-    }
-
-    pub fn set_bottom_corners(&self, bottom: bool, cx: &mut Context<Self>) {
-        self.page
-            .update(cx, |page, _| page.set_bottom_corners(bottom));
     }
 
     pub fn web(&self, cx: &App) -> Rc<Web> {

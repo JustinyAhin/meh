@@ -30,7 +30,7 @@ use crate::{
     over::{Line as MenuLine, Sits, then},
     page::Page,
     page_keys::KeySource,
-    shell::{At, Shell},
+    shell::{At, GAP, Shell},
     titlebar,
     ui::{self, sentence},
     web::Web,
@@ -1008,12 +1008,17 @@ impl Shell {
         lit.then(|| {
             let look = look(cx);
             div()
-                .id("side-drop-zone")
                 .flex_none()
-                .w(px(self.widths(window).panel()))
+                .w(px(self.widths(window).panel() + GAP * 2.))
                 .h_full()
-                .rounded(px(10.))
-                .bg(look.raise_2)
+                .p(px(GAP))
+                .child(
+                    div()
+                        .id("side-drop-zone")
+                        .size_full()
+                        .rounded(px(8.))
+                        .bg(look.raise_2),
+                )
                 .into_any_element()
         })
     }
@@ -1124,7 +1129,7 @@ impl Shell {
         let width = self.widths(window).panel();
         let wide = self.is_side_alone(window);
         let across = match wide {
-            true => self.room_beside(window),
+            true => self.room_beside(window) - GAP,
             false => width,
         };
         let at_home = self.side.tabs.at.is_none() && !self.side.subthreads.open;
@@ -1159,20 +1164,14 @@ impl Shell {
                 .side_card_id()
                 .and_then(|id| self.cards.get(&id)?.surface(cx))
                 .is_some();
-        div()
+        let inner = div()
             .relative()
+            .size_full()
             .flex()
             .flex_col()
-            .map(|panel| {
-                if wide {
-                    panel.flex_1().min_w_0()
-                } else {
-                    panel.flex_none().w(px(width))
-                }
-            })
-            .h_full()
-            .bg(if lit { look.raise_2 } else { look.ink })
-            .rounded(px(10.))
+            .bg(if lit { look.raise_2 } else { look.panel })
+            .rounded(px(8.))
+            .overflow_hidden()
             .child(head)
             .children(trial)
             .child(div().flex_1().min_h_0().child(body))
@@ -1181,11 +1180,23 @@ impl Shell {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(10.))
+                        .rounded(px(8.))
                         .bg(look.raise_2)
                         .child(self.holes.record()),
                 )
+            });
+        div()
+            .relative()
+            .map(|panel| {
+                if wide {
+                    panel.flex_1().min_w_0()
+                } else {
+                    panel.flex_none().w(px(width + GAP * 2.))
+                }
             })
+            .h_full()
+            .p(px(GAP))
+            .child(inner)
             .when(!wide, |panel| {
                 panel.child(self.render_edge(Edge::Panel, cx))
             })

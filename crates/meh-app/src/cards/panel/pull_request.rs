@@ -347,7 +347,11 @@ impl PanelView {
             .flex_col()
             .p(px(6.))
             .rounded(px(8.))
-            .bg(look(cx).raise)
+            .bg(if self.in_tab {
+                look(cx).raise
+            } else {
+                look(cx).ink
+            })
             .children(gates)
             .children(next)
     }

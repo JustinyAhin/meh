@@ -778,7 +778,10 @@ fn tells() -> String {
             joined: true,
         },
         Tells::Strip { on: true },
-        Tells::Corners { bottom: false },
+        Tells::Corners {
+            bottom_left: true,
+            bottom_right: false,
+        },
         Tells::Screens {
             thread: id(1),
             open: &[ScreenRef {

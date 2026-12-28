@@ -568,7 +568,7 @@ impl Shell {
             let open_or_lit =
                 self.is_side_open() || self.tab_drag_target(cx) == Some(DropTarget::Side);
             let width = if open_or_lit {
-                panel + px(GAP)
+                panel + px(GAP * 2.)
             } else {
                 panel.min(px(SIDE_DROP_TRIGGER))
             };

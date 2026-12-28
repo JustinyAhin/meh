@@ -984,8 +984,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   strip({ on }) {
     setStrip(on);
   },
-  corners({ bottom }) {
-    root.toggleAttribute("data-flat-bottom", !bottom);
+  corners({ bottomLeft, bottomRight }) {
+    root.toggleAttribute("data-flat-bottom-left", !bottomLeft);
+    root.toggleAttribute("data-flat-bottom-right", !bottomRight);
   },
   computer({ name, isOffline }) {
     setComputer(name, isOffline);

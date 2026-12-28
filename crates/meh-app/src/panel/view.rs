@@ -30,6 +30,11 @@ pub(crate) fn render_view<H: ViewHost>(
     cx: &mut App,
 ) -> AnyElement {
     let look = look(cx);
+    let card_look = if host.on_panel_ground() {
+        look.on_panel()
+    } else {
+        look
+    };
     match view {
         View::Column { children } => {
             let children = render_each(host, children, &key, window, cx);
@@ -132,7 +137,7 @@ pub(crate) fn render_view<H: ViewHost>(
                     on_show_more: Box::new(|_, _, _| {}),
                     holes: &holes,
                 },
-                &look,
+                &card_look,
             )
         }
         View::Code {
@@ -142,7 +147,7 @@ pub(crate) fn render_view<H: ViewHost>(
             let name = path.rsplit('/').next();
             let is_said_above = host.trail_last_label() == name && name.is_some();
             let path = (!is_said_above).then_some(path.as_str());
-            code::code(path, text, line, &key, &look)
+            code::code(path, text, line, &key, &card_look)
         }
         View::Buttons { buttons } => div()
             .flex()
@@ -183,8 +188,8 @@ pub(crate) fn render_view<H: ViewHost>(
         View::Meter { label, percent } => {
             numbers::meter(format!("{}.{key}", host.meter_scope()), label, *percent, cx)
         }
-        View::Shares { shares } => numbers::shares(shares, cx),
-        View::Stats { stats } => numbers::stats(stats, cx),
+        View::Shares { shares } => numbers::shares(shares, card_look.panel, cx),
+        View::Stats { stats } => numbers::stats(stats, card_look.panel, cx),
         View::Chart {
             label,
             labels,
@@ -193,9 +198,19 @@ pub(crate) fn render_view<H: ViewHost>(
             unit,
         } => {
             let holes = host.holes();
-            numbers::chart(label, labels, series, markers, *unit, &key, &holes, cx)
+            numbers::chart(
+                label,
+                labels,
+                series,
+                markers,
+                *unit,
+                &key,
+                card_look.panel,
+                &holes,
+                cx,
+            )
         }
-        View::Table { head, rows } => numbers::table(head, rows, cx),
+        View::Table { head, rows } => numbers::table(head, rows, card_look.panel, cx),
         View::Nothing {
             title,
             text,
@@ -288,7 +303,12 @@ fn render_as_a_row<H: ViewHost>(
     let asks = matches!(&buttons[..], [Button { ask: Some(_), .. }]);
     asks.then(|| {
         let its = render_view(host, view, key.to_owned(), window, cx);
-        row_of(its, key, cx)
+        let ground = if host.on_panel_ground() {
+            look(cx).ink
+        } else {
+            look(cx).panel
+        };
+        row_of(its, key, ground, cx)
     })
 }
 
@@ -388,6 +408,7 @@ fn render_told_row<H: ViewHost>(
         None => its,
     }
     .render(cx)
+    .when(host.on_panel_ground(), |row| row.bg(look.ink))
 }
 
 fn buttons_of_row<H: ViewHost>(host: &H, row: &Row, key: &str, cx: &App) -> Option<Div> {
@@ -542,7 +563,12 @@ fn render_view_in_rows<H: ViewHost>(
         return vec![row];
     }
     let its = render_view(host, view, key.clone(), window, cx);
-    vec![row_of(its, &key, cx)]
+    let ground = if host.on_panel_ground() {
+        look(cx).ink
+    } else {
+        look(cx).panel
+    };
+    vec![row_of(its, &key, ground, cx)]
 }
 
 fn icon_of(icon: Icon, look: &Look) -> AnyElement {
@@ -565,10 +591,10 @@ fn has_words(row: &Row, words: &str) -> bool {
     find::score(words, &text, "").is_some()
 }
 
-fn row_of(its: AnyElement, key: &str, cx: &App) -> Stateful<Div> {
+fn row_of(its: AnyElement, key: &str, ground: Rgba, cx: &App) -> Stateful<Div> {
     let id = SharedString::from(format!("row-{key}"));
     let its = div().flex_1().min_w_0().child(its);
-    panel(cx).min_h(px(52.)).id(id).child(its)
+    panel(cx).bg(ground).min_h(px(52.)).id(id).child(its)
 }
 
 pub(crate) fn nothing(title: &str, text: &str, cx: &App) -> Div {

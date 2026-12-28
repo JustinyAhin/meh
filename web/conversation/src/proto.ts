@@ -482,7 +482,7 @@ export type Tell =
   | { "tell": "computer", name: string | null, isOffline: boolean }
   | { "tell": "inset", bottom: number, joined: boolean }
   | { "tell": "strip", on: boolean }
-  | { "tell": "corners", bottom: boolean }
+  | { "tell": "corners", bottomLeft: boolean, bottomRight: boolean }
   | { "tell": "choose", number: number | null }
   | { "tell": "answering", answer: Answering | null }
   | { "tell": "reply", text: string }

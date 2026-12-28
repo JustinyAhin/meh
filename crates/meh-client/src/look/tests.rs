@@ -118,7 +118,7 @@ fn a_ground_can_be_told_from_what_it_is_on() {
 #[test]
 fn a_ring_can_be_seen_but_is_dimmer_than_the_words() {
     for (name, Look { colours: its, .. }) in all() {
-        for ground in [its.rail, its.pick, its.raise, its.raise_3] {
+        for ground in [its.rail, its.pick, its.panel, its.raise, its.raise_3] {
             let ring = its.ring.contrast(ground);
             assert!(ring >= 3., "{name}: {ring} on {ground}");
             assert!(ring < its.faint.contrast(ground), "{name}: it's as loud");
@@ -131,7 +131,7 @@ fn what_a_colour_means_can_be_seen_and_told_from_the_others() {
     for (name, Look { colours: its, .. }) in all() {
         let marks = [its.needs_you, its.failed, its.news];
         for (at, mark) in marks.into_iter().enumerate() {
-            for ground in [its.ink, its.rail] {
+            for ground in [its.ink, its.rail, its.panel] {
                 let found = mark.contrast(ground);
                 assert!(found >= 3., "{name}: {mark} on {ground} is {found}");
             }
@@ -175,9 +175,11 @@ fn project_tints_can_be_read_on_every_theme() {
 #[test]
 fn a_terminal_can_be_read() {
     for (name, look) in all() {
-        for colour in &look.terminal[1..8] {
-            let found = colour.contrast(look.colours.ink);
-            assert!(found >= 4.5, "{name}: {colour} is {found}");
+        for ground in [look.colours.ink, look.colours.panel] {
+            for colour in &look.terminal[1..8] {
+                let found = colour.contrast(ground);
+                assert!(found >= 4.5, "{name}: {colour} on {ground} is {found}");
+            }
         }
     }
 }
