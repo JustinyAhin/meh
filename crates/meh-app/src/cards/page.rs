@@ -81,9 +81,10 @@ impl PageView {
         let serves = loading.clone();
         cx.spawn_in(window, async move |view, cx| {
             let mut context = None;
-            let builder = fence::outside(&mut context)
-                .with_incognito(true)
-                .with_background_color((0xff, 0xff, 0xff, 0xff))
+            let builder = fence::outside(&mut context).with_incognito(true);
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.with_background_color((0xff, 0xff, 0xff, 0xff));
+            let builder = builder
                 .with_devtools(true)
                 .with_on_page_load_handler(move |event, _| {
                     if matches!(event, PageLoadEvent::Finished)
