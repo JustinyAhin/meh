@@ -311,6 +311,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                 .map(|row| {
                     let project_icon = project_icon_json(&row.project_icon);
                     json!({
+                        "id": format!("row:{group}:{}", row.thread),
                         "thread": row.thread,
                         "title": row.title,
                         "state": state(row.state),

@@ -181,7 +181,7 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                                 }
                             }
                         }
-                        items(section.rows("rows"), key = { "row:$sid:" + it.str("thread") }) { row ->
+                        items(section.rows("rows"), key = { it.str("id") }) { row ->
                             val thread = row.str("thread")
                             val place = Place.Thread(thread)
                             ThreadRow(

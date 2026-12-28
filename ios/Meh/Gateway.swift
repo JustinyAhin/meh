@@ -24,6 +24,7 @@ struct ProjectIconInfo: Codable, Hashable, Sendable {
 }
 
 struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
+    let id: String
     let thread: String
     let title: String
     let state: RowState
@@ -37,7 +38,6 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let activeSubthreads: Int?
     let detail: String
     let pr: PullRequests?
-    var id: String { thread }
 }
 
 struct SidebarPage: Codable, Identifiable, Equatable, Sendable {

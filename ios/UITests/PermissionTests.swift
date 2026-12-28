@@ -25,5 +25,9 @@ final class PermissionTests: PhoneTests {
         phone.see(phone.page(saying: "You didn't add Postgres"), "the outcome")
         phone.leaves(decline, "Not now")
         phone.shoot("permission-declined")
+        if phone.hasColumns {
+            XCTAssertFalse(row.label.contains("needs you"), row.label)
+            XCTAssertFalse(row.label.contains(title), row.label)
+        }
     }
 }
