@@ -31,7 +31,7 @@ use meh_link::{
         exports::SetExport,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
-        threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
+        threads::{AnswerQuestion, GetThread, InterruptThread, ReadThread, ThreadsFound},
         todos,
         todos::PutOff,
         views::{BeingTried, NoteOpened},
@@ -1056,6 +1056,29 @@ impl Board {
         Some(id)
     }
 
+    pub fn interrupt_for(&mut self, id: MessageId) {
+        if let Some(request) = self.interrupt_request(id) {
+            self.waits(Change::Thread(request.into()), By::Someone, None);
+        }
+    }
+
+    fn interrupt_request(&self, id: MessageId) -> Option<InterruptThread> {
+        let thread = self.outbox.get(id)?.thread();
+        let listed = self.index.threads.get(&thread)?;
+        if !self.is_up_to_date()
+            || self.stopping.contains(&thread)
+            || !listed.status.is_in_a_turn()
+            || listed.status.is_away
+        {
+            return None;
+        }
+        Some(InterruptThread {
+            thread,
+            messages: vec![id],
+            keeps_what_runs: true,
+        })
+    }
+
     pub fn start(&mut self, mut start: StartThread, origin: Option<Origin>) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         let shown = shown_to_live_in(&self.index, &start);
@@ -1546,6 +1569,29 @@ pub(crate) mod tests {
     fn refused() -> Result<(), ClientError> {
         let (code, message) = (ErrorCode::Refused, "it can't be pinned".into());
         Err(ClientError::Refused { code, message })
+    }
+
+    #[tokio::test]
+    async fn send_now_waits_for_the_new_message_even_with_others_queued() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let (mut board, _happened) = board(bench);
+        its_back(&mut board);
+        let write = |board: &mut Board, text| board.write(thread, vec![Block::text(text)]).unwrap();
+        let first = write(&mut board, "first");
+        assert_eq!(board.interrupt_request(first), None);
+        board.index.beneath(|index| {
+            index.threads.get_mut(&thread).unwrap().status.does = meh_proto::thread::Does::Turn;
+        });
+        let last = write(&mut board, "last");
+        let request = board.interrupt_request(last).unwrap();
+        assert_eq!(request.messages, [last]);
+        assert!(request.keeps_what_runs);
+        board.interrupt_for(last);
+        assert_eq!(board.outbox.on_their_way(thread), [first, last]);
+        assert_eq!(board.queue.threads().collect::<Vec<_>>(), [thread]);
+        board.is_cut_off();
+        assert_eq!(board.interrupt_request(last), None);
     }
 
     fn its_back(board: &mut Board) {

@@ -207,7 +207,10 @@ async fn an_interrupt_that_overtakes_its_message_waits_for_it() {
     sends(id, two).await.unwrap();
     bench.worker.settled().await;
     assert_eq!(bench.how_turns_ended(thread), [true]);
+    assert_eq!(bench.how_often_it_heard("another"), 1);
     assert_eq!(bench.how_often_it_heard("two"), 1);
+    let heard = bench.fake.heard().join(" ");
+    assert!(heard.find("another").unwrap() < heard.find("two").unwrap());
 }
 
 #[tokio::test]

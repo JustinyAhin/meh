@@ -42,6 +42,10 @@ use meh_proto::{
 };
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
+fn sends_now(key: &Keystroke) -> bool {
+    cfg!(target_os = "macos") && key.key == "enter" && key.modifiers == Modifiers::control()
+}
+
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
 
@@ -403,6 +407,10 @@ impl Shell {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit(false, window, cx);
+    }
+
+    fn submit(&mut self, now: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.talks_here().is_some() {
             return self.stop_talking(cx);
         }
@@ -415,7 +423,7 @@ impl Shell {
             return self.cant("Still attaching a file. Give it a second.", cx);
         }
         match self.at {
-            At::Thread(thread) => self.reply(thread, text, window, cx),
+            At::Thread(thread) => self.reply(thread, text, now, window, cx),
             At::New(Some(project)) => self.start_thread(project, text, window, cx),
             At::New(None) => self.open_picker(Kind::Projects, window, cx),
             _ => {}
@@ -426,6 +434,7 @@ impl Shell {
         &mut self,
         thread: ThreadId,
         text: String,
+        now: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -454,7 +463,7 @@ impl Shell {
             Ok(written) => written,
             Err(why) => return self.cant(sentence(&why), cx),
         };
-        self.say_to(thread, written, cx);
+        self.say_to(thread, written, now && !is_goal && !asks, cx);
         self.remember_project(project, cx);
         self.composer.focus(window, cx);
         self.follow_draft(window, cx);
@@ -471,7 +480,7 @@ impl Shell {
         let can = self.can_write_to(thread, window, cx);
         if can {
             let written = self.hub.read(cx).board.drafts().noted(thread, things, text);
-            self.say_to(thread, written, cx);
+            self.say_to(thread, written, false, cx);
         }
         can
     }
@@ -555,10 +564,13 @@ impl Shell {
         drafts.written(of, text, &files)
     }
 
-    pub fn say_to(&self, thread: ThreadId, written: impl Into<Written>, cx: &mut Context<Self>) {
+    fn say_to(&self, thread: ThreadId, written: Written, now: bool, cx: &mut Context<Self>) {
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                conversation.write(board, thread, written);
+                let id = conversation.write(board, thread, written);
+                if now && let Some(id) = id {
+                    board.interrupt_for(id);
+                }
             });
         });
     }
@@ -957,7 +969,11 @@ impl Shell {
             .when(!empty, |button| button.cursor_pointer())
             .children(names::off(empty))
             .tooltip(ui::tip(
-                format!("Send. {} for a new line", shortcut("Enter")),
+                if cfg!(target_os = "macos") && running.is_some() {
+                    "Send. Control-Return sends all queued messages and this one now. Command-Return for a new line".to_owned()
+                } else {
+                    format!("Send. {} for a new line", shortcut("Enter"))
+                },
                 &self.holes,
             ))
             .when_some(send_at, |button, until| {
@@ -1069,6 +1085,16 @@ impl Shell {
                     .mx(bleed - px(21.))
                     .text_size(px(15.))
                     .line_height(px(23.))
+                    .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                        if sends_now(&event.keystroke)
+                            && !shell.composer.field.read(cx).is_composing()
+                        {
+                            cx.stop_propagation();
+                            if !event.is_held {
+                                shell.submit(true, window, cx);
+                            }
+                        }
+                    }))
                     .on_middle_click_paste(pastes)
                     .child(field)
                     .children(names::spot("Message")),
@@ -1287,4 +1313,25 @@ fn read_file(path: &std::path::Path) -> Result<(String, Vec<u8>), String> {
     attached::fits(&name, about.len())?;
     let bytes = std::fs::read(path).map_err(|error| failed(&error))?;
     Ok((name, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Keystroke, sends_now};
+
+    #[test]
+    fn only_control_return_sends_now_on_mac() {
+        let sends = |keys| sends_now(&Keystroke::parse(keys).unwrap());
+        assert_eq!(sends("ctrl-enter"), cfg!(target_os = "macos"));
+        for keys in [
+            "enter",
+            "shift-enter",
+            "cmd-enter",
+            "ctrl-shift-enter",
+            "alt-enter",
+            "ctrl-space",
+        ] {
+            assert!(!sends(keys), "{keys}");
+        }
+    }
 }
