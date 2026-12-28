@@ -207,7 +207,7 @@ fn as_a_gateway(mut index: Index, now: u64) -> Index {
     }
 }
 
-pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
+pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
     let now = now_ms();
     let app_id = DeviceId::made_at(now.saturating_sub(10 * DAY));
     let gateway_id = DeviceId::made_at(now.saturating_sub(9 * DAY));
@@ -235,11 +235,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     index.state.devices.insert(gateway_id, macbook);
     index.state.devices.insert(
         app_id,
-        Device::new(
-            "This app".into(),
-            DeviceKind::App,
-            DeviceKey::generate().public(),
-        ),
+        Device::new("This app".into(), app_kind, DeviceKey::generate().public()),
     );
 
     let mut profiles = vec![];
@@ -1387,13 +1383,35 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             )
         };
         for (thread, log, permission, asks) in super::permissions::threads(app_id, now, starts) {
-            index.permissions.insert(permission, asks.request().clone());
-            permissions.insert(permission, asks);
+            if let Some(asks) = asks {
+                let request = asks.request();
+                if asks.is_waiting() {
+                    let notification = Notification {
+                        id: format!("notif-{permission}"),
+                        thread,
+                        at_ms: request.asked_ms,
+                        came_ms: request.asked_ms,
+                        read_ms: None,
+                        what: Happened::NeedsYou {
+                            text: request.title.clone(),
+                            sign_in: false,
+                        },
+                    };
+                    index
+                        .notifications
+                        .unread
+                        .insert(thread, notification.clone());
+                    history.push(notification);
+                }
+                index.permissions.insert(permission, request.clone());
+                permissions.insert(permission, asks);
+            }
             let mut listed = log.listed();
             asks_in(&permissions, thread, &mut listed);
             index.threads.insert(thread, listed);
             threads.insert(thread, log);
         }
+        history.sort_by_key(|it| std::cmp::Reverse(it.at_ms));
     }
     let updates = match scenario {
         Scenario::Long => updating(&mut index, [gateway_id, studio_id], now),

@@ -175,3 +175,99 @@ fn an_alert_flushes_unread_before_ringing() {
         .expect("the alert");
     assert!(view_at < alert_at, "view must arrive before alert");
 }
+
+fn permission() -> (Bench, ThreadId, meh_proto::id::PermissionId) {
+    let mut bench = bench();
+    bench.ask(json!({"ask": "mock", "scenario": "permissions", "instant": true}));
+    let news = bench.actor.news.as_mut().unwrap();
+    let told = bench
+        .actor
+        .runtime
+        .block_on(meh_testing::soon(news.news.recv()));
+    bench.actor.told(told.unwrap());
+    let title = "Add Postgres from acme/tools?";
+    let index = &bench.actor.board.index;
+    let (&id, request) = index
+        .permissions
+        .iter()
+        .find(|(_, it)| it.title == title)
+        .unwrap();
+    let thread = request.thread;
+    (bench, thread, id)
+}
+
+#[test]
+fn a_permission_names_what_needs_you_and_never_offers_notification_answers() {
+    let (mut bench, thread, id) = permission();
+    let row = bench.actor.board.permission(id).unwrap();
+    let title = row.title.as_str();
+    assert!(row.can_decline && !row.can_review);
+    assert_eq!(
+        row.where_to_answer.as_deref(),
+        Some("Review it in the desktop app.")
+    );
+
+    let view = viewed(&mut bench);
+    let sections = view["sections"].as_array().unwrap().iter();
+    let mut rows = sections.flat_map(|section| section["rows"].as_array().unwrap());
+    let row = rows.find(|row| row["thread"] == json!(thread)).unwrap();
+    assert_eq!(row["state"], "needs_you");
+    assert_eq!(row["asks"], title);
+    assert!(
+        row["aloud"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("needs you, {title}"))
+    );
+    assert!(view["waiting"].as_array().unwrap().contains(&json!(thread)));
+    assert_eq!(view["news"], "needs_you");
+    let mut unread = view["unread"].as_array().unwrap().iter();
+    let line = unread.find(|line| line["thread"] == json!(thread)).unwrap();
+    assert_eq!(line["words"], title);
+    assert!(line["aloud"].as_str().unwrap().contains(title));
+
+    bench.actor.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&thread).unwrap();
+        listed.summary.question = Some(QuestionId::made_at(1));
+        listed.summary.choices = vec!["Yes".into(), "No".into()];
+    });
+    bench.actor.told(Told::News(News::Alert {
+        thread,
+        why: Why::NeedsYou,
+        text: title.into(),
+        threads: vec![thread],
+    }));
+    let heard = bench.heard();
+    let alert = heard.iter().find(|said| said["heard"] == "alert").unwrap();
+    assert_eq!(alert["threads"], json!([thread]));
+    assert_eq!(alert["text"], title);
+    assert_eq!(alert["question"], Value::Null);
+    assert_eq!(alert["choices"], json!([]));
+}
+
+#[test]
+fn only_the_open_unlocked_conversation_can_decline_even_offline() {
+    let (mut bench, thread, permission) = permission();
+    bench.show(thread);
+    let decline = json!({"call": "declinePermission", "permission": permission});
+    let review = json!({"call": "reviewPermission", "permission": permission});
+    says(&mut bench, thread, review);
+    bench.ask(json!({"ask": "open_link", "url": format!("meh://thread/{thread}")}));
+    bench.ask(json!({"ask": "page_said", "of": "html", "said": decline}));
+    bench.ask(json!({"ask": "choose_lock", "on": true}));
+    bench.ask(json!({"ask": "lock"}));
+    says(&mut bench, thread, decline.clone());
+    bench.ask(json!({"ask": "unlock"}));
+    let can_decline = |bench: &Bench| {
+        bench
+            .actor
+            .board
+            .permission(permission)
+            .is_some_and(|row| row.can_decline)
+    };
+    assert!(can_decline(&bench));
+    bench.actor.mock.as_ref().unwrap().go_offline("away");
+    bench.actor.told(Told::Offline("away".into()));
+    says(&mut bench, thread, decline);
+    assert!(!can_decline(&bench));
+}

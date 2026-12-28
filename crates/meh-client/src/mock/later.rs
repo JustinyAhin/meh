@@ -1,9 +1,10 @@
-use super::fixtures::{Pacing, Scenario, build};
+use super::fixtures::{Scenario, build};
 use meh_link::{
     api::{
         Index, News, States, ThreadNews,
         threads::{HeldMessage, NotSent, There},
     },
+    pairing::DeviceKind,
     shared::State,
 };
 use meh_proto::{
@@ -125,7 +126,7 @@ fn facts_of_all() -> Value {
 }
 
 fn index_with_everything() -> Index {
-    let index = build(Scenario::SignIns, Pacing::Instant).index;
+    let index = build(Scenario::SignIns, DeviceKind::App).index;
     let (thread, listed) = index
         .threads
         .iter()

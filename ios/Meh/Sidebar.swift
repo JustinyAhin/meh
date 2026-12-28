@@ -880,7 +880,7 @@ private struct RowView: View {
         }
         .buttonStyle(.plain)
         .contextMenu { ThreadMenu(thread: row.thread) }
-        .accessibilityLabel(row.said)
+        .accessibilityLabel(row.aloud)
         .named(row.title)
         .padding(.top, Size.betweenThreads)
     }

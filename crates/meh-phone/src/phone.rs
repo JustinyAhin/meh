@@ -1289,7 +1289,7 @@ impl Actor {
         } else {
             Pacing::Interactive
         };
-        let mock = Mock::new(scenario, pacing);
+        let mock = Mock::for_device(scenario, pacing, meh_link::pairing::DeviceKind::Phone);
         self.leaves_its_gateway();
         self.shut_out = ShutOutStore::memory();
         self.lock.turns_into(Lock::memory());

@@ -170,7 +170,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         if action.hasPrefix("choice "), let at = Int(action.dropFirst("choice ".count)), at < choices.count {
             answer = choices[at]
         }
-        if let answer, !answer.isEmpty {
+        if let question, let answer, !answer.isEmpty {
             if gateway.lock.mayBeOn { wanted = .thread(thread) }
             guard await gateway.lock.opens() else { return }
             guard !gateway.isShutOut else { return }
@@ -178,8 +178,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             if inBack { gateway.awake.stays(for: gateway) }
             let left = UIApplication.shared.backgroundTimeRemaining
             let limit = inBack && left.isFinite ? min(15, max(5, left - 5)) : 15
-            var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
-            ask["question"] = question
+            let ask = ["ask": "answer", "thread": thread, "question": question, "text": answer]
             _ = try? await gateway.ask(ask, within: .seconds(limit))
         } else {
             gateway.chose(threads.count == 1 ? thread : nil)

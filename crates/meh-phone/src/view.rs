@@ -178,6 +178,21 @@ fn one_found(
     row
 }
 
+fn thread_aloud(row: &sidebar::Row) -> String {
+    let mut words = row.title.clone();
+    if !row.project_name.is_empty() {
+        words.push_str(", in ");
+        words.push_str(&row.project_name);
+    }
+    for detail in [row.says, row.asks.as_deref().unwrap_or_default()] {
+        if !detail.is_empty() {
+            words.push_str(", ");
+            words.push_str(detail);
+        }
+    }
+    words
+}
+
 fn marks(marks: sidebar::Marks) -> Value {
     let (does, icon) = match marks {
         sidebar::Marks::Read => ("read", "check-check"),
@@ -302,6 +317,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                         "for_you": row.state.is_for_you(),
                         "working": row.is_working && synced && !disconnected,
                         "says": row.says,
+                        "aloud": thread_aloud(&row),
                         "project": row.project_name,
                         "project_id": row.project_id,
                         "project_icon": project_icon,

@@ -29,7 +29,7 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let state: RowState
     let forYou: Bool
     let working: Bool
-    let says: String
+    let aloud: String
     let project: String?
     let projectId: String?
     let projectIcon: ProjectIconInfo?
@@ -38,11 +38,6 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let detail: String
     let pr: PullRequests?
     var id: String { thread }
-
-    var said: String {
-        let within = project.map { ", in \($0)" } ?? ""
-        return title + within + (says.isEmpty ? "" : ", \(says)")
-    }
 }
 
 struct SidebarPage: Codable, Identifiable, Equatable, Sendable {

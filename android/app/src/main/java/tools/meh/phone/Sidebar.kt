@@ -474,14 +474,6 @@ private fun ThreadRow(
     val subthreads = row.optInt("active_subthreads", 0)
     val detail = row.str("detail")
     val pr = row.obj("pr")
-    val title = row.str("title")
-    val projectName = row.str("project")
-    val says = row.str("says")
-    val spoken = buildString {
-        append(title)
-        if (projectName.isNotEmpty()) append(", in $projectName")
-        if (says.isNotEmpty()) append(", $says")
-    }
     var menu by remember { mutableStateOf(false) }
 
     Box(Modifier.padding(top = Size.betweenThreads)) {
@@ -491,10 +483,7 @@ private fun ThreadRow(
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = choose, onLongClick = { menu = true }
-                ).semantics {
-                    contentDescription = spoken
-                    stateDescription = says
-                }
+                ).clearAndSetSemantics { contentDescription = row.str("aloud") }
                 .padding(horizontal = Edge.icon)
                 .padding(vertical = if (isTwoLine) 9.dp else 0.dp),
             verticalAlignment = if (isTwoLine) Alignment.Top else Alignment.CenterVertically,

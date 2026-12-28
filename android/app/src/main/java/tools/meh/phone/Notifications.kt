@@ -139,6 +139,7 @@ class Notifications(private val gateway: Gateway) {
             gateway.signIn(uri.lastPathSegment ?: return)
             return
         }
+        if (uri.host != "answer" || uri.pathSegments.size != 3) return
         val (thread, question) = uri.pathSegments
         val text = intent.getStringExtra("text") ?: return
         center.cancel(intent.getStringExtra("notification"), 0)

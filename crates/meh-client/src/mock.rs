@@ -80,7 +80,7 @@ use meh_link::{
     find::{titles, with_those_above},
     habitat::HabitatKind,
     load::LoadReport,
-    pairing::Bytes,
+    pairing::{Bytes, DeviceKind},
     search::{By, Hit, Results, Words},
     shared::Project,
 };
@@ -260,6 +260,7 @@ impl World {
 pub struct Mock(Arc<Inner>);
 
 struct Inner {
+    kind: DeviceKind,
     paired: Paired,
     pacing: Pacing,
     ticks: AtomicU64,
@@ -269,9 +270,14 @@ struct Inner {
 
 impl Mock {
     pub fn new(scenario: Scenario, pacing: Pacing) -> Self {
-        let seed = fixtures::build(scenario, pacing);
+        Self::for_device(scenario, pacing, DeviceKind::App)
+    }
+
+    pub fn for_device(scenario: Scenario, pacing: Pacing, kind: DeviceKind) -> Self {
+        let seed = fixtures::build(scenario, kind);
         let paired = seed.paired.clone();
         Self(Arc::new(Inner {
+            kind,
             paired,
             pacing,
             ticks: AtomicU64::new(1),
@@ -372,7 +378,7 @@ impl Mock {
     }
 
     pub fn reset(&self, scenario: Scenario) {
-        let seed = fixtures::build(scenario, self.0.pacing);
+        let seed = fixtures::build(scenario, self.0.kind);
         let mut world = self.lock();
         world.scenario = scenario;
         world.index = seed.index;
@@ -419,6 +425,10 @@ impl Mock {
             from: None,
         };
         self.append_event(thread, message);
+        if self.scenario() == Scenario::Permissions && text == "Go offline" {
+            self.go_offline("macbook is offline (simulated)");
+            return;
+        }
         agent::respond_to_prompt(self.clone(), thread, text);
     }
 
@@ -1194,6 +1204,9 @@ impl Mock {
 
     fn isnt_unread(&self, thread: ThreadId) {
         let mut world = self.lock();
+        if crate::permissions::waiting_title(&world.index, thread).is_some() {
+            return;
+        }
         if world.index.notifications.unread.remove(&thread).is_some() {
             world.broadcast(Told::News(News::Notified {
                 thread,

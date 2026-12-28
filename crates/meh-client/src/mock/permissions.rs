@@ -16,7 +16,7 @@ use meh_proto::{
     event::{EventKind, NotePermission, PermissionEnd, TurnEnd, Usage},
     id::{DeviceId, MessageId, PermissionId, ThreadId},
     profile::Harness,
-    thread::{Needs, State},
+    thread::{Does, Needs, State},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -29,6 +29,7 @@ enum Goes {
     Well,
     Changes,
     Stays,
+    Ended(PermissionEnd, &'static str),
 }
 
 pub(super) struct Asks {
@@ -46,7 +47,7 @@ struct Sample {
     change: fn(&mut PermissionRequest, &mut PermissionQuestion),
 }
 
-const SAMPLES: [Sample; 9] = [
+const SAMPLES: [Sample; 11] = [
     Sample {
         title: "Fix the slow query",
         name: "Postgres",
@@ -126,13 +127,25 @@ const SAMPLES: [Sample; 9] = [
             request.says = "You didn't add Minutes from acme/tools".into();
         },
     },
+    Sample {
+        title: "Publish the changelog",
+        name: "Releases",
+        goes: Goes::Ended(PermissionEnd::Done, "You added Releases from acme/tools"),
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Check the schedule",
+        name: "Events",
+        goes: Goes::Ended(PermissionEnd::Over, "The request to add Events expired"),
+        change: |_, _| {},
+    },
 ];
 
 pub(super) fn threads(
     app: DeviceId,
     now: u64,
     starts: impl Fn(&str, u64) -> ThreadLog,
-) -> Vec<(ThreadId, ThreadLog, PermissionId, Asks)> {
+) -> Vec<(ThreadId, ThreadLog, PermissionId, Option<Asks>)> {
     let samples = (1..).zip(SAMPLES);
     let thread = |(ago, sample): (u64, Sample)| {
         let at = now.saturating_sub(ago * 2 * MINUTE);
@@ -168,7 +181,14 @@ pub(super) fn threads(
         ] {
             log.push(at, kind);
         }
-        (thread, log, permission, asks)
+        let live = match sample.goes {
+            Goes::Ended(end, text) => {
+                log.push(at + 1, note(permission, Some(end), text.into()));
+                None
+            }
+            _ => Some(asks),
+        };
+        (thread, log, permission, live)
     };
     samples.map(thread).collect()
 }
@@ -189,13 +209,17 @@ fn note(permission: PermissionId, end: Option<PermissionEnd>, text: String) -> E
 }
 
 pub(super) fn asks_in(all: &Permissions, thread: ThreadId, listed: &mut Listed) {
-    let mut its = all.values().map(|asks| &asks.request);
-    let waiting =
-        |its: &&PermissionRequest| its.thread == thread && its.state == PermissionState::Waiting;
-    if let Some(waiting) = its.find(waiting) {
+    let mut its = all
+        .values()
+        .map(Asks::request)
+        .filter(|it| it.thread == thread);
+    if let Some(waiting) = its.clone().find(|it| it.state == PermissionState::Waiting) {
         listed.status.is = State::NeedsYou;
         listed.status.needs = Some(Needs::Answer);
         listed.status.needs_since_ms = Some(waiting.asked_ms);
+    } else if its.any(|it| it.state == PermissionState::Approved) {
+        listed.status.is = State::Later;
+        listed.status.does = Does::Waits;
     }
 }
 
@@ -230,7 +254,7 @@ impl Asks {
         &self.request
     }
 
-    fn is_waiting(&self) -> bool {
+    pub(super) fn is_waiting(&self) -> bool {
         self.request.state == PermissionState::Waiting
     }
 }
@@ -300,11 +324,18 @@ fn replaces(asks: &Asks) -> PermissionQuestion {
 
 fn changes(world: &mut World, thread: ThreadId, permission: PermissionId) {
     let request = world.permissions.get(&permission);
+    let waiting = request.is_some_and(Asks::is_waiting);
     let request = request.map(|asks| Box::new(asks.request.clone()));
     let news = News::Permission {
         permission,
         request,
     };
+    if !waiting && world.index.notifications.unread.remove(&thread).is_some() {
+        world.broadcast(Told::News(News::Notified {
+            thread,
+            notification: None,
+        }));
+    }
     world.index.apply(news.clone());
     world.broadcast(Told::News(news));
     let Some(before) = world.index.threads.get(&thread).cloned() else {

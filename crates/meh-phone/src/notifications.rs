@@ -112,7 +112,8 @@ pub fn alert(index: &Index, news: &News) -> Option<Value> {
             let title = meh_client::title_and_where(index, *thread);
             let listed = index.threads.get(thread);
             let needs = listed.and_then(|listed| listed.status.needs);
-            let asks = listed.filter(|_| needs == Some(Needs::Answer));
+            let permission = meh_client::permissions::waiting_title(index, *thread);
+            let asks = listed.filter(|_| needs == Some(Needs::Answer) && permission.is_none());
             let asks = asks.map(|listed| &listed.summary);
             let question = asks.and_then(|asks| asks.question);
             let choices = asks.map_or(&[][..], |asks| &asks.choices);

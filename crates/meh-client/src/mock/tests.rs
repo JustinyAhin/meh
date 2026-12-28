@@ -517,6 +517,7 @@ async fn a_changed_permission_needs_a_second_yes_and_then_its_outcome_is_a_note(
     let found = index.permissions.iter().find(|(_, its)| its.title == title);
     let (permission, thread) = found.map(|(id, its)| (*id, its.thread)).unwrap();
     assert_eq!(index.threads[&thread].status.needs, Some(Needs::Answer));
+    assert!(index.notifications.unread.contains_key(&thread));
     let asked = link.ask(GetPermission { permission }).await.unwrap();
     let yes = approval(permission, &asked).unwrap();
     let changed = link.tell(yes).await.unwrap().expect("it changed");
@@ -525,6 +526,7 @@ async fn a_changed_permission_needs_a_second_yes_and_then_its_outcome_is_a_note(
     assert_eq!(link.tell(yes).await.unwrap(), None);
     let world = mock.lock();
     assert!(!world.index.permissions.contains_key(&permission));
+    assert!(!world.index.notifications.unread.contains_key(&thread));
     assert_eq!(world.index.threads[&thread].status.needs, None);
     let last = &world.threads[&thread].events.last().unwrap().kind;
     assert!(
@@ -532,4 +534,34 @@ async fn a_changed_permission_needs_a_second_yes_and_then_its_outcome_is_a_note(
             if text.starts_with("You added Warehouse")
                 && (its.id, its.end) == (permission, Some(PermissionEnd::Done)))
     );
+}
+
+#[tokio::test]
+async fn a_permission_stays_online_until_you_ask_to_go_offline() {
+    let mock = Mock::for_device(Scenario::Permissions, Pacing::Instant, DeviceKind::Phone);
+    let link = mock.link(Handle::current());
+    let index = link.index().await.unwrap();
+    let mut requests = index.permissions.values();
+    let adding = requests.find(|it| it.title == "Adding Builds").unwrap();
+    let status = index.threads[&adding.thread].status;
+    assert_eq!(status.does, meh_proto::thread::Does::Waits);
+    assert_eq!(status.needs, None);
+    let mut waiting = index.permissions.values();
+    let thread = waiting
+        .find(|it| it.title == "Add Postgres from acme/tools?")
+        .unwrap()
+        .thread;
+    let _following = link.follow_thread(thread, Since::Start);
+    link.tell(SendMessage {
+        thread,
+        id: MessageId::made_at(1),
+        content: vec![Block::text("Go offline")],
+        seen: None,
+    })
+    .await
+    .unwrap();
+    assert!(matches!(link.index().await, Err(ClientError::Lost)));
+    mock.go_online();
+    let index = link.index().await.unwrap();
+    assert!(index.notifications.unread.contains_key(&thread));
 }
