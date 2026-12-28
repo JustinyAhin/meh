@@ -13,13 +13,13 @@ pub use trail::{Ask, Did, Helper, Part, Span, Spent, Trail};
 
 use crate::{
     event::{
-        Archived, Awaited, BackgroundTask, CutOff, Event, EventKind, ModelChoice, PullRequest,
-        SecretRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        Archived, Awaited, BackgroundTask, CutOff, Event, EventKind, ModelChoice, NotePermission,
+        PullRequest, SecretRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
     },
     extension::Notes,
     gist,
     goal::{Goal, GoalEnd, Stuck, StuckBy},
-    id::{MessageId, ProfileId, QuestionId, SecretRequestId, ThreadId},
+    id::{MessageId, PermissionId, ProfileId, QuestionId, SecretRequestId, ThreadId},
     pr::PrId,
     readable::in_an_app,
     remote::is_on_github,
@@ -170,6 +170,8 @@ pub struct Summary {
     pub pace: Pace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<Goal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<PermissionId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +255,7 @@ impl Summary {
             shown_unread: None,
             pace: Pace::default(),
             goal: None,
+            permission: None,
         })
     }
 
@@ -267,6 +270,13 @@ impl Summary {
             });
         }
         self.knows_since_when_its_held();
+        if let EventKind::Note {
+            permission: Some(noted),
+            ..
+        } = &event.kind
+        {
+            self.notes_a_permission(*noted);
+        }
         match &event.kind {
             EventKind::Created { .. } => return Err(ApplyError::NotCreated),
             EventKind::Renamed { title } => self.title.clone_from(title),
@@ -434,6 +444,7 @@ impl Summary {
                 self.background.clear();
                 self.trying = None;
                 self.goal = None;
+                self.permission = None;
             }
             EventKind::Delivered { .. }
             | EventKind::MessageRemoved { .. }
@@ -518,6 +529,13 @@ impl Summary {
             self.last_active_ms = event.at_ms;
         }
         Ok(())
+    }
+
+    fn notes_a_permission(&mut self, NotePermission { id, end }: NotePermission) {
+        match end {
+            None => self.permission = Some(id),
+            Some(_) => drop(self.permission.take_if(|its| *its == id)),
+        }
     }
 
     fn has(&mut self, pr: &PullRequest) {
@@ -723,7 +741,9 @@ mod tests {
     use super::*;
     use crate::{
         content::Block,
-        event::{Checks, PrState, PrStatus, Response, Sender, Step, StepKind, WaitEnd},
+        event::{
+            Checks, PermissionEnd, PrState, PrStatus, Response, Sender, Step, StepKind, WaitEnd,
+        },
         id::{DeviceId, MessageId, WaitId},
     };
 
@@ -892,6 +912,27 @@ mod tests {
         log.push(EventKind::archived(why));
         log.push(trying(Some("b"), Some("0f")));
         assert_eq!(log.0.trying, None);
+    }
+
+    #[test]
+    fn a_thread_names_its_permission_request_until_a_note_says_how_that_ended() {
+        let [first, second] = [1, 2].map(PermissionId::made_at);
+        let note = |id, end| EventKind::Note {
+            text: "Codex needs your permission.".into(),
+            waits_for_you: false,
+            permission: Some(NotePermission { id, end }),
+        };
+        let mut log = Log::new();
+        log.push(note(first, None));
+        assert_eq!(log.0.permission, Some(first));
+        log.push(note(second, None));
+        log.push(note(first, Some(PermissionEnd::Over)));
+        assert_eq!(log.0.permission, Some(second), "an older one's end is late");
+        log.push(note(second, Some(PermissionEnd::Unknown)));
+        assert_eq!(log.0.permission, None);
+        log.push(note(first, None));
+        log.push(EventKind::archived(Archived::ByHand));
+        assert_eq!(log.0.permission, None);
     }
 
     #[test]
