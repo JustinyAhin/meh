@@ -48,7 +48,7 @@ export async function bundleView() {
   return `<style>${face}${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>\n`;
 }
 
-export async function bundleModel() {
+async function bundleModel() {
   const [script, style] = await Promise.all([
     esbuild.build({ ...OPTIONS, minify: true, entryPoints: [here("src/model/page.ts")], format: "iife" }),
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/model/page.css")] }),

@@ -1038,15 +1038,15 @@ test("only a new turn, a question, its answer, a reply and what a turn made move
   const { tab, scene } = await host.open("arriving");
   assert.deepEqual(await tab.run(`return ${NEWS}`), [], "nothing moves because a thread opened");
   let seq = scene.events.length;
-  const push = (kind: object, change: object = {}) =>
-    tab.run<string[]>(`meh.hear({ tell: "append", event: ${JSON.stringify({ seq: ++seq, at_ms: NOW, ...kind })}, summary: ${JSON.stringify({ ...scene.summary, ...change, seq })} });
+  const push = (kind: object) =>
+    tab.run<string[]>(`meh.hear({ tell: "append", event: ${JSON.stringify({ seq: ++seq, at_ms: NOW, ...kind })}, summary: ${JSON.stringify({ ...scene.summary, seq })} });
       await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); return ${NEWS}`);
   await tab.run("document.documentElement.style.setProperty('--pace', '20')");
   const moves = (kind: { kind: string }) => ["asked", "turn_finished"].includes(kind.kind);
   let expected = 0;
-  for (const [kind, change] of scene.then!) {
+  for (const kind of scene.then!) {
     if (moves(kind)) expected++;
-    const moving = await push(kind, change);
+    const moving = await push(kind);
     assert.equal(moving.filter((name) => name === "arrive").length, expected, JSON.stringify(kind));
     if (kind.kind === "answered") assert.equal(await tab.run("return document.querySelector('.log .asked').closest('.entry').getAnimations().length"), 1, "the answer comes in as your message");
   }

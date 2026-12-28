@@ -33,9 +33,8 @@ function show(name: string) {
   if (name === "script") return play();
   if (then) {
     const next = () => {
-      const [kind, change] = then.shift() ?? [];
+      const kind = then.shift();
       if (!kind) return clearInterval(timer);
-      Object.assign(scene.summary, change);
       push(kind);
     };
     timer = setInterval(next, slow ? 3000 : 1200);
@@ -114,8 +113,6 @@ function received(message: Posted) {
       push({ kind: "message_held", id: message.message, held: true });
       break;
     case "leaveEdit":
-      push({ kind: "message_held", id: message.message, held: false });
-      break;
     case "sendNow":
       push({ kind: "message_held", id: message.message, held: false });
       break;

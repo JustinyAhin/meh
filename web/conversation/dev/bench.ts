@@ -1,4 +1,3 @@
-import type { Page } from "../src/bridge.ts";
 import type { Event, Live, Summary } from "../src/proto.ts";
 import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
@@ -6,9 +5,9 @@ import { type Scene, names } from "./scenes.ts";
 import { looks } from "./looks.ts";
 import { many, script } from "./script.ts";
 
-type Timed = Window & typeof globalThis & { meh: Page; timed: Cost; ipc?: { postMessage(message: string): void } };
+type Timed = Window & typeof globalThis & { timed: Cost };
 
-export interface Cost {
+interface Cost {
   script: number;
   layout: number;
 }

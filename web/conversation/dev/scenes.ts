@@ -13,7 +13,7 @@ export interface Scene {
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
   workflow?: { task: string; progress: WorkflowProgress };
-  then?: [EventKind, Partial<Summary>?][];
+  then?: EventKind[];
 }
 
 export const usage: Usage = { input: 1200, output: 800, cache_read: 40_000, cache_write: 900 };
@@ -31,7 +31,7 @@ export const names: Names = {
   models: { [PROFILE]: { "claude-opus-5-5": "Opus", "claude-sonnet-5-5": "Sonnet" } },
 };
 
-export const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="260" viewBox="0 0 640 260"><rect width="640" height="260" fill="#fff"/><g fill="none" stroke="#dcdad5"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 60 130 72 210 58 290 80 370 190 450 198 530 201 610 200" fill="none" stroke="#1b7a99" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#5e5c57"><text x="50" y="24">Token refreshes per second</text><text x="50" y="240">before</text><text x="560" y="240">after</text></g></svg>`;
+const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="260" viewBox="0 0 640 260"><rect width="640" height="260" fill="#fff"/><g fill="none" stroke="#dcdad5"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 60 130 72 210 58 290 80 370 190 450 198 530 201 610 200" fill="none" stroke="#1b7a99" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#5e5c57"><text x="50" y="24">Token refreshes per second</text><text x="50" y="240">before</text><text x="560" y="240">after</text></g></svg>`;
 
 const FOLDED = `It works. The second build keeps up with live speech, and **Ctrl** isn't taken by anything else.
 
@@ -760,16 +760,16 @@ export function scenes(now: number): Record<string, Scene> {
         [1, { kind: "turn_started" }],
       ], now),
       then: [
-        [{ kind: "agent_message", id: "a1", content: text("I'll start with what breaks.") }],
-        [{ kind: "step", id: "s1", action: "read", subject: "Cargo.toml", status: "done" }],
-        [{ kind: "step", id: "s2", action: "run", subject: "cargo build", status: "running" }],
-        [{ kind: "step", id: "s2", action: "run", subject: "cargo build", status: "done", result: text("    Finished `dev` profile in 4.1s") }],
-        [{ kind: "asked", id: "q1", question: "sqlx 0.9 has no offline mode. How should CI get its query data?", choices: ["Generate it with `cargo sqlx prepare`", "Start Postgres in CI"], pick: 0 }],
-        [{ kind: "answered", id: "q1", answer: "Start Postgres in CI", device: PHONE }],
-        [{ kind: "pr_changed", pr: { ...pr, checks: "failing", status: "checks_fail" }, note: "Checks failed on #482: `test (linux)`." }],
-        [{ kind: "paused", window: "5-hour", until_ms: half, auto_resume: true, tries_again: false }],
-        [{ kind: "pr_changed", pr: { ...pr, state: "merged", status: "merged" }, note: "Merged #482." }],
-        [{ kind: "turn_finished", outcome: "finished", usage }],
+        { kind: "agent_message", id: "a1", content: text("I'll start with what breaks.") },
+        { kind: "step", id: "s1", action: "read", subject: "Cargo.toml", status: "done" },
+        { kind: "step", id: "s2", action: "run", subject: "cargo build", status: "running" },
+        { kind: "step", id: "s2", action: "run", subject: "cargo build", status: "done", result: text("    Finished `dev` profile in 4.1s") },
+        { kind: "asked", id: "q1", question: "sqlx 0.9 has no offline mode. How should CI get its query data?", choices: ["Generate it with `cargo sqlx prepare`", "Start Postgres in CI"], pick: 0 },
+        { kind: "answered", id: "q1", answer: "Start Postgres in CI", device: PHONE },
+        { kind: "pr_changed", pr: { ...pr, checks: "failing", status: "checks_fail" }, note: "Checks failed on #482: `test (linux)`." },
+        { kind: "paused", window: "5-hour", until_ms: half, auto_resume: true, tries_again: false },
+        { kind: "pr_changed", pr: { ...pr, state: "merged", status: "merged" }, note: "Merged #482." },
+        { kind: "turn_finished", outcome: "finished", usage },
       ],
     },
 

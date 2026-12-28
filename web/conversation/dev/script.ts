@@ -1,10 +1,9 @@
 import type { Event, EventKind, Live, Summary } from "../src/proto.ts";
-import { type Scene, idle, names } from "./scenes.ts";
+import { type Scene, idle, names, usage } from "./scenes.ts";
 
-export type Told = { event: EventKind } | { live: Live };
+type Told = { event: EventKind } | { live: Live };
 
 const DESK = Object.keys(names.devices)[1]!;
-const usage = { input: 1200, output: 800, cache_read: 40_000, cache_write: 900 };
 const text = (words: string) => [{ type: "text", text: words } as const];
 
 const summary = (seq: number): Summary => ({ ...idle, seq, title: "A long one" });
@@ -44,13 +43,13 @@ export function script(steps = 200): Told[] {
   return told;
 }
 
-export function many(turns: number, now: number, stepsEach = 6): Scene {
+export function many(turns: number, now: number): Scene {
   const events: Event[] = [];
-  const add = (kind: EventKind) => void events.push({ seq: events.length + 1, at_ms: now - (turns * (stepsEach + 5) - events.length) * 20_000, ...kind });
+  const add = (kind: EventKind) => void events.push({ seq: events.length + 1, at_ms: now - (turns * (6 + 5) - events.length) * 20_000, ...kind });
   for (let i = 0; i < turns; i++) {
     add({ kind: "user_message", id: `u${i}`, device: DESK, content: text(`Message ${i}: now do the same for module ${i}, and keep the tests passing.`) });
     add({ kind: "turn_started" });
-    for (let j = 0; j < stepsEach; j++) {
+    for (let j = 0; j < 6; j++) {
       const path = `src/module_${i}/part_${j}.rs`;
       add({ kind: "step", id: `s${i}/${j}`, action: j % 3 === 0 ? "read" : j % 3 === 1 ? "edit" : "run", subject: j % 3 === 2 ? `cargo test ${j}` : path, status: "done", ...(j % 3 === 1 && { files: [{ path, added: j + i, removed: j }] }), ...(j % 3 === 2 && { brief: { tests: { passed: 4, failed: 0 } }, result: text("test result: ok. 4 passed; 0 failed") }) });
     }
