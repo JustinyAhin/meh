@@ -159,6 +159,39 @@ object Drawings {
     }
 }
 
+object ProjectIcons {
+    var brought by mutableStateOf(emptyMap<String, ImageBitmap>())
+        private set
+
+    fun hear(said: JSONObject) {
+        val next = if (said.optBoolean("replace", false)) {
+            mutableMapOf()
+        } else {
+            brought.toMutableMap()
+        }
+        val removed = said.optJSONArray("removed")
+        if (removed != null) {
+            for (i in 0 until removed.length()) {
+                next.remove(removed.optString(i))
+            }
+        }
+        val added = said.optJSONObject("added")
+        if (added != null) {
+            added.keys().forEach { sum ->
+                val png = Base64.decode(added.getString(sum), Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(png, 0, png.size)?.let {
+                    next[sum] = it.asImageBitmap()
+                }
+            }
+        }
+        brought = next
+    }
+
+    fun clear() {
+        brought = emptyMap()
+    }
+}
+
 private const val UNKNOWN = "puzzle"
 private val drawings = LruCache<String, ImageBitmap>(128)
 
@@ -290,6 +323,38 @@ fun StateMark(
 @Composable
 internal fun Dot(color: Color, modifier: Modifier = Modifier) {
     Spacer(modifier.size(8.dp).background(color, CircleShape))
+}
+
+@Composable
+fun CornerSpinner(working: Boolean, size: Dp = 9.5.dp) {
+    val look = LocalLook.current
+    val moves = working && !LocalStill.current && ValueAnimator.areAnimatorsEnabled()
+    val elapsed by ringClock(moves)
+    val startAngle = if (moves) ((elapsed % 1050L) / 1050f) * 360f - 90f else -90f
+    Spacer(
+        Modifier
+            .size(size)
+            .drawBehind {
+                val strokePx = 1.75.dp.toPx()
+                val inset = strokePx / 2f
+                val arcSize = androidx.compose.ui.geometry.Size(this.size.width - strokePx, this.size.height - strokePx)
+                val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                drawCircle(
+                    color = look.text.copy(alpha = 0.24f),
+                    radius = (this.size.minDimension - strokePx) / 2f,
+                    style = Stroke(strokePx)
+                )
+                drawArc(
+                    color = look.text,
+                    startAngle = startAngle,
+                    sweepAngle = 105f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(strokePx, cap = StrokeCap.Round)
+                )
+            }
+    )
 }
 
 @Composable

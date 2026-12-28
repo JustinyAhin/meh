@@ -19,6 +19,7 @@ fn seen(remote: Option<&str>) -> SeenFolder {
         path: DIR.into(),
         repository: repository("api", remote),
         used_for: None,
+        icon: None,
     }
 }
 

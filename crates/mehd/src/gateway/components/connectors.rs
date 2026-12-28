@@ -28,6 +28,7 @@ use meh_link::{
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use icons::icon_png;
 pub use older::without_services;
 pub use requests::routes;
 pub use service_proxy::proxy_request;

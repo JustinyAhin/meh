@@ -5,6 +5,7 @@ mod first_commit;
 pub mod fixture;
 mod for_agents;
 pub mod guide;
+pub mod project_icon;
 mod pushes;
 mod relocate;
 mod shared_skills;

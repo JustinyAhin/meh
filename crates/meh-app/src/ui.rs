@@ -421,11 +421,72 @@ fn ring_mark_sized(
     .into_any_element()
 }
 
-pub fn corner_mark_in_group(
+fn corner_spinner(is_working: bool, colour: Rgba, cx: &App) -> AnyElement {
+    let reduces = cx.reduce_motion();
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let moves = is_working && !reduces;
+            let elapsed = if moves {
+                motion::ring_elapsed_ms(cx)
+            } else {
+                0
+            };
+            let radius = px(4.0);
+            let center = bounds.center();
+            let top = center - point(px(0.), radius);
+            let bottom = center + point(px(0.), radius);
+            let radii = point(radius, radius);
+            let stroke = 1.75_f32;
+            let mut track =
+                PathBuilder::stroke(px(stroke)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: stroke,
+                    line_cap: LineCap::Butt,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                }));
+            track.move_to(top);
+            track.arc_to(radii, px(0.), false, true, bottom);
+            track.arc_to(radii, px(0.), false, true, top);
+            if let Ok(path) = track.build() {
+                window.paint_path(path, colour.opacity(0.24));
+            }
+            let start = if moves {
+                ((elapsed % 1050) as f32 / 1050.0) * std::f32::consts::TAU
+                    - std::f32::consts::FRAC_PI_2
+            } else {
+                -std::f32::consts::FRAC_PI_2
+            };
+            let end = start + 1.85;
+            let r = 4.0_f32;
+            let p0 = center + point(px(r * start.cos()), px(r * start.sin()));
+            let p1 = center + point(px(r * end.cos()), px(r * end.sin()));
+            let mut arc =
+                PathBuilder::stroke(px(stroke)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: stroke,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                }));
+            arc.move_to(p0);
+            arc.arc_to(radii, px(0.), false, true, p1);
+            if let Ok(path) = arc.build() {
+                window.paint_path(path, colour);
+            }
+            if moves && !bounds.is_empty() {
+                schedule_ring_frame(33, window, cx);
+            }
+        },
+    )
+    .flex_none()
+    .size(px(10.))
+    .into_any_element()
+}
+
+pub fn corner_mark(
     state: State,
     is_working: bool,
     id: impl Into<SharedString>,
-    wave: Option<(ElementId, RingGroup)>,
     news: &News,
     look: &Look,
     cx: &App,
@@ -437,31 +498,19 @@ pub fn corner_mark_in_group(
             .bg(colour)
             .into_any_element()
     };
-    let wave = wave.map(|(id, group)| RingWave::Group(id, group));
     let mark = match state {
         State::NeedsYou => dot(look.needs_you),
         State::Failed => dot(look.failed),
         State::Unread => dot(look.news),
-        State::Working => ring_mark_sized(
-            is_working,
-            false,
-            wave,
-            look.ring,
-            RingSpec {
-                diameter: 6.4,
-                stroke: 1.25,
-                box_size: 10.,
-            },
-            cx,
-        ),
+        State::Working => corner_spinner(is_working, look.text, cx),
         State::Later => ring_mark_sized(
             false,
             true,
             None,
-            look.ring,
+            look.quiet,
             RingSpec {
-                diameter: 6.4,
-                stroke: 1.25,
+                diameter: 7.6,
+                stroke: 1.5,
                 box_size: 10.,
             },
             cx,

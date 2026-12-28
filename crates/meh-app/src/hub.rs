@@ -725,7 +725,7 @@ impl Hub {
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
-                let has_icons = is_back || matches!(news, News::Icons { .. });
+                let has_icons = settings || matches!(news, News::Icons { .. });
                 if is_back && self.shut_out.is_shut_out() {
                     self.shut_out.set(None);
                 }

@@ -53,6 +53,7 @@ kinds! {
     Notifications "notifications" Goes,
     PanelsOpened "panels_opened" Goes,
     Placed "placed" Goes,
+    ProjectIcon "project_icon" Stays,
     ProviderModels "provider_models" Goes,
     PullRequest "pr" Goes,
     PushRegistration "push_registration" Goes,

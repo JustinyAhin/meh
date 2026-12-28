@@ -481,6 +481,13 @@ impl Copies {
             .collect()
     }
 
+    pub fn cached_icon(&self, sum: &String) -> Option<Vec<u8>> {
+        self.local()
+            .items::<Icons>()
+            .get(sum)
+            .filter(|icon| sum_of(icon) == *sum)
+    }
+
     pub fn icon(&self, link: &Link, sum: String) -> Asked<Vec<u8>> {
         let (icons, asks) = (self.local().items::<Icons>(), link.clone());
         link.run(async move {

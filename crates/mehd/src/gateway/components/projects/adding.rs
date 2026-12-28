@@ -1,12 +1,13 @@
 use super::{
     ANSWERS_WITHIN, State, asks, device_was_removed, group_beside, group_of, is_a_worker, is_there,
-    put, was_removed,
+    put, store, was_removed,
 };
 use crate::{
     gateway::{
         Gateway, Keep, Result, Step,
         shared::{access::Caller, api::Words},
     },
+    icon_drawing::{Drawn, draw_png_only},
     now_ms,
 };
 use meh_link::{
@@ -17,7 +18,7 @@ use meh_link::{
         order,
         projects::{AddProject, AddProjectFrom, AddedProject},
     },
-    shared::repository_name,
+    shared::{ProjectIconOverride, repository_name},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 
@@ -75,6 +76,7 @@ struct Folder {
     project: ProjectId,
     device: DeviceId,
     seen: SeenFolder,
+    icon: Option<Drawn>,
     since_ms: u64,
 }
 
@@ -98,7 +100,22 @@ impl Folder {
             Some(remote) => group_beside(settings, remote),
             None => group_of(settings, self.device),
         };
-        put(step, self.project, repository, group)
+        put(step, self.project, repository, group)?;
+        if let Some(drawn) = &self.icon {
+            let icon = drawn.icon.clone();
+            store::set_icon(step, self.project, drawn.clone())?;
+            step.edit(|state| {
+                if let Some(project) = state.projects.get_mut(&self.project) {
+                    project.icon = Some(ProjectIconOverride {
+                        label: None,
+                        tint: None,
+                        image: Some(icon.clone()),
+                    });
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     fn add(&self, step: &mut Step, told: Option<ProjectId>) -> Result<Next> {
@@ -143,10 +160,19 @@ async fn add_folder(
     let since_ms = now_ms();
     let look = order::LookAtFolder { path }.into();
     let seen = asks::<order::LookAtFolder>(&gateway, &caller, device, None, look).await?;
+    let icon = match seen.icon.clone() {
+        Some(bytes) => meh_telemetry::blocking(move || draw_png_only(&bytes.0))
+            .await
+            .ok()
+            .flatten()
+            .map(|found| found.drawn),
+        None => None,
+    };
     let folder = Folder {
         project,
         device,
         seen,
+        icon,
         since_ms,
     };
     let mut told = None;

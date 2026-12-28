@@ -75,6 +75,9 @@ impl LocalDevice {
             WorkerCommand::ReadGuideFile(read) => {
                 answer(read, |its| self.read_guide_file(its)).await
             }
+            WorkerCommand::FindProjectIcon(find) => {
+                answer(find, |its| self.find_project_icon(its.project)).await
+            }
             WorkerCommand::SetKey(set) => {
                 answer(set, async |its| {
                     self.try_key(its.harness, its.key.0.trim()).await

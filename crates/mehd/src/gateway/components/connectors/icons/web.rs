@@ -1,10 +1,10 @@
 use super::{
-    drawing::{Drawn, Found, draw},
     page::{HEAD_ENDS, icons_named, is_short},
     whose,
 };
 use crate::{
     gateway::shared::error::{self, Error},
+    icon_drawing::{Drawn, Found, draw_raster},
     internet::{Internet, at_most},
 };
 use meh_link::address::is_usual;
@@ -166,7 +166,7 @@ impl Look<'_> {
         let Some(page) = self.get(at, Wanted::Icon).await else {
             return;
         };
-        let drawn = alone(self.working, move || draw(&page.bytes)).await;
+        let drawn = alone(self.working, move || draw_raster(&page.bytes)).await;
         let Some(found) = drawn.flatten() else {
             return;
         };

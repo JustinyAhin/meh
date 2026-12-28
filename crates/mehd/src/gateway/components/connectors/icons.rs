@@ -1,4 +1,3 @@
-mod drawing;
 mod page;
 mod web;
 
@@ -9,6 +8,7 @@ use super::{
     State,
     known::{site_of, whose},
 };
+use crate::icon_drawing::Drawn;
 use crate::{
     gateway::{
         Gateway, Keep, Result, Step, View, While,
@@ -21,16 +21,15 @@ use crate::{
     },
     now_ms,
 };
-use drawing::Drawn;
 use meh_link::{
     api::{
         News,
-        endpoint::File,
-        icons::{GetIcon, LookForIcons},
+        icons::LookForIcons,
         work::{Key, Kind},
     },
     icons::Icon,
-    shared::{self, setting::CantSet},
+    pairing::Bytes,
+    shared,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -43,7 +42,6 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const ICON_IS_GOOD_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 const LONGEST: Duration = Duration::from_secs(30);
-const PNG: &str = "image/png";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Icons {
@@ -253,17 +251,11 @@ pub async fn look_for_icons(gateway: Gateway, _: Caller, _: LookForIcons) -> Res
     Ok(())
 }
 
-pub async fn get_icon(gateway: Gateway, _: Caller, asked: GetIcon) -> Result<File> {
-    gateway.with(|core| {
-        let view = core.view();
-        let mut all = view.index().icons.iter();
-        let site = all.find(|(_, icon)| icon.sum == asked.sum);
-        let drawn = site.and_then(|(site, _)| view.mine::<State>().icons.drawn(site));
-        Ok(File {
-            mime: PNG.to_owned(),
-            bytes: drawn.ok_or(CantSet::Gone("icon"))?.png.clone(),
-        })
-    })
+pub fn icon_png(view: &View, sum: &str) -> Option<Bytes> {
+    let mut all = view.index().icons.iter();
+    let site = all.find(|(_, icon)| icon.sum == sum);
+    let drawn = site.and_then(|(site, _)| view.mine::<State>().icons.drawn(site))?;
+    Some(drawn.png.clone())
 }
 
 #[cfg(test)]

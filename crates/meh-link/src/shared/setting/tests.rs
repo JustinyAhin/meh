@@ -372,6 +372,7 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
                 icon: Some(ProjectIconOverride {
                     label: Some("si".into()),
                     tint: Some(2),
+                    image: None,
                 }),
             },
             "changed the icon of site",
@@ -409,18 +410,31 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         ProjectIconOverride {
             label: Some("!!".into()),
             tint: None,
+            image: None,
         },
         ProjectIconOverride {
             label: Some("12".into()),
             tint: None,
+            image: None,
         },
         ProjectIconOverride {
             label: Some("ABC".into()),
             tint: None,
+            image: None,
         },
         ProjectIconOverride {
             label: None,
             tint: Some(6),
+            image: None,
+        },
+        ProjectIconOverride {
+            label: None,
+            tint: None,
+            image: Some(crate::icons::Icon {
+                sum: "abc".into(),
+                fades_on_dark: false,
+                fades_on_light: false,
+            }),
         },
     ] {
         let change = Change::ProjectIcon {

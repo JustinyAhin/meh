@@ -63,7 +63,7 @@ pub struct Icons;
 
 impl Collection for Icons {
     const NAME: &'static str = "icons";
-    const MOST: Most = Most::Bytes(MB);
+    const MOST: Most = Most::Bytes(4 * MB);
 
     type Key = String;
     type Item = Vec<u8>;

@@ -26,11 +26,16 @@ use meh_client::{
 use meh_link::{
     api::{
         guide::ProjectGuide,
+        projects::{DiscoverProjectIcon, SetProjectIcon},
         settings::{Change, SetupPart},
     },
+    pairing::Bytes,
     shared::{ProjectIconOverride, Setup, Whose},
 };
 use meh_proto::id::ProjectId;
+use std::io::Read as _;
+
+const LARGEST_ICON_UPLOAD: u64 = 1024 * 1024;
 
 pub const ITS_SKILLS: &str = "a project's skills";
 pub const ITS_CONNECTORS: &str = "a project's connectors";
@@ -72,7 +77,7 @@ impl Shell {
         let read = self.guide_of(id);
         let mut page = vec![head.render()];
         page.extend(self.problems_of_project(id, cx));
-        page.push(self.project_icon_of(id, &project.icon, cx));
+        page.push(self.project_icon_of(id, &project.icon, window, cx));
         page.push(self.instructions_of(id, &read, window, cx));
         page.push(self.skills_of(id, &read, window, cx));
         page.push(self.connectors_of(id, window, cx));
@@ -87,33 +92,29 @@ impl Shell {
         &self,
         id: ProjectId,
         current_override: &Option<ProjectIconOverride>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let icons = project_icon::all(&self.hub.read(cx).index.state.projects);
-        let (label, tint) = match icons.get(&id) {
-            Some(ProjectIcon::Monogram { label, tint }) => (label.clone(), *tint),
-            _ => ("?".to_owned(), 0),
+        let hub = self.hub.read(cx);
+        let icons = project_icon::all(&hub.index.state.projects);
+        let current_icon = icons.get(&id).cloned().unwrap_or(ProjectIcon::Monogram {
+            label: "?".to_owned(),
+            tint: 0,
+            image: None,
+        });
+        let (label, tint, has_image) = match &current_icon {
+            ProjectIcon::Monogram { label, tint, image } => (label.clone(), *tint, image.is_some()),
+            ProjectIcon::Chat => ("?".to_owned(), 0, false),
         };
-        let (bg, fg) = look.project_tint(tint);
-        let preview = div()
-            .size(px(26.))
-            .rounded(px(6.))
-            .bg(bg)
-            .text_color(fg)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(if label.chars().count() == 1 {
-                px(13.)
-            } else {
-                px(11.)
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(label.clone());
+        let preview =
+            emblem::project_tile(&current_icon, px(26.), px(6.), px(13.), px(11.), hub, cx);
+        let work = self.fields.project_icons.get(&id);
+        let busy = work.and_then(|it| it.busy);
+        let message = work.and_then(|it| it.message.clone());
         let swatches = (0..PROJECT_TINT_COUNT).map(|index| {
             let (s_bg, _) = look.project_tint(index);
-            let selected = tint == index;
+            let selected = !has_image && tint == index;
             let current = current_override.clone();
             div()
                 .id(("icon-tint", index as usize))
@@ -123,13 +124,15 @@ impl Shell {
                 .size(px(20.))
                 .rounded_full()
                 .bg(s_bg)
-                .border_2()
-                .border_color(if selected { look.text } else { s_bg })
                 .cursor_pointer()
                 .ring(look.focus)
+                .border_2()
+                .border_color(if selected { look.text } else { s_bg })
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.fields.project_icons.remove(&id);
                     let mut next = current.clone().unwrap_or_default();
                     next.tint = Some(index);
+                    next.image = None;
                     shell.change(
                         Change::ProjectIcon {
                             project: id,
@@ -154,8 +157,10 @@ impl Shell {
                     &letters_value,
                     "Save",
                     move |shell, typed, _, cx| {
+                        shell.fields.project_icons.remove(&id);
                         let trimmed = typed.trim();
                         let mut next = current.clone().unwrap_or_default();
+                        next.image = None;
                         let had_custom_label = current
                             .as_ref()
                             .and_then(|it| it.label.as_deref())
@@ -175,9 +180,22 @@ impl Shell {
                 );
             }),
         );
+        let image_label = if has_image { "Replace…" } else { "Image…" };
+        let image_btn = ui::button("icon-image", image_label, Weight::Plain, cx).on_click(
+            cx.listener(move |shell, _, window, cx| {
+                shell.choose_project_icon_image(id, window, cx);
+            }),
+        );
+        let expected_for_find = current_override.clone();
+        let find_btn = ui::button("icon-find", "Find in repo", Weight::Plain, cx).on_click(
+            cx.listener(move |shell, _, _, cx| {
+                shell.discover_project_icon(id, expected_for_find.clone(), cx);
+            }),
+        );
         let reset = current_override.is_some().then(|| {
             ui::button("icon-reset", "Reset", Weight::Plain, cx).on_click(cx.listener(
                 move |shell, _, _, cx| {
+                    shell.fields.project_icons.remove(&id);
                     shell.change(
                         Change::ProjectIcon {
                             project: id,
@@ -188,18 +206,132 @@ impl Shell {
                 },
             ))
         });
-        let controls = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(div().flex().items_center().gap(px(5.)).children(swatches))
-            .child(letters)
-            .children(reset);
+        let separator = div().w(px(1.)).h(px(16.)).bg(look.line);
+        let controls = if let Some(words) = busy {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(ui::spinner(&look))
+                .child(div().text_size(px(12.)).text_color(look.quiet).child(words))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex().items_center().gap(px(5.)).children(swatches))
+                .child(letters)
+                .child(separator)
+                .child(image_btn)
+                .child(find_btn)
+                .children(reset)
+        };
+        let detail = match message {
+            Some(words) => words,
+            None if has_image => {
+                "Using an image icon. Pick a colour or Reset to switch back to letters.".to_owned()
+            }
+            None => "Shown beside this project's threads.".to_owned(),
+        };
+        let _ = window;
         let row = Row::new("Sidebar icon")
             .lead(preview)
-            .detail("Shown beside this project's threads.")
+            .detail(detail)
             .control(controls);
         section("Appearance", [row.render(cx)])
+    }
+
+    fn choose_project_icon_image(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.hub.read(cx).link.clone() else {
+            return;
+        };
+        let options = PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose icon".into()),
+        };
+        let asked = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |shell, cx| {
+            let Ok(Ok(Some(mut paths))) = asked.await else {
+                return;
+            };
+            let Some(path) = paths.pop() else {
+                return;
+            };
+            let _ = shell.update(cx, |shell, cx| {
+                let entry = shell.fields.project_icons.entry(project).or_default();
+                entry.busy = Some("Uploading…");
+                entry.message = None;
+                cx.notify();
+            });
+            let read = cx
+                .background_spawn(async move {
+                    let file = std::fs::File::open(&path)
+                        .map_err(|_| "Couldn't open that file.".to_owned())?;
+                    let mut bytes = Vec::new();
+                    file.take(LARGEST_ICON_UPLOAD + 1)
+                        .read_to_end(&mut bytes)
+                        .map_err(|_| "Couldn't read that file.".to_owned())?;
+                    if bytes.len() as u64 > LARGEST_ICON_UPLOAD {
+                        return Err("That image is too large (1 MB max).".to_owned());
+                    }
+                    Ok(bytes)
+                })
+                .await;
+            let outcome = match read {
+                Ok(bytes) => link
+                    .tell(SetProjectIcon {
+                        project,
+                        bytes: Bytes(bytes),
+                    })
+                    .await
+                    .map(|_| None)
+                    .unwrap_or_else(|why| Some(why.to_string())),
+                Err(why) => Some(why),
+            };
+            let _ = shell.update(cx, |shell, cx| {
+                let entry = shell.fields.project_icons.entry(project).or_default();
+                entry.busy = None;
+                entry.message = outcome;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn discover_project_icon(
+        &mut self,
+        project: ProjectId,
+        expected: Option<ProjectIconOverride>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.hub.read(cx).link.clone() else {
+            return;
+        };
+        let entry = self.fields.project_icons.entry(project).or_default();
+        entry.busy = Some("Looking…");
+        entry.message = None;
+        cx.notify();
+        cx.spawn(async move |shell, cx| {
+            let outcome = match link.tell(DiscoverProjectIcon { project, expected }).await {
+                Ok(found) if found.icon.is_some() || found.superseded => None,
+                Ok(_) => Some("No icon found in this repository.".to_owned()),
+                Err(why) => Some(why.to_string()),
+            };
+            let _ = shell.update(cx, |shell, cx| {
+                let entry = shell.fields.project_icons.entry(project).or_default();
+                entry.busy = None;
+                entry.message = outcome;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn problems_of_project(&self, id: ProjectId, cx: &mut Context<Self>) -> Option<AnyElement> {

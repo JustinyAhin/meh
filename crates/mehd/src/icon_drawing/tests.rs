@@ -1,14 +1,14 @@
 use super::*;
 use std::io::Write as _;
 
-pub(in super::super) const RED: [u8; 4] = [220, 40, 30, 255];
+pub(crate) const RED: [u8; 4] = [220, 40, 30, 255];
 const NOTHING: [u8; 4] = [0; 4];
 
 fn picture(width: u32, height: u32, of: impl Fn(u32, u32) -> [u8; 4]) -> RgbaImage {
     RgbaImage::from_fn(width, height, |x, y| Rgba(of(x, y)))
 }
 
-pub(in super::super) fn dot(side: u32, colour: [u8; 4]) -> RgbaImage {
+pub(crate) fn dot(side: u32, colour: [u8; 4]) -> RgbaImage {
     let quarter = side / 4;
     let is_in = move |at| (quarter..side - quarter).contains(&at);
     picture(side, side, move |x, y| match is_in(x) && is_in(y) {
@@ -28,7 +28,7 @@ fn bytes_of(picture: &RgbaImage, format: ImageFormat) -> Vec<u8> {
     bytes.into_inner()
 }
 
-pub(in super::super) fn png(picture: &RgbaImage) -> Vec<u8> {
+pub(crate) fn png(picture: &RgbaImage) -> Vec<u8> {
     bytes_of(picture, ImageFormat::Png)
 }
 
@@ -95,7 +95,7 @@ fn each_format_becomes_a_small_png() {
         ImageFormat::Jpeg,
         ImageFormat::WebP,
     ] {
-        let found = draw(&bytes_of(&red, format)).unwrap_or_else(|| panic!("{format:?}"));
+        let found = draw_raster(&bytes_of(&red, format)).unwrap_or_else(|| panic!("{format:?}"));
         let drawn = drawn_back(&found);
         assert_eq!((found.side, drawn.dimensions()), (200, (64, 64)));
         let middle = drawn.get_pixel(32, 32).0;
@@ -129,7 +129,7 @@ fn nothing_else_is_read() {
         },
     ] {
         assert!(
-            draw(&bytes).is_none(),
+            draw_raster(&bytes).is_none(),
             "{:?}",
             &bytes[..bytes.len().min(16)]
         );
@@ -140,7 +140,7 @@ fn nothing_else_is_read() {
 fn an_icon_has_to_be_of_a_sensible_size() {
     let is_drawn = |width, height| {
         let striped = picture(width, height, |x, _| if x % 2 == 0 { RED } else { NOTHING });
-        draw(&png(&striped)).is_some()
+        draw_raster(&png(&striped)).is_some()
     };
     for (width, height) in [(16, 16), (1024, 1024), (128, 64), (64, 128)] {
         assert!(is_drawn(width, height), "{width}x{height}");
@@ -159,8 +159,8 @@ fn a_file_that_says_it_is_huge_is_not_unpacked() {
         [PNG, &chunk(b"IHDR", &header), &data, &chunk(b"IEND", b"")].concat()
     };
     for side in [1025, 30_000, u32::MAX] {
-        assert!(draw(&huge(side)).is_none());
-        assert!(draw(&ico(&[(0, &huge(side))])).is_none());
+        assert!(draw_raster(&huge(side)).is_none());
+        assert!(draw_raster(&ico(&[(0, &huge(side))])).is_none());
     }
 }
 
@@ -169,7 +169,7 @@ fn a_png_without_transparency_is_read_inside_an_ico_too() {
     let solid = DynamicImage::from(picture(64, 64, |x, _| [x as u8, 40, 30, 255])).into_rgb8();
     let mut bytes = Cursor::new(vec![]);
     solid.write_to(&mut bytes, ImageFormat::Png).unwrap();
-    assert!(draw(&ico(&[(64, &bytes.into_inner())])).is_some());
+    assert!(draw_raster(&ico(&[(64, &bytes.into_inner())])).is_some());
 }
 
 #[cfg(target_os = "linux")]
@@ -192,7 +192,7 @@ fn a_file_made_to_swell_takes_little_memory() {
         ("inside", ico(&[(64, &swollen)])),
     ] {
         let before = most_so_far();
-        assert!(draw(&file).is_some(), "{what}");
+        assert!(draw_raster(&file).is_some(), "{what}");
         let took = most_so_far() - before;
         assert!(took < MOST_MEMORY * 3, "{what}: {took}");
     }
@@ -201,7 +201,7 @@ fn a_file_made_to_swell_takes_little_memory() {
 #[test]
 fn an_ico_gives_its_largest_whatever_it_holds() {
     let (small, large) = (png(&dot(16, [0, 0, 255, 255])), bitmap(48, RED));
-    let found = draw(&ico(&[(16, &small), (48, &large)])).unwrap();
+    let found = draw_raster(&ico(&[(16, &small), (48, &large)])).unwrap();
     assert_eq!(found.side, 48);
     assert_eq!(drawn_back(&found).get_pixel(4, 4).0, RED);
 }
@@ -219,9 +219,9 @@ fn a_blank_icon_is_none() {
             picture(64, 64, |x, y| if x + y < 4 { RED } else { NOTHING })
         }),
     ] {
-        assert!(draw(&png(&blank)).is_none(), "{what}");
+        assert!(draw_raster(&png(&blank)).is_none(), "{what}");
     }
-    assert!(draw(&png(&dot(64, [255; 4]))).is_some());
+    assert!(draw_raster(&png(&dot(64, [255; 4]))).is_some());
 }
 
 #[test]
@@ -244,12 +244,23 @@ fn see_through_edges_keep_their_colour_and_a_wide_one_stays_wide() {
 #[test]
 fn it_says_where_an_icon_would_vanish() {
     let fades = |colour: [u8; 4]| {
-        let icon = draw(&png(&dot(64, colour))).unwrap().drawn.icon;
+        let icon = draw_raster(&png(&dot(64, colour))).unwrap().drawn.icon;
         (icon.fades_on_dark, icon.fades_on_light)
     };
     assert_eq!(fades([24, 23, 23, 255]), (true, false));
     assert_eq!(fades([255, 255, 255, 255]), (false, true));
     assert_eq!(fades(RED), (false, false));
+
+    let opaque_dark = picture(64, 64, |x, y| {
+        if (28..36).contains(&x) && (28..36).contains(&y) {
+            [255, 255, 255, 255]
+        } else {
+            [24, 25, 28, 255]
+        }
+    });
+    let opaque_icon = draw_upload(&png(&opaque_dark)).unwrap().drawn.icon;
+    assert!(!opaque_icon.fades_on_dark);
+    assert!(!opaque_icon.fades_on_light);
 }
 
 #[test]
@@ -259,7 +270,114 @@ fn the_most_detailed_icon_still_fits() {
             .wrapping_mul(3_266_489_917);
         (mix ^ (mix >> 15)).to_le_bytes()
     };
-    let found = draw(&png(&picture(64, 64, noise))).unwrap();
+    let found = draw_raster(&png(&picture(64, 64, noise))).unwrap();
     assert!(found.drawn.png.0.len() <= MOST_DRAWN_BYTES);
     assert_eq!(drawn_back(&found).width(), DRAWN_SMALLER);
+}
+
+#[test]
+fn upload_accepts_full_colour_svg_and_larger_raster_with_clear_errors() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4" fill="#dc281e"/></svg>"##;
+    let found = draw_upload(svg).unwrap();
+    let drawn = drawn_back(&found);
+    assert_eq!(drawn.dimensions(), (64, 64));
+    let mid = drawn.get_pixel(32, 32).0;
+    assert!(mid.iter().zip(RED).all(|(a, b)| a.abs_diff(b) < 6));
+    assert!(draw_raster(svg).is_none());
+
+    let large = dot(1500, RED);
+    assert!(draw_raster(&png(&large)).is_none());
+    assert!(draw_upload(&png(&large)).is_ok());
+
+    let at_limit = dot(2048, RED);
+    assert!(draw_upload(&png(&at_limit)).is_ok());
+
+    let over_limit = picture(2049, 2049, |x, _| if x % 2 == 0 { RED } else { NOTHING });
+    assert!(
+        draw_upload(&png(&over_limit))
+            .err()
+            .unwrap()
+            .contains("too large")
+    );
+
+    let long_comment = format!(
+        "<!-- {} {} --><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#dc281e\"/></svg>",
+        "a".repeat(505),
+        "é".repeat(40)
+    );
+    assert!(draw_upload(long_comment.as_bytes()).is_ok());
+
+    assert!(
+        draw_upload(&png(&dot(8, RED)))
+            .err()
+            .unwrap()
+            .contains("too small")
+    );
+    let wide = picture(200, 64, |x, _| if x % 2 == 0 { RED } else { NOTHING });
+    assert!(
+        draw_upload(&png(&wide))
+            .err()
+            .unwrap()
+            .contains("square-ish")
+    );
+    assert!(draw_upload(b"not an image").err().unwrap().contains("PNG"));
+}
+
+#[test]
+fn svg_hardening_refuses_filters_masks_patterns_images_and_node_bombs() {
+    let filter_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><filter id="f"><feTurbulence numOctaves="100000"/></filter></defs><rect width="64" height="64" filter="url(#f)" fill="red"/></svg>"#;
+    assert!(draw_upload(filter_svg).is_err());
+
+    let mask_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><mask id="m"><rect width="64" height="64" fill="white"/></mask></defs><rect width="64" height="64" mask="url(#m)" fill="red"/></svg>"#;
+    assert!(draw_upload(mask_svg).is_err());
+
+    let pattern_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="2" fill="red"/></pattern></defs><rect width="64" height="64" fill="url(#p)"/></svg>"#;
+    assert!(draw_upload(pattern_svg).is_err());
+
+    let file_image_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><image href="/etc/passwd" width="64" height="64"/></svg>"#;
+    assert!(draw_upload(file_image_svg).is_err());
+
+    let data_image_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="blue"/><image href="data:image/png;base64,iVBORw0KGgo=" width="32" height="32"/></svg>"#;
+    assert!(draw_upload(data_image_svg).is_err());
+
+    let text_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="blue"/><text x="16" y="42" fill="white">A</text></svg>"#;
+    assert!(draw_upload(text_svg).is_err());
+
+    let dashed_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M0 0 L64 64" stroke="red" stroke-width="2" stroke-dasharray="0.0001"/></svg>"#;
+    assert!(draw_upload(dashed_svg).is_err());
+
+    let mut dense_path = String::from(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="red" d="M0 0"#,
+    );
+    for _ in 0..21_000 {
+        dense_path.push_str("L1 1");
+    }
+    dense_path.push_str(r#""/></svg>"#);
+    assert!(draw_upload(dense_path.as_bytes()).is_err());
+
+    let mut bomb = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">"#);
+    for i in 0..2100 {
+        bomb.push_str(&format!(
+            r#"<rect x="{}" y="0" width="1" height="1" fill="red"/>"#,
+            i % 64
+        ));
+    }
+    bomb.push_str("</svg>");
+    assert!(draw_upload(bomb.as_bytes()).is_err());
+
+    let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
+    gz.write_all(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="red"/></svg>"#)
+        .unwrap();
+    let svgz = gz.finish().unwrap();
+    assert!(draw_upload(&svgz).is_err());
+}
+
+#[test]
+fn draw_png_only_enforces_size_and_format() {
+    let valid = draw_upload(&png(&dot(64, RED))).unwrap().drawn.png.0;
+    assert!(draw_png_only(&valid).is_some());
+    assert!(draw_png_only(&bytes_of(&dot(64, RED), ImageFormat::Jpeg)).is_none());
+    let mut oversized = valid.clone();
+    oversized.resize(MOST_DRAWN_BYTES + 1, 0);
+    assert!(draw_png_only(&oversized).is_none());
 }

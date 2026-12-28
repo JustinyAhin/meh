@@ -1,4 +1,4 @@
-use meh_link::shared::Project;
+use meh_link::{icons::Icon, shared::Project};
 use meh_proto::id::ProjectId;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,7 +8,12 @@ pub const PROJECT_TINT_COUNT: u8 = 6;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectIcon {
-    Monogram { label: String, tint: u8 },
+    Monogram {
+        label: String,
+        tint: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<Icon>,
+    },
     Chat,
 }
 
@@ -25,7 +30,8 @@ impl ProjectIcon {
             .and_then(|it| it.tint)
             .map(|tint| tint % PROJECT_TINT_COUNT)
             .unwrap_or_else(|| tint_of(&project.name));
-        Self::Monogram { label, tint }
+        let image = project.icon.as_ref().and_then(|it| it.image.clone());
+        Self::Monogram { label, tint, image }
     }
 }
 
@@ -64,8 +70,9 @@ pub fn all(projects: &BTreeMap<ProjectId, Project>) -> BTreeMap<ProjectId, Proje
             .and_then(|it| it.tint)
             .map(|tint| tint % PROJECT_TINT_COUNT)
             .unwrap_or_else(|| tint_of(&project.name));
+        let image = project.icon.as_ref().and_then(|it| it.image.clone());
         if let Some(label) = custom_label(project) {
-            out.insert(id, ProjectIcon::Monogram { label, tint });
+            out.insert(id, ProjectIcon::Monogram { label, tint, image });
             continue;
         }
         let tokens = tokenize(&project.name);
@@ -77,7 +84,7 @@ pub fn all(projects: &BTreeMap<ProjectId, Project>) -> BTreeMap<ProjectId, Proje
             label = alt;
         }
         used.insert(label.clone());
-        out.insert(id, ProjectIcon::Monogram { label, tint });
+        out.insert(id, ProjectIcon::Monogram { label, tint, image });
     }
     out
 }
@@ -239,6 +246,7 @@ mod tests {
                 icon: Some(meh_link::shared::ProjectIconOverride {
                     label: Some("m".into()),
                     tint: Some(4),
+                    image: None,
                 }),
                 ..Project::default()
             },
@@ -249,6 +257,7 @@ mod tests {
             ProjectIcon::Monogram {
                 label: "M".into(),
                 tint: 4,
+                image: None,
             }
         );
         assert_eq!(
@@ -256,6 +265,7 @@ mod tests {
             ProjectIcon::Monogram {
                 label: "ME".into(),
                 tint: tint_of("metrics"),
+                image: None,
             }
         );
     }

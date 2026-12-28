@@ -217,7 +217,7 @@ impl LocalDevice {
         ready
     }
 
-    fn is_for_chats(&self, project: ProjectId) -> bool {
+    pub(super) fn is_for_chats(&self, project: ProjectId) -> bool {
         let state = self.state();
         let its = state.projects.get(&project);
         its.is_some_and(|project| project.is_for_chats)

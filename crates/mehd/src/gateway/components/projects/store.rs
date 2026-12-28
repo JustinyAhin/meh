@@ -1,15 +1,20 @@
 use super::State;
-use crate::gateway::{
-    Result, Step,
-    base::{
-        Tx,
-        kept::{KeptKind, keep, kept, kept_for},
+use crate::{
+    gateway::{
+        Result, Step, View,
+        base::{
+            Tx,
+            kept::{KeptKind, keep, kept, kept_for},
+        },
     },
+    icon_drawing::Drawn,
 };
+use meh_link::pairing::Bytes;
 use meh_proto::id::{DeviceId, ProjectId};
 use std::collections::BTreeMap;
 
 pub type By = BTreeMap<ProjectId, Option<DeviceId>>;
+pub type KeptIcons = BTreeMap<ProjectId, Option<Drawn>>;
 
 fn by(tx: &Tx, kind: KeptKind) -> Result<By> {
     let mut by: By = kept(tx, kind)?;
@@ -19,12 +24,47 @@ fn by(tx: &Tx, kind: KeptKind) -> Result<By> {
     Ok(by)
 }
 
+fn kept_icons(tx: &Tx) -> Result<KeptIcons> {
+    let mut all: KeptIcons = kept(tx, KeptKind::ProjectIcon)?;
+    for project in kept_for(tx, KeptKind::ProjectIcon)? {
+        all.entry(project).or_default();
+    }
+    Ok(all)
+}
+
 pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
         made_on: by(tx, KeptKind::MadeOn)?,
         brought_by: by(tx, KeptKind::BroughtBy)?,
+        icons: kept_icons(tx)?,
         ..State::default()
     })
+}
+
+pub(super) fn set_icon(step: &mut Step, project: ProjectId, drawn: Drawn) -> Result<()> {
+    keep(step.tx(), KeptKind::ProjectIcon, &project, Some(&drawn))?;
+    step.change(move |state: &mut State| {
+        state.icons.insert(project, Some(drawn));
+    });
+    Ok(())
+}
+
+pub fn icon_png(view: &View, sum: &str) -> Option<Bytes> {
+    let icons = &view.mine::<State>().icons;
+    for (id, project) in &view.index().state.projects {
+        let Some(image) = project.icon.as_ref().and_then(|it| it.image.as_ref()) else {
+            continue;
+        };
+        if image.sum != sum {
+            continue;
+        }
+        if let Some(drawn) = icons.get(id).and_then(Option::as_ref)
+            && drawn.icon.sum == sum
+        {
+            return Some(drawn.png.clone());
+        }
+    }
+    None
 }
 
 pub(super) fn was_made_on(step: &mut Step, project: ProjectId, device: DeviceId) -> Result<()> {
@@ -61,16 +101,42 @@ pub fn fit(step: &mut Step) -> Result<()> {
         those(&state.made_on, |project, _| is_gone(project)),
         those(&state.brought_by, |project, _| is_gone(project)),
     );
+    let gone_icons: Vec<ProjectId> = state
+        .icons
+        .iter()
+        .filter_map(|(&project, drawn)| {
+            if is_gone(&project) {
+                return Some(project);
+            }
+            let keep_unreadable = drawn.is_none();
+            if keep_unreadable {
+                return None;
+            }
+            let has_no_image = projects.get(&project).is_some_and(|it| {
+                it.icon
+                    .as_ref()
+                    .and_then(|icon| icon.image.as_ref())
+                    .is_none()
+            });
+            has_no_image.then_some(project)
+        })
+        .collect();
     for (kind, gone) in [(KeptKind::MadeOn, &made), (KeptKind::BroughtBy, &brought)] {
         for project in gone {
             keep(step.tx(), kind, project, None::<&DeviceId>)?;
         }
+    }
+    for project in &gone_icons {
+        keep(step.tx(), KeptKind::ProjectIcon, project, None::<&Drawn>)?;
     }
     step.change(move |state: &mut State| {
         state.made_on.retain(|project, _| !made.contains(project));
         state
             .brought_by
             .retain(|project, _| !brought.contains(project));
+        state
+            .icons
+            .retain(|project, _| !gone_icons.contains(project));
     });
     Ok(())
 }

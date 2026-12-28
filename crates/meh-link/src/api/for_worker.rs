@@ -57,6 +57,7 @@ requests! {
             path: String,
             file: String,
         } => SkillFile;
+        FindProjectIcon { project: ProjectId } => Option<Bytes>;
         SetKey { harness: Harness, key: Hidden } => FoundAccount;
         BeginAgentSignIn {
             id: u64,
@@ -164,6 +165,7 @@ impl WorkerCommand {
             | Self::ReadGuide(_)
             | Self::ReadGuidePart(_)
             | Self::ReadGuideFile(_)
+            | Self::FindProjectIcon(_)
             | Self::DebugReport(_)
             | Self::Diagnose(_)
             | Self::LookForUpdate(_)

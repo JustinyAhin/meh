@@ -10,12 +10,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{
-    activity::Asked,
-    project_icon::{self, ProjectIcon},
-    sidebar::Page,
-    words,
-};
+use meh_client::{activity::Asked, project_icon, sidebar::Page, words};
 use meh_link::{
     api::{
         projects::RemoveProject,
@@ -44,30 +39,15 @@ impl Shell {
             search.finds(&project.name, &also)
         });
         let look = look(cx);
+        let hub = self.hub.read(cx);
         let rows = projects.into_iter().enumerate().map(|(at, (id, project))| {
             let from = self.where_from(id, &project, cx);
             let tile = match icons.get(&id) {
-                Some(ProjectIcon::Monogram { label, tint }) => {
-                    let (bg, fg) = look.project_tint(*tint);
-                    let size = if label.chars().count() == 1 {
-                        px(11.)
-                    } else {
-                        px(9.5)
-                    };
-                    div()
-                        .size(px(20.))
-                        .rounded(px(5.))
-                        .bg(bg)
-                        .text_color(fg)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(size)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(label.clone())
+                Some(icon) => {
+                    crate::emblem::project_tile(icon, px(20.), px(5.), px(11.), px(9.5), hub, cx)
                         .into_any_element()
                 }
-                _ => ui::icon("folder").text_color(look.quiet).into_any_element(),
+                None => ui::icon("folder").text_color(look.quiet).into_any_element(),
             };
             let row = Row::new(project.name.clone()).lead(tile);
             let row = match (project.on_github(), &project.remote) {

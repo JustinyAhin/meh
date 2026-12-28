@@ -1,6 +1,7 @@
 mod adding;
 mod brought;
 mod guide;
+mod icons;
 mod names;
 mod offers;
 mod requests;
@@ -13,9 +14,9 @@ pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
 #[cfg(test)]
 pub use store::came_from;
-pub use store::{fit, forget_devices, load, replace_device};
+pub use store::{fit, forget_devices, icon_png, load, replace_device};
 
-use store::By;
+use store::{By, KeptIcons};
 
 use crate::gateway::{
     Gateway, GatewayError, Result, Step,
@@ -39,6 +40,7 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 pub struct State {
     made_on: By,
     brought_by: By,
+    icons: KeptIcons,
     found: BTreeMap<DeviceId, offers::Listed>,
     just_added: BTreeMap<(DeviceId, String), adding::Just>,
 }

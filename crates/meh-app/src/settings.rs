@@ -52,6 +52,12 @@ use std::{
 };
 
 #[derive(Default)]
+pub struct ProjectIconWork {
+    pub busy: Option<&'static str>,
+    pub message: Option<String>,
+}
+
+#[derive(Default)]
 pub struct Fields {
     held: BTreeMap<String, Held>,
     pub your_threads: advanced::Unsent,
@@ -61,6 +67,7 @@ pub struct Fields {
     pub activity: activity::View,
     pub connectors: connectors::State,
     pub extensions: extensions::Shown,
+    pub project_icons: BTreeMap<meh_proto::id::ProjectId, ProjectIconWork>,
     pub its_view: ItsView,
     pub in_view: InputsInView,
     pub asks_load: Option<Task<()>>,

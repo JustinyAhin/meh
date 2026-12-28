@@ -1,6 +1,6 @@
-use crate::{icons::Picture, look::look, motion, shell::Shell, ui};
+use crate::{hub::Hub, icons::Picture, look::look, motion, shell::Shell, ui};
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::project_page::Icon;
+use meh_client::{project_icon::ProjectIcon, project_page::Icon};
 
 pub const IN_A_ROW: Pixels = px(28.);
 pub const ON_ITS_OWN: Pixels = px(32.);
@@ -33,15 +33,56 @@ pub fn emblem(icon: Option<Picture>, size: Pixels, cx: &App) -> Div {
 }
 
 fn drawn(icon: &Picture, size: Pixels, cx: &App) -> Div {
+    drawn_with_radius(icon, size, corner(size), cx)
+}
+
+fn drawn_with_radius(icon: &Picture, size: Pixels, radius: Pixels, cx: &App) -> Div {
     let look = look(cx);
     let fades = icon.fades(look.dark);
     let picture = match fades {
         true => img(icon.image.clone()).size(size * INSIDE_A_TILE),
-        false => img(icon.image.clone()).size(size).rounded(corner(size)),
+        false => img(icon.image.clone()).size(size).rounded(radius),
     };
     space(size)
-        .when(fades, |tile| tile.rounded(corner(size)).bg(look.text))
+        .when(fades, |tile| tile.rounded(radius).bg(look.text))
         .child(picture)
+}
+
+pub fn project_tile(
+    icon: &ProjectIcon,
+    size: Pixels,
+    radius: Pixels,
+    single_font: Pixels,
+    pair_font: Pixels,
+    hub: &Hub,
+    cx: &App,
+) -> Div {
+    let look = look(cx);
+    match icon {
+        ProjectIcon::Monogram { label, tint, image } => {
+            if let Some(picture) = image.as_ref().and_then(|it| hub.icon_by_sum(&it.sum)) {
+                return drawn_with_radius(&picture, size, radius, cx);
+            }
+            let (bg, fg) = look.project_tint(*tint);
+            let font_size = if label.chars().count() == 1 {
+                single_font
+            } else {
+                pair_font
+            };
+            space(size)
+                .rounded(radius)
+                .bg(bg)
+                .text_color(fg)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(font_size)
+                .child(label.clone())
+        }
+        ProjectIcon::Chat => space(size).rounded(radius).bg(look.raise_2).child(
+            ui::icon("message-circle")
+                .size(size * 0.6)
+                .text_color(look.quiet),
+        ),
+    }
 }
 
 pub fn tile(glyph: &str, size: Pixels, cx: &App) -> Div {

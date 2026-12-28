@@ -156,6 +156,7 @@ enum Done {
     KeptBlock(Result<PathBuf, String>),
     Went(u64, Went),
     Attached(Option<u64>, Of, u64, Result<drafts::Arrived, String>),
+    ProjectIcon(String, Option<Vec<u8>>),
     Waited,
 }
 
@@ -368,6 +369,8 @@ struct Actor {
     look: Look,
     other_threads_open: bool,
     show_working: bool,
+    project_icons: BTreeMap<String, Vec<u8>>,
+    asking_icons: BTreeSet<String>,
     sign_ins: SignIns,
     savings: Savings,
     handed: AllHanded,
@@ -487,6 +490,8 @@ impl Actor {
             look: Look::of(Theme::System, true),
             other_threads_open: false,
             show_working: false,
+            project_icons: BTreeMap::new(),
+            asking_icons: BTreeSet::new(),
             sign_ins: SignIns::default(),
         };
         let outcomes = Outcomes {
@@ -1140,6 +1145,8 @@ impl Actor {
         self.leaves_its_gateway();
         self.forgets_older_drafts();
         self.board.forgets();
+        self.project_icons.clear();
+        self.asking_icons.clear();
         let _ = std::fs::remove_file(self.home.join("folded.json"));
         self.you.forgets();
         if self.mock.is_none()
@@ -1153,6 +1160,79 @@ impl Actor {
     fn save(&self, paired: &Paired) {
         if self.mock.is_none() {
             paired::keeps(&self.home, paired);
+        }
+    }
+
+    fn wanted_project_icon_sums(&self) -> BTreeSet<String> {
+        self.board
+            .index
+            .state
+            .projects
+            .values()
+            .filter_map(|project| {
+                project
+                    .icon
+                    .as_ref()?
+                    .image
+                    .as_ref()
+                    .map(|it| it.sum.clone())
+            })
+            .collect()
+    }
+
+    fn tell_project_icons_delta(&self, added: &BTreeMap<String, Vec<u8>>, removed: &[String]) {
+        if added.is_empty() && removed.is_empty() {
+            return;
+        }
+        let added: BTreeMap<_, _> = added
+            .iter()
+            .map(|(sum, png)| (sum.as_str(), STANDARD.encode(png)))
+            .collect();
+        self.tell(json!({
+            "heard": "project_icons",
+            "added": added,
+            "removed": removed,
+        }));
+    }
+
+    fn bring_project_icons(&mut self) {
+        let wanted = self.wanted_project_icon_sums();
+        let removed: Vec<String> = self
+            .project_icons
+            .keys()
+            .filter(|sum| !wanted.contains(*sum))
+            .cloned()
+            .collect();
+        for sum in &removed {
+            self.project_icons.remove(sum);
+        }
+        self.asking_icons.retain(|sum| wanted.contains(sum));
+
+        let mut added = BTreeMap::new();
+        for sum in &wanted {
+            if self.project_icons.contains_key(sum) {
+                continue;
+            }
+            if let Some(png) = self.copies.cached_icon(sum) {
+                self.project_icons.insert(sum.clone(), png.clone());
+                added.insert(sum.clone(), png);
+            }
+        }
+        self.tell_project_icons_delta(&added, &removed);
+
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        for sum in wanted {
+            if self.project_icons.contains_key(&sum) || !self.asking_icons.insert(sum.clone()) {
+                continue;
+            }
+            let asked = self.copies.icon(&link, sum.clone());
+            let done = self.done.clone();
+            self.runtime.spawn(async move {
+                let png = asked.await.ok();
+                let _ = done.send(Done::ProjectIcon(sum, png));
+            });
         }
     }
 
@@ -1257,6 +1337,7 @@ impl Actor {
                 self.board.connects(link);
                 if !self.shut_out.is_shut_out() {
                     self.board.recalls();
+                    self.bring_project_icons();
                     self.dirty = true;
                     self.set_standing(Standing::Connecting);
                 }
@@ -1284,6 +1365,7 @@ impl Actor {
                     self.pairing_attempt += 1;
                     if !self.board.knows_a_list() {
                         self.board.recalls();
+                        self.bring_project_icons();
                     }
                     self.tell_drafts();
                 }
@@ -1345,11 +1427,15 @@ impl Actor {
                 if is_back {
                     self.notifications.is_back(&self.board);
                     self.copies.is_back();
+                    self.asking_icons.clear();
                     self.panel.tries_pictures_again();
                     self.send_answered_early();
                     if let Some(to) = self.sign_ins.waited() {
                         self.sign_in(to);
                     }
+                }
+                if learns {
+                    self.bring_project_icons();
                 }
                 if let Some(link) = &self.board.link {
                     self.copies.keep_up(link, &self.board.index);
@@ -1516,6 +1602,17 @@ impl Actor {
                 self.html.settle(request, details);
             }
             Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
+            Done::ProjectIcon(sum, png) => {
+                self.asking_icons.remove(&sum);
+                let wanted = self.wanted_project_icon_sums();
+                if let Some(png) = png
+                    && wanted.contains(&sum)
+                {
+                    let added = BTreeMap::from([(sum.clone(), png.clone())]);
+                    self.project_icons.insert(sum, png);
+                    self.tell_project_icons_delta(&added, &[]);
+                }
+            }
             Done::Waited => self.dirty = true,
             Done::KeptBlock(Ok(path)) => {
                 self.savings.is_ready(&path);

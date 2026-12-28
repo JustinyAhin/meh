@@ -121,6 +121,8 @@ PUT    /v2/projects/{project}/folders/{device} admin    UseProjectFolder
 GET    /v2/projects/{project}/guide     read     GetProjectGuide
 GET    /v2/projects/{project}/guide/file read     GetGuideFile
 GET    /v2/projects/{project}/guide/part read     GetGuidePart
+PUT    /v2/projects/{project}/icon      admin    SetProjectIcon 2 MB
+POST   /v2/projects/{project}/icon/discover admin    DiscoverProjectIcon
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
 GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads

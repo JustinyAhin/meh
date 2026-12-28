@@ -2,21 +2,20 @@ mod pages;
 
 use crate::{
     edge::Edge,
+    emblem,
     hub::Status,
     look::look,
     names::Named as _,
     over::{Line, then},
     rows::needs_you,
     shell::{At, Shell},
-    ui::{self, Lit as _, Ring as _, RingGroup, shortcut},
+    ui::{self, Lit as _, Ring as _, shortcut},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, extensions,
-    project_icon::ProjectIcon,
-    project_name, questions,
+    compose, extensions, project_name, questions,
     sidebar::{self, Group, Marks, Page, Row, Section},
     skills, words,
 };
@@ -24,7 +23,6 @@ use meh_link::api::threads::{
     ArchiveThread, DeleteThread, DetachThread, PinThread, RenameThread, RestoreThread,
 };
 use meh_proto::{id::ThreadId, thread::State};
-use std::rc::Rc;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_FIRST: Pixels = px(4.);
@@ -161,23 +159,6 @@ impl Shell {
         let empty =
             hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
-        let is_cut_off = self.is_disconnected(cx);
-        let mut working_ids = Vec::new();
-        if !is_cut_off {
-            for section in &sections {
-                for row in &section.rows {
-                    if row.state == State::Working && row.is_working {
-                        working_ids
-                            .push(SharedString::from(format!("thread-{}", row.thread)).into());
-                    }
-                }
-            }
-        }
-        let rings = RingGroup {
-            items: Rc::new(working_ids),
-            spots: self.spots.clone(),
-            container: "threads",
-        };
         let mut list = div()
             .id("threads")
             .role(Role::Navigation)
@@ -205,7 +186,7 @@ impl Shell {
         }
         for (index, section) in sections.into_iter().enumerate() {
             let first = index == 0 && !has_pages && !empty;
-            list = list.child(self.render_section(section, first, &rings, cx));
+            list = list.child(self.render_section(section, first, cx));
         }
         let list = div()
             .relative()
@@ -322,7 +303,6 @@ impl Shell {
         &self,
         section: Section,
         is_first: bool,
-        rings: &RingGroup,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let look = look(cx);
@@ -340,12 +320,7 @@ impl Shell {
             .gap(BETWEEN)
             .mt(if is_first { ABOVE_FIRST } else { ABOVE_BLOCK })
             .children(disclosure)
-            .children(
-                section
-                    .rows
-                    .into_iter()
-                    .map(|row| self.render_row(row, rings, cx)),
-            )
+            .children(section.rows.into_iter().map(|row| self.render_row(row, cx)))
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged.thread, is_pinned, window, cx)
@@ -396,59 +371,39 @@ impl Shell {
         group: SharedString,
         grounds: (Rgba, Rgba),
         is_working: bool,
-        wave: Option<(ElementId, RingGroup)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (base_ground, hover_ground) = grounds;
         let look = look(cx);
-        let tile = match &row.project_icon {
-            ProjectIcon::Monogram { label, tint } => {
-                let (bg, fg) = look.project_tint(*tint);
-                let size = if label.chars().count() == 1 {
-                    px(10.5)
-                } else {
-                    px(9.)
-                };
-                div()
-                    .size(ICON_TILE)
-                    .rounded(px(5.))
-                    .bg(bg)
-                    .text_color(fg)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(size)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(label.clone())
-            }
-            ProjectIcon::Chat => div()
-                .size(ICON_TILE)
-                .rounded(px(5.))
-                .bg(look.raise_2)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    ui::icon("message-circle")
-                        .size(px(11.5))
-                        .text_color(look.quiet),
-                ),
-        };
-        let badge = ui::corner_mark_in_group(
+        let tile = emblem::project_tile(
+            &row.project_icon,
+            ICON_TILE,
+            px(5.),
+            px(10.5),
+            px(9.),
+            self.hub.read(cx),
+            cx,
+        );
+        let badge = ui::corner_mark(
             row.state,
             is_working,
             format!("mark-{}", row.thread),
-            wave,
             &self.news,
             &look,
             cx,
         )
         .map(|mark| {
+            let is_ring = matches!(row.state, State::Working | State::Later);
+            let (badge_size, offset) = if is_ring {
+                (px(12.5), px(-3.5))
+            } else {
+                (px(11.), px(-3.))
+            };
             div()
                 .absolute()
-                .right(px(-3.))
-                .bottom(px(-3.))
-                .size(px(11.))
+                .right(offset)
+                .bottom(offset)
+                .size(badge_size)
                 .rounded_full()
                 .bg(base_ground)
                 .group_hover(group, move |style| style.bg(hover_ground))
@@ -468,7 +423,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_row(&self, row: Row, rings: &RingGroup, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
@@ -489,8 +444,6 @@ impl Shell {
         let own = id.clone();
         let is_cut_off = self.is_disconnected(cx);
         let is_working = row.is_working && !is_cut_off;
-        let wave =
-            (row.state == State::Working && is_working).then(|| (id.clone().into(), rings.clone()));
         let has_menu = self.has_menu_of(thread);
         let base_ground = if selected {
             look.pick
@@ -505,7 +458,6 @@ impl Shell {
             group.clone(),
             (base_ground, hover_ground),
             is_working,
-            wave,
             cx,
         );
         let subthreads = (row.active_subthreads > 0).then(|| {
@@ -513,7 +465,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(ui::icon("git-branch").size(px(11.)).text_color(look.faint))
+                .child(ui::icon("network").size(px(11.)).text_color(look.faint))
                 .child(row.active_subthreads.to_string())
         });
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());

@@ -40,6 +40,10 @@ impl Hub {
         self.icons.here.get(&icon.sum).cloned()
     }
 
+    pub fn icon_by_sum(&self, sum: &str) -> Option<Picture> {
+        self.icons.here.get(sum).cloned()
+    }
+
     pub fn look_for_icons(&mut self, cx: &mut Context<Self>) {
         self.board.says(LookForIcons {});
         self.bring_icons(cx);
@@ -49,7 +53,13 @@ impl Hub {
         let Some(link) = self.link.clone() else {
             return;
         };
-        let icons = self.index.icons.values();
+        let project_icons = self
+            .index
+            .state
+            .projects
+            .values()
+            .filter_map(|project| project.icon.as_ref()?.image.as_ref());
+        let icons = self.index.icons.values().chain(project_icons);
         let wanted: HashMap<_, _> = icons.map(|it| (it.sum.clone(), it.clone())).collect();
         let gone = self
             .icons

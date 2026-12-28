@@ -18,6 +18,9 @@ struct ProjectIconInfo: Codable, Hashable, Sendable {
     let kind: String
     let label: String?
     let tint: Int?
+    let imageSum: String?
+    let fadesOnDark: Bool?
+    let fadesOnLight: Bool?
 }
 
 struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
@@ -957,12 +960,14 @@ final class Gateway {
             trouble = said["text"] as? String
         case "skills": skillsHeard += 1
         case "drawings": Drawings.shared.hear(said)
+        case "project_icons": ProjectIcons.shared.hear(said)
         case "speech_model": speech.hear(model: said)
         case "speech": speech.hear(said)
         case "answered":
             if let thread = said["thread"] as? String { answered.insert(thread) }
         case "left_gateway":
             leavesItsGateway()
+            ProjectIcons.shared.clear()
             UserDefaults.standard.removeObject(forKey: NewThreadScreen.lastProject)
             PushRegistration.shared.clearGatewayCache()
             Notifications.shared.clearAll()

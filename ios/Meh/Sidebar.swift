@@ -50,7 +50,6 @@ struct Sidebar: View {
     @FocusState private var searching: Bool
     @State private var found: [FoundGroup] = []
     @State private var showsReachability = false
-    @State private var visibleRows: Set<String> = []
     @State private var visibleFound: Set<String> = []
     @AppStorage("other_threads_open") private var otherThreadsOpen = false
     @Environment(Gateway.self) private var gateway
@@ -88,16 +87,6 @@ struct Sidebar: View {
     private var fieldGround: Color { look.isDark ? look.raise : look.ink }
     private var barHeight: CGFloat { TalkSize.besideOthers.holding(scale).height }
 
-    private var activeRings: [String] {
-        var ids: [String] = []
-        for section in gateway.sections {
-            for row in section.rows where row.state == .working && row.working && visibleRows.contains(row.thread) {
-                if !ids.contains(row.thread) { ids.append(row.thread) }
-            }
-        }
-        return ids
-    }
-
     private func foundKey(_ group: String, _ id: Int) -> String { "\(group):\(id)" }
 
     private var activeFoundRings: [String] {
@@ -112,7 +101,6 @@ struct Sidebar: View {
     }
 
     var body: some View {
-        let rings = activeRings
         let foundRings = activeFoundRings
         VStack(spacing: 0) {
             head
@@ -137,7 +125,7 @@ struct Sidebar: View {
                             if index > 0 || !gateway.pinnedPages.isEmpty {
                                 Color.clear.frame(height: Size.aboveBlock)
                             }
-                            rows(of: section, rings: rings)
+                            rows(of: section)
                         }
                         if gateway.hasView && gateway.sections.isEmpty && gateway.pinnedPages.isEmpty {
                             emptyState
@@ -167,7 +155,6 @@ struct Sidebar: View {
         .ignoresSafeArea(isLooking ? [] : .keyboard, edges: .bottom)
         .task(id: Asks(typed: looking, isOnline: gateway.standing == .online)) { await search() }
         .onChange(of: gateway.found) { _, heard in show(heard) }
-        .onChange(of: gateway.sections) { _, sections in pruneVisible(in: sections) }
         .onChange(of: found) { _, groups in pruneVisibleFound(in: groups) }
         .onChange(of: isLooking) {
             if isLooking {
@@ -218,11 +205,6 @@ struct Sidebar: View {
         }
     }
 
-    private func pruneVisible(in sections: [SidebarSection]) {
-        let alive = Set(sections.flatMap(\.rows).map(\.thread))
-        visibleRows.formIntersection(alive)
-    }
-
     private func pruneVisibleFound(in groups: [FoundGroup]) {
         let alive = Set(groups.flatMap { group in group.found.map { foundKey(group.name, $0.id) } })
         visibleFound.formIntersection(alive)
@@ -234,8 +216,7 @@ struct Sidebar: View {
     }
 
     @ViewBuilder
-    private func rows(of section: SidebarSection, rings: [String]) -> some View {
-        let turnCount = max(rings.count, 1)
+    private func rows(of section: SidebarSection) -> some View {
         let selected = selectedThread
         if section.group == "other" {
             let isFolded = section.folded ?? true
@@ -261,21 +242,11 @@ struct Sidebar: View {
             .named(section.name)
         }
         ForEach(section.rows) { row in
-            let turnIndex = rings.firstIndex(of: row.thread) ?? 0
             RowView(
                 row: row,
-                isOpen: selected == row.thread,
-                turnIndex: turnIndex,
-                turnCount: turnCount
+                isOpen: selected == row.thread
             ) {
                 go(.thread(row.thread))
-            }
-            .onScrollVisibilityChange(threshold: 0.25) { visible in
-                if visible {
-                    visibleRows.insert(row.thread)
-                } else {
-                    visibleRows.remove(row.thread)
-                }
             }
         }
     }
@@ -763,8 +734,6 @@ private struct ProjectTile: View {
     let state: RowState
     let working: Bool
     let isOpen: Bool
-    let turnIndex: Int
-    let turnCount: Int
     @Environment(\.look) private var look
 
     private var cutout: Color { isOpen ? look.pick : look.rail }
@@ -773,20 +742,30 @@ private struct ProjectTile: View {
         ZStack(alignment: .bottomTrailing) {
             tile
             if state != .quiet {
+                let isRing = state == .working || state == .later
+                let badgeSize: CGFloat = isRing ? 14 : 13
+                let offset: CGFloat = isRing ? 3.5 : 3
                 ZStack {
                     Circle()
                         .fill(cutout)
-                        .frame(width: 13, height: 13)
-                    StateMark(
-                        state: state,
-                        working: working,
-                        turnIndex: turnIndex,
-                        turnCount: turnCount,
-                        boxSize: 10
-                    )
-                    .scaleEffect(0.85)
+                        .frame(width: badgeSize, height: badgeSize)
+                    if state == .working {
+                        CornerSpinner(working: working, size: 9.5)
+                    } else if state == .later {
+                        Circle()
+                            .stroke(look.quiet, style: StrokeStyle(lineWidth: 1.5, dash: [2.0, 2.0]))
+                            .frame(width: 9, height: 9)
+                            .opacity(0.85)
+                    } else {
+                        StateMark(
+                            state: state,
+                            working: working,
+                            boxSize: 10
+                        )
+                        .scaleEffect(0.85)
+                    }
                 }
-                .offset(x: 3, y: 3)
+                .offset(x: offset, y: offset)
             }
         }
         .frame(width: Size.projectTile, height: Size.projectTile)
@@ -795,15 +774,37 @@ private struct ProjectTile: View {
     @ViewBuilder
     private var tile: some View {
         if let icon, icon.kind == "monogram", let label = icon.label {
-            let tint = look.projectTint(icon.tint ?? 0)
-            RoundedRectangle(cornerRadius: 6)
-                .fill(tint.bg)
-                .overlay {
-                    Text(label)
-                        .font(.sans(label.count == 1 ? 12 : 10.5, .semibold))
-                        .foregroundStyle(tint.fg)
-                        .lineLimit(1)
+            if let sum = icon.imageSum, let uiImage = ProjectIcons.shared.image(sum) {
+                let fades = look.isDark ? (icon.fadesOnDark ?? false) : (icon.fadesOnLight ?? false)
+                if fades {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(look.text)
+                        .overlay {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: Size.projectTile * 0.72, height: Size.projectTile * 0.72)
+                        }
+                } else {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: Size.projectTile, height: Size.projectTile)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
+            } else {
+                let tint = look.projectTint(icon.tint ?? 0)
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(tint.bg)
+                    .overlay {
+                        Text(label)
+                            .font(.sans(label.count == 1 ? 12 : 10.5, .semibold))
+                            .foregroundStyle(tint.fg)
+                            .lineLimit(1)
+                    }
+            }
         } else {
             RoundedRectangle(cornerRadius: 6)
                 .fill(look.raise2)
@@ -818,8 +819,6 @@ private struct ProjectTile: View {
 private struct RowView: View {
     let row: SidebarRow
     let isOpen: Bool
-    let turnIndex: Int
-    let turnCount: Int
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -839,9 +838,7 @@ private struct RowView: View {
                     icon: row.projectIcon,
                     state: row.state,
                     working: row.working,
-                    isOpen: isOpen,
-                    turnIndex: turnIndex,
-                    turnCount: turnCount
+                    isOpen: isOpen
                 )
                 .padding(.top, isTwoLine ? 2 : 0)
                 VStack(alignment: .leading, spacing: 2) {
@@ -855,7 +852,7 @@ private struct RowView: View {
                             HStack(spacing: 5) {
                                 if subthreads > 0 {
                                     HStack(spacing: 2) {
-                                        Icon(name: "git-branch", size: 12)
+                                        Icon(name: "network", size: 12)
                                             .foregroundStyle(look.faint)
                                         Beside(words: "\(subthreads)")
                                     }

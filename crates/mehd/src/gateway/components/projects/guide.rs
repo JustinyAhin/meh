@@ -14,7 +14,7 @@ use meh_proto::id::{DeviceId, ProjectId};
 
 const MOST_ASKED: usize = 3;
 
-fn who_have_it(index: &Index, project: ProjectId) -> Result<(Vec<DeviceId>, DeviceId)> {
+pub(super) fn who_have_it(index: &Index, project: ProjectId) -> Result<(Vec<DeviceId>, DeviceId)> {
     let have_it = index.workers.iter();
     let mut have_it = have_it
         .filter(|(_, info)| info.projects.has.contains(&project))

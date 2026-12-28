@@ -2,6 +2,7 @@ package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,10 +20,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -60,25 +64,6 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
     val fieldGround = if (look.isDark) look.raise else look.ink
     val barHeight = TalkSize.besideOthers.height
     val requester = remember { FocusRequester() }
-
-    val visibleWorking by remember(threadSections) {
-        derivedStateOf {
-            val visibleKeys = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
-            val ordered = mutableListOf<String>()
-            for (section in threadSections) {
-                val sid = section.str("id")
-                for (row in section.rows("rows")) {
-                    val thread = row.str("thread")
-                    if (row.str("state") == "working" && row.bool("working") &&
-                        visibleKeys.contains("row:$sid:$thread") && !ordered.contains(thread)
-                    ) {
-                        ordered.add(thread)
-                    }
-                }
-            }
-            ordered
-        }
-    }
 
     val visibleFoundWorking by remember(groups) {
         derivedStateOf {
@@ -178,10 +163,8 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                     items(section.rows("rows"), key = { "row:$sid:" + it.str("thread") }) { row ->
                         val thread = row.str("thread")
                         val place = Place.Thread(thread)
-                        val turnIndex = visibleWorking.indexOf(thread).coerceAtLeast(0)
-                        val turnCount = visibleWorking.size.coerceAtLeast(1)
                         ThreadRow(
-                            gateway, acts, row, selectedThread == thread, turnIndex, turnCount
+                            gateway, acts, row, selectedThread == thread
                         ) { go(place) }
                     }
                 }
@@ -403,27 +386,51 @@ private fun ProjectTile(
     icon: JSONObject?,
     state: String,
     working: Boolean,
-    active: Boolean,
-    turnIndex: Int,
-    turnCount: Int
+    active: Boolean
 ) {
     val look = LocalLook.current
     val cutout = if (active) look.pick else look.rail
     val shape = RoundedCornerShape(6.dp)
     Box(Modifier.size(Size.projectTile)) {
         if (icon != null && icon.str("kind") == "monogram" && icon.str("label").isNotEmpty()) {
-            val label = icon.str("label")
-            val (bg, fg) = look.projectTint(icon.optInt("tint", 0))
-            Box(
-                Modifier.fillMaxSize().background(bg, shape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label,
-                    color = fg,
-                    style = Type.sans(if (label.length == 1) 12.sp else 10.5.sp, FontWeight.SemiBold),
-                    maxLines = 1
-                )
+            val imageSum = icon.str("image_sum")
+            val bitmap = imageSum.takeIf { it.isNotEmpty() }?.let { ProjectIcons.brought[it] }
+            if (bitmap != null) {
+                val fades = if (look.isDark) icon.bool("fades_on_dark") else icon.bool("fades_on_light")
+                if (fades) {
+                    Box(
+                        Modifier.fillMaxSize().background(look.text, shape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(Size.projectTile * 0.72f)
+                        )
+                    }
+                } else {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(shape)
+                    )
+                }
+            } else {
+                val label = icon.str("label")
+                val (bg, fg) = look.projectTint(icon.optInt("tint", 0))
+                Box(
+                    Modifier.fillMaxSize().background(bg, shape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        color = fg,
+                        style = Type.sans(if (label.length == 1) 12.sp else 10.5.sp, FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
             }
         } else {
             Box(
@@ -434,16 +441,40 @@ private fun ProjectTile(
             }
         }
         if (state != "quiet") {
+            val isRing = state == "working" || state == "later"
+            val badgeSize = if (isRing) 14.dp else 13.dp
+            val offset = if (isRing) 3.5.dp else 3.dp
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = 3.dp, y = 3.dp)
-                    .size(13.dp)
+                    .offset(x = offset, y = offset)
+                    .size(badgeSize)
                     .background(cutout, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Box(Modifier.graphicsLayer { scaleX = 0.85f; scaleY = 0.85f }) {
-                    StateMark(state, working, turnIndex, turnCount, 10.dp)
+                when (state) {
+                    "working" -> CornerSpinner(working, 9.5.dp)
+                    "later" -> Spacer(
+                        Modifier
+                            .size(9.dp)
+                            .graphicsLayer { alpha = 0.85f }
+                            .drawBehind {
+                                val strokePx = 1.5.dp.toPx()
+                                drawCircle(
+                                    color = look.quiet,
+                                    radius = (size.minDimension - strokePx) / 2f,
+                                    style = Stroke(
+                                        width = strokePx,
+                                        pathEffect = PathEffect.dashPathEffect(
+                                            floatArrayOf(2.dp.toPx(), 2.dp.toPx())
+                                        )
+                                    )
+                                )
+                            }
+                    )
+                    else -> Box(Modifier.graphicsLayer { scaleX = 0.85f; scaleY = 0.85f }) {
+                        StateMark(state, working, boxSize = 10.dp)
+                    }
                 }
             }
         }
@@ -456,8 +487,6 @@ private fun ThreadRow(
     acts: Acts,
     row: JSONObject,
     active: Boolean,
-    turnIndex: Int,
-    turnCount: Int,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
@@ -496,7 +525,7 @@ private fun ThreadRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(Modifier.padding(top = if (isTwoLine) 2.dp else 0.dp)) {
-                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active, turnIndex, turnCount)
+                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
@@ -522,7 +551,7 @@ private fun ThreadRow(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon("git-branch", 12.dp, look.faint)
+                                    Icon("network", 12.dp, look.faint)
                                     Beside(subthreads.toString(), Modifier)
                                 }
                             }

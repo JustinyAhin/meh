@@ -255,11 +255,19 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                 .into_iter()
                 .map(|row| {
                     let project_icon = match row.project_icon {
-                        ProjectIcon::Monogram { label, tint } => json!({
-                            "kind": "monogram",
-                            "label": label,
-                            "tint": tint,
-                        }),
+                        ProjectIcon::Monogram { label, tint, image } => {
+                            let mut obj = json!({
+                                "kind": "monogram",
+                                "label": label,
+                                "tint": tint,
+                            });
+                            if let Some(image) = image {
+                                obj["image_sum"] = json!(image.sum);
+                                obj["fades_on_dark"] = json!(image.fades_on_dark);
+                                obj["fades_on_light"] = json!(image.fades_on_light);
+                            }
+                            obj
+                        }
                         ProjectIcon::Chat => json!({
                             "kind": "chat",
                         }),

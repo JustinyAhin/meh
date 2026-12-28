@@ -1,7 +1,5 @@
-use super::{
-    super::drawing::tests::{self as pictures, RED, dot},
-    *,
-};
+use super::*;
+use crate::icon_drawing::tests::{self as pictures, RED, dot};
 use axum::{
     Router,
     body::Body,

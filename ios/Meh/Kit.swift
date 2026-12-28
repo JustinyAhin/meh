@@ -265,6 +265,38 @@ final class Drawings {
     }
 }
 
+@MainActor @Observable
+final class ProjectIcons {
+    static let shared = ProjectIcons()
+    private var brought: [String: UIImage] = [:]
+
+    func hear(_ said: [String: Any]) {
+        if said["replace"] as? Bool == true {
+            brought = [:]
+        }
+        if let removed = said["removed"] as? [String] {
+            for sum in removed {
+                brought.removeValue(forKey: sum)
+            }
+        }
+        if let added = said["added"] as? [String: String] {
+            for (sum, encoded) in added {
+                if let data = Data(base64Encoded: encoded), let image = UIImage(data: data) {
+                    brought[sum] = image
+                }
+            }
+        }
+    }
+
+    func clear() {
+        brought = [:]
+    }
+
+    func image(_ sum: String) -> UIImage? {
+        brought[sum]
+    }
+}
+
 struct Icon: View {
     let name: String
     var size: CGFloat = Size.icon
@@ -374,6 +406,45 @@ struct StateMark: View {
 
     private func dot(_ colour: Color) -> some View {
         Circle().fill(colour).frame(width: 8, height: 8)
+    }
+}
+
+struct CornerSpinner: View {
+    let working: Bool
+    var size: CGFloat = 9.5
+    @Environment(\.look) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOutOfSight) private var isOutOfSight
+
+    private var moves: Bool {
+        working && !isOutOfSight && !reduceMotion && !Motion.still
+    }
+
+    var body: some View {
+        Group {
+            if moves {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let elapsed = max((context.date.timeIntervalSinceReferenceDate - Motion.ringEpoch) * 1000, 0)
+                    let degrees = (elapsed.truncatingRemainder(dividingBy: 1050) / 1050) * 360
+                    arc(degrees: degrees)
+                }
+            } else {
+                arc(degrees: 0)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private func arc(degrees: Double) -> some View {
+        ZStack {
+            Circle()
+                .stroke(look.text.opacity(0.24), lineWidth: 1.75)
+            Circle()
+                .trim(from: 0, to: 0.29)
+                .stroke(look.text, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+                .rotationEffect(.degrees(degrees - 90))
+        }
     }
 }
 

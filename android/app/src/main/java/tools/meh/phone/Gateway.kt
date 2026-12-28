@@ -523,6 +523,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "left_gateway" -> {
                 clearGatewayState()
+                ProjectIcons.clear()
                 preferences.edit { remove("lastProject") }
                 java.io.File(context.cacheDir, "copies").deleteRecursively()
                 gatewayEpoch++
@@ -557,6 +558,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "skills" -> skillsHeard++
             "drawings" -> Drawings.hear(event)
+            "project_icons" -> ProjectIcons.hear(event)
             "page" -> runPages[event.str("of")]?.invoke(event.str("js"))
             "reload_page" -> {
                 val of = event.str("of")

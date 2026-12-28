@@ -274,6 +274,9 @@ fn known_one(habitat: HabitatKind) -> Result<HabitatKind, CantSet> {
 fn normalize_icon_override(
     raw: &ProjectIconOverride,
 ) -> Result<Option<ProjectIconOverride>, CantSet> {
+    if raw.image.is_some() {
+        return Err(CantSet::because("upload project icons directly"));
+    }
     let label = match &raw.label {
         Some(text) => {
             let trimmed = text.trim();
@@ -300,6 +303,7 @@ fn normalize_icon_override(
     let next = ProjectIconOverride {
         label,
         tint: raw.tint,
+        image: None,
     };
     Ok((!next.is_empty()).then_some(next))
 }

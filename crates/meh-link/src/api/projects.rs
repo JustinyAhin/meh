@@ -2,9 +2,13 @@ use super::{
     Unstarted,
     endpoint::{Means, endpoint},
 };
-use crate::shared::{
-    State,
-    setting::{CantSet, Setting},
+use crate::{
+    icons::Icon,
+    pairing::Bytes,
+    shared::{
+        ProjectIconOverride, State,
+        setting::{CantSet, Setting},
+    },
 };
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
@@ -162,6 +166,34 @@ pub struct RemoveProject {
 }
 
 endpoint!(RemoveProject: DELETE "/v2/projects/{project}" (project), Admin => ());
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetProjectIcon {
+    pub project: ProjectId,
+    pub bytes: Bytes,
+}
+
+endpoint!(SetProjectIcon: PUT "/v2/projects/{project}/icon" (project), Admin => Icon {
+    const MOST: usize = 2 * 1024 * 1024;
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoverProjectIcon {
+    pub project: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<ProjectIconOverride>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredProjectIcon {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
+}
+
+endpoint!(DiscoverProjectIcon:
+    POST "/v2/projects/{project}/icon/discover" (project), Admin => DiscoveredProjectIcon);
 
 impl Setting for RemoveProject {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {

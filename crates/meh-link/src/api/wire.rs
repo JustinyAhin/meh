@@ -132,6 +132,7 @@ fn worker_commands() -> Vec<Value> {
         json!({"do": "update_agent", "harness": "codex"}),
         json!({"do": "models", "profile": T}),
         json!({"do": "skills", "profile": T, "project": T, "thread": T}),
+        json!({"do": "find_project_icon", "project": T}),
         json!({"do": "set_key", "harness": "codex", "key": "k"}),
         json!({"do": "begin_agent_sign_in", "id": 1, "harness": "codex", "profile": T, "habitat": "sandbox"}),
         json!({"do": "who_signed_in", "id": 1}),

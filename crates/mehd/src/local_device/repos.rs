@@ -17,6 +17,7 @@ use meh_link::{
         FoundRepository, KnownProject, SeenFolder,
         projects::{FailedSetup, ProjectFolder},
     },
+    pairing::Bytes,
     shared::same_remote,
 };
 use meh_proto::id::{ProjectId, ThreadId};
@@ -559,6 +560,7 @@ impl LocalDevice {
                     is_folder: true,
                 },
                 used_for: Some(id),
+                icon: None,
             });
         }
         let looking = meh_telemetry::blocking(move || {
@@ -570,10 +572,28 @@ impl LocalDevice {
         self.refuse_files_without_a_commit(&top).await?;
         let name = top.file_name().unwrap_or(top.as_os_str());
         let name = name.to_string_lossy().into_owned();
-        let held = self.0.held.lock().unwrap();
-        let is_live = |id: &ProjectId| held.settings.state().projects.contains_key(id);
-        let mut checkouts = held.checkouts.all().iter();
-        let used_for = checkouts.find(|(id, path)| **path == top && is_live(id));
+        let used_for = {
+            let held = self.0.held.lock().unwrap();
+            let is_live = |id: &ProjectId| held.settings.state().projects.contains_key(id);
+            let mut checkouts = held.checkouts.all().iter();
+            checkouts
+                .find(|(id, path)| **path == top && is_live(id))
+                .map(|(id, _)| *id)
+        };
+        let icon = if used_for.is_none() {
+            let at = top.clone();
+            let scan = meh_telemetry::blocking(move || {
+                repository::project_icon::find_in_repo(&at, std::time::Duration::from_secs(2))
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(2), scan)
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .flatten()
+                .map(|drawn| drawn.png)
+        } else {
+            None
+        };
         Ok(SeenFolder {
             path: top.display().to_string(),
             repository: KnownProject {
@@ -582,7 +602,33 @@ impl LocalDevice {
                 is_for_chats: false,
                 is_folder: false,
             },
-            used_for: used_for.map(|(id, _)| *id),
+            used_for,
+            icon,
         })
+    }
+
+    pub(in crate::local_device) async fn find_project_icon(
+        &self,
+        project: ProjectId,
+    ) -> Result<Option<Bytes>, String> {
+        if self.is_for_chats(project) {
+            return Ok(None);
+        }
+        let path = if self.is_folder(project) {
+            self.known_checkout(project)?
+        } else {
+            self.find_checkout(project).await?
+        };
+        let Some(path) = path else {
+            return Err("that project isn't on this device".to_owned());
+        };
+        let scan = meh_telemetry::blocking(move || {
+            repository::project_icon::find_in_repo(&path, std::time::Duration::from_secs(4))
+        });
+        let found = match tokio::time::timeout(std::time::Duration::from_secs(5), scan).await {
+            Ok(result) => result.map_err(error_string)?,
+            Err(_) => None,
+        };
+        Ok(found.map(|drawn| drawn.png))
     }
 }

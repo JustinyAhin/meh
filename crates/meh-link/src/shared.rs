@@ -571,11 +571,13 @@ pub struct ProjectIconOverride {
     pub label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tint: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<crate::icons::Icon>,
 }
 
 impl ProjectIconOverride {
     pub fn is_empty(&self) -> bool {
-        self.label.is_none() && self.tint.is_none()
+        self.label.is_none() && self.tint.is_none() && self.image.is_none()
     }
 }
 

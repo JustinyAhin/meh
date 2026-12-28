@@ -30,6 +30,7 @@ pub mod home;
 mod host_environment;
 mod http_response;
 mod http_stream;
+mod icon_drawing;
 mod incoming_file;
 pub mod install;
 pub mod internet;

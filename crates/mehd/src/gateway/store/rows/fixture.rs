@@ -157,6 +157,15 @@ fn settings(db: &Connection, its: &Those) {
     );
     let project = Project {
         name: its.named("api"),
+        icon: Some(meh_link::shared::ProjectIconOverride {
+            label: None,
+            tint: None,
+            image: Some(meh_link::icons::Icon {
+                sum: "a".into(),
+                fades_on_dark: false,
+                fades_on_light: false,
+            }),
+        }),
         ..Project::default()
     };
     let profile = Profile {
@@ -435,6 +444,11 @@ fn kept(db: &Connection, its: &Those) {
             KeptKind::Placed,
             thread.to_string(),
             json!({"on": device, "at_ms": now, "parent": thread}),
+        ),
+        (
+            KeptKind::ProjectIcon,
+            project.to_string(),
+            json!({"png": "aGk=", "icon": {"sum": "a", "fades_on_dark": false, "fades_on_light": false}}),
         ),
         (
             KeptKind::PullRequest,

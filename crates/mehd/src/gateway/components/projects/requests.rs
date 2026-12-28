@@ -1,6 +1,7 @@
 use super::{
     adding::add_project,
     guide::{get_guide, get_guide_file, get_guide_part},
+    icons::{discover_project_icon, set_project_icon},
     starting::start_project,
 };
 use crate::gateway::shared::{
@@ -25,6 +26,8 @@ pub fn routes() -> Routes {
         .on(get_guide_part)
         .on(get_guide_file)
         .relay::<UseProjectFolder, _>()
+        .on(set_project_icon)
+        .on(discover_project_icon)
         .on(set::<RemoveProject>)
 }
 

@@ -6,6 +6,7 @@ pub mod errands;
 pub mod fit;
 pub mod follow;
 pub mod for_agents;
+mod icons;
 mod lending;
 pub mod news;
 pub mod notifications;

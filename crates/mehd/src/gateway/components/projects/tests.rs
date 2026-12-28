@@ -1,5 +1,6 @@
 mod adding;
 mod brought;
+mod icons;
 mod offers;
 
 use super::*;
