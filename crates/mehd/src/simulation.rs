@@ -66,7 +66,7 @@ struct FakeRuntimeState {
 }
 
 #[derive(Clone, Default)]
-struct FakeAgentRuntime(Arc<Mutex<FakeRuntimeState>>);
+pub(crate) struct FakeAgentRuntime(Arc<Mutex<FakeRuntimeState>>);
 
 struct FakeSession {
     thread: ThreadId,
@@ -79,7 +79,7 @@ fn turn_ends(end: TurnEnd) -> EventKind {
 }
 
 impl FakeAgentRuntime {
-    fn led() -> Self {
+    pub(crate) fn led() -> Self {
         let runtime = Self::default();
         runtime.is_led(true);
         runtime
@@ -111,7 +111,7 @@ impl FakeAgentRuntime {
         );
     }
 
-    fn finish(&self, thread: ThreadId, title: &str) {
+    pub(crate) fn finish(&self, thread: ThreadId, title: &str) {
         let said = EventKind::AgentMessage {
             id: MessageId::made_at(now_ms()),
             content: vec![Block::text(format!("result of {title}"))],
@@ -141,7 +141,7 @@ impl FakeAgentRuntime {
         self.0.lock().unwrap().cant_start = cant_start;
     }
 
-    fn delivered_to(&self, thread: ThreadId) -> Vec<String> {
+    pub(crate) fn delivered_to(&self, thread: ThreadId) -> Vec<String> {
         let state = self.0.lock().unwrap();
         let its = state
             .delivered

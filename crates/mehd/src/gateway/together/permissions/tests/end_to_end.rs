@@ -1,0 +1,238 @@
+use super::*;
+use crate::{
+    gateway_client::GatewayClient,
+    home::Home,
+    local_device::LocalDevice,
+    simulation::FakeAgentRuntime,
+    store::Store,
+    worker::{NewThread, Worker as ThreadWorker},
+};
+use meh_link::api::Ask;
+use meh_proto::{
+    content::Block,
+    event::{EventKind, ModelChoice, NotePermission},
+    thread::Needs,
+};
+use std::sync::Arc;
+use tokio::{
+    sync::Notify,
+    task::{JoinHandle, JoinSet},
+};
+
+const NEW_NAME: &str = "atlas";
+const OUTCOME: &str = "called atlas now";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LinkBreaks {
+    Never,
+    BeforeTheYes,
+    BeforeTheAgentIsAnswered,
+    BeforeTheReceipt,
+}
+
+struct Both {
+    office: Office,
+    runtime: FakeAgentRuntime,
+    device: LocalDevice,
+    breaks_now: Arc<Notify>,
+    _running: JoinSet<()>,
+    _folder: meh_testing::Folder,
+}
+
+impl Both {
+    async fn new() -> Self {
+        let office = Office::that_works();
+        let folder = meh_testing::Folder::new();
+        let repo = folder.repository("repo");
+        let runtime = FakeAgentRuntime::led();
+        let agents = Arc::new(runtime.clone());
+        let store = Store::open(&folder.join("threads.db")).unwrap();
+        let worker = ThreadWorker::start(store, agents.clone(), agents.clone()).unwrap();
+        let (home, user) = (Home(folder.join("home")), folder.join("user"));
+        std::fs::create_dir_all(&user).unwrap();
+        let device =
+            LocalDevice::new(office.worker.id, home, user, worker, agents.clone(), agents).unwrap();
+        device.set_gateway_client(GatewayClient::Local(office.gateway.clone()));
+        let thread = NewThread {
+            sandbox: None,
+            id: office.thread,
+            title: Some("Name it".into()),
+            project: ProjectId::made_at(1),
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo,
+            is_chat: false,
+            is_folder: false,
+            root: folder.join("trees"),
+            from: "HEAD".into(),
+            parent: None,
+            sender: None,
+            message: None,
+            content: vec![Block::text("Call it atlas")],
+            device: None,
+            setup: Default::default(),
+            notes: Default::default(),
+            not_fetched: None,
+        };
+        device.worker().create(thread).await.unwrap();
+        let mut running = JoinSet::new();
+        running.spawn(device.clone().follow_permission_outcomes());
+        Self {
+            office,
+            runtime,
+            device,
+            breaks_now: Arc::default(),
+            _running: running,
+            _folder: folder,
+        }
+    }
+
+    async fn links(&self, breaks: LinkBreaks) -> JoinHandle<()> {
+        let (gateway, id) = (self.office.gateway.clone(), self.office.worker.id);
+        let (link, mut orders) = gateway.link(id);
+        let (session, mut reports) = self.device.open(None).await;
+        let breaks_now = self.breaks_now.clone();
+        tokio::spawn(async move {
+            let (mut receipt, mut its_ask) = (None, None);
+            loop {
+                tokio::select! {
+                    () = breaks_now.notified() => break,
+                    order = orders.recv() => {
+                        let Some(order) = order else { break };
+                        let is_answer = matches!(&order.what, What::Answered(its)
+                            if Some(its.ask) == its_ask);
+                        if is_answer && breaks == LinkBreaks::BeforeTheAgentIsAnswered {
+                            break;
+                        }
+                        if is_outcome(&order.what) {
+                            receipt = Some(order.id);
+                        }
+                        session.handle_request(order).await;
+                    }
+                    report = reports.recv() => {
+                        let Some(report) = report else { break };
+                        if let Report::Ask { ask, what: Ask::Permission(_) } = &report {
+                            its_ask = Some(*ask);
+                        }
+                        let is_receipt = matches!(&report, Report::Answer { order, .. }
+                            if Some(*order) == receipt);
+                        if is_receipt && breaks == LinkBreaks::BeforeTheReceipt {
+                            break;
+                        }
+                        gateway.report(id, link, vec![report]).unwrap();
+                    }
+                }
+            }
+            gateway.unlink(id, link);
+        })
+    }
+
+    fn asks(&self) -> JoinHandle<std::result::Result<String, Failure>> {
+        let (device, thread) = (self.device.clone(), self.office.thread);
+        tokio::spawn(async move {
+            let with = json!({"device": "gpu-2", "name": NEW_NAME});
+            let asked = device.ask_permission(thread, "call-1", "rename_device".into(), with);
+            asked.await
+        })
+    }
+
+    async fn asked(&self) -> PermissionId {
+        let is_asked = || {
+            self.office
+                .gateway
+                .index()
+                .permissions
+                .keys()
+                .next()
+                .copied()
+        };
+        meh_testing::until(async || is_asked(), Option::is_some)
+            .await
+            .unwrap()
+    }
+
+    fn times_told(&self) -> usize {
+        let told = self.runtime.delivered_to(self.office.thread);
+        told.iter().filter(|text| text.contains(OUTCOME)).count()
+    }
+
+    fn notes(&self) -> Vec<Option<PermissionEnd>> {
+        let log = self.device.worker().after(self.office.thread, 0, 1000);
+        let kinds = log.unwrap().into_iter().map(|event| event.kind);
+        let notes = kinds.filter_map(|kind| match kind {
+            EventKind::Note {
+                permission: Some(NotePermission { end, .. }),
+                ..
+            } => Some(end),
+            _ => None,
+        });
+        notes.collect()
+    }
+}
+
+fn is_outcome(what: &What) -> bool {
+    matches!(what, What::Thread(its) if matches!(its.command, ForThread::PermissionOver(_)))
+}
+
+#[tokio::test]
+async fn a_yes_reaches_the_agent_once_however_the_link_breaks() {
+    for breaks in [
+        LinkBreaks::Never,
+        LinkBreaks::BeforeTheYes,
+        LinkBreaks::BeforeTheAgentIsAnswered,
+        LinkBreaks::BeforeTheReceipt,
+    ] {
+        let both = Both::new().await;
+        let office = &both.office;
+        let thread = office.thread;
+        let mut link = both.links(breaks).await;
+        let asking = both.asks();
+        let permission = both.asked().await;
+        if breaks == LinkBreaks::BeforeTheAgentIsAnswered {
+            soon(link).await.unwrap();
+            office.says_yes(permission);
+            office.until(permission, PermissionState::Done).await;
+            link = both.links(LinkBreaks::Never).await;
+            let said = soon(asking).await.unwrap().unwrap();
+            assert!(said.contains("is over already"), "{said}");
+            both.runtime.finish(thread, "Name it");
+        } else {
+            let said = soon(asking).await.unwrap().unwrap();
+            assert!(said.contains("They've been asked"), "{said}");
+            both.runtime.finish(thread, "Name it");
+            let needs = async || office.listed().status.needs;
+            meh_testing::until(needs, |needs| *needs == Some(Needs::Answer)).await;
+            assert_eq!(both.times_told(), 0);
+            if breaks == LinkBreaks::BeforeTheYes {
+                both.breaks_now.notify_one();
+                soon(link).await.unwrap();
+                office.says_yes(permission);
+                office.until(permission, PermissionState::Done).await;
+                assert_eq!(both.times_told(), 0, "its device is away");
+                link = both.links(LinkBreaks::Never).await;
+            } else {
+                office.says_yes(permission);
+            }
+            if breaks == LinkBreaks::BeforeTheReceipt {
+                soon(link).await.unwrap();
+                assert!(office.shown(permission).is_some(), "it doesn't know");
+                link = both.links(LinkBreaks::Never).await;
+            }
+        }
+        office.until(permission, None).await;
+        meh_testing::until(async || both.times_told(), |told| *told > 0).await;
+        meh_testing::comes_to_rest().await;
+        assert_eq!(both.times_told(), 1, "{breaks:?}");
+        let was_open = breaks != LinkBreaks::BeforeTheAgentIsAnswered;
+        let expected = [None, Some(PermissionEnd::Done)];
+        let expected = &expected[usize::from(!was_open)..];
+        assert_eq!(both.notes(), expected, "{breaks:?}");
+        assert_eq!(office.name(), NEW_NAME);
+        assert_eq!(office.listed().status.needs, None);
+        assert!(!link.is_finished());
+        link.abort();
+    }
+}
