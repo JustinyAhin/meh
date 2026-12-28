@@ -35,7 +35,6 @@ export const PARTS = {
   },
 };
 export const HERE = PARTS[process.platform === 'darwin' ? 'mac' : 'linux'];
-const FINE = ['passed'];
 const CANT_ON_GITHUB = [ALONE, REBOOTED];
 const NEEDS_A_RELEASE_BEFORE = ['update', 'windows-update', 'mac-update'];
 
@@ -65,7 +64,7 @@ export const whatsWrong = (record, needed) => needed.flatMap((scenario) => {
   const checks = record?.checks[scenario] ?? [];
   if (!checks.length) return [`${scenario} never ran`];
   if (record.at === 'github' && checks.every(({ outcome }) => outcome === 'not applicable')) return [`${scenario} tried nothing`];
-  const isFine = ({ name, outcome }) => FINE.includes(outcome) || (outcome === 'not applicable' && record.at === 'github' && CANT_ON_GITHUB.includes(name)) || (outcome === 'not applicable' && NEEDS_A_RELEASE_BEFORE.includes(scenario) && !record.previous);
+  const isFine = ({ name, outcome }) => outcome === 'passed' || (outcome === 'not applicable' && record.at === 'github' && CANT_ON_GITHUB.includes(name)) || (outcome === 'not applicable' && NEEDS_A_RELEASE_BEFORE.includes(scenario) && !record.previous);
   return checks.filter((check) => !isFine(check)).map(({ name, outcome }) => `${scenario}: ${name} (${outcome})`);
 });
 

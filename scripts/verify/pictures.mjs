@@ -77,7 +77,7 @@ const shown = (one, marks) => (one
   ? `<figure><a href="${escaped(one.file)}"><img loading="lazy" src="${escaped(one.file)}" alt="">${framed(marks)}</a><figcaption>${escaped(one.version)}</figcaption></figure>`
   : '<figure></figure>');
 
-export function writesPage(report) {
+function writesPage(report) {
   const rows = compared(report).map(({ before, now, share, marks = [] }) => {
     const { scenario, step } = now ?? before;
     const says = share === undefined ? '' : ` <small>${(share * 100).toFixed(2)}% changed</small>`;

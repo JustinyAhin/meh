@@ -36,7 +36,6 @@ chmod 600 /tmp/key
 export class Guests {
   constructor(name, releases, offered, { memory = '10g' } = {}) {
     this.name = name;
-    this.count = 0;
     this.ports = new Map();
     this.cards = new Map();
     const user = `${process.getuid()}:${statSync('/dev/kvm').gid}`;
@@ -81,8 +80,8 @@ export class Guests {
     return this.inside('cat', '/tmp/state/asked').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   }
 
-  boot(guest, { image = 'linux', memory = '4G', cores = 4 } = {}) {
-    const number = (this.count += 1);
+  boot(guest, { image = 'linux', memory = '4G' } = {}) {
+    const number = this.ports.size + 1;
     this.ports.set(guest, SSH_PORTS[number - 1]);
     const disk = `file=/tmp/run/${guest}.qcow2,cache=unsafe`;
     this.cards.set(guest, `52:54:00:12:34:5${number}`);
@@ -97,7 +96,7 @@ export class Guests {
       : ['-cpu', 'host', '-drive', `${disk},if=virtio`, '-vga', 'none', '-device', 'virtio-vga,xres=1440,yres=900',
         '-device', 'virtio-tablet-pci', '-device', 'virtio-keyboard-pci', '-device', `virtio-net-pci,${card}`];
     docker(['exec', '--detach', this.name, 'sh', '-c', 'exec "$@" > "/tmp/run/$0.log" 2>&1', guest,
-      'qemu-system-x86_64', '-enable-kvm', '-smp', `${cores}`, '-m', memory, '-display', 'none', '-serial', 'none', '-monitor', 'none',
+      'qemu-system-x86_64', '-enable-kvm', '-smp', '4', '-m', memory, '-display', 'none', '-serial', 'none', '-monitor', 'none',
       '-qmp', `unix:/tmp/run/${guest}.qmp,server=on,wait=off`, '-netdev', 'socket,id=card,connect=127.0.0.1:2300', ...machine]);
   }
 

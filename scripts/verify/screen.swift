@@ -149,8 +149,6 @@ for step in CommandLine.arguments.dropFirst() {
     case "wallpaper":
         guard let screen = NSScreen.main else { fail("there's no screen") }
         try! NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: name), for: screen)
-    case "copied":
-        print(until("nothing was copied") { NSPasteboard.general.string(forType: .string) })
     default:
         fail("don't know \(step)")
     }

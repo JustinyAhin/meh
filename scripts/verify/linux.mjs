@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pretendAgent, tar } from './agent.mjs';
-import { Guests } from './guests.mjs';
-import { Home, INSTALL, REFUSED, WALLPAPER, darkZone, isSo } from './home.mjs';
+import { Guests, quoted } from './guests.mjs';
+import { Home, INSTALL, REFUSED, WALLPAPER, darkZone, isSo, screenSeconds } from './home.mjs';
 
 const here = import.meta.dirname;
 const APP = '~/.local/lib/meh';
@@ -33,9 +33,7 @@ export class Linux extends Home {
   }
 
   screen(guest, ...steps) {
-    const seconds = 90 + steps.reduce((sum, step) => sum + Number(step.match(/^within:(\d+)$/)?.[1] ?? 0), 0);
-    const words = steps.map((step) => `'${step.replaceAll("'", `'\\''`)}'`).join(' ');
-    return this.guests.run(guest, `${ON_SCREEN}; python3 ~/screen.py ${words}`, { seconds });
+    return this.guests.run(guest, `${ON_SCREEN}; python3 ~/screen.py ${steps.map(quoted).join(' ')}`, { seconds: screenSeconds(steps) });
   }
 
   open(guest) {

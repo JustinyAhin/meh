@@ -41,7 +41,7 @@ export class ThisMac extends Macs {
     for (const name of names) cpSync(join(folder, name), join(to, name));
   }
 
-  bytes(guest, script) {
+  bytes(script) {
     return execFileSync('/bin/bash', ['-c', script], { maxBuffer: 1 << 28, timeout: 30_000 * this.patience });
   }
 

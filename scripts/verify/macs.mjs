@@ -21,7 +21,7 @@ const MOST_SECONDS_APART = 5;
 const ASKS_FOR_THE_TIME = 'echo ready; read -r now && date -u "$now" > /dev/null && date +"clock %s"';
 const PORT = 4000;
 const [CORES, MEGABYTES] = [4, 8192];
-export const SCREEN = { width: 2560, height: 2000, density: 2 };
+const SCREEN = { width: 2560, height: 2000, density: 2 };
 const DISPLAY = `${SCREEN.width}x${SCREEN.height}px@${SCREEN.density * 72}`;
 const TART_HOME = join(KEPT, 'tart');
 const env = { ...process.env, TART_HOME, TART_NO_AUTO_PRUNE: '1' };
@@ -47,7 +47,7 @@ const remove = (name) => {
   if (machines().includes(name)) throw new Error(`${name} is still there. Delete it with: TART_HOME=${TART_HOME} tart delete ${name}`);
 };
 
-export const removeLeftovers = () => {
+const removeLeftovers = () => {
   const left = [];
   for (const name of machines().filter((one) => one.startsWith(CLONE))) {
     try {
@@ -174,12 +174,12 @@ export class Macs {
     return this.run(this.guest, 'cat ~/state/asked').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   }
 
-  bytes(guest, script) {
+  bytes(script) {
     return tart(['exec', this.name, '/bin/bash', '-c', script], { encoding: 'buffer', timeout: 30_000 });
   }
 
-  screen(guest) {
-    return Frame.bmp(this.bytes(guest, 'screencapture -x -t bmp /tmp/shot.bmp && cat /tmp/shot.bmp'));
+  screen() {
+    return Frame.bmp(this.bytes('screencapture -x -t bmp /tmp/shot.bmp && cat /tmp/shot.bmp'));
   }
 
   async stop() {

@@ -20,11 +20,10 @@ done
 mkdir -p "$TART_HOME"
 
 cd scripts/verify
-sum() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 recipe=$({
   cat mac-image.sh mac-image.mjs mac-setup.sh macs.mjs receive.c screen.swift internet.mjs ../look/png.mjs ../../.node-version
   grep '^export const WALLPAPER' home.mjs
-} | sum)
+} | shasum -a 256)
 has() { tart list --quiet | grep -qx "$1"; }
 if has "$image" && [ "$(cat "$kept/mac.recipe" 2> /dev/null)" = "$recipe" ]; then exit 0; fi
 
@@ -35,10 +34,9 @@ if ! has "$base"; then
   tart pull "$base"
 fi
 [ -f "$kept/$node" ] || {
-  from=https://nodejs.org/dist/${node%-darwin-arm64.tar.gz}
-  from=$(echo "$from" | sed 's|/node-v|/v|')
+  from=https://nodejs.org/dist/v$(cat ../../.node-version)
   curl -fsSL -o "$kept/$node.new" "$from/$node"
-  [ "$(curl -fsSL "$from/SHASUMS256.txt" | awk -v name="$node" '$2 == name { print $1 }')" = "$(sum "$kept/$node.new" | cut -d ' ' -f 1)" ] ||
+  [ "$(curl -fsSL "$from/SHASUMS256.txt" | awk -v name="$node" '$2 == name { print $1 }')" = "$(shasum -a 256 "$kept/$node.new" | cut -d ' ' -f 1)" ] ||
     fail "the download of Node is damaged"
   mv "$kept/$node.new" "$kept/$node"
 }

@@ -46,6 +46,5 @@ for version in ${*:-0.0.8 0.0.9}; do
   scripts/release.sh "$kept/key.pem" "$work/signed" "$made"/mehd-* "$made"/meh-*
   mkdir -p "$kept/releases/$version"
   mv "$work/signed/$version"/* "$work/signed/install" "$work/signed/notice" "$kept/releases/$version/"
-  sleep 1
 done
 echo "$kept/releases has them"

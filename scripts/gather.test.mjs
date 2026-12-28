@@ -12,7 +12,7 @@ const passed = (name) => ({ name, outcome: 'passed' });
 const left = (name) => ({ name, outcome: 'not applicable' });
 const its = (scenario, checks, more) => ({
   version: '0.3.0', commit: 'abc', previous: '0.2.0', sums: { mehd: '1' }, at: 'github',
-  checks: { [scenario]: checks }, seconds: {}, pictures: { [`${scenario}-1.png`]: { scenario } }, notTried: ['A restart'], ...more,
+  checks: { [scenario]: checks }, pictures: { [`${scenario}-1.png`]: { scenario } }, notTried: ['A restart'], ...more,
 });
 
 let folder;

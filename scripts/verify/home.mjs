@@ -13,11 +13,13 @@ const [EVENING, MORNING] = [20, 6];
 const STARTS_AT = EVENING + 1;
 const ZONES = [{ unix: 'Etc/UTC', windows: 'UTC' }, { unix: 'Etc/GMT+8', windows: 'UTC-08' }, { unix: 'Etc/GMT-8', windows: 'Singapore Standard Time' }];
 const MOST_OF_A_LOG = 1_000_000;
-export const PATHS = 'export PATH=$HOME/.local/bin:$PATH';
+const PATHS = 'export PATH=$HOME/.local/bin:$PATH';
 
 export const isSo = (claim, otherwise) => {
   if (!claim) throw new Error(otherwise);
 };
+
+export const screenSeconds = (steps) => 90 + steps.reduce((sum, step) => sum + Number(step.match(/^within:(\d+)$/)?.[1] ?? 0), 0);
 
 export const darkZone = (now = new Date()) => ZONES[Math.floor(((now.getUTCHours() - STARTS_AT + 24) % 24) / 8)];
 
@@ -40,12 +42,12 @@ const whatsNotDrawn = (frame, window, places, shows, density) => {
   return missing.map(([name, why]) => `${name} ${why}`).join(', ');
 };
 
-export const devicesIn = (index) => Object.entries(index.workers).map(([id, worker]) => ({
+const devicesIn = (index) => Object.entries(index.workers).map(([id, worker]) => ({
   name: index.state.devices[id]?.name,
   online: worker.online,
   release: worker.release,
   sum: worker.build?.sum,
-  takesOwn: worker.build?.takes_any === true || index.state.channel === 'dev',
+  takesOwn: index.state.channel === 'dev',
   isProving: worker.is_proving,
   profiles: worker.profiles,
 }));

@@ -3,6 +3,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
+import { isSo } from './home.mjs';
 import { elf, machO, windows } from './programs.mjs';
 import { APPS, MEHDS, OLDEST_CXX, OLDEST_GLIBC, OLDEST_MACOS, isNewer } from './release.mjs';
 
@@ -20,9 +21,6 @@ const check = (name, does) => {
   } catch (error) {
     console.log(JSON.stringify({ name, outcome: error.outcome ?? 'failed', why: error.message }));
   }
-};
-const isSo = (claim, otherwise) => {
-  if (!claim) throw new Error(otherwise);
 };
 const blocked = (why) => Object.assign(new Error(why), { outcome: 'blocked' });
 

@@ -14,7 +14,7 @@ export const gather = (report, parts) => {
   const tried = records.flatMap(({ checks }) => Object.keys(checks));
   if (new Set(tried).size !== tried.length) throw new Error(`two results of the same: ${tried.join(', ')}`);
   const all = (name) => Object.assign({}, ...records.map((record) => record[name]));
-  const record = { ...first, checks: all('checks'), seconds: all('seconds'), pictures: all('pictures') };
+  const record = { ...first, checks: all('checks'), pictures: all('pictures') };
   write(report, record, PARTS.mac);
   return { wrong: whatsWrong(record, PARTS.mac.needed), notTried: record.notTried };
 };

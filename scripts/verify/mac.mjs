@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pretendAgent } from './agent.mjs';
 import { quoted } from './guests.mjs';
 import {
-  Home, INSTALL, REFUSED, darkZone, installsByCommand, isSo, rebooted, refusesAWrongSignature, runs, setsUpByItself, showsAThread, theAppUpdates, theGatewayUpdates,
+  Home, INSTALL, REFUSED, darkZone, installsByCommand, isSo, rebooted, refusesAWrongSignature, runs, screenSeconds, setsUpByItself, showsAThread, theAppUpdates, theGatewayUpdates,
 } from './home.mjs';
 import { Macs } from './macs.mjs';
 import { ALONE, sumOf } from './record.mjs';
@@ -32,10 +32,10 @@ const betweenMenuBarAndDock = ({ width, height, density }) => [0, MENU_BAR * den
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
-  constructor({ name, releases, offered, client, pictures, check, drew, took, skip, isHere, chip = 'arm64' }) {
+  constructor({ name, releases, offered, client, pictures, check, drew, skip, isHere, chip = 'arm64' }) {
     const guests = isHere ? new ThisMac() : new Macs(name);
     super({ name, pictures, check, drew, project: `${guests.home}/calc`, itself: 'Mac', guests });
-    Object.assign(this, { releases, offered, client, took, skip, isHere, chip, disk: `meh-mac-${chip}.dmg` });
+    Object.assign(this, { releases, offered, client, skip, isHere, chip, disk: `meh-mac-${chip}.dmg` });
   }
 
   async add(guest, offered) {
@@ -63,8 +63,7 @@ class Mac extends Home {
     const { patience } = this.guests;
     const limited = [`within:${SECONDS_TO_LOOK}`, ...steps];
     const limits = limited.map((step) => step.replace(/^within:(\d+)$/, (_, seconds) => `within:${seconds * patience}`));
-    const seconds = 60 + limited.reduce((sum, step) => sum + Number(step.match(/^within:(\d+)$/)?.[1] ?? 0), 0);
-    return this.guests.run(guest, `~/screen ${limits.map(quoted).join(' ')}`, { seconds });
+    return this.guests.run(guest, `~/screen ${limits.map(quoted).join(' ')}`, { seconds: screenSeconds(steps) });
   }
 
   dialog(guest, ...steps) {
@@ -119,7 +118,6 @@ class Mac extends Home {
 
   setsUp(guest) {
     const { guests } = this;
-    const began = Date.now();
     guests.run(guest, `nohup /bin/bash -c ${quoted(WATCHES_THE_SETUP)} > ~/setup.log 2>&1 & echo $! > ~/setup.pid`);
     try {
       this.screen(guest, `click:Set up this ${this.itself}`, `within:${SECONDS_TO_SET_UP[this.chip]}`, "wait:I'll do this later");
@@ -128,7 +126,6 @@ class Mac extends Home {
       guests.try(guest, `for one in $(pgrep -x mehd); do sample "$one" ${SECONDS_TO_SAMPLE} -mayDie; done >> ~/setup.log 2>&1`);
       throw error;
     } finally {
-      this.took('setting this Mac up', Math.round((Date.now() - began) / 1000));
       const { out } = guests.try(guest, 'kill "$(cat ~/setup.pid)"; cat ~/setup.log');
       writeFileSync(join(this.pictures, `${this.name}-setup.log`), `${out}\n`);
     }
@@ -147,8 +144,7 @@ class Mac extends Home {
   }
 
   async reboot(guest) {
-    this.guests.run(guest, 'pkill -x meh-app || [ $? = 1 ]');
-    await this.guests.until(guest, '! pgrep -x meh-app', 'closing the app', 20);
+    await this.closes(guest);
     await sleep(SECONDS_TO_FORGET_AN_APP * 1000);
     const before = this.guests.run(guest, 'sysctl -n kern.bootsessionuuid');
     this.guests.run(guest, '(sleep 0.5; sudo shutdown -r now) > /dev/null 2>&1 &');

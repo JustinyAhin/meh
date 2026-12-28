@@ -13,7 +13,6 @@ printf '%s' "$version" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || fail "expected a 
 releases=$(mktemp -d)
 mkdir "$releases/$version"
 cp "$from"/* "$releases/$version/"
-rm "$releases/$version/build"
 last=$(scripts/verify/previous.sh "$version")
 [ -n "$last" ] || fail "GitHub says no release before $version"
 if [ "$only" = mac-update ] || [ "$only" = linux ]; then

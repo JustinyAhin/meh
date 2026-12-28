@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { PATHS, darkZone, isSo, refusesAWrongSignature, runs, showsAThread, showsApp, theAppUpdates, theGatewayUpdates } from './home.mjs';
+import { darkZone, isSo, refusesAWrongSignature, runs, screenSeconds, showsAThread, showsApp, theAppUpdates, theGatewayUpdates } from './home.mjs';
 import { Linux, isolated } from './linux.mjs';
 import { sumOf } from './record.mjs';
+import { MEHDS } from './release.mjs';
 
 const INSTALLER = 'meh-windows-x64.exe';
 const FOLDER = '$env:LOCALAPPDATA\\Programs\\meh';
 const REGISTERED = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\meh';
-const MEHDS = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'].map((name) => `mehd-${name}`);
 const MORE = 'quick: and what does add do';
 const SHORTCUT = '$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\meh.lnk';
 const OPENS = `explorer.exe "${SHORTCUT}"; exit 0`;
@@ -17,7 +17,7 @@ const LONGEST_SHOWN = 300;
 const ASKS_ABOUT_THE_NETWORK = 'Windows Security';
 const quoted = (text) => `'${text.replaceAll("'", "''")}'`;
 
-export class Windows extends Linux {
+class Windows extends Linux {
   constructor(given) {
     super({ ...given, memory: '14g', at: 'pc' });
   }
@@ -57,9 +57,7 @@ export class Windows extends Linux {
   }
 
   screen(guest, ...steps) {
-    if (guest !== this.at) return super.screen(guest, ...steps);
-    const seconds = 90 + steps.reduce((sum, step) => sum + Number(step.match(/^within:(\d+)$/)?.[1] ?? 0), 0);
-    return this.pcRuns(guest, `& C:\\verify\\screen.ps1 ${steps.map(quoted).join(' ')}`, { seconds });
+    return this.pcRuns(guest, `& C:\\verify\\screen.ps1 ${steps.map(quoted).join(' ')}`, { seconds: screenSeconds(steps) });
   }
 
   open(guest) {
@@ -113,7 +111,6 @@ export class Windows extends Linux {
   }
 
   async reboot(guest) {
-    if (guest !== this.at) return super.reboot(guest);
     const booted = '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks';
     const before = this.pcRuns(guest, booted, { asSystem: true });
     this.guests.tryWindows(guest, 'shutdown /r /t 0', { asSystem: true });
@@ -148,7 +145,7 @@ async function household(home, release) {
     home.run('desk', 'meh setup gateway');
     home.pair('desk');
     await home.becomes('desk', "the gateway doesn't run the release's mehd", (index) => runs(index, 'desk', release));
-    const link = home.guests.run('desk', `${PATHS}; meh setup code | grep -o "https://[^ ]*"`);
+    const link = home.run('desk', 'meh setup code | grep -o "https://[^ ]*"');
     home.screen('pc', 'click:Continue', 'wait:Connect');
     await home.refusesTheFirewallQuestion('pc');
     home.screen('pc', 'click:Connect', "click:Can't get to it?", 'wait:Link or SSH name');

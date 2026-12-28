@@ -30,7 +30,6 @@ export async function command(given) {
 async function household(home, release) {
   const { check } = home;
   home.version = release.version;
-  let threads;
   await Promise.all([home.add('desk'), home.add('atlas')]);
   await isolated(home, 'desk');
   await isolated(home, 'atlas');
@@ -42,7 +41,7 @@ async function household(home, release) {
     await home.picture('desk', '1-welcome', 'Continue');
   });
   await setsUpByItself(home, release);
-  threads = [await showsAThread(home)];
+  const threads = [await showsAThread(home)];
   await check('The app adds a second device, without the internet', async () => {
     home.guests.internet('down', 'yes');
     const command = home.screen('desk', 'click:Settings', 'click:Devices', 'click:Add device', 'click:Server', 'click:Use a command instead', 'click:Copy', 'copied');
