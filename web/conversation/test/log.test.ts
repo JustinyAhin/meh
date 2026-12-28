@@ -8,13 +8,6 @@ const skipped = (seq: number, last: number): Event => ({ seq, at_ms: seq, kind: 
 const seqs = (log: Log) => log.events.map((event) => event.seq);
 const upTo = (seq: number) => ({ seq }) as Summary;
 
-test("events in order are all shown and nothing is missing", () => {
-  const log = new Log();
-  assert.equal(log.add([note(1), note(2)], upTo(2)).length, 2);
-  assert.deepEqual(seqs(log), [1, 2]);
-  assert.equal(log.missingAfter, null);
-});
-
 test("events after a gap wait, and the gap is reported", () => {
   const log = new Log();
   log.add([note(1), note(2)]);

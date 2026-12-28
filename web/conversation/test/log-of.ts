@@ -20,11 +20,13 @@ export const step = (id: string, action: Step["action"], subject: string, more: 
 
 export const log = (...kinds: EventKind[]) => kinds.map((kind, i): Event => ({ seq: i + 1, at_ms: i * MINUTE, ...kind }));
 
-export function turnsOf(...kinds: EventKind[]): Turns {
+export function reduced(events: Event[]): Turns {
   const turns = new Turns();
-  for (const event of log(...kinds)) turns.apply(event);
+  for (const event of events) turns.apply(event);
   return turns;
 }
+
+export const turnsOf = (...kinds: EventKind[]) => reduced(log(...kinds));
 
 export const words = (parts: Part[]) =>
   parts.map((part) => {

@@ -5,7 +5,7 @@ loaded from the network.
 
 ```
 npm run dev           # the dev host at http://localhost:4173, with recorded threads
-npm test              # turns, sentences, markdown, gaps, secrets, frame policy
+npm test              # turns, sentences, markdown, gaps, secrets
 npm run test:browser  # the built page in headless Chrome, hostile content included
 npm run bench         # long threads against the budgets, in Chrome and WebKitGTK
 npm run check         # types

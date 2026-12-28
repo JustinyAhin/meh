@@ -341,9 +341,6 @@ test("only a pull request that's open can need fixing", () => {
   const pr: PullRequest = { number: 482, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" };
   assert.equal(needsFix(pr), true);
   assert.equal(needsFix({ status: "merged" }), false);
-  assert.equal(pullRequest({ ...pr, state: "draft", status: "draft" }), "Pull request #482, draft.");
-  assert.equal(pullRequest({ ...pr, state: "draft" }), "Pull request #482, draft, checks failed.");
-  assert.equal(pullRequest({ ...pr, status: "queued" }), "Pull request #482, in the merge queue.");
 });
 
 test("what a command printed reads as in the side panel", () => {

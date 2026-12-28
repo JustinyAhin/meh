@@ -187,7 +187,6 @@ test("whatever comes after whatever, each thing stays with its turn, and the pag
       if (beganAgain) continue;
       events.push(event);
       const at = `history ${seed}, ${event.kind} at ${event.seq}`;
-      turns.changes();
       turns.apply(event);
       if (event.kind === "step") told.set(event.id, event);
       if (event.kind === "background") background = event.tasks;

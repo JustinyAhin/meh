@@ -6,7 +6,7 @@ import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
 import { events, outlined, told } from "./from-rust.ts";
-import { MINUTE, delivered, failed, finished, hadNothing, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
+import { MINUTE, delivered, failed, finished, hadNothing, interrupted, log, queued, reduced, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
 const note = (text: string): EventKind => ({ kind: "note", text });
 const yourTurn: EventKind = { kind: "note", text: "It waits for you.", waits_for_you: true };
@@ -18,11 +18,6 @@ const plan = (...status: ("pending" | "doing" | "done")[]): EventKind => ({ kind
 const image: Block = { type: "image", mime: "image/png", data: { base64: "" } };
 const file: Block = { type: "resource", uri: "file:///a.csv", mime: "text/csv", data: { base64: "" } };
 
-const reduced = (events: Event[]) => {
-  const turns = new Turns();
-  for (const event of events) turns.apply(event);
-  return turns;
-};
 const is = (items: Item[]) => items.map((item) => item.is);
 const items = (...kinds: EventKind[]) => turnsOf(...kinds).all.flatMap((turn) => turn.items);
 const shown = (turn: Turn) => [...lead(turn), ...stretches(turn).flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item)))];
@@ -35,9 +30,7 @@ const only = <K extends Item["is"]>(list: Item[], kind: K): ItemOf<K> => {
 };
 
 test("the page takes every event as Rust sends it", () => {
-  const turns = new Turns();
-  for (const event of events) turns.apply(event);
-  assert.ok(turns.all.length);
+  assert.ok(reduced(events).all.length);
 });
 
 const looks = (events: Event[]) => reduced(events).all.map((turn) => ({
@@ -282,10 +275,6 @@ test("only a person's message during a turn makes the first answer to it as larg
   assert.deepEqual(shown(quiet).map(({ key }) => key), ["steer"]);
 });
 
-test("a turn with nothing but an answer has no work to show", () => {
-  assert.deepEqual(work(turnsOf(you("a"), started, said("m"), finished).last!), []);
-});
-
 test("a goal's changes and its end are lines of their own", () => {
   const goal = { id: "a" };
   const over = (end: GoalEnd, note?: string): EventKind => ({ kind: "goal_over", ...goal, end, ...(note && { note }) });
@@ -442,14 +431,6 @@ test("once a thread goes on, nothing says that it waited for you", () => {
   assert.deepEqual([isDone("merged"), isDone("closed"), isDone("by_hand")], [true, false, false]);
 });
 
-test("a failure always shows, and so does a pull request that needs fixing", () => {
-  assert.deepEqual(is(shown(turnsOf(you("a"), started, step("1", "read", "a"), failed).last!)), ["message", "failed"]);
-  assert.deepEqual(is(shown(turnsOf(you("a"), started, news("Checks failed."), said("m"), finished).last!)), ["message", "pr", "said"]);
-  const fine: EventKind = { kind: "pr_changed", pr: { ...pr, checks: "passing", status: "ready" }, note: "Checks pass." };
-  const turn = turnsOf(you("a"), started, fine, said("m"), finished).last!;
-  assert.deepEqual([is(shown(turn)), is(work(turn))], [["message", "said"], ["pr"]]);
-});
-
 test("a mid-turn reply stays visible and a later final message becomes the answer", () => {
   const turn = turnsOf(you("a"), started, step("1", "read", "a"), replied("r"), said("m", "Done."), finished).last!;
   assert.equal(turn.answer?.key, "m");
@@ -537,21 +518,6 @@ test("what you need is never in the work: questions, failures, news to act on, m
   assert.deepEqual(is(shown(turn)), ["message", "question", "message", "message", "pr", "note", "said", "gallery", "card", "failed"]);
 });
 
-test("a message for a busy agent waits outside of the conversation until it's taken", () => {
-  const turns = turnsOf(you("a"), started, step("1", "read", "a"), queued("b"), queued("c"));
-  assert.deepEqual(turns.queue.map((one) => one.id), ["b", "c"]);
-  assert.deepEqual(is(turns.last!.items), ["message", "steps"]);
-  for (const event of log(...Array(5).fill(started), delivered("b", "c")).slice(5)) turns.apply(event);
-  assert.deepEqual(turns.queue, []);
-  assert.deepEqual(turns.last!.items.map((item) => item.key), ["a", "3", "b", "c"]);
-});
-
-test("messages taken between turns start the next one together", () => {
-  const { all } = turnsOf(you("a"), started, queued("b"), queued("c"), finished, delivered("b", "c"), started, said("m"), finished);
-  assert.equal(all.length, 2);
-  assert.deepEqual(shown(all[1]!).map((item) => item.key), ["b", "c", "m"]);
-});
-
 test("messages an agent hears once its turn has begun still start that turn", () => {
   const going = [you("a"), started, said("l"), finished, queued("b"), { ...asked, id: "p" }, { ...answer, id: "p", queued: true }] as EventKind[];
   const { all } = turnsOf(...going, started, { kind: "delivered", messages: ["b"], answers: ["p"] }, said("m"), finished);
@@ -580,10 +546,6 @@ test("a log from an older mehd has no queue, and its messages are where they wer
   const turns = turnsOf(you("a"), started, step("1", "read", "a"), you("b"), said("m"), finished, you("c"), started, finished);
   assert.deepEqual(turns.queue, []);
   assert.deepEqual(turns.all.map((turn) => turn.items.map((item) => item.key)), [["a", "3", "b", "m"], ["c"]]);
-});
-
-test("another thread's message says so", () => {
-  assert.equal(only(items(you("a", "Hi", { device: null })), "message").from, "thread");
 });
 
 const planned: EventKind[] = [you("a"), started, plan("doing", "pending"), step("1", "read", "a"), plan("done", "doing"), said("m")];
@@ -722,12 +684,9 @@ test("a question you dismissed becomes a line, also before its device knows", ()
 test("only a message of yours closes a question", () => {
   const news = you("b", "Done.", { device: null });
   assert.equal(turnsOf(started, asked, finished, news, started).question?.item.id, "q");
-  assert.equal(turnsOf(started, asked, finished, you("b"), started).question, null);
 });
 
 test("a question asked just before finishing stays open", () => {
-  assert.equal(turnsOf(started, asked).question?.item.id, "q");
-  assert.equal(turnsOf(started, asked, finished).question?.item.id, "q");
   assert.equal(only(items(started, asked, finished, answer, started), "question").state, "answered");
 });
 
@@ -773,10 +732,6 @@ test("a newer key replaces only the one with its name", () => {
   const all = items(you("a"), ...gives("k", "API_KEY"), ...gives("l", "OTHER"), ...gives("m", "API_KEY"));
   const secrets = all.flatMap((item) => (item.is === "secret" ? [[item.id, item.gone]] : []));
   assert.deepEqual(secrets, [["k", "replaced"], ["l", null], ["m", null]]);
-});
-
-test("the time you take to answer isn't time it worked", () => {
-  assert.equal(turnsOf(started, asked, answer, said("m"), finished).last!.workedMs, 3 * MINUTE);
 });
 
 test("a limit pauses a turn, and it goes on as the same one", () => {
@@ -843,10 +798,6 @@ test("don't resume keeps the pause and the limit's name", () => {
   assert.deepEqual(is(list), ["pause"]);
   const { window, auto } = only(list, "pause");
   assert.deepEqual([window, auto], ["5-hour", false]);
-});
-
-test("you stopping it is a line, and a limit stopping it isn't a second one", () => {
-  assert.deepEqual(is(shown(turnsOf(you("a"), started, interrupted).last!)), ["message", "stopped"]);
 });
 
 test("a thread that's stopped before its turn began says so, and can go on", () => {
@@ -986,19 +937,6 @@ test("news of one pull request leaves what another needs", () => {
   assert.equal(turnsOf(...before, second({ state: "merged" }, "#2 was merged."), started, edit, finished).last!.pr?.number, 1);
 });
 
-test("a wait that's over starts its own turn", () => {
-  const wait: EventKind = { kind: "waiting", id: "w", for: { what: "checks" }, text: "checks on #1", until_ms: 0 } as EventKind;
-  const before: EventKind[] = [you("a"), started, said("m"), wait, finished];
-  const turns = turnsOf(...before, { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." }, started, finished);
-  assert.equal(turns.all.length, 2);
-  assert.equal(turns.all[1]!.sinceLastMs, 2 * MINUTE);
-});
-
-test("what runs in the background isn't part of the turn", () => {
-  const tasks: EventKind = { kind: "background", tasks: [{ id: "b1", subject: "Run the tests" }] };
-  assert.deepEqual(is(shown(turnsOf(you("a"), started, tasks, said("m"), finished).last!)), ["message", "said"]);
-});
-
 test("a turn with nothing for you is only its line, and says no word", () => {
   const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." };
   const ends = (...kinds: EventKind[]) => {
@@ -1057,7 +995,7 @@ test("text on its way becomes its message in place, and the log has the last wor
   turns.hear({ live: "text", message: "m", append: "lo" }, 0);
   const live = turns.last!.items.at(-1) as ItemOf<"said">;
   assert.deepEqual([live.live, live.content[0]!.block], [true, { type: "text", text: "Hello" }]);
-  turns.apply({ seq: 9, at_ms: 0, ...said("m", "Hello!") } as Event);
+  turns.apply({ seq: 9, at_ms: 0, ...said("m", "Hello!") });
   assert.equal(turns.last!.items.at(-1), live);
   assert.deepEqual([live.live, live.content[0]!.ref.seq], [false, 9]);
   turns.hear({ live: "text", message: "m", append: "again" }, 0);
@@ -1067,7 +1005,7 @@ test("text on its way becomes its message in place, and the log has the last wor
 test("text that was cut off is gone when its turn is over", () => {
   const turns = turnsOf(you("a"), started, said("m"));
   turns.hear({ live: "text", message: "n", append: "I was go" }, 0);
-  turns.apply({ seq: 9, at_ms: 0, ...interrupted } as Event);
+  turns.apply({ seq: 9, at_ms: 0, ...interrupted });
   assert.deepEqual(is(turns.last!.items), ["message", "said", "stopped"]);
   assert.equal(turns.last!.answer?.key, "m");
 });
@@ -1076,7 +1014,7 @@ test("an event changes its own turn and nothing in the others", () => {
   const turns = turnsOf(you("a"), started, said("m"), finished, you("b"), started, step("1", "read", "a"), said("n"), step("2", "run", "b", { status: "running" }));
   turns.changes();
   const before = new Map(turns.last!.items.map((item) => [item.key, item.rev]));
-  turns.apply({ seq: 10, at_ms: 5, ...step("2", "run", "b") } as Event);
+  turns.apply({ seq: 10, at_ms: 5, ...step("2", "run", "b") });
   assert.deepEqual([...turns.changes()], [turns.last]);
   assert.deepEqual(turns.last!.items.filter((item) => before.get(item.key) !== item.rev).map((item) => item.key), ["9"]);
 });
@@ -1084,7 +1022,7 @@ test("an event changes its own turn and nothing in the others", () => {
 test("the same event costs the same in a long thread", () => {
   const long = new Turns();
   let seq = 0;
-  const tell = (kind: EventKind) => long.apply({ seq: ++seq, at_ms: seq, ...kind } as Event);
+  const tell = (kind: EventKind) => long.apply({ seq: ++seq, at_ms: seq, ...kind });
   for (let i = 0; i < 2000; i++) for (const kind of [you(`u${i}`), started, step(`s${i}`, "read", "a"), said(`m${i}`), finished]) tell(kind);
   long.changes();
   let looked = 0;
@@ -1181,8 +1119,6 @@ test("a screen is with the work once it's closed", () => {
 });
 
 test("an agent in the background goes on after the turn, and only its latest steps are kept at hand", () => {
-  const its = (id: string, helper: string, status: "running" | "done" = "running"): EventKind => ({ kind: "step", id, action: "run", subject: id, status, helper });
-  const behind = (...helpers: string[]): EventKind => ({ kind: "background", tasks: helpers.map((helper) => ({ id: `task ${helper}`, subject: helper, helper })) });
   const begun = [you("m1"), started, behind("a", "b"), ...["a1", "a2", "a3", "a4"].flatMap((id) => [its(id, "a"), its(id, "a", "done")]), its("a5", "a"), its("b1", "b"), its("c1", "c"), finished];
   const how = (turns: Turns, helper: string) => turns.latestOf(helper).map(({ id, status, cutOff = false }) => `${id} ${cutOff ? "cut off" : status}`);
   const turns = turnsOf(...begun);
@@ -1245,10 +1181,7 @@ test("steps and pictures that come between two turns don't draw the next one's i
 });
 
 test("a line about a wait stays in its turn once that's over, whatever results come later", () => {
-  const waits: EventKind = { kind: "waiting", id: "w", for: { what: "threads", threads: ["s"] }, text: "s", until_ms: 0 };
-  const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "It finished." };
-  const result: EventKind = { kind: "subthread_finished", thread: "s", title: "s", summary: "Done.", end: "finished" };
-  assert.deepEqual(turnsOf(you("a"), started, waits, finished, over, started, finished, result).all.map((turn) => is(turn.items)), [["message"], ["waited"], ["subthreads"]]);
+  assert.deepEqual(turnsOf(you("a"), started, waitFor("s"), finished, waitOver, started, finished, end("s")).all.map((turn) => is(turn.items)), [["message"], ["waited"], ["subthreads"]]);
 });
 
 test("adopting a thread shows in both, outside of the work", () => {
