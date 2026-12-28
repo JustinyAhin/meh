@@ -145,24 +145,49 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                 threadSections.forEachIndexed { index, section ->
                     val sid = section.str("id")
                     val group = section.str("group")
+                    val isPinned = group == "pinned"
+                    val prevPinned = index > 0 && threadSections[index - 1].str("group") == "pinned"
                     if (index > 0 || pages.isNotEmpty()) {
-                        item(key = "gap:$sid") { Spacer(Modifier.height(Size.aboveBlock)) }
+                        val gap = if (isPinned || prevPinned) 12.dp else Size.aboveBlock
+                        item(key = "gap:$sid") { Spacer(Modifier.height(gap)) }
+                    } else if (isPinned) {
+                        item(key = "gap:$sid") { Spacer(Modifier.height(6.dp)) }
                     }
-                    if (group == "other") {
-                        val isFolded = section.optBoolean("folded", true)
-                        val name = section.str("name")
-                        item(key = "other:$sid") {
-                            OtherThreadsToggle(name, isFolded) {
-                                gateway.chooseOtherThreadsOpen(isFolded)
+                    if (isPinned) {
+                        val pinnedRows = section.rows("rows")
+                        item(key = "pinned:$sid") {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(look.hover, RoundedCornerShape(10.dp))
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                for (row in pinnedRows) {
+                                    val thread = row.str("thread")
+                                    val place = Place.Thread(thread)
+                                    ThreadRow(
+                                        gateway, acts, row, selectedThread == thread, isPinned = true
+                                    ) { go(place) }
+                                }
                             }
                         }
-                    }
-                    items(section.rows("rows"), key = { "row:$sid:" + it.str("thread") }) { row ->
-                        val thread = row.str("thread")
-                        val place = Place.Thread(thread)
-                        ThreadRow(
-                            gateway, acts, row, selectedThread == thread
-                        ) { go(place) }
+                    } else {
+                        if (group == "other") {
+                            val isFolded = section.optBoolean("folded", true)
+                            val name = section.str("name")
+                            item(key = "other:$sid") {
+                                OtherThreadsToggle(name, isFolded) {
+                                    gateway.chooseOtherThreadsOpen(isFolded)
+                                }
+                            }
+                        }
+                        items(section.rows("rows"), key = { "row:$sid:" + it.str("thread") }) { row ->
+                            val thread = row.str("thread")
+                            val place = Place.Thread(thread)
+                            ThreadRow(
+                                gateway, acts, row, selectedThread == thread
+                            ) { go(place) }
+                        }
                     }
                 }
                 if (threadSections.isEmpty() && pages.isEmpty()) item(key = "empty") {
@@ -383,10 +408,11 @@ private fun ProjectTile(
     icon: JSONObject?,
     state: String,
     working: Boolean,
-    active: Boolean
+    active: Boolean,
+    isPinned: Boolean = false
 ) {
     val look = LocalLook.current
-    val cutout = if (active) look.pick else look.rail
+    val cutout = if (active) look.pick else if (isPinned) look.hover else look.rail
     Box(Modifier.size(Size.projectTile)) {
         ProjectIconView(icon, Size.projectTile)
         if (state != "quiet") {
@@ -436,6 +462,7 @@ private fun ThreadRow(
     acts: Acts,
     row: JSONObject,
     active: Boolean,
+    isPinned: Boolean = false,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
@@ -474,7 +501,7 @@ private fun ThreadRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(Modifier.padding(top = if (isTwoLine) 2.dp else 0.dp)) {
-                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active)
+                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active, isPinned)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
@@ -490,7 +517,7 @@ private fun ThreadRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (subthreads > 0 || pr != null || detail.isNotEmpty()) {
+                    if (subthreads > 0 || pr != null || isPinned || detail.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -505,6 +532,7 @@ private fun ThreadRow(
                                 }
                             }
                             pr?.let { PullRequestIcon(it) }
+                            if (isPinned) Icon("pin", 11.dp, look.faint)
                             Beside(detail, Modifier)
                         }
                     }

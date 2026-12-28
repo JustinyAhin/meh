@@ -184,9 +184,12 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
             );
         }
+        let mut prev_pinned = false;
         for (index, section) in sections.into_iter().enumerate() {
             let first = index == 0 && !has_pages && !empty;
-            list = list.child(self.render_section(section, first, cx));
+            let is_pinned = section.group == Group::Pinned;
+            list = list.child(self.render_section(section, first, prev_pinned, cx));
+            prev_pinned = is_pinned;
         }
         let list = div()
             .relative()
@@ -285,15 +288,16 @@ impl Shell {
         let look = look(cx);
         div()
             .mt(px(8.))
+            .mx(px(-4.))
             .h(px(34.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
-            .bg(look.pick)
+            .rounded(px(9.))
+            .bg(look.hover)
             .text_color(look.quiet)
             .child("Drop here to pin")
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.raise_3))
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged.thread, true, window, cx)
             }))
@@ -303,6 +307,7 @@ impl Shell {
         &self,
         section: Section,
         is_first: bool,
+        after_pinned: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let look = look(cx);
@@ -313,14 +318,29 @@ impl Shell {
             let row = self.render_other_toggle(&section, cx);
             self.places.label(format!("name-{id}"), row, cx)
         });
+        let top_gap = if is_first {
+            if is_pinned { px(6.) } else { ABOVE_FIRST }
+        } else if is_pinned || after_pinned {
+            px(12.)
+        } else {
+            ABOVE_BLOCK
+        };
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .flex()
             .flex_col()
             .gap(BETWEEN)
-            .mt(if is_first { ABOVE_FIRST } else { ABOVE_BLOCK })
+            .mt(top_gap)
+            .when(is_pinned, |it| {
+                it.mx(px(-4.)).p(px(4.)).rounded(px(9.)).bg(look.hover)
+            })
             .children(disclosure)
-            .children(section.rows.into_iter().map(|row| self.render_row(row, cx)))
+            .children(
+                section
+                    .rows
+                    .into_iter()
+                    .map(|row| self.render_row(row, is_pinned, cx)),
+            )
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged.thread, is_pinned, window, cx)
@@ -423,7 +443,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, row: Row, is_pinned: bool, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
@@ -445,14 +465,20 @@ impl Shell {
         let is_cut_off = self.is_disconnected(cx);
         let is_working = row.is_working && !is_cut_off;
         let has_menu = self.has_menu_of(thread);
+        let well_ground = if is_pinned { look.hover } else { look.rail };
+        let hover_bg = if is_pinned {
+            mix_rgba(look.hover, look.pick, 0.5)
+        } else {
+            look.hover
+        };
         let base_ground = if selected {
             look.pick
         } else if has_menu {
-            look.hover
+            hover_bg
         } else {
-            look.rail
+            well_ground
         };
-        let hover_ground = if selected { look.pick } else { look.hover };
+        let hover_ground = if selected { look.pick } else { hover_bg };
         let tile = self.render_project_tile(
             &row,
             group.clone(),
@@ -468,21 +494,26 @@ impl Shell {
                 .child(ui::icon("network").size(px(11.)).text_color(look.faint))
                 .child(row.active_subthreads.to_string())
         });
+        let pin = is_pinned.then(|| ui::icon("pin").size(px(10.5)).text_color(look.faint));
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
-        let trailing = (subthreads.is_some() || pr.is_some() || !detail.is_empty()).then(|| {
-            div()
-                .flex_none()
-                .text_size(px(12.))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(look.faint)
-                .font_features(ui::even_digits())
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .children(subthreads)
-                .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
-                .when(!detail.is_empty(), |it| it.child(detail))
-        });
+        let trailing =
+            (subthreads.is_some() || pr.is_some() || pin.is_some() || !detail.is_empty()).then(
+                || {
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(look.faint)
+                        .font_features(ui::even_digits())
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .children(subthreads)
+                        .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
+                        .children(pin)
+                        .when(!detail.is_empty(), |it| it.child(detail))
+                },
+            );
         let more_id = SharedString::from(format!("menu-{key}"));
         let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
             .size(MORE)
@@ -542,8 +573,8 @@ impl Shell {
                 look.thread
             })
             .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
-            .lit(selected.then_some(look.pick), look.hover)
-            .when(has_menu && !selected, |line| line.bg(look.hover))
+            .lit(selected.then_some(look.pick), hover_bg)
+            .when(has_menu && !selected, |line| line.bg(hover_bg))
             .ring(look.focus)
             .child(self.spots.record(id.clone().into()))
             .child(div().when(is_two_line, |it| it.pt(px(1.))).child(tile))
@@ -858,4 +889,14 @@ fn line_with_unread(
                     .child(right.to_owned()),
             )
         })
+}
+
+fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let u = 1. - t;
+    Rgba {
+        r: a.r * u + b.r * t,
+        g: a.g * u + b.g * t,
+        b: a.b * u + b.b * t,
+        a: a.a * u + b.a * t,
+    }
 }

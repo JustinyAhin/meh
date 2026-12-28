@@ -123,8 +123,12 @@ struct Sidebar: View {
                             .padding(.top, 4)
                         }
                         ForEach(Array(gateway.sections.enumerated()), id: \.element.id) { index, section in
+                            let prevPinned = index > 0 && gateway.sections[index - 1].group == "pinned"
+                            let isPinned = section.group == "pinned"
                             if index > 0 || !gateway.pinnedPages.isEmpty {
-                                Color.clear.frame(height: Size.aboveBlock)
+                                Color.clear.frame(height: isPinned || prevPinned ? 12 : Size.aboveBlock)
+                            } else if isPinned {
+                                Color.clear.frame(height: 6)
                             }
                             rows(of: section)
                         }
@@ -219,35 +223,53 @@ struct Sidebar: View {
     @ViewBuilder
     private func rows(of section: SidebarSection) -> some View {
         let selected = selectedThread
-        if section.group == "other" {
-            let isFolded = section.folded ?? true
-            Button {
-                otherThreadsOpen = isFolded
-                gateway.tell(["ask": "other_threads", "open": isFolded])
-            } label: {
-                HStack(spacing: 6) {
-                    Text(section.name)
-                        .font(.sans(Size.control, .regular))
-                        .foregroundStyle(look.quiet)
-                        .lineLimit(1)
-                    Icon(name: isFolded ? "chevron-right" : "chevron-down", size: 13)
-                        .foregroundStyle(look.faint)
-                    Spacer(minLength: 0)
+        if section.group == "pinned" {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(section.rows) { row in
+                    RowView(
+                        row: row,
+                        isOpen: selected == row.thread,
+                        isPinned: true
+                    ) {
+                        go(.thread(row.thread))
+                    }
                 }
-                .padding(.horizontal, Self.toIcon)
-                .holdsText(Size.project)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(isFolded ? "Expand" : "Collapse") \(section.name)")
-            .named(section.name)
-        }
-        ForEach(section.rows) { row in
-            RowView(
-                row: row,
-                isOpen: selected == row.thread
-            ) {
-                go(.thread(row.thread))
+            .padding(4)
+            .background(look.hover, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, -4)
+        } else {
+            if section.group == "other" {
+                let isFolded = section.folded ?? true
+                Button {
+                    otherThreadsOpen = isFolded
+                    gateway.tell(["ask": "other_threads", "open": isFolded])
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(section.name)
+                            .font(.sans(Size.control, .regular))
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(1)
+                        Icon(name: isFolded ? "chevron-right" : "chevron-down", size: 13)
+                            .foregroundStyle(look.faint)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Self.toIcon)
+                    .holdsText(Size.project)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(isFolded ? "Expand" : "Collapse") \(section.name)")
+                .named(section.name)
+            }
+            ForEach(section.rows) { row in
+                RowView(
+                    row: row,
+                    isOpen: selected == row.thread,
+                    isPinned: false
+                ) {
+                    go(.thread(row.thread))
+                }
             }
         }
     }
@@ -747,9 +769,10 @@ private struct ProjectTile: View {
     let state: RowState
     let working: Bool
     let isOpen: Bool
+    let isPinned: Bool
     @Environment(\.look) private var look
 
-    private var cutout: Color { isOpen ? look.pick : look.rail }
+    private var cutout: Color { isOpen ? look.pick : (isPinned ? look.hover : look.rail) }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -788,6 +811,7 @@ private struct ProjectTile: View {
 private struct RowView: View {
     let row: SidebarRow
     let isOpen: Bool
+    let isPinned: Bool
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -807,7 +831,8 @@ private struct RowView: View {
                     icon: row.projectIcon,
                     state: row.state,
                     working: row.working,
-                    isOpen: isOpen
+                    isOpen: isOpen,
+                    isPinned: isPinned
                 )
                 .padding(.top, isTwoLine ? 2 : 0)
                 VStack(alignment: .leading, spacing: 2) {
@@ -817,7 +842,7 @@ private struct RowView: View {
                             .foregroundStyle(isOpen || row.forYou ? look.text : look.thread)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if subthreads > 0 || row.pr != nil || !row.detail.isEmpty {
+                        if subthreads > 0 || row.pr != nil || isPinned || !row.detail.isEmpty {
                             HStack(spacing: 5) {
                                 if subthreads > 0 {
                                     HStack(spacing: 2) {
@@ -827,6 +852,10 @@ private struct RowView: View {
                                     }
                                 }
                                 if let pr = row.pr { PullRequestIcon(pr: pr) }
+                                if isPinned {
+                                    Icon(name: "pin", size: 11)
+                                        .foregroundStyle(look.faint)
+                                }
                                 if !row.detail.isEmpty { Beside(words: row.detail) }
                             }
                             .fixedSize()
