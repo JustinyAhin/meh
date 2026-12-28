@@ -202,7 +202,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     if threads.is_empty() {
         return sections;
     }
-    threads.sort_unstable_by_key(|top| Reverse(*top));
+    threads.sort_unstable_by_key(|top| Reverse((index.threads[top].summary.last_active_ms, *top)));
     let section = Section::new(Group::Chats, "Chats".to_owned(), rows(threads));
     sections.push(match chats.iter().any(|id| showing.folded.contains(id)) {
         true => section.folded(showing.open),
@@ -764,7 +764,7 @@ pub(crate) mod tests {
         let mut showing = Showing::default();
         assert_eq!(listed(&bench, &showing), ["api-server", "  Fix race"]);
 
-        bench.chat(own, "Compare phones");
+        let phones = bench.chat(own, "Compare phones");
         let trip = bench.chat(work, "Plan a trip");
         let all = [
             "api-server",
@@ -774,6 +774,11 @@ pub(crate) mod tests {
             "  Compare phones",
         ];
         assert_eq!(listed(&bench, &showing), all);
+        let older = bench.index.threads.get_mut(&phones).unwrap();
+        older.summary.last_active_ms += 1;
+        let mut after_message = all;
+        after_message.swap(3, 4);
+        assert_eq!(listed(&bench, &showing), after_message);
         showing.folded = [own].into();
         assert_eq!(
             listed(&bench, &showing),
