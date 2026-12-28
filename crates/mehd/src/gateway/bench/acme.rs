@@ -247,6 +247,7 @@ impl Acme {
         let works = tokio::spawn(self.gateway.clone().works());
         let ended = meh_testing::soon(what).await;
         works.abort();
+        let _ = works.await;
         ended
     }
 
