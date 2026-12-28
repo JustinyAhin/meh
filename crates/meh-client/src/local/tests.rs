@@ -374,3 +374,40 @@ fn an_older_apps_cache_goes() {
     place.open().waits();
     assert!(!place.0.join("1").exists());
 }
+
+#[test]
+fn tail_and_before_read_only_their_window_and_replace_keeps_earlier_entries() {
+    let talks = LocalStore::memory().log::<Talks>();
+    let spans: Vec<(u64, u64)> = (1..=20).map(|seq| (seq, seq)).collect();
+    talks.replace(thread(1), 20, talk("Full", &spans));
+
+    let tail = talks.read_tail(thread(1), 5).unwrap();
+    assert_eq!(tail.entries, lines(&spans[15..]));
+    let older = talks.read_before(thread(1), 16, 6).unwrap();
+    assert_eq!(older, lines(&spans[9..15]));
+    let earliest = talks.read_before(thread(1), 10, 20).unwrap();
+    assert_eq!(earliest, lines(&spans[..9]));
+    assert_eq!(talks.read_before(thread(1), 1, 5), Some(vec![]));
+
+    talks.replace(
+        thread(1),
+        22,
+        talk(
+            "Grew",
+            &[
+                (16, 16),
+                (17, 17),
+                (18, 18),
+                (19, 19),
+                (20, 20),
+                (21, 21),
+                (22, 22),
+            ],
+        ),
+    );
+    let expected: Vec<(u64, u64)> = (1..=22).map(|seq| (seq, seq)).collect();
+    assert_eq!(talks.read(thread(1)), Some(talk("Grew", &expected)));
+
+    talks.replace(thread(1), 30, talk("Jumped", &[(25, 30)]));
+    assert_eq!(talks.read(thread(1)), Some(talk("Jumped", &[(25, 30)])));
+}

@@ -237,6 +237,9 @@ pub enum Said {
     NeedEvents {
         after: u64,
     },
+    NeedOlder {
+        before: u64,
+    },
     NeedStep {
         seq: u64,
     },
@@ -375,6 +378,7 @@ impl Said {
             | Self::LeaveMedia { .. }
             | Self::MediaDrawn { .. }
             | Self::NeedEvents { .. }
+            | Self::NeedOlder { .. }
             | Self::NeedStep { .. }
             | Self::NeedTurn { .. }
             | Self::Drawn { .. }

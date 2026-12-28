@@ -16,7 +16,7 @@ use meh_link::{
 use meh_proto::{
     cards::Kind,
     content::Data,
-    event::Event,
+    event::{Event, EventKind},
     id::ThreadId,
     outline::Turn,
     thread::{ApplyError, Summary},
@@ -36,10 +36,25 @@ const AT_ONCE: usize = 2;
 const NEWEST_TURNS: usize = 5;
 pub const TURNS_AT_FIRST: usize = 30;
 pub const OLDER_TURNS: usize = 100;
+pub const INITIAL_EVENTS: usize = 250;
+const LOCAL_OLDER_EVENTS: usize = 300;
 const EARLY: usize = 200;
 const PREVIEWS_AT_ONCE: usize = 6;
 const THREADS_WITH_PREVIEWS: usize = 20;
 const PREVIEWS_OF_EACH: usize = 8;
+
+fn trim_leading_partial_turn(events: &mut Vec<Event>, hit_limit: bool) {
+    if !hit_limit || events.first().is_none_or(|event| event.seq <= 1) {
+        return;
+    }
+    let half = events.len() / 2;
+    if let Some(end) = events[..half]
+        .iter()
+        .position(|event| matches!(event.kind, EventKind::TurnFinished { .. }))
+    {
+        events.drain(..=end);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Copy {
@@ -161,7 +176,10 @@ impl Copy {
     }
 
     pub fn put_older(&mut self, page: TurnPage) -> Vec<Event> {
-        let older = events_of(page.turns);
+        self.put_older_events(events_of(page.turns))
+    }
+
+    pub fn put_older_events(&mut self, older: Vec<Event>) -> Vec<Event> {
         let fits = older.last().map(|event| event.last_seq() + 1)
             == self.events.first().map(|event| event.seq);
         if !fits {
@@ -396,13 +414,45 @@ impl Copies {
     pub fn open(&self, thread: ThreadId) -> (Option<Copy>, Saves) {
         let log = self.local().log();
         self.lock().open.push(thread);
-        let copy = log.read(thread).map(Copy::from);
+        let copy = log.read_tail(thread, INITIAL_EVENTS).map(|logged| {
+            let hit_limit = logged.entries.len() == INITIAL_EVENTS;
+            let mut copy = Copy::from(logged);
+            trim_leading_partial_turn(&mut copy.events, hit_limit);
+            copy
+        });
         let saves = Saves {
             thread,
             log,
             copies: self.clone(),
         };
         (copy, saves)
+    }
+
+    pub fn saves(&self, thread: ThreadId) -> Saves {
+        let log = self.local().log();
+        self.lock().open.push(thread);
+        Saves {
+            thread,
+            log,
+            copies: self.clone(),
+        }
+    }
+
+    pub fn older(&self, thread: ThreadId, before: u64) -> Option<Vec<Event>> {
+        let entries =
+            self.local()
+                .log::<Conversations>()
+                .read_before(thread, before, LOCAL_OLDER_EVENTS)?;
+        let hit_limit = entries.len() == LOCAL_OLDER_EVENTS;
+        let mut events: Vec<Event> = entries.into_iter().map(|Packed(event)| event).collect();
+        if !events
+            .last()
+            .is_some_and(|event| event.last_seq() + 1 == before)
+        {
+            return None;
+        }
+        trim_leading_partial_turn(&mut events, hit_limit);
+        (!events.is_empty()).then_some(events)
     }
 
     pub fn hold(&self, link: &Link, which: Which) -> Holds {
@@ -534,7 +584,9 @@ impl Copies {
     }
 
     async fn bring(&self, link: &Link, thread: ThreadId, log: LogOf<Conversations>) {
-        let kept = log.read(thread).filter(|kept| kept.is_from_this_app);
+        let kept = log
+            .read_tail(thread, INITIAL_EVENTS)
+            .filter(|kept| kept.is_from_this_app);
         if let Some(mut copy) = kept.map(Copy::from) {
             let Ok(newest) = link.ask(newest(thread, NEWEST_TURNS)).await else {
                 return;
@@ -991,5 +1043,58 @@ mod tests {
         assert_eq!(copies.open(thread(1)).0, None);
         saves.fills_what_lacks(&copy);
         assert_eq!(copies.open(thread(1)).0, Some(copy));
+    }
+
+    #[test]
+    fn opening_a_large_cached_thread_reads_only_the_newest_tail_and_pages_older_locally() {
+        use meh_proto::event::{TurnEnd, Usage};
+
+        let copies = Copies::default();
+        let mut events = vec![];
+        let mut seq = 1u64;
+        for _ in 0..100 {
+            for offset in 0..9 {
+                events.push(note(seq + offset));
+            }
+            events.push(Event {
+                seq: seq + 9,
+                at_ms: seq + 9,
+                kind: EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+            });
+            seq += 10;
+        }
+        let mut summary = summary("The Holdouts");
+        summary.seq = 1000;
+        let full = Copy {
+            summary,
+            events: events.clone(),
+            is_another_apps: false,
+        };
+        copies.saves(thread(1)).closes(Some(full));
+
+        let (tail, saves) = copies.open(thread(1));
+        let mut copy = tail.expect("cached tail");
+        assert!(copy.events.len() <= INITIAL_EVENTS);
+        assert_eq!(copy.seq(), 1000);
+        let first = copy.before().expect("older entries remain on disk");
+        assert_eq!(first % 10, 1, "starts on a turn boundary, got {first}");
+
+        copy.add(note(1001)).unwrap();
+        saves.adds(&copy, vec![note(1001)]);
+        saves.closes(Some(copy.clone()));
+
+        let (reopened, _) = copies.open(thread(1));
+        let mut paged = reopened.unwrap();
+        assert_eq!(paged.seq(), 1001);
+        while let Some(before) = paged.before() {
+            let chunk = copies
+                .older(thread(1), before)
+                .expect("older chunk from local store");
+            assert!(chunk.len() <= LOCAL_OLDER_EVENTS);
+            assert!(!paged.put_older_events(chunk).is_empty());
+        }
+        assert_eq!(paged.events.len(), 1001);
+        assert_eq!(paged.events.first().unwrap().seq, 1);
+        assert_eq!(paged.events.last().unwrap().seq, 1001);
     }
 }

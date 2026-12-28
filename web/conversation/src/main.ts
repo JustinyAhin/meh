@@ -44,6 +44,7 @@ declare global {
 const ASK_AGAIN_MS = 3000;
 const MINUTES_CHANGE_MS = 10_000;
 const LINE_GAP_PX = 8;
+const OLDER_MARGIN_PX = 1600;
 
 let token: string | null = null;
 let thread: Id | null = null;
@@ -396,6 +397,21 @@ function showWays() {
   const more = turns.news - seen;
   latest.hidden = scroll.following || way === "down";
   latest.lastElementChild!.textContent = more > 0 ? `Latest, ${more} new` : "Latest";
+  maybeNeedOlder();
+}
+
+let askedOlderBefore: number | null = null;
+let inOlder = false;
+
+function maybeNeedOlder() {
+  if (opening || inOlder || inStrip || log.first <= 1) return;
+  const needForScroll = box.clientHeight > 0 && box.scrollTop < Math.max(box.clientHeight * 2, OLDER_MARGIN_PX);
+  const needForPlace = returning !== null && scroll.following;
+  const needForFind = wanted !== null && wanted.seq < log.first;
+  if (!needForScroll && !needForPlace && !needForFind) return;
+  if (askedOlderBefore === log.first) return;
+  askedOlderBefore = log.first;
+  send({ call: "needOlder", before: log.first });
 }
 
 let drawing = 0;
@@ -733,7 +749,10 @@ function pointAtNothing() {
 function goToWanted() {
   if (inStrip) return;
   const event = wanted && log.at(wanted.seq);
-  if (!wanted || !event) return;
+  if (!wanted || !event) {
+    if (wanted && wanted.seq < log.first) maybeNeedOlder();
+    return;
+  }
   const { words } = wanted;
   if (event.kind === "skipped" && !wanted.isAway) {
     const asked = wanted;
@@ -796,7 +815,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     drawnAside = "";
     pointAtNothing();
     sentNow.clear();
-    summary = asked = wanted = null;
+    summary = asked = wanted = returning = askedOlderBefore = null;
     sending = unsent;
     summary = next;
     log.add([], next);
@@ -854,7 +873,15 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   older({ events }) {
     whenStill(() => {
-      if (put(events) && returning && scroll.following) openAt(returning);
+      inOlder = true;
+      let added = false;
+      try {
+        added = put(events);
+        if (added && returning && scroll.following) openAt(returning);
+      } finally {
+        inOlder = false;
+      }
+      if (added) maybeNeedOlder();
     });
   },
   append({ event, summary: next }) {

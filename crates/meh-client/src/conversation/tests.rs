@@ -612,6 +612,10 @@ async fn older_messages_that_didnt_come_are_asked_for_again_until_they_do() {
         page: newest.into(),
     }));
     bench.comes(What::News(ThreadNews::CaughtUp));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(says.asked().len(), 0, "older turns wait until requested");
+
+    bench.says(json!({"call": "needOlder", "before": 4}));
     let came = loop {
         let comes = tokio::time::timeout(Duration::from_secs(60), bench.came.recv());
         let came = comes.await.expect("it's asked for again").unwrap();
@@ -644,6 +648,7 @@ async fn older_messages_arent_asked_for_again_when_refused_or_once_you_left() {
             page: newest.into(),
         }));
         bench.comes(What::News(ThreadNews::CaughtUp));
+        bench.says(json!({"call": "needOlder", "before": 4}));
         tokio::time::sleep(Duration::from_millis(500)).await;
         if leaves {
             bench.page.close();
@@ -651,6 +656,90 @@ async fn older_messages_arent_asked_for_again_when_refused_or_once_you_left() {
         tokio::time::sleep(Duration::from_secs(300)).await;
         assert_eq!(says.asked().len(), asked);
     }
+}
+
+#[tokio::test]
+async fn a_large_cached_thread_loads_only_its_tail_and_pages_older_from_local_then_gateway() {
+    use meh_proto::event::{TurnEnd, Usage};
+
+    let mut threads = Threads::new();
+    let thread = threads.thread("The Holdouts", |summary| summary.seq = 600);
+    let mut bench = bench(threads);
+    let mut cached_events = vec![];
+    for turn in 0..50u64 {
+        let base = 101 + turn * 10;
+        for offset in 0..9 {
+            cached_events.push(Event {
+                seq: base + offset,
+                at_ms: base + offset,
+                kind: EventKind::note(format!("event {}", base + offset)),
+            });
+        }
+        cached_events.push(Event {
+            seq: base + 9,
+            at_ms: base + 9,
+            kind: EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+        });
+    }
+    let summary = bench.board.index.threads[&thread].summary.clone();
+    let mut cached = Copy::starting(summary);
+    cached.events = cached_events;
+    bench.page.copies.saves(thread).closes(Some(cached));
+    bench.ready();
+    bench.page.open(&bench.board, thread, None);
+
+    let says = Arc::new(Says::default());
+    bench.page.lock().link = Some(says.link());
+    let loaded = bench.told("load");
+    assert_eq!(loaded.len(), 1);
+    let initial_events = loaded[0]["events"].as_array().unwrap();
+    assert!(
+        initial_events.len() <= crate::copies::INITIAL_EVENTS,
+        "got {} events",
+        initial_events.len()
+    );
+    let first_loaded = initial_events[0]["seq"].as_u64().unwrap();
+    assert!(first_loaded > 101, "expected a tail, got {first_loaded}");
+
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    assert!(
+        says.asked().is_empty(),
+        "caught up must not fetch older turns eagerly"
+    );
+
+    let mut before = first_loaded;
+    while before > 101 {
+        bench.says(json!({"call": "needOlder", "before": before}));
+        let came = loop {
+            let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+            if matches!(came.what, What::OlderLocal(_)) {
+                break came;
+            }
+        };
+        bench.page.came(came, &bench.board);
+        let told = bench.told("older");
+        assert_eq!(told.len(), 1);
+        let next_first = told[0]["events"][0]["seq"].as_u64().unwrap();
+        assert!(next_first < before);
+        before = next_first;
+    }
+    assert!(
+        says.asked().is_empty(),
+        "local older pages should not hit the gateway"
+    );
+
+    let remote_older = bench.page_of(thread, vec![skips(1, 100)], None);
+    says.will_say(Ok(serde_json::to_value(remote_older).unwrap()));
+    bench.says(json!({"call": "needOlder", "before": 101}));
+    let came = loop {
+        let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+        if matches!(came.what, What::Older(_)) {
+            break came;
+        }
+    };
+    bench.page.came(came, &bench.board);
+    assert_eq!(bench.page.read(Copy::before), Some(None));
+    assert_eq!(says.asked().len(), 1);
 }
 
 #[tokio::test]

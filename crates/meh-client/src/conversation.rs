@@ -199,6 +199,7 @@ pub struct Came {
 enum What {
     News(ThreadNews),
     Older(Box<TurnPage>),
+    OlderLocal(Vec<Event>),
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
     Media(String, Comes),
@@ -1115,9 +1116,8 @@ impl<V: View> Conversation<V> {
         self.asking = asking;
         let listed = board.index.threads.get(&thread);
         let starting = listed.filter(|listed| is_starting(listed));
-        let (kept, saves) = self.copies.open(thread);
-        self.saves = Some(saves);
         if let Some(listed) = starting {
+            self.saves = Some(self.copies.saves(thread));
             self.starts = true;
             let copy = Copy::starting(listed.summary.clone());
             self.serve(link, thread, Some(copy));
@@ -1125,12 +1125,19 @@ impl<V: View> Conversation<V> {
             self.shows(board);
             return self.load();
         }
+        self.opens(|| Opening::of_thread(thread));
+        let reading = self
+            .opening
+            .as_ref()
+            .map(|opening| opening.step("read copy"));
+        let (kept, saves) = self.copies.open(thread);
+        drop(reading);
+        self.saves = Some(saves);
         let after = kept.as_ref().map_or(0, Copy::goes_on_from);
         let was_here = kept.is_some();
         self.serve(link, thread, kept);
         self.waiting = Waiting::Loading;
         self.place = place;
-        self.opens(|| Opening::of_thread(thread));
         if let Some(opening) = &mut self.opening {
             opening.was_here(was_here);
         }
@@ -1632,6 +1639,7 @@ impl<V: View> Conversation<V> {
                 self.news(news);
             }
             What::Older(page) => self.take_older(*page),
+            What::OlderLocal(events) => self.take_older_events(events, false),
             What::Step(seq, step) => {
                 let step = step.as_ref();
                 self.tell(&Tells::Step { seq, step });
@@ -1682,6 +1690,8 @@ impl<V: View> Conversation<V> {
             ThreadNews::Turns { page } => {
                 self.live_status = None;
                 self.awaited_threads.clear();
+                self.asked_before = None;
+                self.brings_older = None;
                 self.lock().copy = Some(Copy::from(*page));
                 self.saves(Saves::starts_over);
                 self.goes_by_the_list();
@@ -1720,11 +1730,13 @@ impl<V: View> Conversation<V> {
             },
             ThreadNews::CaughtUp => {
                 self.waiting = Waiting::No;
-                self.asked_before = None;
+                let pending = self.asked_before.take();
                 if !self.shown {
                     self.load();
                 }
-                self.bring_older();
+                if pending.is_some() {
+                    self.bring_older();
+                }
             }
             ThreadNews::Offline => {
                 self.live_status = None;
@@ -1790,7 +1802,7 @@ impl<V: View> Conversation<V> {
         let gateway = |link: &Link| link.paired().gateway;
         let is_same = board.link.as_ref().map(gateway) == Some(gateway(&link));
         if is_same && self.saves.as_ref().is_some_and(Saves::are_past) {
-            self.saves = Some(self.copies.open(thread).1);
+            self.saves = Some(self.copies.saves(thread));
             self.saves(Saves::starts_over);
         }
     }
@@ -1870,14 +1882,23 @@ impl<V: View> Conversation<V> {
         if before.is_none() || before == self.asked_before {
             return;
         }
+        let Some(before_seq) = before else { return };
         self.asked_before = before;
         let older = ListTurns {
             thread,
             before,
             limit: Some(OLDER_TURNS),
         };
-        let (asks, mail) = (link.clone(), self.mail());
+        let (copies, asks, mail) = (self.copies.clone(), link.clone(), self.mail());
         self.brings_older = Some(link.following(|_| async move {
+            let local = meh_telemetry::blocking(move || copies.older(thread, before_seq))
+                .await
+                .ok()
+                .flatten();
+            if let Some(events) = local {
+                mail.send(What::OlderLocal(events));
+                return;
+            }
             if let Some(page) = asks_until_it_answers(asks, older).await {
                 mail.send(What::Older(Box::new(page)));
             }
@@ -1886,14 +1907,27 @@ impl<V: View> Conversation<V> {
 
     fn take_older(&mut self, page: TurnPage) {
         let older = self.change(|copy| copy.put_older(page)).unwrap_or_default();
+        self.finish_older(older, true);
+    }
+
+    fn take_older_events(&mut self, events: Vec<Event>, save: bool) {
+        let older = self
+            .change(|copy| copy.put_older_events(events))
+            .unwrap_or_default();
+        self.finish_older(older, save);
+    }
+
+    fn finish_older(&mut self, older: Vec<Event>, save: bool) {
+        self.asked_before = None;
         if older.is_empty() {
             return;
         }
-        self.adds(older.clone());
+        if save {
+            self.adds(older.clone());
+        }
         if self.shown {
             self.tell(&Tells::Older { events: &older });
         }
-        self.bring_older();
     }
 
     fn bring<T: Send + 'static>(
@@ -2021,6 +2055,12 @@ impl<V: View> Conversation<V> {
                 let summary = &self.on_page()?;
                 for event in &self.read(missed)? {
                     self.tell(&Tells::Append { event, summary });
+                }
+                return None;
+            }
+            Said::NeedOlder { before } => {
+                if self.read(Copy::before).flatten() == Some(before) {
+                    self.bring_older();
                 }
                 return None;
             }

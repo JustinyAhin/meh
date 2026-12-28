@@ -120,10 +120,22 @@ fn replace<L: Log>(
     its: &Logged<L::Head, L::Entry>,
     lacks: bool,
 ) -> Result<bool> {
-    if let Some(held) = at.held(db)?
-        && held.is_better::<L>(db, cursor, its, lacks)?
-    {
-        return Ok(true);
+    if let Some(held) = at.held(db)? {
+        if held.is_better::<L>(db, cursor, its, lacks)? {
+            return Ok(true);
+        }
+        let begins = its.entries.first().map(|entry| L::span(entry).0);
+        let has_earlier = held
+            .begins_at(db)?
+            .zip(begins)
+            .is_some_and(|(held, begins)| held < begins);
+        if held.is_from_this_app
+            && its.is_from_this_app
+            && has_earlier
+            && join::<L>(db, at, cursor, &its.head, &its.entries)?
+        {
+            return Ok(true);
+        }
     }
     let Some((head, entries)) = its.head.write().zip(packed::<L>(&its.entries)) else {
         return Ok(false);
@@ -220,9 +232,21 @@ impl<L: Log> LogOf<L> {
     }
 
     pub fn read(&self, thread: ThreadId) -> Option<Logged<L::Head, L::Entry>> {
+        self.read_entries(thread, None)
+    }
+
+    pub fn read_tail(&self, thread: ThreadId, limit: usize) -> Option<Logged<L::Head, L::Entry>> {
+        self.read_entries(thread, Some(limit))
+    }
+
+    fn read_entries(
+        &self,
+        thread: ThreadId,
+        limit: Option<usize>,
+    ) -> Option<Logged<L::Head, L::Entry>> {
         self.store.catches_up();
         let at = at::<L>(thread);
-        let (used_ms, is_from_this_app, head, entries) =
+        let (used_ms, is_from_this_app, head, mut entries) =
             self.store.reads(self.generation, |db| {
                 let tx = db.unchecked_transaction()?;
                 let found = tx
@@ -242,12 +266,25 @@ impl<L: Log> LogOf<L> {
                 let Some((id, used_ms, is_from_this_app, head)) = found else {
                     return Ok(None);
                 };
-                let entries = tx
-                    .prepare_cached("SELECT body FROM entry WHERE item = ?1 ORDER BY first")?
-                    .query_map([id], |row| row.get::<_, Vec<u8>>(0))?
-                    .collect::<Result<Vec<_>>>()?;
+                let entries = match limit {
+                    Some(limit) => {
+                        let mut query = tx.prepare_cached(
+                            "SELECT body FROM entry WHERE item = ?1 ORDER BY first DESC LIMIT ?2",
+                        )?;
+                        let rows = query
+                            .query_map(params![id, limit as i64], |row| row.get::<_, Vec<u8>>(0))?;
+                        rows.collect::<Result<Vec<_>>>()?
+                    }
+                    None => tx
+                        .prepare_cached("SELECT body FROM entry WHERE item = ?1 ORDER BY first")?
+                        .query_map([id], |row| row.get::<_, Vec<u8>>(0))?
+                        .collect::<Result<Vec<_>>>()?,
+                };
                 Ok(Some((used_ms, is_from_this_app, head, entries)))
             })?;
+        if limit.is_some() {
+            entries.reverse();
+        }
         at.says_its_used(&self.store, self.generation, used_ms);
         let entries = entries.into_iter().map(L::Entry::read);
         Some(Logged {
@@ -255,6 +292,37 @@ impl<L: Log> LogOf<L> {
             entries: entries.collect::<Option<_>>()?,
             is_from_this_app,
         })
+    }
+
+    pub fn read_before(
+        &self,
+        thread: ThreadId,
+        before: u64,
+        limit: usize,
+    ) -> Option<Vec<L::Entry>> {
+        let at = at::<L>(thread);
+        let mut entries = self.store.reads(self.generation, |db| {
+            let tx = db.unchecked_transaction()?;
+            let id: Option<i64> = tx
+                .prepare_cached(
+                    "SELECT id FROM item
+                     WHERE collection = ?1 AND thread = ?2 AND name = ?3",
+                )?
+                .query_row(params![at.collection, at.thread, at.name], |row| row.get(0))
+                .optional()?;
+            let Some(id) = id else {
+                return Ok(None);
+            };
+            let mut query = tx.prepare_cached(
+                "SELECT body FROM entry WHERE item = ?1 AND first < ?2 ORDER BY first DESC LIMIT ?3",
+            )?;
+            let rows = query.query_map(params![id, before as i64, limit as i64], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })?;
+            rows.collect::<Result<Vec<_>>>().map(Some)
+        })?;
+        entries.reverse();
+        entries.into_iter().map(L::Entry::read).collect()
     }
 
     pub fn cursors(&self) -> BTreeMap<ThreadId, u64> {

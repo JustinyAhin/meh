@@ -212,3 +212,45 @@ test("something in work that can't be loaded is found by its turn", async () => 
   assert.ok(top > -400 && top < 900, String(top));
   assert.deepEqual(tab.errors, []);
 });
+
+test("older turns are requested only when scrolling near the top, restoring a place, or finding", async () => {
+  const all = many(80, NOW).events;
+  const cut = (after: number) => all.findIndex((event, i) => i >= after && event.kind === "turn_finished") + 1;
+  const midAt = cut(Math.floor(all.length / 4));
+  const tailAt = cut(Math.floor(all.length / 2));
+  const middle = all.slice(midAt, tailAt);
+  const tail = all.slice(tailAt);
+  const tailFirst = tail[0]!.seq;
+  const middleFirst = middle[0]!.seq;
+  const needOlder = async (tab: Tab) => (await calls(tab)).flatMap((call) => (call.call === "needOlder" ? [call.before] : []));
+
+  const { tab, scene } = await open(tail, 600);
+  assert.deepEqual(await needOlder(tab), [], "at the bottom of a tall tail, nothing asks for older turns");
+
+  await tab.run(`document.querySelector(".scroll").scrollTop = 200; ${frame}`);
+  assert.deepEqual(await needOlder(tab), [tailFirst]);
+
+  await tab.run(`document.querySelector(".scroll").scrollTop = 100; ${frame}`);
+  assert.deepEqual(await needOlder(tab), [tailFirst], "asked once per boundary");
+
+  await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(middle)} }); ${frame}`);
+  assert.deepEqual(await needOlder(tab), [tailFirst], "after older turns grow above, still away from the new top");
+
+  await tab.run(`document.querySelector(".scroll").scrollTop = 100; ${frame}`);
+  assert.deepEqual(await needOlder(tab), [tailFirst, middleFirst]);
+  assert.deepEqual(tab.errors, []);
+
+  const target = middle.findLast((event) => event.kind === "user_message")!;
+  const place = { key: target.id, offset: 40 };
+  await tab.run(`posted.length = 0; meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify({ ...scene.summary, seq: tail.at(-1)!.seq })}, events: ${JSON.stringify(tail)}, place: ${JSON.stringify(place)}, sending: [], picturesHere: [] }); ${frame}`);
+  assert.deepEqual(await needOlder(tab), [tailFirst]);
+  await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(middle)} }); ${frame}`);
+  assert.deepEqual(await needOlder(tab), [tailFirst], "stops requesting once place is found");
+  assert.deepEqual(tab.errors, []);
+
+  const { tab: findTab } = await open(tail, 600);
+  assert.deepEqual(await needOlder(findTab), []);
+  await findTab.run(`meh.hear({ tell: "find", seq: ${target.seq}, words: ["Fix"] }); ${frame}`);
+  assert.deepEqual(await needOlder(findTab), [tailFirst]);
+  assert.deepEqual(findTab.errors, []);
+});
