@@ -79,8 +79,7 @@ prune() {
     [ -z "$stale" ] || { rm -rf "$stale"; echo "deleted $stale, since space is short"; }
   done
   if [ "$(free_gigabytes)" -lt "$enough_gigabytes" ]; then
-    rm -rf "$cache"
-    echo "deleted the shared compilation cache, since space is short"
+    scripts/ios-cache.sh prune "$slots/cache.lock" "$slots/cache.stamp" "$cache"
   fi
 }
 
@@ -132,8 +131,35 @@ take_slot() {
   done
 }
 
+cached_xcodebuild() {
+  log=$1
+  shift
+  mkdir -p "$slots"
+  seen="$log.cache-stamp"
+  rm -f "$seen"
+  if take_slot builds 3 scripts/ios-cache.sh shared "$slots/cache.lock" --record "$slots/cache.stamp" "$seen" -- xcodebuild "$@" > "$log" 2>&1; then
+    rm -f "$seen"
+    return 0
+  fi
+  stamp=$(cat "$seen" 2> /dev/null || echo none)
+  rm -f "$seen"
+  if ! grep 'error:' "$log" | grep -qiE 'compilation cache|\bCAS\b|llvm-?cas'; then
+    return 1
+  fi
+  scripts/ios-cache.sh replace "$slots/cache.lock" "$slots/cache.stamp" "$cache" "$stamp"
+  next_is_bundle=''
+  for arg in "$@"; do
+    if [ -n "$next_is_bundle" ]; then
+      rm -rf "$arg"
+      break
+    fi
+    [ "$arg" != -resultBundlePath ] || next_is_bundle=yes
+  done
+  take_slot builds 3 scripts/ios-cache.sh shared "$slots/cache.lock" -- xcodebuild "$@" > "$log" 2>&1
+}
+
 compile() {
-  take_slot builds 3 xcodebuild build \
+  cached_xcodebuild "$built/build.log" build \
     -quiet \
     -project ios/Meh.xcodeproj \
     -scheme MehMac \
@@ -150,8 +176,7 @@ compile() {
     DEVELOPMENT_TEAM="$team" \
     MEH_BUNDLE="$bundle" \
     INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" \
-    MEH_PHONE_LIBRARY="$library" \
-    > "$built/build.log" 2>&1
+    MEH_PHONE_LIBRARY="$library"
 }
 
 compile_rust() {
@@ -186,14 +211,8 @@ build() {
   prune
   make_project
   if ! compile; then
-    if grep 'error:' "$built/build.log" | grep -qiE 'compilation cache|\bCAS\b|llvm-?cas'; then
-      echo 'the compilation cache looks broken, so this deletes it and builds again'
-      rm -rf "$cache"
-      compile || { cat "$built/build.log" >&2; fail "the build failed. All of it is in $built/build.log"; }
-    else
-      grep -E 'error:|warning:' "$built/build.log" >&2 || cat "$built/build.log" >&2
-      fail "the build failed. All of it is in $built/build.log"
-    fi
+    grep -E 'error:|warning:' "$built/build.log" >&2 || cat "$built/build.log" >&2
+    fail "the build failed. All of it is in $built/build.log"
   fi
   if grep -E '\bwarning:' "$built/build.log" | grep -vE 'appintentsmetadataprocessor|Metal\.xctoolchain' >&2; then
     fail 'the build has warnings. Fix them'
@@ -202,9 +221,10 @@ build() {
 }
 
 phone_xcodebuild() {
-  action=$1
-  shift
-  take_slot builds 3 xcodebuild "$action" -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
+  log=$1
+  action=$2
+  shift 2
+  cached_xcodebuild "$log" "$action" -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
     -derivedDataPath "$built" -packageAuthorizationProvider netrc "$@" \
     COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
     SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
@@ -244,7 +264,7 @@ phone_ready() {
 
 phone_build() {
   phone_ready
-  phone_xcodebuild build -destination 'generic/platform=iOS Simulator' > "$built/phone.log" 2>&1 \
+  phone_xcodebuild "$built/phone.log" build -destination 'generic/platform=iOS Simulator' \
     || { grep -E 'error:' "$built/phone.log" >&2; fail "it doesn't compile. All of it is in $built/phone.log"; }
   ! grep -E '\bwarning:' "$built/phone.log" | grep -vE 'appintentsmetadataprocessor|Metal\.xctoolchain' >&2 || fail 'it has warnings. Fix them'
 }
@@ -425,13 +445,13 @@ project, choose this phone and build once, so Xcode makes one"
     prune
     make_project
     on_device=$repo/target/ios-device.noindex
-    take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
+    cached_xcodebuild "$on_device.log" build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
       -destination 'generic/platform=iOS' -derivedDataPath "$on_device" -packageAuthorizationProvider netrc \
       COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
       SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
       CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
       MEH_BUNDLE="$bundle" INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" MEH_PHONE_LIBRARY="$library" \
-      > "$on_device.log" 2>&1 || { grep -E 'error:' "$on_device.log" >&2; fail "it doesn't build for a phone. All of it is in $on_device.log"; }
+      || { grep -E 'error:' "$on_device.log" >&2; fail "it doesn't build for a phone. All of it is in $on_device.log"; }
     xcrun devicectl device install app --device "$phone" "$on_device/Build/Products/Debug-iphoneos/Meh.app" > "$built/install.log" 2>&1 \
       || { tail -5 "$built/install.log" >&2; fail "couldn't install it. Is the phone unlocked, with Developer Mode on?"; }
     xcrun devicectl device process launch --device "$phone" "$bundle" > "$built/launch.log" 2>&1 \
@@ -540,8 +560,8 @@ PLIST
     mkdir -p "$out/shots" "$out/homes"
     status=0
     TEST_RUNNER_MEH_INVITATIONS=$(cat "$look_at/invitations") TEST_RUNNER_MEH_HOMES=$out/homes \
-      TEST_RUNNER_MEH_SHOTS=$out/shots phone_xcodebuild test -destination "id=$udid" \
-      -resultBundlePath "$out/result.xcresult" "$@" > "$out/test.log" 2>&1 || status=$?
+      TEST_RUNNER_MEH_SHOTS=$out/shots phone_xcodebuild "$out/test.log" test -destination "id=$udid" \
+      -resultBundlePath "$out/result.xcresult" "$@" || status=$?
     node scripts/ios-look.mjs stop > /dev/null
     grep -E "Test (Case|case) .*(passed|failed|skipped)|error:|XCTAssert" "$out/test.log" || true
     [ "$status" = 0 ] || fail "the UI tests failed. All of it is in $out/test.log, and $out/result.xcresult opens in Xcode"
