@@ -73,11 +73,14 @@ async fn it_asks_with_the_words_of_settings() {
     assert_eq!(short, ("Replacing TOY", "You didn't replace TOY"));
 
     home.adds("TOY").await;
-    let why = "you have it already".to_owned();
-    assert_eq!(home.prompts(&action), Err(Moot::Done(why.clone())));
+    let have_it = Moot::Done(Outcome {
+        says: "you have it already".to_owned(),
+        renews_agent: true,
+    });
+    assert_eq!(home.prompts(&action), Err(have_it.clone()));
 
     home.pushes(Folder::new().program("toy", "2")).await;
-    assert_eq!(home.prompts(&action), Err(Moot::Done(why)));
+    assert_eq!(home.prompts(&action), Err(have_it));
     let newer = home.wants("toy");
     let prompt = home.prompts(&newer).unwrap();
     let review = home.page(TOY).await.buttons.remove(0);
@@ -149,6 +152,15 @@ async fn what_it_rests_on_changes_with_what_you_have_and_list() {
     assert_eq!(basis(), first);
     home.gateway().keeps(TOY, toy(&json!({}), "mine"));
     assert_ne!(basis(), first);
+}
+
+#[tokio::test]
+async fn an_extension_without_tools_that_is_there_already_starts_no_agent_anew() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let action = home.wants("toy");
+    home.adds("TOY").await;
+    let its = home.prompts(&action).unwrap_err();
+    assert!(matches!(its, Moot::Done(its) if !its.renews_agent));
 }
 
 #[tokio::test]

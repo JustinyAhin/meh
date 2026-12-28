@@ -20,7 +20,7 @@ use crate::{
         shared::{
             access::Caller,
             api::Routes,
-            permissions::{self, Approved, Moot, StoredRequest, asker},
+            permissions::{self, Approved, Moot, Outcome, StoredRequest, asker},
             threads::Turned,
         },
     },
@@ -126,7 +126,7 @@ async fn get_permission(
         match (kind.question)(&view, &request)? {
             Ok(question) => Ok(question),
             Err(moot) => {
-                let (Moot::Done(why) | Moot::Gone(why)) = &moot;
+                let (Moot::Done(Outcome { says: why, .. }) | Moot::Gone(why)) = &moot;
                 let why = refused(permissions::sentence(why));
                 is_moot(core, request, &moot)?;
                 Err(why)

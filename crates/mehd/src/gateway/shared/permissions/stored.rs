@@ -270,13 +270,13 @@ impl StoredRequest {
             return;
         }
         self.ends(match moot {
-            Moot::Done(why) => {
-                let note = sentence(why);
+            Moot::Done(outcome) => {
+                let note = sentence(&outcome.says);
                 PermissionOutcome {
                     end: PermissionEnd::Done,
                     for_the_agent: format!("It's done already. {note}"),
                     note,
-                    renews_agent: true,
+                    renews_agent: outcome.renews_agent,
                 }
             }
             Moot::Gone(why) => over(why),

@@ -50,6 +50,7 @@ use tokio::sync::Semaphore;
 
 const TOO_LATE: &str = "that device is gone";
 const BROKEN: &str = "the disk is full";
+const WITHOUT_TOOLS: &str = "Without tools";
 
 static MAY_PREPARE: Semaphore = Semaphore::const_new(0);
 static PREPARED: AtomicUsize = AtomicUsize::new(0);
@@ -60,6 +61,12 @@ struct RenameDevice {
     name: String,
     #[serde(default)]
     is_loud: bool,
+}
+
+impl RenameDevice {
+    fn renews_agent(&self) -> bool {
+        self.name != WITHOUT_TOOLS
+    }
 }
 
 impl GuardedAction for RenameDevice {
@@ -75,7 +82,10 @@ impl GuardedAction for RenameDevice {
         let device = view.index().state.devices.get(&self.device);
         let device = device.ok_or_else(|| Moot::Gone(TOO_LATE.to_owned()))?;
         if device.name == self.name {
-            return Err(Moot::Done(format!("it's called {} already", self.name)));
+            return Err(Moot::Done(Outcome {
+                says: format!("it's called {} already", self.name),
+                renews_agent: self.renews_agent(),
+            }));
         }
         Ok(Prompt {
             title: format!("Rename {} to {}", device.name, self.name),
@@ -106,16 +116,14 @@ impl GuardedAction for RenameDevice {
     }
 
     fn apply(step: &mut Step, approval: Approval<Self>, (): ()) -> Result<Outcome> {
+        let renews_agent = approval.action().renews_agent();
         let Self { device, name, .. } = approval.into_action();
         let says = format!("it's called {name} now");
         step.edit(|state| {
             state.devices.get_mut(&device).unwrap().name = name;
             Ok(())
         })?;
-        Ok(Outcome {
-            says,
-            renews_agent: true,
-        })
+        Ok(Outcome { says, renews_agent })
     }
 }
 

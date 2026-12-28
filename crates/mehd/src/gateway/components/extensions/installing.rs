@@ -104,7 +104,11 @@ impl GuardedAction for InstallExtension {
     fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
         let (state, settings) = (view.mine::<State>(), &view.index().state);
         if has_it(settings, &self.extension, &self.package, self.origin()) {
-            return Err(Moot::Done(HAVE_IT.to_owned()));
+            let kept = settings.extensions.get(&self.extension);
+            return Err(Moot::Done(Outcome {
+                says: HAVE_IT.to_owned(),
+                renews_agent: kept.is_some_and(Kept::brings_tools),
+            }));
         }
         let asks = install_prompt(view, self);
         let (name, question) = asks.ok_or_else(|| Moot::Gone(ISNT_THERE.to_owned()))?;

@@ -309,6 +309,16 @@ async fn whats_shown_follows_the_settings() {
 }
 
 #[tokio::test]
+async fn whats_done_already_starts_no_agent_anew_if_it_brings_no_tools() {
+    let office = Office::that_works();
+    let id = office.asked("1", WITHOUT_TOOLS).await;
+    office.renames(WITHOUT_TOOLS);
+    office.until(id, PermissionState::Done).await;
+    let answer = office.asks("1", WITHOUT_TOOLS).await.unwrap();
+    assert!(!answer.outcome.unwrap().renews_agent);
+}
+
+#[tokio::test]
 async fn whats_impossible_now_is_over() {
     let office = Office::that_works();
     let other = joins(&office.gateway, 5, "desk", DeviceKind::Computer);

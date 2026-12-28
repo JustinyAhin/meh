@@ -54,7 +54,7 @@ pub struct Prompt {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Moot {
-    Done(String),
+    Done(Outcome),
     Gone(String),
 }
 

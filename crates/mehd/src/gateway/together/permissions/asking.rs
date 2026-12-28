@@ -127,10 +127,10 @@ fn asks(
     let kind = action_called(action.name()).ok_or_else(|| refused("nothing does that"))?;
     let prompt = match (kind.prompt)(action.values(), &view)? {
         Ok(prompt) => prompt,
-        Err(Moot::Done(why)) => {
+        Err(Moot::Done(outcome)) => {
             return Ok(answered(format!(
                 "There's nothing to ask. {}",
-                sentence(&why)
+                sentence(&outcome.says)
             )));
         }
         Err(Moot::Gone(why)) => return Err(refused(why)),
