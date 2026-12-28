@@ -311,6 +311,27 @@ pub struct PlanItem {
     pub status: PlanStatus,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct NotePermission {
+    pub id: PermissionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub end: Option<PermissionEnd>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionEnd {
+    Done,
+    Declined,
+    Over,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Offer {
@@ -928,7 +949,7 @@ pub enum EventKind {
         waits_for_you: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "typescript", ts(optional))]
-        permission: Option<PermissionId>,
+        permission: Option<NotePermission>,
     },
     Asked {
         id: QuestionId,
@@ -1352,6 +1373,34 @@ mod tests {
         assert_eq!(live.unwrap(), Live::Unknown);
         let what = serde_json::from_str::<Awaited>(r#"{"what": "rain", "where": "here"}"#);
         assert_eq!(what.unwrap(), Awaited::Unknown);
+    }
+
+    #[test]
+    fn a_note_says_how_its_permission_request_ended_and_can_say_more_later() {
+        let id = PermissionId::made_at(1);
+        for (end, said) in [
+            (None, None),
+            (Some(PermissionEnd::Done), Some("done")),
+            (Some(PermissionEnd::Declined), Some("declined")),
+            (Some(PermissionEnd::Over), Some("over")),
+        ] {
+            let kind = EventKind::Note {
+                text: "a".to_owned(),
+                waits_for_you: false,
+                permission: Some(NotePermission { id, end }),
+            };
+            let mut wire = serde_json::json!({"kind": "note", "text": "a",
+                "permission": {"id": id}});
+            if let Some(said) = said {
+                wire["permission"]["end"] = said.into();
+            }
+            assert_eq!(serde_json::to_value(&kind).unwrap(), wire);
+            wire["permission"]["mood"] = "bored".into();
+            assert_eq!(serde_json::from_value::<EventKind>(wire).unwrap(), kind);
+        }
+        let newer = serde_json::json!({"id": id, "end": "partly"});
+        let newer: NotePermission = serde_json::from_value(newer).unwrap();
+        assert_eq!(newer.end, Some(PermissionEnd::Unknown));
     }
 
     #[test]

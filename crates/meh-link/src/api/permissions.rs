@@ -1,5 +1,8 @@
 use super::{Scope, endpoint::endpoint};
-use meh_proto::id::{PermissionId, ThreadId};
+use meh_proto::{
+    event::PermissionEnd,
+    id::{PermissionId, ThreadId},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -57,17 +60,6 @@ impl PermissionRequest {
             MayApprove::Yes
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionEnd {
-    Done,
-    Declined,
-    Over,
-    #[default]
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

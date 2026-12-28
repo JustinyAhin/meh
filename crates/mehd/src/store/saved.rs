@@ -1,7 +1,9 @@
 use super::{Local, STEPS, Step, inbox::Body};
 use meh_link::{api::usage::TurnUsed, shared::Profile};
 use meh_proto::{
-    event::{Awaited, CutOff, Event, EventKind, StepMcpSource, SuggestionEnd, TurnEnd},
+    event::{
+        Awaited, CutOff, Event, EventKind, PermissionEnd, StepMcpSource, SuggestionEnd, TurnEnd,
+    },
     pr::{Dropped, PrDetail},
     thread::{Summary, WaitsForYou},
 };
@@ -107,6 +109,7 @@ fn a_new_kind_is_only_saved_after_a_step_so_going_back_restores_what_the_older_o
         .reads_any::<Awaited>(json!({"what": later()}))
         .reads_any::<CutOff>(later())
         .reads_any::<Dropped>(later())
+        .reads_any::<PermissionEnd>(later())
         .reads_any::<WaitsForYou>(later())
         .reads_any::<EventKind>(json!({"kind": later()}))
         .reads_any::<StepMcpSource>(json!({"kind": later()}))

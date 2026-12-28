@@ -146,7 +146,7 @@ export type EventKind =
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string, title?: string }
   | { "kind": "screen_used", by: string, id: string, title: string, about?: string, content: Array<Block> }
-  | { "kind": "note", text: string, waits_for_you?: boolean, permission?: Id }
+  | { "kind": "note", text: string, waits_for_you?: boolean, permission?: NotePermission }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean, from?: Sender }
   | { "kind": "question_withdrawn", id: Id, question: string, dismissed?: boolean }
@@ -267,6 +267,8 @@ export type Names = {
   models: { [key in Id]: { [key in string]: string } };
 };
 
+export type NotePermission = { id: Id, end?: PermissionEnd };
+
 export type Offer = { title: string, prompt: string, project?: OtherProject };
 
 export type OpenTarget =
@@ -297,6 +299,8 @@ export type PageRequest =
   | { "type": "key_down", key: string, ctrl: boolean, meta: boolean, alt: boolean, shift: boolean }
   | { "type": "key_up", key: string }
   | { "type": "pointer_down" };
+
+export type PermissionEnd = "done" | "declined" | "over" | "unknown";
 
 export type Place = { key: string, offset: number };
 
