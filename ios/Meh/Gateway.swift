@@ -23,6 +23,8 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let says: String
     let depth: Int
     let goesOn: Bool
+    let chatRole: String?
+    let groupFolded: Bool?
     let canFold: Bool
     let folded: Bool
     let project: String?
@@ -91,6 +93,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let pinned: Bool
     let archived: Bool
     let expired: Bool
+    let canInterrupt: Bool
     let stoppable: Bool
     let offersGoal: Bool
     let marks: Marks?

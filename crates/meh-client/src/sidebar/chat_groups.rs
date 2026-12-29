@@ -1,6 +1,7 @@
 use super::{Hidden, Index, Row, Showing, ThreadId, family_rows};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +26,37 @@ pub fn ordinary_chat(index: &Index, id: ThreadId) -> bool {
 }
 
 impl ChatGroups {
+    pub fn load(file: &std::path::Path) -> std::io::Result<Self> {
+        let groups: ChatGroups = match std::fs::read(file) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => ChatGroups::default(),
+            Err(error) => return Err(error),
+        };
+        if !groups.valid() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid chat groups",
+            ));
+        }
+        Ok(groups)
+    }
+
+    pub fn save(&self, file: &std::path::Path, before: &Self) -> io::Result<()> {
+        if !self.valid() {
+            return Err(io::Error::other("Invalid chat groups"));
+        }
+        if &Self::load(file)? != before {
+            return Err(io::Error::other(
+                "Chat groups changed in another app. Restart the app.",
+            ));
+        }
+        meh_link::keys::replace_private(file, &serde_json::to_vec(self)?)
+    }
+
+    pub fn is_main(&self, id: ThreadId) -> bool {
+        self.groups.contains_key(&id)
+    }
+
     pub fn valid(&self) -> bool {
         let mut used: BTreeSet<_> = self.groups.keys().copied().collect();
         self.groups.values().all(|group| {

@@ -132,7 +132,8 @@ struct ThreadScreen: View {
             draft: thread, prompt: info?.prompt ?? "Reply", most: 6, skills: skills, canSend: !sending,
             stop: info?.stoppable == true && !sending
                 ? .init(hasQueue: gateway.hasQueue, isOff: justSent || stopping, act: stop) : nil,
-            send: send)
+            sendNow: info?.canInterrupt == true && !stopping ? { send(immediate: true) } : nil,
+            send: { send() })
     }
 
     private var goesOn: some View {
@@ -193,7 +194,8 @@ struct ThreadScreen: View {
         }
     }
 
-    private func send() {
+    private func send(immediate: Bool = false) {
+        guard !sending else { return }
         let here = thread
         sending = true
         justSent = true
@@ -203,7 +205,7 @@ struct ThreadScreen: View {
         }
         Task {
             do {
-                _ = try await gateway.send(["ask": "say", "thread": here], from: here)
+                _ = try await gateway.send(["ask": "say", "thread": here, "immediate": immediate], from: here)
             } catch {
                 gateway.trouble = error.localizedDescription
             }

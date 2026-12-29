@@ -141,27 +141,11 @@ impl Folder {
     }
 
     pub fn chat_groups(&self) -> io::Result<ChatGroups> {
-        let groups: ChatGroups = match std::fs::read(self.chat_groups_file()) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => ChatGroups::default(),
-            Err(error) => return Err(error),
-        };
-        if !groups.valid() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Invalid chat groups",
-            ));
-        }
-        Ok(groups)
+        ChatGroups::load(&self.chat_groups_file())
     }
 
     pub fn save_chat_groups(&self, before: &ChatGroups, groups: &ChatGroups) -> io::Result<()> {
-        if &self.chat_groups()? != before {
-            return Err(io::Error::other(
-                "Chat groups changed in another app. Restart the app.",
-            ));
-        }
-        replace_private(&self.chat_groups_file(), &serde_json::to_vec(groups)?)
+        groups.save(&self.chat_groups_file(), before)
     }
 
     pub fn key(&self) -> io::Result<DeviceKey> {

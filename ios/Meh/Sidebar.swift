@@ -45,6 +45,8 @@ struct Sidebar: View {
     let form: Form
     @Binding var isLooking: Bool
     let choose: (Place) -> Void
+    @State private var selection: Set<String>?
+    @State private var choosingMain = false
     @State private var looking = ""
     @FocusState private var searching: Bool
     @State private var found: [FoundGroup] = []
@@ -84,6 +86,68 @@ struct Sidebar: View {
     }
 
     var body: some View {
+        if let selection {
+            chatPicker(selection).padding(gutter)
+        } else {
+            sidebar
+        }
+    }
+
+    private func chatPicker(_ selected: Set<String>) -> some View {
+        let chats = gateway.sections.flatMap { $0.rows }.filter { $0.chatRole != nil }
+        let picked = chats.filter { selected.contains($0.thread) }
+        let main = picked.first { $0.chatRole == "main" }
+        let choices = picked.filter { $0.chatRole != "member" && (main == nil || main?.thread == $0.thread) }
+        return VStack(spacing: 8) {
+            HStack {
+                PlainButton(words: choosingMain ? "Back" : "Cancel") {
+                    if choosingMain { choosingMain = false } else { selection = nil }
+                }
+                Spacer()
+                if !choosingMain {
+                    PlainButton(words: "Next (\(picked.count))") { choosingMain = true }
+                        .disabled(picked.count < 2 || choices.isEmpty)
+                }
+            }
+            Text(choosingMain ? "Choose main chat" : "Select chats").font(.threadTitle)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(choosingMain ? choices : chats) { row in
+                        let checked = selected.contains(row.thread)
+                        Button {
+                            if choosingMain {
+                                let children = picked.map { $0.thread }.filter { $0 != row.thread }
+                                gateway.tell(["ask": "group_chats", "thread": row.thread, "chats": children])
+                                selection = nil
+                                choosingMain = false
+                            } else if checked {
+                                selection?.remove(row.thread)
+                            } else {
+                                selection?.insert(row.thread)
+                            }
+                        } label: {
+                            HStack {
+                                if !choosingMain {
+                                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                }
+                                Text(row.title).font(.threadTitle)
+                                Spacer()
+                            }
+                            .frame(minHeight: 48)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .named(row.title)
+                        .disabled(choosingMain ? picked.count < 2 : main != nil && row.chatRole == "main" && !checked)
+                        .accessibilityAddTraits(checked && !choosingMain ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .foregroundStyle(look.text)
+    }
+
+    private var sidebar: some View {
         VStack(spacing: 0) {
             if isLooking { jump } else { head }
             if !hasTyped, hasNewThread {
@@ -170,7 +234,7 @@ struct Sidebar: View {
                 heading(section.name)
             }
             ForEach(section.rows) { row in
-                RowView(row: row, isPin: isPinned && row.depth == 0, isOpen: place == .thread(row.thread)) {
+                RowView(row: row, selectChat: { selection = [row.thread] }, isPin: isPinned && row.depth == 0, isOpen: place == .thread(row.thread)) {
                     go(.thread(row.thread))
                 } fold: {
                     gateway.tell(["ask": "fold", "thread": row.thread])
@@ -529,6 +593,8 @@ private struct RowView: View {
     private static let indent: CGFloat = 20
 
     let row: SidebarRow
+    let selectChat: () -> Void
+    @Environment(Gateway.self) private var gateway
     let isPin: Bool
     let isOpen: Bool
     let action: () -> Void
@@ -541,7 +607,7 @@ private struct RowView: View {
     private var height: CGFloat { isTop ? Size.thread : Size.subthread }
     private var around: CGFloat { isTop ? 4 : 1 }
     private var below: CGFloat { isTop && row.goesOn ? 0 : around }
-    private var toWords: CGFloat { Sidebar.toIcon + Self.indent * CGFloat(row.depth) }
+    private var toWords: CGFloat { (row.groupFolded == nil ? Sidebar.toIcon : Sidebar.toWords) + Self.indent * CGFloat(row.depth) }
 
     var body: some View {
         let rest = isTop ? look.thread : look.quiet
@@ -596,9 +662,32 @@ private struct RowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu { ThreadMenu(thread: row.thread) }
+        .contextMenu {
+            ThreadMenu(thread: row.thread)
+            if let role = row.chatRole {
+                Button("Group chats…", action: selectChat).named("Group chats")
+                if role != "chat" {
+                    Button("Ungroup") { gateway.tell(["ask": "ungroup_chat", "thread": row.thread]) }.named("Ungroup")
+                }
+            }
+        }
         .accessibilityLabel(row.said)
         .named(row.title)
+        .overlay(alignment: .leading) {
+            if let folded = row.groupFolded {
+                Button {
+                    gateway.tell(["ask": "toggle_group", "thread": row.thread])
+                } label: {
+                    Icon(name: folded ? "chevron-right" : "chevron-down", size: 14)
+                        .foregroundStyle(look.quiet)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .offset(x: -6)
+                .named((folded ? "Expand " : "Collapse ") + row.title)
+            }
+        }
         .overlayPreferenceValue(ArrowPlace.self) { place in
             GeometryReader { row in
                 if let place { FoldButton(row: self.row, action: fold).position(row[place]) }

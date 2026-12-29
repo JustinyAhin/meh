@@ -324,6 +324,7 @@ struct Actor {
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
     folded: Folded,
+    groups: sidebar::ChatGroups,
     you: You,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
@@ -429,6 +430,7 @@ impl Actor {
             words: YourWords::default(),
             fence: Arc::new(Mutex::new(fence)),
             lock: Lock::load(lock::file(&home)),
+            groups: sidebar::ChatGroups::default(),
             folded: Folded::load(folded::file(&home)),
             you: You::were_in(Last::load(last::file(&home))),
             told_new: None,
@@ -663,6 +665,13 @@ impl Actor {
         }
     }
 
+    fn refresh_sends(&self, online: bool) {
+        if let Some(link) = &self.board.link {
+            self.copies
+                .refresh_sends(link, &self.board.index, &self.board.not_sent(), online);
+        }
+    }
+
     fn happened(&mut self, happened: Happened) {
         for notice in self.board.happened(happened) {
             match notice {
@@ -671,8 +680,13 @@ impl Actor {
                 }
                 Notice::Answered(answer) => self.answered(&answer),
                 Notice::NotAnswered(answer, problem) => self.not_answered(&answer, &problem),
-                Notice::NotSent(thread, _) if self.page.thread() == Some(thread) => {}
-                Notice::NotSent(_, Problem { what, why, .. }) => {
+                Notice::NotSent(thread, Problem { what, why, .. }) => {
+                    if sidebar::is_archived(&self.board.index, thread) {
+                        self.refresh_sends(true);
+                    }
+                    if self.page.thread() == Some(thread) {
+                        continue;
+                    }
                     self.tell(json!({"heard": "trouble", "text": format!("{what}. {why}")}));
                 }
                 Notice::SettingsAreBack => {}
@@ -692,6 +706,8 @@ impl Actor {
 
     async fn run(mut self, mut asks: UnboundedReceiver<Asked>, mut outcomes: Outcomes) {
         self.tell_drafts();
+        self.load_groups();
+        let mut sends = self.copies.send_changes();
         self.resume();
         self.tell_lock();
         self.tell_standing();
@@ -702,6 +718,7 @@ impl Actor {
             let locks = after(self.lock.locks_in(Moment::now()));
             let settles = after(self.you.says_in(Instant::now()));
             tokio::select! {
+                Ok(()) = sends.changed() => self.dirty = true,
                 asked = asks.recv() => match asked {
                     Some(asked) => self.ask(asked),
                     None => return,
@@ -880,7 +897,15 @@ impl Actor {
         let view = view::build(
             &self.board,
             own,
-            &showing,
+            (
+                sidebar::grouped_sections(
+                    &self.board.index,
+                    &showing,
+                    |id| self.copies.sent_ms(id),
+                    &self.groups,
+                ),
+                &self.groups,
+            ),
             self.notifications.history(),
             self.sign_ins.in_browser(),
             self.has_synced,
@@ -1106,6 +1131,7 @@ impl Actor {
         self.leaves_its_gateway();
         self.lock.turns_into(Lock::memory());
         self.folded = Folded::default();
+        self.groups = sidebar::ChatGroups::default();
         self.you.remembers(Last::default());
         self.board.swap_stores(Stores::memory());
         self.copies.moves_to(self.board.local());
@@ -1128,6 +1154,7 @@ impl Actor {
         self.board.swap_stores(stores);
         self.copies.moves_to(self.board.local());
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
+        self.load_groups();
         self.folded = Folded::load(folded::file(&self.home));
         self.you.remembers(Last::load(last::file(&self.home)));
         self.tell_drafts();
@@ -1149,6 +1176,7 @@ impl Actor {
                 self.news = Some(link.follow());
                 self.board.connects(link);
                 self.board.recalls();
+                self.refresh_sends(false);
                 self.dirty = true;
                 self.set_standing(Standing::Connecting);
             }
@@ -1214,6 +1242,7 @@ impl Actor {
                 }
                 if let Some(link) = &self.board.link {
                     self.copies.keep_up(link, &self.board.index);
+                    self.refresh_sends(true);
                 }
                 if learns
                     && let Some(link) = &self.board.link
@@ -1360,6 +1389,12 @@ impl Actor {
                 self.board.forgets();
                 self.lock.forget();
                 self.folded.forget();
+                self.groups = sidebar::ChatGroups::default();
+                if let Err(error) = std::fs::remove_file(self.home.join("chat-groups-v1.json"))
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    self.reply(None, Err(format!("Couldn't forget chat groups: {error}")));
+                }
                 self.you.forgets();
                 self.tell_drafts();
                 paired::forgets(&self.home);
@@ -1659,6 +1694,28 @@ impl Actor {
                 self.page.close();
                 self.dirty = true;
             }
+            Ask::GroupChats { thread, chats } => {
+                let mut next = self.groups.clone();
+                if !next.can_group(thread, &chats)
+                    || !chats
+                        .iter()
+                        .all(|&id| sidebar::ordinary_chat(&self.board.index, id))
+                {
+                    return self.reply(id, Err("Select chats that can go together".into()));
+                }
+                next.group(thread, &chats);
+                return self.save_groups(id, thread, next);
+            }
+            Ask::UngroupChat { thread } => {
+                let mut next = self.groups.clone();
+                next.ungroup(thread);
+                return self.save_groups(id, thread, next);
+            }
+            Ask::ToggleGroup { thread } => {
+                let mut next = self.groups.clone();
+                next.toggle(thread);
+                return self.save_groups(id, thread, next);
+            }
             Ask::Fold { thread } => {
                 let turned = self.folded.turn(thread);
                 self.dirty = true;
@@ -1669,10 +1726,11 @@ impl Actor {
             Ask::CopyMessage => self.page.copy_message(),
             Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
+                immediate,
                 thread,
                 text,
                 files,
-            } => return self.say(id, thread, &text, &files),
+            } => return self.say(id, thread, &text, &files, immediate),
             Ask::Start {
                 project,
                 text,
@@ -2477,7 +2535,36 @@ impl Actor {
         self.reply(id, Ok(Value::Null));
     }
 
-    fn say(&mut self, id: Option<u64>, thread: ThreadId, text: &str, files: &[FileId]) {
+    fn load_groups(&mut self) {
+        self.groups = sidebar::ChatGroups::load(&self.home.join("chat-groups-v1.json"))
+            .unwrap_or_else(|error| {
+                self.reply(None, Err(format!("Couldn't load chat groups: {error}")));
+                sidebar::ChatGroups::default()
+            });
+    }
+
+    fn save_groups(&mut self, id: Option<u64>, thread: ThreadId, next: sidebar::ChatGroups) {
+        if !sidebar::ordinary_chat(&self.board.index, thread) {
+            return self.reply(id, Err("That chat is no longer available".into()));
+        }
+        if self.mock.is_none()
+            && let Err(error) = next.save(&self.home.join("chat-groups-v1.json"), &self.groups)
+        {
+            return self.reply(id, Err(format!("Couldn't save chat groups: {error}")));
+        }
+        self.groups = next;
+        self.dirty = true;
+        self.reply(id, Ok(Value::Null));
+    }
+
+    fn say(
+        &mut self,
+        id: Option<u64>,
+        thread: ThreadId,
+        text: &str,
+        files: &[FileId],
+        immediate: bool,
+    ) {
         let text = text.trim();
         if text.is_empty() && files.is_empty() {
             return self.reply(id, Ok(Value::Null));
@@ -2487,6 +2574,9 @@ impl Actor {
         }
         let listed = self.board.index.threads.get(&thread);
         let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
+        if immediate && (asks || listed.is_some_and(|it| it.summary.secret.is_some())) {
+            return self.reply(id, Err("This thread needs an answer first".into()));
+        }
         let of = Of::Thread(thread);
         let is_command = self.board.drafts().would_set_a_goal(&of, text)
             || self.offers.names_a_command(&Whose::Thread { thread }, text);
@@ -2500,8 +2590,11 @@ impl Actor {
             Ok(written) => written,
             Err(why) => return self.reply(id, Err(why)),
         };
-        if self.page.write(&mut self.board, thread, written).is_none() {
+        let Some(message) = self.page.write(&mut self.board, thread, written) else {
             return self.reply(id, Err("That thread isn't there any more".into()));
+        };
+        if immediate {
+            self.board.interrupt_for(message);
         }
         self.tell_each(writing::taken(&self.board, &of, text));
         self.flush();

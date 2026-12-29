@@ -104,6 +104,16 @@ pub enum Ask {
         #[serde(default)]
         thread: Option<ThreadId>,
     },
+    GroupChats {
+        thread: ThreadId,
+        chats: Vec<ThreadId>,
+    },
+    UngroupChat {
+        thread: ThreadId,
+    },
+    ToggleGroup {
+        thread: ThreadId,
+    },
     Fold {
         thread: ThreadId,
     },
@@ -122,6 +132,8 @@ pub enum Ask {
         url: String,
     },
     Say {
+        #[serde(default)]
+        immediate: bool,
         thread: ThreadId,
         text: String,
         #[serde(default)]
@@ -432,6 +444,9 @@ impl Ask {
             | Self::Mock { .. }
             | Self::Forget
             | Self::ChooseLock { .. }
+            | Self::GroupChats { .. }
+            | Self::UngroupChat { .. }
+            | Self::ToggleGroup { .. }
             | Self::Say { .. }
             | Self::Start { .. }
             | Self::Answer { .. }

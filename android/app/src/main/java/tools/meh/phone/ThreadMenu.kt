@@ -49,7 +49,8 @@ class Acts(private val gateway: Gateway) {
 }
 
 @Composable
-fun ThreadMenu(gateway: Gateway, acts: Acts, thread: String, expanded: Boolean, dismiss: () -> Unit) {
+fun ThreadMenu(gateway: Gateway, acts: Acts, row: JSONObject, expanded: Boolean, selectChat: () -> Unit, dismiss: () -> Unit) {
+    val thread = row.str("thread")
     val info = gateway.info(thread) ?: return
     Menu(expanded, dismiss, 220.dp) {
         val pr = info.obj("pr")
@@ -65,6 +66,17 @@ fun ThreadMenu(gateway: Gateway, acts: Acts, thread: String, expanded: Boolean, 
                     gateway.ask("open_link", "url" to one.str("url"))
                 }
                 return@Menu
+            }
+            MenuLine()
+        }
+        if (!row.isNull("chat_role")) {
+            MenuChoice("Group chats…") {
+                dismiss()
+                selectChat()
+            }
+            if (row.str("chat_role") != "chat") MenuChoice("Ungroup") {
+                dismiss()
+                gateway.ask("ungroup_chat", "thread" to thread)
             }
             MenuLine()
         }

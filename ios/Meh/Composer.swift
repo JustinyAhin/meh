@@ -20,6 +20,7 @@ struct Composer: View {
     let skills: SkillPicker
     let canSend: Bool
     var stop: Stop?
+    var sendNow: (() -> Void)?
     let send: () -> Void
     @AppStorage(Self.way) private var way = Way.talking
     @State private var isOverX = false
@@ -42,6 +43,12 @@ struct Composer: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 AttachedRow(draft: draft)
+                if let sendNow, !isTalking, !gateway.isEmpty(draft) {
+                    PlainButton(words: "Send now") { speech.send(draft, sendNow) }
+                        .keyboardShortcut(.return, modifiers: .control)
+                        .disabled(isOff)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 HStack(alignment: .bottom, spacing: 8) {
                     left
                     if isTyping {

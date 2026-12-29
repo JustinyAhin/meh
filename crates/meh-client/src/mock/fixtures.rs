@@ -57,6 +57,7 @@ pub(super) const CHART_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" w
 pub enum Scenario {
     #[default]
     Typical,
+    Chats,
     Empty,
     Offline,
     Suspended,
@@ -69,8 +70,9 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Typical,
+        Self::Chats,
         Self::Empty,
         Self::Offline,
         Self::Suspended,
@@ -85,6 +87,7 @@ impl Scenario {
     pub fn name(self) -> &'static str {
         match self {
             Self::Typical => "typical",
+            Self::Chats => "chats",
             Self::Empty => "empty",
             Self::Offline => "offline",
             Self::Suspended => "suspended",
@@ -1221,6 +1224,47 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 isnt_installed: false,
             })
             .into();
+    }
+
+    if scenario == Scenario::Chats {
+        let project = ProjectId::made_at(now.saturating_sub(DAY));
+        index.state.projects.insert(
+            project,
+            Project {
+                name: "Chats".into(),
+                is_for_chats: true,
+                ..Project::default()
+            },
+        );
+        for (minutes, title) in [
+            (4, "Launch plan"),
+            (3, "Release notes"),
+            (2, "Design review"),
+        ] {
+            let at = now.saturating_sub(minutes * MINUTE);
+            let thread = ThreadId::made_at(at);
+            let mut log = start_log(
+                gateway_id,
+                project,
+                title,
+                primary_profile,
+                primary_choice.clone(),
+                None,
+                at,
+            );
+            log.push(
+                at + 1,
+                EventKind::UserMessage {
+                    id: MessageId::made_at(at + 1),
+                    content: vec![Block::text(title)],
+                    device: Some(app_id),
+                    queued: false,
+                    from: None,
+                },
+            );
+            index.threads.insert(thread, log.listed());
+            threads.insert(thread, log);
+        }
     }
 
     if scenario == Scenario::Crowd {

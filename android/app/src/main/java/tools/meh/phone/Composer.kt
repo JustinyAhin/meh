@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
@@ -31,6 +32,7 @@ fun Composer(
     project: String? = null,
     most: Int? = null,
     stop: Stop? = null,
+    sendNow: (() -> Unit)? = null,
     send: () -> Unit
 ) {
     val speech = gateway.speech
@@ -39,6 +41,7 @@ fun Composer(
     val isTyping = speech.isOff || gateway.isTyping
     val isOff = !canSend || !gateway.canSend(draft)
     val hasSomething = !gateway.isEmpty(draft)
+    val immediate = sendNow?.takeIf { !isTalking && hasSomething }
     val keyboard = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     var opensKeyboard by remember { mutableStateOf(gateway.shotTypes != null) }
@@ -83,10 +86,21 @@ fun Composer(
             }
         }
         Column(
-            Modifier.onGloballyPositioned { box = it.boundsInWindow() },
+            Modifier.onGloballyPositioned { box = it.boundsInWindow() }.onPreviewKeyEvent { event ->
+                if (immediate == null || isOff || event.key != Key.Enter || !event.isCtrlPressed ||
+                    event.isAltPressed || event.isShiftPressed || event.isMetaPressed
+                ) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                    speech.send(draft, immediate)
+                }
+                true
+            },
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AttachedRow(gateway, draft)
+            if (immediate != null) Box(Modifier.align(Alignment.End)) {
+                PlainButton("Send now", isOn = !isOff) { speech.send(draft, immediate) }
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 if (!speech.isOff) {
                     when {

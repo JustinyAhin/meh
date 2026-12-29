@@ -87,7 +87,7 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
     var justSent by remember { mutableStateOf(false) }
     var stopping by remember(stoppable) { mutableStateOf(false) }
 
-    fun send() {
+    fun send(immediate: Boolean = false) {
         if (sending) return
         sending = true
         justSent = true
@@ -97,7 +97,7 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
         }
         gateway.scope.launch {
             try {
-                gateway.send(thread, json("ask" to "say", "thread" to thread))
+                gateway.send(thread, json("ask" to "say", "thread" to thread, "immediate" to immediate))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -127,7 +127,10 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
         stopping = true
         gateway.act(thread, "stop")
     }
-    Composer(gateway, thread, prompt, column, canSend = !sending, most = 6, stop = stop, send = ::send)
+    Composer(
+        gateway, thread, prompt, column, canSend = !sending, most = 6, stop = stop,
+        sendNow = if (info?.bool("can_interrupt") == true && !stopping) ({ send(true) }) else null
+    ) { send() }
 }
 
 @Composable

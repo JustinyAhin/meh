@@ -201,6 +201,48 @@ final class ThreadTests: PhoneTests {
         phone.shoot("key-given-opened")
     }
 
+    func testGroupChatsAndChooseMain() {
+        let phone = Phone(paired: true, mock: "chats")
+        let main = phone.named("Launch plan")
+        let other = phone.named("Release notes")
+        phone.see(main, "main chat")
+        if !main.isHittable { phone.app.swipeUp() }
+        phone.shown(main, "main chat").press(forDuration: 1)
+        phone.tap("Group chats")
+        phone.tap("Release notes")
+        phone.shoot("chat-selection")
+        phone.tap("Next (2)")
+        phone.see(phone.app.staticTexts["Choose main chat"], "the main choice")
+        phone.tap("Launch plan")
+        phone.see(phone.named("Collapse Launch plan"), "group control")
+        phone.shoot("chat-group")
+        phone.tap("Collapse Launch plan")
+        phone.gone(other, "the grouped chat")
+        phone.shoot("chat-folded")
+        phone.tap("Expand Launch plan")
+        phone.shown(other, "the grouped chat").press(forDuration: 1)
+        phone.tap("Ungroup")
+        phone.gone(phone.named("Collapse Launch plan"), "the group control")
+        phone.see(other, "the separate chat")
+    }
+
+    func testSendNowFromBusyComposer() {
+        let phone = Phone(paired: true, mock: "typical")
+        phone.tap("Speed up invoice export queries")
+        let message = phone.shown(phone.named("Message"), "the composer")
+        message.tap()
+        message.typeText("Check dates")
+        phone.app.typeKey("\n", modifierFlags: [])
+        message.typeText("before export")
+        phone.says("Check dates\nbefore export")
+        phone.shown(phone.named("Send"), "the usual send button")
+        phone.shown(phone.named("Send now"), "the immediate send button")
+        phone.shoot("busy-send-now")
+        phone.tap("Send now")
+        phone.gone(phone.named("Send now"), "the cleared draft")
+        phone.see(phone.page(saying: "before export"), "the new message")
+    }
+
     func testAQueuedMessageIsEditedWithTheKeyboardUp() {
         let phone = Phone(paired: true)
         phone.start("slow: port calc to Go")

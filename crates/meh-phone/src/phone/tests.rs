@@ -1373,6 +1373,126 @@ fn sending_right_after_stopping_does_not_mark_the_message_as_queued() {
 }
 
 #[test]
+fn phone_chat_groups_are_local_and_independent_of_thread_folding() {
+    let mut bench = bench();
+    let mut chats = [bench.thread(None), bench.thread(None)];
+    chats.sort();
+    let [main, member] = chats;
+    let child = bench.thread(None);
+    bench.actor.board.index.beneath(|index| {
+        let project = index.threads[&main].project;
+        index.threads.get_mut(&member).unwrap().project = project;
+        index.threads.get_mut(&child).unwrap().project = project;
+        index.state.projects.insert(
+            project,
+            meh_link::shared::Project {
+                is_for_chats: true,
+                ..Default::default()
+            },
+        );
+        index.threads.get_mut(&child).unwrap().changes(|summary| {
+            summary.parent = Some(main);
+            summary.pretend("running", true);
+        });
+    });
+    let rows = |bench: &mut Bench| {
+        bench.actor.flush();
+        bench
+            .heard()
+            .into_iter()
+            .rfind(|event| event["heard"] == "view")
+            .unwrap()["sections"][0]["rows"]
+            .take()
+    };
+    let before = rows(&mut bench);
+    assert_eq!(before[0]["thread"], json!(member));
+    bench.actor.board.index.beneath(|index| {
+        index.threads.get_mut(&main).unwrap().changes(|summary| {
+            summary.last_active_ms = u64::MAX;
+        });
+    });
+    assert_eq!(before[0]["thread"], rows(&mut bench)[0]["thread"]);
+    bench.ask(json!({"ask":"group_chats", "thread":main, "chats":[child]}));
+    assert!(!bench.actor.groups.contains(main));
+    bench.ask(json!({"ask":"group_chats", "thread":main, "chats":[member]}));
+    let shown = rows(&mut bench);
+    assert_eq!(shown[0]["group_folded"], false);
+    assert_eq!(shown[1]["thread"], json!(child));
+    assert!(shown[1]["chat_role"].is_null());
+    assert_eq!(shown[2]["chat_role"], "member");
+    assert_eq!(shown[2]["depth"], 1);
+    bench.ask(json!({"ask":"toggle_group", "thread":main}));
+    let file = bench.home.join("chat-groups-v1.json");
+    bench.actor.groups = sidebar::ChatGroups::default();
+    bench.actor.load_groups();
+    let folded = rows(&mut bench);
+    assert_eq!(folded.as_array().unwrap().len(), 2);
+    assert_eq!(folded[0]["folded"], false);
+    assert_eq!(folded[0]["group_folded"], true);
+    bench.ask(json!({"ask":"ungroup_chat", "thread":member}));
+    assert_eq!(rows(&mut bench).as_array().unwrap().len(), 3);
+    assert!(!sidebar::ChatGroups::load(&file).unwrap().contains(main));
+    std::fs::write(&file, "newer format").unwrap();
+    bench.actor.load_groups();
+    assert!(bench.trouble().starts_with("Couldn't load chat groups"));
+    bench.ask(json!({"ask":"group_chats", "thread":main, "chats":[member]}));
+    assert!(!bench.actor.groups.contains(main));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "newer format");
+    bench.actor.finished(Done::Forgot(None));
+    assert!(!file.exists());
+}
+
+#[test]
+fn an_immediate_send_cannot_answer_a_new_question() {
+    let mut bench = bench();
+    let thread = bench.thread(Some(QuestionId::made_at(1)));
+    bench.show(thread);
+    let key = thread.to_string();
+    bench.ask(json!({"ask":"draft","key":key,"text":"Follow up"}));
+    bench.ask(json!({"ask":"say","thread":thread,"immediate":true,"text":"Follow up"}));
+    assert_eq!(bench.typed(&key), Some("Follow up"));
+    assert!(bench.actor.board.unsent(thread).is_empty());
+    assert!(
+        bench
+            .heard()
+            .iter()
+            .any(|event| event["error"] == "This thread needs an answer first")
+    );
+}
+
+#[test]
+fn immediate_send_checks_attachments_and_keeps_the_earlier_queue() {
+    let mut bench = bench();
+    let thread = showing(&mut bench, &json!([]));
+    bench.actor.board.index.beneath(|index| {
+        index.threads.get_mut(&thread).unwrap().status.does = meh_proto::thread::Does::Turn;
+    });
+    bench.say(thread, "Earlier");
+    let first = bench.actor.board.unsent(thread)[0].id;
+    let key = thread.to_string();
+    bench.ask(json!({"ask":"draft","key":key,"text":"Next"}));
+    let missing = meh_proto::id::FileId::made_at(1);
+    bench
+        .ask(json!({"ask":"say","thread":thread,"immediate":true,"text":"Next","files":[missing]}));
+    assert_eq!(bench.typed(&key), Some("Next"));
+    assert_eq!(bench.actor.board.unsent(thread).len(), 1);
+    let file = bench.attach(&key, "notes.md", b"notes")[0]["id"].clone();
+    bench.ask(json!({"ask":"say","thread":thread,"immediate":true,"text":"Next","files":[file]}));
+    let pending = bench.actor.board.unsent(thread);
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[0].id, first);
+    assert_eq!(bench.typed(&key), None);
+    assert!(
+        bench
+            .actor
+            .board
+            .drafts()
+            .attached(&Of::Thread(thread))
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_folded_thread_stays_folded_until_the_phone_is_forgotten() {
     let mut bench = bench();
     let top = bench.thread(None);

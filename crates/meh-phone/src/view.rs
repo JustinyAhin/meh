@@ -172,7 +172,7 @@ fn mark(mark: Mark) -> &'static str {
 pub fn build(
     board: &Board,
     own: DeviceId,
-    showing: &sidebar::Showing,
+    (sections, groups): (Vec<sidebar::Section>, &sidebar::ChatGroups),
     history: Option<&History>,
     in_browser: Option<Whose>,
     synced: bool,
@@ -181,7 +181,7 @@ pub fn build(
     let (index, now) = (&*board.index, now_ms());
     let as_of = board.as_of();
     let underway = underway::rows(as_of.is_none().then_some(index), None);
-    let sections: Vec<Value> = sidebar::sections(index, showing)
+    let sections: Vec<Value> = sections
         .into_iter()
         .map(|section| {
             let (group, project) = match section.group {
@@ -202,7 +202,11 @@ pub fn build(
                         "for_you": row.state.is_for_you(),
                         "working": row.is_working && synced,
                         "says": row.says,
-                        "depth": row.depth,
+                        "depth": row.display_depth(),
+                        "chat_role": sidebar::ordinary_chat(index, row.thread).then(|| {
+                            if groups.is_main(row.thread) { "main" } else if groups.contains(row.thread) { "member" } else { "chat" }
+                        }),
+                        "group_folded": row.group_folded,
                         "goes_on": row.goes_on,
                         "can_fold": row.can_fold,
                         "folded": row.is_folded,
@@ -265,6 +269,7 @@ pub fn build(
                     "archived": summary.archived.is_some(),
                     "expired": summary.has_expired(),
                     "stoppable": listed.status.can_stop,
+                    "can_interrupt": board.can_interrupt(*id),
                     "offers_goal": compose::offers_a_goal(index, Some(listed.worker), Some(*id)),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
@@ -437,7 +442,10 @@ mod tests {
         let view = build(
             &board(&index),
             DeviceId::made_at(9),
-            &showing,
+            (
+                sidebar::sections(&index, &showing),
+                &sidebar::ChatGroups::default(),
+            ),
             None,
             None,
             true,
@@ -486,7 +494,10 @@ mod tests {
             let view = build(
                 &board(&index),
                 own,
-                &showing,
+                (
+                    sidebar::sections(&index, &showing),
+                    &sidebar::ChatGroups::default(),
+                ),
                 None,
                 None,
                 true,
@@ -514,7 +525,10 @@ mod tests {
             let view = build(
                 &board(index),
                 DeviceId::made_at(9),
-                &showing,
+                (
+                    sidebar::sections(&index, &showing),
+                    &sidebar::ChatGroups::default(),
+                ),
                 None,
                 None,
                 true,
@@ -544,7 +558,10 @@ mod tests {
             let view = build(
                 &board(&index),
                 DeviceId::made_at(9),
-                &showing,
+                (
+                    sidebar::sections(&index, &showing),
+                    &sidebar::ChatGroups::default(),
+                ),
                 None,
                 None,
                 true,
@@ -693,7 +710,10 @@ mod tests {
             let view = build(
                 &board(index),
                 own,
-                &showing,
+                (
+                    sidebar::sections(&index, &showing),
+                    &sidebar::ChatGroups::default(),
+                ),
                 None,
                 None,
                 true,

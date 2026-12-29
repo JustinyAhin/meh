@@ -80,6 +80,12 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
             gateway.ask("jump", "typed" to typed)
         }
     }
+    var selection by remember { mutableStateOf<Set<String>?>(null) }
+    val selected = selection
+    if (selected != null) {
+        ChatPicker(gateway, selected) { selection = it }
+        return
+    }
     BackHandler(looking) { stop() }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -138,7 +144,7 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                     items(section.rows("rows"), key = { section.str("id") + it.str("thread") }) { row ->
                         val place = Place.Thread(row.str("thread"))
                         ThreadRow(
-                            gateway, acts, row, pins, trail.place == place
+                            gateway, acts, row, pins, trail.place == place, { selection = setOf(row.str("thread")) }
                         ) { go(place) }
                     }
                 } else {
@@ -205,12 +211,57 @@ private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card
 } else this
 
 @Composable
+private fun ChatPicker(gateway: Gateway, selected: Set<String>, change: (Set<String>?) -> Unit) {
+    val look = LocalLook.current
+    val chats = gateway.state.rows("sections").flatMap { it.rows("rows") }.filter { !it.isNull("chat_role") }
+    val picked = chats.filter { it.str("thread") in selected }
+    val main = picked.firstOrNull { it.str("chat_role") == "main" }
+    val choices = picked.filter { it.str("chat_role") != "member" && (main == null || it == main) }
+    var choosingMain by remember { mutableStateOf(false) }
+    fun back() {
+        if (choosingMain) choosingMain = false else change(null)
+    }
+    BackHandler { back() }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            PlainButton(if (choosingMain) "Back" else "Cancel") { back() }
+            if (!choosingMain) PlainButton("Next (${picked.size})", isOn = picked.size >= 2 && choices.isNotEmpty()) {
+                choosingMain = true
+            }
+        }
+        Text(if (choosingMain) "Choose main chat" else "Select chats", Modifier.align(Alignment.CenterHorizontally),
+            color = look.text, style = Type.threadTitle)
+        LazyColumn {
+            items(if (choosingMain) choices else chats, key = { it.str("thread") }) { row ->
+                val id = row.str("thread")
+                val checked = id in selected
+                val enabled = if (choosingMain) picked.size >= 2 else main == null || row.str("chat_role") != "main" || checked
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).press(enabled) {
+                        if (choosingMain) {
+                            val children = picked.map { it.str("thread") }.filter { it != id }
+                            gateway.ask("group_chats", "thread" to id, "chats" to org.json.JSONArray(children))
+                            change(null)
+                        } else change(if (checked) selected - id else selected + id)
+                    }.semantics { this.selected = checked && !choosingMain },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!choosingMain) Icon(if (checked) "circle-check" else "circle", 18.dp, look.quiet)
+                    Text(row.str("title"), color = if (enabled) look.text else look.faint, style = Type.threadTitle)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ThreadRow(
     gateway: Gateway,
     acts: Acts,
     row: JSONObject,
     pins: Boolean,
     active: Boolean,
+    selectChat: () -> Unit,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
@@ -231,7 +282,7 @@ private fun ThreadRow(
                     onClick = choose, onLongClick = { menu = true }
                 ).semantics { stateDescription = row.str("says") }
                 .padding(top = around, bottom = below).pick(active, look, Rounded.control)
-                .padding(start = Edge.icon + Edge.indent * depth, end = 7.dp).fillMaxHeight(),
+                .padding(start = if (row.isNull("group_folded")) Edge.icon + Edge.indent * depth else Size.row, end = 7.dp).fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -257,7 +308,14 @@ private fun ThreadRow(
             "bent-line", color = look.branch,
             modifier = Modifier.padding(start = Edge.icon + Edge.indent * (depth - 1) + 1.dp, top = (height - Size.icon) / 2)
         )
-        ThreadMenu(gateway, acts, row.str("thread"), menu) { menu = false }
+        if (!row.isNull("group_folded")) {
+            val folded = row.bool("group_folded")
+            IconButton(if (folded) "chevron-right" else "chevron-down",
+                (if (folded) "Expand " else "Collapse ") + row.str("title")) {
+                gateway.ask("toggle_group", "thread" to row.str("thread"))
+            }
+        }
+        ThreadMenu(gateway, acts, row, menu, selectChat) { menu = false }
     }
 }
 
