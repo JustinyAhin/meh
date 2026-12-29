@@ -836,7 +836,7 @@ mod tests {
         let old = Arc::new(Says::default());
         old.holds("ListTurns");
         copies.refresh_sends(&old.link(), &bench.index, &BTreeSet::new(), true);
-        tokio::task::yield_now().await;
+        meh_testing::until(async || old.asked(), |asked| asked.contains(&"ListTurns")).await;
         copies.is_back();
         gateway.will_say(Ok(serde_json::json!(page(
             9,
