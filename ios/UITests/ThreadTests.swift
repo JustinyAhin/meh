@@ -210,6 +210,10 @@ final class ThreadTests: PhoneTests {
         phone.shown(main, "main chat").press(forDuration: 1)
         phone.tap("Group chats")
         phone.tap("Release notes")
+        Phone.comes("both chosen chats should be selected") {
+            main.isSelected && other.isSelected && !phone.named("Design review").isSelected
+        }
+        phone.shown(phone.named("Next (2)"), "the selected count")
         phone.shoot("chat-selection")
         phone.tap("Next (2)")
         phone.see(phone.app.staticTexts["Choose main chat"], "the main choice")
