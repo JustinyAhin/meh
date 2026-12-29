@@ -584,6 +584,42 @@ test("sending now puts what waits in the conversation at once, and back if it ca
   assert.deepEqual(await where(), isInTheTray);
 });
 
+test("Control-Return sends eligible messages once and keeps commands running", async () => {
+  const { tab, scene } = await host.open("queue");
+  await teller(tab, scene)({ kind: "message_held", id: "q2", held: true });
+  const press = `meh.hear({ tell: "sendQueueNow", thread: ${JSON.stringify(scene.thread)} });`;
+  await tab.run(`meh.hear({ tell: "sendQueueNow", thread: "another" }); ${frame}`);
+  const interrupts = async () => (await calls(tab)).filter((call) => call.call === "interrupt");
+  assert.deepEqual(await interrupts(), []);
+  await tab.run(`${press} ${press} ${frame} ${press} ${frame}`);
+  assert.deepEqual((await interrupts()).map(({ messages, keepsWhatRuns }) => ({ messages, keepsWhatRuns })), [
+    { messages: ["q1", "q3"], keepsWhatRuns: true },
+  ]);
+});
+
+test("Control-Return ignores empty, held and finished queues", async () => {
+  for (const name of ["running", "queue"] as const) {
+    const { tab, scene } = await host.open(name);
+    const tell = teller(tab, scene);
+    const press = `meh.hear({ tell: "sendQueueNow", thread: ${JSON.stringify(scene.thread)} });`;
+    if (name === "queue") {
+      for (const id of ["q1", "q2", "q3"]) await tell({ kind: "message_held", id, held: true });
+      await tab.run(`${press} ${frame}`);
+      await tell({ kind: "message_held", id: "q1", held: false });
+      await tell(finished);
+    }
+    await tab.run(`${press} ${frame}`);
+    assert.deepEqual((await calls(tab)).filter(({ call }) => ["interrupt", "answer", "stop"].includes(call)), []);
+  }
+});
+
+test("Control-Return leaves a new question and the queue alone", async () => {
+  const { tab, scene } = await host.open("queue");
+  await teller(tab, scene)({ kind: "asked", id: "new", question: "Continue?", choices: [], pick: null });
+  await tab.run(`meh.hear({ tell: "sendQueueNow", thread: ${JSON.stringify(scene.thread)} }); ${frame}`);
+  assert.deepEqual((await calls(tab)).filter(({ call }) => ["interrupt", "answer", "stop"].includes(call)), []);
+});
+
 test("the square sends what waits as Send now does, but cuts off what runs", async () => {
   const { tab } = await host.open("queue");
   const asked = async () => (await calls(tab)).flatMap((call) => (call.call === "interrupt" ? [{ messages: call.messages, keepsWhatRuns: call.keepsWhatRuns }] : []));

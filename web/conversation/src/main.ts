@@ -754,6 +754,11 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   media({ file, comes }) {
     mediaComes(file, comes);
   },
+  sendQueueNow({ thread: id }) {
+    if (id !== thread || !summary || itDoes() !== "running" || turns.question || turns.secret) return;
+    drawAside();
+    tray.sendAllNow(true);
+  },
   sendNow() {
     tray.sendAllNow(false);
   },

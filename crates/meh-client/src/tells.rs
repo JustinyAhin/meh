@@ -183,6 +183,9 @@ pub enum Tells<'a> {
         comes: &'a Comes,
     },
     SendNow,
+    SendQueueNow {
+        thread: ThreadId,
+    },
     Latest,
     CopyMessage,
     Dismiss,

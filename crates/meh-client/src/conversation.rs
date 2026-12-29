@@ -604,6 +604,12 @@ impl<V: View> Conversation<V> {
         self.is_shown() && self.sends_when_stopped
     }
 
+    pub fn send_queue_now(&self, thread: ThreadId) {
+        if self.sends_when_stopped() && self.thread() == Some(thread) {
+            self.tell(&Tells::SendQueueNow { thread });
+        }
+    }
+
     pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
         if self.sends_when_stopped() && self.thread() == Some(thread) {
             self.tell(&Tells::SendNow);

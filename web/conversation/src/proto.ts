@@ -453,6 +453,7 @@ export type Tell =
   | { "tell": "settled", about: About, message: Id | null, ended: Ended }
   | { "tell": "media", file: string, comes: Comes }
   | { "tell": "sendNow" }
+  | { "tell": "sendQueueNow", thread: Id }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }
   | { "tell": "dismiss" }

@@ -258,6 +258,7 @@ export const tells: Tell[] = [
   {"tell":"find","seq":1,"words":["text"]},
   {"tell":"settled","about":"message","message":"00000000000000000000000001","ended":"taken"},
   {"tell":"sendNow"},
+  {"tell":"sendQueueNow","thread":"00000000000000000000000001"},
   {"tell":"latest"},
   {"tell":"copyMessage"},
   {"tell":"dismiss"},

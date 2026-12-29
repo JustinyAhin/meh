@@ -26,7 +26,7 @@ On Mac, press **Control + Return** while the agent is busy to request immediate 
 
 Follow the existing interrupt behavior. Track the new message ID even when earlier messages are pending. Keep the queue in order and preserve running commands when the agent supports it. Never bypass attachment checks or turn a pending send into an answer to a newly arrived question.
 
-**Check** Try an idle chat, a busy chat with one earlier queued message, an attachment still loading, and a question arriving during a send. Confirm no lost or duplicated messages. See [Mac composer](crates/meh-app/src/composer.rs), [shared send logic](crates/meh-client/src/board.rs), [phone actions](crates/meh-phone/src/phone.rs), [iOS tests](ios/UITests/ThreadTests.swift) and [Android composer](android/app/src/main/java/tools/meh/phone/Composer.kt).
+**Check** Try an idle chat, a busy chat with one earlier queued message, an attachment still loading, and a question arriving during a send. On Mac, focus the empty composer and press **Control + Return** twice quickly. With eligible messages queued, expect one **Send all now** action that keeps running commands when supported. With nothing queued, expect no action. Confirm no lost or duplicated messages. See [Mac composer](crates/meh-app/src/composer.rs), [shared send logic](crates/meh-client/src/board.rs), [phone actions](crates/meh-phone/src/phone.rs), [iOS tests](ios/UITests/ThreadTests.swift) and [Android composer](android/app/src/main/java/tools/meh/phone/Composer.kt).
 
 ## App identity and builds
 

@@ -416,6 +416,13 @@ impl Shell {
         }
         let text = self.composer.field.read(cx).value().trim().to_owned();
         if text.is_empty() && self.attached(cx).is_empty() {
+            if now
+                && let At::Thread(thread) = self.at
+                && !self.hub.read(cx).is_arriving(&Of::Thread(thread))
+                && self.hub.read(cx).board.can_interrupt(thread)
+            {
+                self.page.read(cx).send_queue_now(thread);
+            }
             return;
         }
         let of = draft_of(self.at);

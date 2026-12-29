@@ -691,6 +691,7 @@ fn tells() -> String {
             ended: Ended::Taken,
         },
         Tells::SendNow,
+        Tells::SendQueueNow { thread },
         Tells::Latest,
         Tells::CopyMessage,
         Tells::Dismiss,

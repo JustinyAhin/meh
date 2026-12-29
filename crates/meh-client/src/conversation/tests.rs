@@ -1087,6 +1087,24 @@ async fn an_attachment_thats_open_goes_when_its_thread_expires_unless_it_was_pas
 }
 
 #[tokio::test]
+async fn send_queue_now_only_targets_the_shown_thread_with_eligible_messages() {
+    let mut threads = Threads::new();
+    let [here, elsewhere] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(here, vec![skips(1, 1)]);
+    bench.told_all();
+    for goes in [false, true, false] {
+        bench.says(json!({"call": "queues", "on": true, "goes": goes}));
+        bench.page.send_queue_now(elsewhere);
+        assert!(bench.told_all().is_empty());
+        bench.page.send_queue_now(here);
+        let expected = json!({"tell": "sendQueueNow", "thread": here});
+        assert_eq!(bench.told_all(), if goes { vec![expected] } else { vec![] });
+    }
+}
+
+#[tokio::test]
 async fn a_stop_sends_whats_waiting_only_in_the_thread_whose_messages_wait() {
     let mut threads = Threads::new();
     let [here, elsewhere] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
