@@ -306,3 +306,21 @@ async fn a_phone_move_and_offline_desktop_folds_survive_reconnection() {
         assert!(app.board.is_folded(Target::Chats));
     }
 }
+
+#[tokio::test]
+async fn a_failed_expansion_never_sends_a_group_change() {
+    let mock = Mock::new(Scenario::Chats, Pacing::Instant);
+    let home = Folder::new();
+    let mut app = App::open(&mock, &home);
+    app.news().await;
+    let [main, child, other] = chats(&app.board.index);
+    app.board.is_cut_off();
+    app.board.group_chats(main, &[child]).unwrap();
+    app.board.set_fold(Target::Group(main), true).unwrap();
+    let before = app.board.groups.saved.clone();
+    app.board.layout.blocked = true;
+    assert!(app.board.group_chats(main, &[other]).is_err());
+    assert!(app.board.groups.saved == before);
+    assert!(!app.board.chat_groups.contains(other));
+    assert!(app.board.is_folded(Target::Group(main)));
+}

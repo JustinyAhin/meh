@@ -337,12 +337,11 @@ impl Board {
             main,
             children: children.to_vec(),
         });
-        self.save_groups(next)?;
         let target = Target::Group(main);
         if self.is_folded(target) {
             self.set_fold(target, false)?;
         }
-        Ok(())
+        self.save_groups(next)
     }
 
     pub fn ungroup_chat(&mut self, id: ThreadId) -> io::Result<()> {
