@@ -54,6 +54,26 @@ final class LayoutTests: PhoneTests {
         phone.gone(sidebar, "the sidebar, swiped away after scrolling")
     }
 
+    func testAProjectFoldsAcrossItsHeadingAndKeepsWhatIsOpen() {
+        let phone = Phone(paired: true, look: "dark", mock: "typical")
+        let open = "Renew sessions before they end"
+        phone.openThread(open)
+        phone.showSidebar()
+        let heading = phone.named("Fold project acme-web")
+        let other = phone.row("Fix the session timeout banner")
+        phone.shown(other, "another thread in acme-web")
+        XCTAssertEqual(heading.value as? String, "Unfolded")
+        XCTAssertGreaterThanOrEqual(heading.frame.height, 44)
+        phone.shoot("project-unfolded")
+        heading.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        phone.leaves(other, "the hidden thread")
+        phone.shown(phone.row(open), "the open thread")
+        XCTAssertTrue((heading.value as? String)?.hasPrefix("Folded, needs you") == true)
+        phone.shoot("project-folded")
+        heading.tap()
+        phone.shown(other, "the thread after expanding acme-web")
+    }
+
     func testAFamilyFoldsByItsArrowAndKeepsWhatIsOpen() {
         let phone = Phone(paired: true, look: "dark", mock: "crowd")
         let (parent, open) = ("Add unit conversions to calc", "Check temperature offsets")

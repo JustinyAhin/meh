@@ -1,6 +1,6 @@
 use crate::{
     ask::{Ask, Asked, Does, PageOf, WhileLocked},
-    folded::{self, Folded},
+    folded::Folds,
     handed::{AllHanded, Handed},
     keys::{self, Keys},
     last::{self, Last},
@@ -323,7 +323,8 @@ struct Actor {
     words: YourWords,
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
-    folded: Folded,
+    folded: Folds,
+    selecting_chats: bool,
     groups: sidebar::ChatGroups,
     you: You,
     told_new: Option<Value>,
@@ -431,7 +432,8 @@ impl Actor {
             fence: Arc::new(Mutex::new(fence)),
             lock: Lock::load(lock::file(&home)),
             groups: sidebar::ChatGroups::default(),
-            folded: Folded::load(folded::file(&home)),
+            folded: Folds::load(&home),
+            selecting_chats: false,
             you: You::were_in(Last::load(last::file(&home))),
             told_new: None,
             large: None,
@@ -888,12 +890,18 @@ impl Actor {
         let is_looked_at = self.is_looked_at();
         self.notifications
             .follow(&self.board, is_looked_at, now_ms());
-        let showing = sidebar::Showing {
+        let mut showing = sidebar::Showing {
             open: self.page.thread(),
             unsent: self.board.not_sent(),
-            folded_threads: self.folded.threads().clone(),
+            folded_threads: self.folded.threads.ids().clone(),
             ..sidebar::Showing::default()
         };
+        showing.folded.clone_from(self.folded.projects.ids());
+        if self.selecting_chats {
+            showing
+                .folded
+                .retain(|&id| !self.board.index.state.is_for_chats(id));
+        }
         let view = view::build(
             &self.board,
             own,
@@ -1089,6 +1097,7 @@ impl Actor {
     }
 
     fn leaves_its_gateway(&mut self) {
+        self.selecting_chats = false;
         self.news = None;
         self.last_heard_ms = None;
         self.told_outbox = 0;
@@ -1130,7 +1139,7 @@ impl Actor {
         let mock = Mock::new(scenario, pacing);
         self.leaves_its_gateway();
         self.lock.turns_into(Lock::memory());
-        self.folded = Folded::default();
+        self.folded = Folds::default();
         self.groups = sidebar::ChatGroups::default();
         self.you.remembers(Last::default());
         self.board.swap_stores(Stores::memory());
@@ -1155,7 +1164,7 @@ impl Actor {
         self.copies.moves_to(self.board.local());
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
         self.load_groups();
-        self.folded = Folded::load(folded::file(&self.home));
+        self.folded = Folds::load(&self.home);
         self.you.remembers(Last::load(last::file(&self.home)));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
@@ -1694,6 +1703,10 @@ impl Actor {
                 self.page.close();
                 self.dirty = true;
             }
+            Ask::SelectingChats { on } => {
+                self.selecting_chats = on;
+                self.dirty = true;
+            }
             Ask::GroupChats { thread, chats } => {
                 let mut next = self.groups.clone();
                 if !next.can_group(thread, &chats)
@@ -1717,10 +1730,21 @@ impl Actor {
                 return self.save_groups(id, thread, next);
             }
             Ask::Fold { thread } => {
-                let turned = self.folded.turn(thread);
-                self.dirty = true;
-                let turned = turned.map_err(|error| format!("Couldn't keep that: {error}"));
-                return self.reply(id, turned.map(|()| Value::Null));
+                let turned = self.folded.threads.turn(&[thread]);
+                return self.finish_fold(id, turned);
+            }
+            Ask::FoldProject { project } => {
+                let state = &self.board.index.state;
+                let Some(shared) = state.projects.get(&project) else {
+                    return self.reply(id, Err("That project is no longer available".into()));
+                };
+                let projects = if shared.is_for_chats {
+                    state.chats().collect()
+                } else {
+                    vec![project]
+                };
+                let turned = self.folded.projects.turn(&projects);
+                return self.finish_fold(id, turned);
             }
             Ask::OpenLink { url } => self.open_link(&url),
             Ask::CopyMessage => self.page.copy_message(),
@@ -2532,6 +2556,14 @@ impl Actor {
         self.screens.glass().was_sent(&which);
         self.tell(json!({"heard": "glass"}));
         self.flush();
+        self.reply(id, Ok(Value::Null));
+    }
+
+    fn finish_fold(&mut self, id: Option<u64>, turned: std::io::Result<()>) {
+        if let Err(error) = turned {
+            return self.reply(id, Err(format!("Couldn't keep that: {error}")));
+        }
+        self.dirty = true;
         self.reply(id, Ok(Value::Null));
     }
 

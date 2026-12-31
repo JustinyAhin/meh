@@ -221,6 +221,12 @@ pub fn build(
                 "name": section.name,
                 "group": group,
                 "project": project,
+                "folded": project.map(|_| section.is_folded),
+                "hides": section.hides.map(|hidden| json!({
+                    "state": state(hidden.state),
+                    "working": hidden.is_working && synced,
+                    "says": hidden.says,
+                })),
                 "rows": rows,
             })
         })

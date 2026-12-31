@@ -88,6 +88,8 @@ struct Sidebar: View {
     var body: some View {
         if let selection {
             chatPicker(selection).padding(gutter)
+                .onAppear { gateway.tell(["ask": "selecting_chats", "on": true]) }
+                .onDisappear { gateway.tell(["ask": "selecting_chats", "on": false]) }
         } else {
             sidebar
         }
@@ -230,8 +232,32 @@ struct Sidebar: View {
     private func rows(of section: SidebarSection) -> some View {
         let isPinned = section.project == nil
         return VStack(alignment: .leading, spacing: Size.betweenThreads) {
-            if !isPinned {
+            if let project = section.project, let folded = section.folded {
+                Button {
+                    gateway.tell(["ask": "fold_project", "project": project])
+                } label: {
+                    HStack(spacing: 6) {
+                        Icon(name: folded ? "chevron-right" : "chevron-down", size: 14)
+                        heading(section.name)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let hidden = section.hides {
+                            StateMark(state: hidden.state, working: hidden.working)
+                        }
+                    }
+                    .foregroundStyle(look.quiet)
+                    .padding(.horizontal, Self.toIcon)
+                    .padding(.top, Size.aboveProject)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel(section.name)
+                .accessibilityValue((folded ? "Folded" : "Unfolded") + (section.hides.map { ", " + $0.says } ?? ""))
+                .named("Fold project " + section.name)
+            } else if !isPinned {
                 heading(section.name)
+                    .padding(.horizontal, Self.toIcon)
+                    .padding(.top, Size.aboveProject)
             }
             ForEach(section.rows) { row in
                 RowView(row: row, selectChat: { selection = [row.thread] }, isPin: isPinned && row.depth == 0, isOpen: place == .thread(row.thread)) {
@@ -241,12 +267,13 @@ struct Sidebar: View {
                 }
             }
         }
-        .padding(.top, isPinned ? Size.abovePins : Size.aboveProject)
+        .padding(.top, isPinned ? Size.abovePins : 0)
     }
 
     private func rows(of group: FoundGroup) -> some View {
         VStack(alignment: .leading, spacing: Size.betweenThreads) {
             heading(group.name)
+                .padding(.horizontal, Self.toIcon)
             ForEach(group.found) { found in
                 FoundRow(found: found) { open(found) }
             }
@@ -259,7 +286,6 @@ struct Sidebar: View {
             .font(.sans(Size.besideTitle, .semibold))
             .foregroundStyle(look.quiet)
             .lineLimit(1)
-            .padding(.horizontal, Self.toIcon)
             .holdsText(Size.project)
             .accessibilityAddTraits(.isHeader)
     }

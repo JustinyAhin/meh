@@ -104,6 +104,9 @@ pub enum Ask {
         #[serde(default)]
         thread: Option<ThreadId>,
     },
+    SelectingChats {
+        on: bool,
+    },
     GroupChats {
         thread: ThreadId,
         chats: Vec<ThreadId>,
@@ -116,6 +119,9 @@ pub enum Ask {
     },
     Fold {
         thread: ThreadId,
+    },
+    FoldProject {
+        project: ProjectId,
     },
     PageSaid {
         said: Value,
@@ -418,6 +424,8 @@ impl Ask {
             | Self::OpenThing(_)
             | Self::Close
             | Self::Fold { .. }
+            | Self::FoldProject { .. }
+            | Self::SelectingChats { .. }
             | Self::Picture { .. }
             | Self::SaveFile { .. }
             | Self::SaveThing(_)

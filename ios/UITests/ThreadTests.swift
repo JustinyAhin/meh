@@ -201,6 +201,28 @@ final class ThreadTests: PhoneTests {
         phone.shoot("key-given-opened")
     }
 
+    func testFoldingChatsKeepsTheOpenChatAndThePickerCanStillSeeOthers() {
+        let phone = Phone(paired: true, mock: "chats")
+        let main = phone.named("Launch plan")
+        let other = phone.named("Release notes")
+        phone.see(main, "a chat")
+        if !main.isHittable { phone.app.swipeUp() }
+        phone.openThread("Launch plan")
+        phone.showSidebar()
+        let heading = phone.named("Fold project Chats")
+        phone.shown(heading, "the Chats heading").tap()
+        phone.leaves(other, "another chat")
+        phone.shoot("chats-folded")
+        phone.shown(main, "the open chat").press(forDuration: 1)
+        phone.tap("Group chats")
+        phone.shown(other, "another chat in the picker").tap()
+        phone.shown(phone.named("Next (2)"), "two chats selected")
+        phone.tap("Cancel")
+        phone.leaves(other, "the other chat after leaving the picker")
+        phone.shown(heading, "the folded Chats heading").tap()
+        phone.shown(other, "all chats after expanding")
+    }
+
     func testGroupChatsAndChooseMain() {
         let phone = Phone(paired: true, mock: "chats")
         let main = phone.named("Launch plan")

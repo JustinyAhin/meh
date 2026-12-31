@@ -134,10 +134,9 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
             for (section in sections) {
                 val pins = section.str("group") == "pinned"
                 item {
-                    Spacer(Modifier.height(if (pins) Size.abovePins else Size.aboveProject))
-                    if (!pins) Box(Modifier.height(Size.project).padding(horizontal = Edge.icon), contentAlignment = Alignment.CenterStart) {
-                        Text(section.str("name"), Modifier.semantics { heading() }, color = look.quiet,
-                            style = Type.sans(Size.besideTitle, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (pins) Spacer(Modifier.height(Size.abovePins))
+                    else SectionHeading(section) {
+                        gateway.ask("fold_project", "project" to section.str("project"))
                     }
                 }
                 if (typed.isEmpty()) {
@@ -194,6 +193,25 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
 }
 
 @Composable
+private fun SectionHeading(section: JSONObject, toggle: () -> Unit) {
+    val folded = if (section.isNull("folded")) null else section.bool("folded")
+    val hidden = section.obj("hides")
+    val action = if (folded == null) Modifier else Modifier.press(action = toggle).semantics {
+        stateDescription = if (folded) "Folded" + (hidden?.let { ", " + it.str("says") } ?: "") else "Unfolded"
+    }
+    Row(
+        action.fillMaxWidth().semantics(mergeDescendants = true) { heading() }
+            .padding(top = Size.aboveProject, start = Edge.icon, end = Edge.icon).heightIn(min = Size.project),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (folded != null) Icon(if (folded) "chevron-right" else "chevron-down", Edge.arrow)
+        Text(section.str("name"), Modifier.weight(1f), color = LocalLook.current.quiet,
+            style = Type.sans(Size.besideTitle, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (hidden != null) StateMark(hidden.str("state"), hidden.bool("working"))
+    }
+}
+
+@Composable
 private fun SidebarAction(icon: String, label: String, active: Boolean, needs: Boolean = false, action: () -> Unit) {
     val look = LocalLook.current
     Row(
@@ -212,6 +230,10 @@ private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card
 
 @Composable
 private fun ChatPicker(gateway: Gateway, selected: Set<String>, change: (Set<String>?) -> Unit) {
+    DisposableEffect(gateway) {
+        gateway.ask("selecting_chats", "on" to true)
+        onDispose { gateway.ask("selecting_chats", "on" to false) }
+    }
     val look = LocalLook.current
     val chats = gateway.state.rows("sections").flatMap { it.rows("rows") }.filter { !it.isNull("chat_role") }
     val picked = chats.filter { it.str("thread") in selected }

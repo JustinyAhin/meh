@@ -40,10 +40,18 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
 }
 
 struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
+    struct Hidden: Codable, Equatable, Sendable {
+        let state: RowState
+        let working: Bool
+        let says: String
+    }
+
     let id: String
     let name: String
     let group: String
     let project: String?
+    let folded: Bool?
+    let hides: Hidden?
     let rows: [SidebarRow]
 }
 
