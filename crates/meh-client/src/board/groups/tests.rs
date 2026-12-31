@@ -1,10 +1,11 @@
 use super::*;
 use crate::{
-    board::Stores,
+    board::{Happened, Stores},
     link::{Following, Told},
     mock::{Mock, Pacing, Scenario},
+    sidebar::Showing,
 };
-use meh_link::api::News;
+use meh_link::api::{News, layout::Target};
 use meh_testing::Folder;
 use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 
@@ -32,6 +33,7 @@ impl App {
         let following = link.follow();
         board.connects(link);
         board.load_chat_groups(home).unwrap();
+        board.load_layout(home, &Showing::default(), false).unwrap();
         Self {
             board,
             happened,
@@ -52,7 +54,7 @@ impl App {
     }
 
     async fn sent(&mut self) {
-        while self.board.groups.sending.is_some() {
+        while self.board.groups.sending.is_some() || self.board.layout.sending.is_some() {
             let event = self.happened.recv().await.unwrap();
             let notices = self.board.happened(event);
             assert!(
@@ -67,7 +69,7 @@ impl App {
 }
 
 #[tokio::test]
-async fn chat_groups_sync_across_restarts_without_sharing_folds_or_changing_threads() {
+async fn chat_groups_sync_folds_across_restarts_and_regrouping_without_changing_threads() {
     let mock = Mock::new(Scenario::Chats, Pacing::Instant);
     let (mac, phone) = (Folder::new(), Folder::new());
     let mut a = App::open(&mock, &mac);
@@ -83,8 +85,8 @@ async fn chat_groups_sync_across_restarts_without_sharing_folds_or_changing_thre
     b.news().await;
     b.sent().await;
     a.news().await;
+    a.news().await;
     assert_eq!(b.board.chat_groups, local);
-    local.toggle(main);
     assert_eq!(a.board.chat_groups, local);
     a.board.is_cut_off();
     a.board.group_chats(main, &[other]).unwrap();
@@ -104,15 +106,20 @@ async fn chat_groups_sync_across_restarts_without_sharing_folds_or_changing_thre
     drop(b);
     let mut b = App::open(&mock, &phone);
     b.news().await;
-    let mut on_phone = a.board.chat_groups.clone();
-    on_phone.toggle(main);
-    assert_eq!(on_phone, b.board.chat_groups);
+    assert!(a.board.is_folded(Target::Group(main)));
+    assert_eq!(a.board.chat_groups, b.board.chat_groups);
     assert_eq!(before, b.board.index.threads);
     b.board.ungroup_chat(main).unwrap();
     b.sent().await;
     a.news().await;
     a.news().await;
     assert!(!a.board.chat_groups.contains(main));
+    a.board.group_chats(main, &[child]).unwrap();
+    assert_eq!(a.board.chat_groups, local);
+    a.board.set_fold(Target::Group(main), false).unwrap();
+    local.toggle(main);
+    assert_eq!(a.board.chat_groups, local);
+    a.sent().await;
     assert!(ChatGroups::load(&legacy).unwrap().contains(child));
 }
 
@@ -195,7 +202,6 @@ async fn chat_groups_import_only_the_changes_made_by_an_older_app() {
     let mut changed = old.clone();
     changed.ungroup(child);
     changed.group(main, &[other]);
-    changed.toggle(main);
     changed.save(&file, &old).unwrap();
     let mut a = App::open(&mock, &home);
     assert_eq!(a.board.chat_groups, changed);
@@ -205,7 +211,6 @@ async fn chat_groups_import_only_the_changes_made_by_an_older_app() {
     let second = Folder::new();
     let mut b = App::open(&mock, &second);
     b.news().await;
-    changed.toggle(main);
     assert_eq!(b.board.chat_groups, changed);
 }
 

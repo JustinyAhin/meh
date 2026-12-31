@@ -70,7 +70,7 @@ impl ChatGroups {
 
     pub(crate) fn from_parts(
         groups: BTreeMap<ThreadId, Vec<ThreadId>>,
-        folded: &BTreeSet<ThreadId>,
+        folded: impl Fn(ThreadId) -> bool,
     ) -> Self {
         Self {
             groups: groups
@@ -80,7 +80,7 @@ impl ChatGroups {
                         id,
                         ChatGroup {
                             children,
-                            folded: folded.contains(&id),
+                            folded: folded(id),
                         },
                     )
                 })

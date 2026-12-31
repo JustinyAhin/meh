@@ -2,6 +2,8 @@ mod beside;
 mod does;
 mod groups;
 mod kept_index;
+mod layout;
+mod replica;
 mod waits;
 
 use crate::{
@@ -126,6 +128,7 @@ pub struct Board {
     pub index: Shown,
     pub chat_groups: crate::sidebar::ChatGroups,
     groups: groups::Groups,
+    layout: layout::Layouts,
     pub link: Option<Link>,
     drafts: Drafts,
     outbox: Outbox,
@@ -264,6 +267,7 @@ impl Board {
             index: Shown::default(),
             chat_groups: Default::default(),
             groups: Default::default(),
+            layout: Default::default(),
             link: None,
             drafts,
             outbox,
@@ -626,6 +630,7 @@ impl Board {
             self.heard_ms = heard_ms;
             self.index.beneath(|known| *known = index);
             self.queue.shows_again(&mut self.index);
+            self.refresh_layout(None, false);
             self.refresh_groups(None, false);
             self.follow_drawings();
         }
@@ -801,6 +806,7 @@ impl Board {
 
     fn is_not_there(&mut self) {
         self.groups.reconnect();
+        self.layout.reconnect();
         (self.is_online, self.has_the_list) = (false, false);
         self.waits_for_whats_shown();
         self.queries.is_cut_off(None);
@@ -823,6 +829,14 @@ impl Board {
         let news = news.at_the_door();
         let is_whole = matches!(news, News::All { .. });
         let first_snapshot = is_whole && !self.has_the_list;
+        let refresh_layout = is_whole
+            || matches!(
+                news,
+                News::ChatGroups {
+                    layout: Some(_),
+                    ..
+                } | News::State { .. }
+            );
         let refresh_groups = is_whole
             || matches!(news, News::ChatGroups { .. })
             || (self.groups.has_legacy()
@@ -862,6 +876,9 @@ impl Board {
         }
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
+        if refresh_layout {
+            self.refresh_layout(None, first_snapshot);
+        }
         if refresh_groups {
             self.refresh_groups(None, first_snapshot);
         }
@@ -954,6 +971,7 @@ impl Board {
     pub fn starts_over(&mut self) {
         self.drafts.quotes.clear();
         self.groups = Default::default();
+        self.layout = Default::default();
         self.chat_groups = Default::default();
         self.index.start_over();
         self.heard_ms = 0;
@@ -983,6 +1001,7 @@ impl Board {
         self.leaves_what_its_doing();
         self.link = None;
         self.groups = Default::default();
+        self.layout = Default::default();
         self.chat_groups = Default::default();
         self.index.start_over();
         self.beside.start_over();
@@ -1310,6 +1329,7 @@ impl Board {
         }
         if let Some(link) = self.link.clone() {
             self.send_groups();
+            self.send_layout();
             self.send_changes(&link);
             self.settle_answers(&link, &not_known);
             self.look_again_soon(&link);
@@ -1334,6 +1354,7 @@ impl Board {
 
     fn look_again_soon(&mut self, link: &Link) {
         let is_waiting = self.groups.retry
+            || self.layout.retry
             || self.outbox.is_waiting()
             || self.queue.is_waiting()
             || self.answers.is_waiting();
@@ -1460,6 +1481,7 @@ impl Board {
             What::Looks => {
                 self.is_looking = false;
                 self.groups.retry = false;
+                self.layout.retry = false;
                 self.queue.goes_on();
                 self.send_what_waits();
                 vec![]

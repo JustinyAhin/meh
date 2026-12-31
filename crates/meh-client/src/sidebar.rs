@@ -158,28 +158,6 @@ impl Showing {
             .filter(move |id| seen.insert(*id))
     }
 
-    pub fn move_project(&mut self, index: &Index, source: ProjectId, target: ProjectId) -> bool {
-        let mut order: Vec<_> = self.projects(index).collect();
-        let position = |project| {
-            index
-                .state
-                .projects
-                .get(&project)
-                .filter(|p| !p.is_for_chats)?;
-            order.iter().position(|id| *id == project)
-        };
-        let (Some(from), Some(to)) = (position(source), position(target)) else {
-            return false;
-        };
-        if from == to {
-            return false;
-        }
-        order.remove(from);
-        order.insert(to, source);
-        self.project_order = order;
-        true
-    }
-
     fn state(&self, thread: ThreadId, listed: &Listed) -> State {
         match listed.status.is {
             State::NeedsYou => State::NeedsYou,
@@ -814,8 +792,13 @@ pub(crate) mod tests {
         });
         bench.chat(c, "Third");
         let mut showing = Showing::default();
-        showing.folded.insert(c);
-        assert!(showing.move_project(&bench.index, c, a));
+        let (mut board, _) = crate::board::Board::new(crate::board::Stores::memory());
+        board.index.beneath(|index| *index = bench.index.clone());
+        board
+            .set_fold(meh_link::api::layout::Target::Project(c), true)
+            .unwrap();
+        board.move_project(c, a, false).unwrap();
+        board.apply_layout(&mut showing);
         let groups = |bench: &Bench, showing: &Showing| {
             sections(&bench.index, showing)
                 .into_iter()
@@ -844,9 +827,11 @@ pub(crate) mod tests {
         bench.chat(b, "Second");
         let d = bench.another_project("D");
         bench.chat(d, "Fourth");
-        assert!(showing.move_project(&bench.index, c, b));
-        assert!(!showing.move_project(&bench.index, c, c));
-        assert!(!showing.move_project(&bench.index, a, chats));
+        board.index.beneath(|index| *index = bench.index.clone());
+        board.move_project(c, b, true).unwrap();
+        board.move_project(c, c, false).unwrap();
+        board.move_project(a, chats, true).unwrap();
+        board.apply_layout(&mut showing);
         assert_eq!(
             groups(&bench, &showing),
             [
