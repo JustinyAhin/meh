@@ -13,29 +13,39 @@ enum Section {
     Chats,
 }
 
-fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+fn read<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error),
+    }
 }
 
-pub fn load_layout(board: &mut Board, home: &Path) -> io::Result<()> {
+fn load(home: &Path) -> io::Result<(Showing, bool)> {
     let mut legacy = Showing {
-        folded_threads: read(&home.join(THREADS)),
+        folded_threads: read(&home.join(THREADS))?,
         ..Showing::default()
     };
     let mut chats = false;
-    for section in read::<Vec<Section>>(&home.join(SECTIONS)) {
+    for section in read::<Vec<Section>>(&home.join(SECTIONS))? {
         match section {
-            Section::Project(id) if board.index.state.is_for_chats(id) => chats = true,
             Section::Project(id) => {
                 legacy.folded.insert(id);
             }
             Section::Chats => chats = true,
         }
     }
-    board.load_layout(home, &legacy, chats)
+    Ok((legacy, chats))
+}
+
+pub fn load_layout(board: &mut Board, home: &Path) -> io::Result<()> {
+    match load(home) {
+        Ok((legacy, chats)) => board.load_layout(home, &legacy, chats),
+        Err(error) => {
+            board.load_layout_from(home, None)?;
+            Err(error)
+        }
+    }
 }
 
 pub fn forget(home: &Path) {

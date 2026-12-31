@@ -1578,6 +1578,35 @@ fn immediate_send_checks_attachments_and_keeps_the_earlier_queue() {
 }
 
 #[test]
+fn legacy_sidebar_retries_failed_reads_and_imports_only_later_changes() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    let threads = bench.home.join("folded.json");
+    let sections = bench.home.join("folded-sections.json");
+    std::fs::create_dir(&threads).unwrap();
+    let board = &mut bench.actor.board;
+    board.load_chat_groups(&bench.home).unwrap();
+    assert!(legacy_folds::load_layout(board, &bench.home).is_err());
+    board.set_fold(Target::Chats, false).unwrap();
+    std::fs::remove_dir(&threads).unwrap();
+    std::fs::write(&threads, json!([thread]).to_string()).unwrap();
+    std::fs::write(&sections, "broken").unwrap();
+    assert!(legacy_folds::load_layout(board, &bench.home).is_err());
+    std::fs::write(&sections, r#"["chats"]"#).unwrap();
+    legacy_folds::load_layout(board, &bench.home).unwrap();
+    assert!(board.is_folded(Target::Thread(thread)));
+    assert!(!board.is_folded(Target::Chats));
+
+    std::fs::write(&threads, "[]").unwrap();
+    std::fs::write(&sections, "[]").unwrap();
+    legacy_folds::load_layout(board, &bench.home).unwrap();
+    assert!(!board.is_folded(Target::Thread(thread)));
+    std::fs::write(&sections, r#"["chats"]"#).unwrap();
+    legacy_folds::load_layout(board, &bench.home).unwrap();
+    assert!(board.is_folded(Target::Chats));
+}
+
+#[test]
 fn legacy_sidebar_folds_seed_the_layout_once() {
     let mut bench = bench();
     let thread = bench.thread(None);

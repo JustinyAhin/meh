@@ -17,6 +17,124 @@ fn open(mock: &Mock, home: &Path, legacy: &Showing) -> Board {
 }
 
 #[tokio::test]
+async fn legacy_changes_survive_missing_projects_without_replaying_unchanged_preferences() {
+    let mock = Mock::new(Scenario::Chats, Pacing::Instant);
+    let home = Folder::new();
+    let mut bench = Bench::new();
+    let a = bench.project;
+    let b = bench.another_project("B");
+    let c = bench.another_project("C");
+    let chats = bench.chats_in(None);
+    let thread = bench.thread("family", |_| {});
+    bench.index.layout = None;
+    let mut legacy = Showing {
+        folded: [a, chats].into(),
+        folded_threads: [thread].into(),
+        project_order: vec![a, b, c],
+        ..Showing::default()
+    };
+    let mut board = open(&mock, &home, &legacy);
+    board.set_fold(Target::Project(b), false).unwrap();
+    board.set_fold(Target::Chats, true).unwrap();
+    board.set_fold(Target::Project(a), false).unwrap();
+    drop(board);
+
+    legacy.folded = [a, b].into();
+    legacy.folded_threads.clear();
+    legacy.project_order = vec![c, ProjectId::made_at(999), b, a];
+    drop(open(&mock, &home, &legacy));
+    let mut board = open(&mock, &home, &legacy);
+    board.hears(News::All {
+        index: Box::new(bench.index.clone()),
+    });
+    assert!(!board.is_folded(Target::Thread(thread)));
+    assert!(!board.is_folded(Target::Project(a)));
+    assert!(board.is_folded(Target::Project(b)));
+    assert!(!board.is_folded(Target::Chats));
+    assert_eq!(board.projected_layout().order, [c, b, a]);
+
+    let mut remote = board.projected_layout().into_owned();
+    let replica = DeviceId::made_at(42);
+    for (sequence, edit) in [
+        Edit::Fold {
+            target: Target::Project(b),
+            folded: false,
+        },
+        Edit::Move {
+            source: a,
+            target: c,
+            after: false,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(remote.apply(
+            &EditLayout {
+                replica,
+                sequence: sequence as u64 + 1,
+                operation: None,
+                edit,
+            },
+            [a, b, c].into_iter()
+        ));
+    }
+    let mut synced = board.layout.saved.clone();
+    synced.pending.clear();
+    synced.remote = remote;
+    board.layout.keep(synced).unwrap();
+    drop(board);
+    let mut board = open(&mock, &home, &legacy);
+    board.hears(News::All {
+        index: Box::new(bench.index),
+    });
+    assert!(board.layout.saved.pending.is_empty());
+    assert!(!board.is_folded(Target::Project(b)));
+    assert_eq!(board.projected_layout().order, [a, c, b]);
+}
+
+#[tokio::test]
+async fn blocked_groups_defer_import_and_later_group_edits_override_shared_folds() {
+    use crate::sidebar::ChatGroups;
+    use meh_proto::id::ThreadId;
+
+    let mock = Mock::new(Scenario::Chats, Pacing::Instant);
+    let home = Folder::new();
+    let file = home.join("chat-groups-v1.json");
+    fs::write(&file, "broken").unwrap();
+    let (mut board, _) = Board::new(Stores::memory());
+    board.connects(mock.link(Handle::current()));
+    assert!(board.load_chat_groups(&home).is_err());
+    board
+        .load_layout(&home, &Showing::default(), false)
+        .unwrap();
+    drop(board);
+
+    fs::remove_file(&file).unwrap();
+    let main = ThreadId::made_at(1);
+    let mut groups = ChatGroups::default();
+    groups.group(main, &[ThreadId::made_at(2)]);
+    groups.toggle(main);
+    groups.save(&file, &ChatGroups::default()).unwrap();
+    let target = Target::Group(main);
+    let mut board = open(&mock, &home, &Showing::default());
+    assert!(board.is_folded(target));
+    board.set_fold(target, false).unwrap();
+    drop(board);
+    let mut board = open(&mock, &home, &Showing::default());
+    assert!(!board.is_folded(target));
+    board.set_fold(target, true).unwrap();
+    drop(board);
+
+    let before = groups.clone();
+    groups.toggle(main);
+    groups.save(&file, &before).unwrap();
+    assert!(!open(&mock, &home, &Showing::default()).is_folded(target));
+    before.save(&file, &groups).unwrap();
+    assert!(open(&mock, &home, &Showing::default()).is_folded(target));
+}
+
+#[tokio::test]
 async fn layout_migrates_late_chats_and_replays_offline_edits_on_an_older_gateway() {
     let mock = Mock::new(Scenario::Chats, Pacing::Instant);
     let home = Folder::new();
@@ -35,7 +153,7 @@ async fn layout_migrates_late_chats_and_replays_offline_edits_on_an_older_gatewa
         ..Showing::default()
     };
     drop(open(&mock, &home, &legacy));
-    let mut board = open(&mock, &home, &Showing::default());
+    let mut board = open(&mock, &home, &legacy);
     board.hears(News::All {
         index: Box::new(bench.index.clone()),
     });

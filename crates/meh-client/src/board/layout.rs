@@ -26,6 +26,17 @@ pub(super) struct Saved {
     remote: Layout,
     pending: VecDeque<Pending>,
     unresolved: BTreeSet<ProjectId>,
+    #[serde(default)]
+    legacy: Legacy,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Legacy {
+    folded: Option<BTreeSet<Target>>,
+    groups: Option<BTreeSet<Target>>,
+    order: Vec<ProjectId>,
+    changed: BTreeSet<ProjectId>,
+    reorder: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,28 +63,130 @@ impl Default for Saved {
             remote: Layout::default(),
             pending: VecDeque::new(),
             unresolved: BTreeSet::new(),
+            legacy: Legacy::default(),
         }
     }
 }
 
-impl Saved {
-    fn import(&mut self, index: &Index, mut folded: Vec<Target>, order: Vec<ProjectId>) {
-        self.unresolved.retain(|id| {
-            let Some(project) = index.state.projects.get(id) else {
-                return true;
-            };
-            folded.push(if project.is_for_chats {
-                Target::Chats
-            } else {
-                Target::Project(*id)
-            });
-            false
+fn resolve_projects(index: &Index, ids: &mut BTreeSet<ProjectId>) -> BTreeSet<Target> {
+    let mut targets = BTreeSet::new();
+    ids.retain(|id| {
+        let Some(project) = index.state.projects.get(id) else {
+            return true;
+        };
+        targets.insert(if project.is_for_chats {
+            Target::Chats
+        } else {
+            Target::Project(*id)
         });
+        false
+    });
+    targets
+}
+
+impl Saved {
+    fn migrate(&mut self, showing: Option<(&Showing, bool)>, groups: Option<BTreeSet<Target>>) {
+        let mut folded = Vec::new();
+        let mut order = Vec::new();
+        let sidebar = showing.map(|(showing, chats)| {
+            if self.legacy.folded.is_some() {
+                self.legacy.reorder |= self.legacy.order != showing.project_order;
+            } else {
+                order.clone_from(&showing.project_order);
+                self.unresolved.clone_from(&showing.folded);
+            }
+            self.legacy.order.clone_from(&showing.project_order);
+            showing
+                .folded_threads
+                .iter()
+                .copied()
+                .map(Target::Thread)
+                .chain(showing.folded.iter().copied().map(Target::Project))
+                .chain(chats.then_some(Target::Chats))
+                .collect()
+        });
+        for (previous, current) in [
+            (&mut self.legacy.folded, sidebar),
+            (&mut self.legacy.groups, groups),
+        ] {
+            let Some(current) = current else { continue };
+            if let Some(before) = previous.as_ref() {
+                for &target in before.symmetric_difference(&current) {
+                    if let Target::Project(id) = target {
+                        self.unresolved.remove(&id);
+                        self.legacy.changed.insert(id);
+                    } else {
+                        let folded = current.contains(&target);
+                        self.pending.push_back(Edit::Fold { target, folded }.into());
+                    }
+                }
+            } else {
+                folded.extend(
+                    current
+                        .iter()
+                        .copied()
+                        .filter(|t| !matches!(t, Target::Project(_))),
+                );
+            }
+            *previous = Some(current);
+        }
         if !folded.is_empty() || !order.is_empty() {
-            folded.sort_unstable();
-            folded.dedup();
             self.pending
                 .push_back(Edit::Import { folded, order }.into());
+        }
+    }
+
+    fn resolve_legacy(&mut self, index: &Index, complete: bool) {
+        if self.legacy.reorder
+            && (complete
+                || self
+                    .legacy
+                    .order
+                    .iter()
+                    .all(|id| index.state.projects.contains_key(id)))
+        {
+            let mut seen = BTreeSet::new();
+            let mut order = self.legacy.order.iter().copied().filter(|id| {
+                index
+                    .state
+                    .projects
+                    .get(id)
+                    .is_some_and(|p| !p.is_for_chats)
+                    && seen.insert(*id)
+            });
+            if let Some(mut target) = order.next() {
+                for source in order {
+                    self.pending.push_back(
+                        Edit::Move {
+                            source,
+                            target,
+                            after: true,
+                        }
+                        .into(),
+                    );
+                    target = source;
+                }
+            }
+            self.legacy.reorder = false;
+        }
+        let folded = resolve_projects(index, &mut self.unresolved);
+        if !folded.is_empty() {
+            let edit = Edit::Import {
+                folded: folded.into_iter().collect(),
+                order: vec![],
+            };
+            self.pending.push_back(edit.into());
+        }
+        if let Some(current) = &self.legacy.folded {
+            for target in resolve_projects(index, &mut self.legacy.changed) {
+                let folded = current.contains(&target)
+                    || (target == Target::Chats
+                        && index
+                            .state
+                            .chats()
+                            .any(|id| current.contains(&Target::Project(id))));
+                self.pending.push_back(Edit::Fold { target, folded }.into());
+            }
         }
     }
 
@@ -134,6 +247,14 @@ impl Board {
         legacy: &Showing,
         chats_folded: bool,
     ) -> io::Result<()> {
+        self.load_layout_from(home, Some((legacy, chats_folded)))
+    }
+
+    pub fn load_layout_from(
+        &mut self,
+        home: &Path,
+        legacy: Option<(&Showing, bool)>,
+    ) -> io::Result<()> {
         let device = self
             .link
             .as_ref()
@@ -141,28 +262,21 @@ impl Board {
             .paired()
             .device;
         self.layout = Layouts::blocked();
-        self.layout = Layouts::open(&home.join("layout-v1"), device, || {
-            let mut saved = Saved {
-                unresolved: legacy.folded.clone(),
-                ..Saved::default()
-            };
-            let folded = legacy
-                .folded_threads
+        let mut layout = Layouts::open(&home.join("layout-v1"), device, || Ok(Saved::default()))?;
+        let mut next = layout.saved.clone();
+        let groups = (!self.groups.blocked).then(|| {
+            self.groups
+                .legacy_folds()
                 .iter()
                 .copied()
-                .map(Target::Thread)
-                .chain(
-                    self.groups
-                        .legacy_folds()
-                        .iter()
-                        .copied()
-                        .map(Target::Group),
-                )
-                .chain(chats_folded.then_some(Target::Chats))
-                .collect();
-            saved.import(&self.index, folded, legacy.project_order.clone());
-            Ok(saved)
-        })?;
+                .map(Target::Group)
+                .collect()
+        });
+        next.migrate(legacy, groups);
+        if next != layout.saved {
+            layout.keep(next)?;
+        }
+        self.layout = layout;
         self.refresh_layout(None, false);
         self.show_groups();
         self.send_layout();
@@ -258,7 +372,7 @@ impl Board {
                 .operation
                 .get_or_insert_with(|| EditId::made_at(now_ms()));
         }
-        next.import(&self.index, vec![], vec![]);
+        next.resolve_legacy(&self.index, self.has_the_list);
         if next == self.layout.saved {
             return;
         }
