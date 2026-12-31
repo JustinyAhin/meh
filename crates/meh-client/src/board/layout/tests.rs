@@ -95,7 +95,7 @@ fn layout_ignores_delayed_snapshots_and_rebases_pending_edits_after_restore() {
     let current = board.projected_layout().into_owned();
     board.hears(News::ChatGroups {
         membership: Default::default(),
-        layout: Some(current.clone()),
+        layout: Some(Box::new(current.clone())),
     });
     assert!(board.layout.saved.pending.is_empty());
     board.hears(News::ChatGroups {

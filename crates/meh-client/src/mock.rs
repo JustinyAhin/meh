@@ -635,7 +635,7 @@ impl Mock {
                 if layout.apply(&asked, projects) {
                     let news = News::ChatGroups {
                         membership: world.index.chat_groups.clone().unwrap_or_default(),
-                        layout: Some(layout.clone()),
+                        layout: Some(Box::new(layout.clone())),
                     };
                     world.index.apply(news.clone());
                     world.broadcast(Told::News(news));

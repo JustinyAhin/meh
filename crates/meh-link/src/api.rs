@@ -640,8 +640,8 @@ impl Index {
             News::SlowMove { slow_move } => self.slow_move = slow_move,
             News::ChatGroups { membership, layout } => {
                 self.chat_groups = Some(membership);
-                if layout.is_some() {
-                    self.layout = layout;
+                if let Some(layout) = layout {
+                    self.layout = Some(*layout);
                 }
             }
             News::PanelsOpened { newest_first } => self.panels_opened = Some(newest_first),
@@ -845,7 +845,7 @@ pub enum News {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "meh_proto::readable::if_known"
         )]
-        layout: Option<layout::Layout>,
+        layout: Option<Box<layout::Layout>>,
     },
     PanelsOpened {
         newest_first: Vec<String>,

@@ -87,15 +87,12 @@ pub(super) async fn edit_layout(
                 .ok_or_else(|| StoreError::Unreadable("layout".into()))?;
             let projects = index.state.real_projects().map(|(&id, _)| id);
             if layout.apply(&asked, projects) {
-                let membership = index
-                    .chat_groups
-                    .clone()
-                    .ok_or_else(|| StoreError::Unreadable("chat groups".into()))?;
+                let membership = index.chat_groups.clone().unwrap_or_default();
                 keep(step.tx(), KeptKind::Layout, &ID, Some(&layout))?;
                 step.log("processed a layout edit".into());
                 step.show(News::ChatGroups {
                     membership,
-                    layout: Some(layout.clone()),
+                    layout: Some(Box::new(layout.clone())),
                 });
             }
             Ok(layout)

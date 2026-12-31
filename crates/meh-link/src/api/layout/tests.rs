@@ -113,7 +113,7 @@ fn layout_news_keeps_the_existing_tag_and_tolerates_unknown_layouts() {
     let mut index = Index::default();
     let mut wire = json!(News::ChatGroups {
         membership: membership.clone(),
-        layout: Some(Layout::default())
+        layout: Some(Box::default())
     });
     let ordinary = json!(News::NotificationsSeen { at_ms: 42 });
     let stream: Vec<Older> = serde_json::from_value(json!([wire, ordinary])).unwrap();

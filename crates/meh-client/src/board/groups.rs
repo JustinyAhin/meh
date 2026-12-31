@@ -12,6 +12,7 @@ use crate::{
 use meh_link::api::{
     Index,
     chat_groups::{Edit, EditGroups, Membership},
+    layout::Target,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
@@ -275,9 +276,8 @@ impl Board {
             shown.apply(&saved.next(&shown, edit), |_| true);
         }
         let layout = self.projected_layout();
-        self.chat_groups = ChatGroups::from_parts(shown.groups, |id| {
-            layout.folded(meh_link::api::layout::Target::Group(id))
-        });
+        self.chat_groups =
+            ChatGroups::from_parts(shown.groups, |id| layout.folded(Target::Group(id)));
         self.has_changed = true;
     }
 
@@ -337,7 +337,12 @@ impl Board {
             main,
             children: children.to_vec(),
         });
-        self.save_groups(next)
+        self.save_groups(next)?;
+        let target = Target::Group(main);
+        if self.is_folded(target) {
+            self.set_fold(target, false)?;
+        }
+        Ok(())
     }
 
     pub fn ungroup_chat(&mut self, id: ThreadId) -> io::Result<()> {

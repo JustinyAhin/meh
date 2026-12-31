@@ -60,6 +60,14 @@ impl Board {
 
     fn tell_all(&mut self, news: News) {
         match news {
+            News::ChatGroups {
+                layout: Some(layout),
+                ..
+            } if self.index.chat_groups.is_none() => {
+                self.index.layout = Some(*layout);
+                let index = Box::new(self.for_apps());
+                self.say(News::All { index });
+            }
             News::Thread { thread, listed } => self.put(thread, Some(listed)),
             News::ThreadGone { thread } => self.put(thread, None),
             News::Notified { thread, .. } => {

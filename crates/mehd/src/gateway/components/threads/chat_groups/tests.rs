@@ -146,7 +146,24 @@ async fn an_unreadable_snapshot_is_neither_advertised_nor_replaced() {
     )
     .unwrap();
     let gateway = bench.opened_again();
-    assert!(gateway.news().0.chat_groups.is_none());
+    let (mut index, mut news) = gateway.news();
+    assert!(index.chat_groups.is_none());
+    let change = EditLayout {
+        replica: DeviceId::made_at(4),
+        operation: None,
+        sequence: 1,
+        edit: meh_link::api::layout::Edit::Fold {
+            target: meh_link::api::layout::Target::Chats,
+            folded: true,
+        },
+    };
+    let layout = edit_layout(gateway.clone(), caller(&gateway), change)
+        .await
+        .unwrap();
+    index.apply(news.try_recv().unwrap().1);
+    assert_eq!(index.layout, Some(layout));
+    assert!(index.chat_groups.is_none());
+    assert!(gateway.index().chat_groups.is_none());
     let asked = group(
         DeviceId::made_at(3),
         1,
