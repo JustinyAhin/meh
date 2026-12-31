@@ -23,7 +23,10 @@ use meh_client::{
     skills, words,
 };
 use meh_link::api::threads::{ArchiveThread, DeleteThread, PinThread, RenameThread, RestoreThread};
-use meh_proto::{id::ThreadId, thread::State};
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    thread::State,
+};
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -45,11 +48,17 @@ const PROJECT_BUTTONS: Pixels = px(54.);
 #[derive(Clone)]
 struct Dragged {
     thread: ThreadId,
-    title: SharedString,
     chats: std::rc::Rc<[ThreadId]>,
 }
 
-impl Render for Dragged {
+struct DraggedProject {
+    id: ProjectId,
+    position: usize,
+}
+
+pub struct DragLabel(SharedString);
+
+impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
         div()
@@ -60,7 +69,7 @@ impl Render for Dragged {
             .text_color(look.text)
             .font_family(crate::look::SANS)
             .text_size(ui::CONTROL)
-            .child(self.title.clone())
+            .child(self.0.clone())
     }
 }
 
@@ -238,7 +247,13 @@ impl Shell {
             .px(px(8.))
             .pb(px(12.));
         list = list.children(self.render_pages_of_extensions(cx));
-        if !has_pinned && cx.has_active_drag() && self.held_edge(cx).is_none() {
+        if !has_pinned
+            && self
+                .dragged_thread
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some()
+        {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
@@ -248,8 +263,8 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
             );
         }
-        for section in sections {
-            list = list.child(self.render_section(section, cx));
+        for (position, section) in sections.into_iter().enumerate() {
+            list = list.child(self.render_section(section, position, cx));
         }
         div()
             .relative()
@@ -342,7 +357,12 @@ impl Shell {
             }))
     }
 
-    fn render_section(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_section(
+        &self,
+        section: Section,
+        position: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let look = look(cx);
         let shown_in = section.group;
         let id = match shown_in {
@@ -353,7 +373,7 @@ impl Shell {
         let is_pinned = shown_in == Group::Pinned;
         let name = (!is_pinned).then(|| {
             let name = self
-                .render_section_name(&id, &section, cx)
+                .render_section_name(&id, &section, position, cx)
                 .text_size(px(12.))
                 .text_color(look.quiet)
                 .font_weight(FontWeight::SEMIBOLD);
@@ -370,6 +390,29 @@ impl Shell {
                 let is_pin = is_pinned && row.is_top();
                 self.render_row(row, is_pin, cx)
             }))
+            .when_some(shown_in.project(), |section, target| {
+                section
+                    .drag_over::<DraggedProject>(move |style, dragged, _, _| {
+                        if dragged.id == target {
+                            return style;
+                        }
+                        let style = style.border_color(look.focus);
+                        if dragged.position < position {
+                            style.border_b_2()
+                        } else {
+                            style.border_t_2()
+                        }
+                    })
+                    .on_drop(cx.listener(move |shell, dragged: &DraggedProject, _, cx| {
+                        if shell
+                            .showing
+                            .move_project(&shell.hub.read(cx).index, dragged.id, target)
+                        {
+                            let order = shell.showing.project_order.clone();
+                            shell.keep(cx, |kept| kept.project_order = order);
+                        }
+                    }))
+            })
             .drag_over::<Dragged>(move |style, dragged, _, _| {
                 if is_pinned || dragged.chats.is_empty() {
                     style.bg(look.pick)
@@ -382,7 +425,13 @@ impl Shell {
             }))
     }
 
-    fn render_section_name(&self, id: &str, section: &Section, cx: &mut Context<Self>) -> Div {
+    fn render_section_name(
+        &self,
+        id: &str,
+        section: &Section,
+        position: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let look = look(cx);
         let group = SharedString::from(format!("section-{id}"));
         let is_folded = section.is_folded;
@@ -418,6 +467,14 @@ impl Shell {
         } else {
             "chevron-down"
         }))
+        .when(section.group.project().is_some(), |name| {
+            name.child(
+                ui::icon("grip-vertical")
+                    .size(px(14.))
+                    .text_color(look.faint)
+                    .ml_auto(),
+            )
+        })
         .right(PROJECT_BUTTONS)
         .invisible()
         .group_hover(group.clone(), |style| style.visible());
@@ -460,6 +517,12 @@ impl Shell {
                     .when(is_for_you, |name| name.text_color(look.text))
                     .child(at_rest)
                     .child(pointed_at)
+                    .when_some(shown_in.project(), |header, id| {
+                        let title = section.name.clone();
+                        header.on_drag(DraggedProject { id, position }, move |_, _, _, cx| {
+                            cx.new(|_| DragLabel(title.clone().into()))
+                        })
+                    })
                     .on_click(cx.listener(move |shell, _, _, cx| shell.fold(shown_in, cx))),
             )
             .child(
@@ -764,14 +827,14 @@ impl Shell {
                 } else {
                     title
                 };
-                line.on_drag(
-                    Dragged {
-                        thread,
-                        title,
-                        chats,
-                    },
-                    |dragged, _, _, cx| cx.new(|_| dragged.clone()),
-                )
+                let shell = cx.weak_entity();
+                line.on_drag(Dragged { thread, chats }, move |_, _, _, cx| {
+                    let label = cx.new(|_| DragLabel(title.clone()));
+                    let _ = shell.update(cx, |shell, _| {
+                        shell.dragged_thread = Some(label.downgrade())
+                    });
+                    label
+                })
             });
         let ends = row.display_depth() > 0 && !row.goes_on;
         let row = div().when(ends, |it| it.pb(BELOW_FAMILY)).child(line);

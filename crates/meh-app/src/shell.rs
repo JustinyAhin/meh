@@ -216,6 +216,7 @@ pub struct Shell {
     pub adding: Vec<Added>,
     pub settling: Option<Settling>,
     pub fields: Fields,
+    pub dragged_thread: Option<WeakEntity<crate::sidebar::DragLabel>>,
     pub chat_selection: crate::sidebar::ChatSelection,
     pub showing: Showing,
     pub kept: prefs::Window,
@@ -477,8 +478,10 @@ impl Shell {
             adding: vec![],
             settling: None,
             fields: Fields::default(),
+            dragged_thread: None,
             chat_selection: Default::default(),
             showing: Showing {
+                project_order: kept.project_order.clone(),
                 folded: kept.folded.clone(),
                 folded_threads: kept.folded_threads.clone(),
                 ..Showing::default()

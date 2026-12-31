@@ -30,6 +30,7 @@ pub struct Window {
     pub panel_open: bool,
     pub panel_width: Option<f32>,
     pub details_open: bool,
+    pub project_order: Vec<ProjectId>,
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
     pub bounds: Option<[f32; 4]>,
@@ -166,6 +167,20 @@ mod tests {
 
     fn folder() -> meh_testing::Within<Folder> {
         meh_testing::Folder::new().holds(Folder)
+    }
+
+    #[test]
+    fn project_order_defaults_for_old_windows_and_survives_restart() {
+        let folder = folder();
+        std::fs::write(folder.file(), br#"{"window":{"folded":[]}}"#).unwrap();
+        let mut prefs = folder.load().unwrap();
+        assert!(prefs.window.project_order.is_empty());
+        prefs.window.project_order = vec![ProjectId::made_at(2), ProjectId::made_at(1)];
+        folder.save(&prefs).unwrap();
+        assert_eq!(
+            folder.load().unwrap().window.project_order,
+            prefs.window.project_order
+        );
     }
 
     #[test]

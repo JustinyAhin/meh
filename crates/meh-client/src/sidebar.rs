@@ -142,12 +142,44 @@ impl Row {
 #[derive(Clone, Debug, Default)]
 pub struct Showing {
     pub open: Option<ThreadId>,
+    pub project_order: Vec<ProjectId>,
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
     pub unsent: BTreeSet<ThreadId>,
 }
 
 impl Showing {
+    fn projects<'a>(&'a self, index: &'a Index) -> impl Iterator<Item = ProjectId> + 'a {
+        let mut seen = BTreeSet::new();
+        self.project_order
+            .iter()
+            .copied()
+            .chain(index.state.real_projects().map(|(&id, _)| id))
+            .filter(move |id| seen.insert(*id))
+    }
+
+    pub fn move_project(&mut self, index: &Index, source: ProjectId, target: ProjectId) -> bool {
+        let mut order: Vec<_> = self.projects(index).collect();
+        let position = |project| {
+            index
+                .state
+                .projects
+                .get(&project)
+                .filter(|p| !p.is_for_chats)?;
+            order.iter().position(|id| *id == project)
+        };
+        let (Some(from), Some(to)) = (position(source), position(target)) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        order.remove(from);
+        order.insert(to, source);
+        self.project_order = order;
+        true
+    }
+
     fn state(&self, thread: ThreadId, listed: &Listed) -> State {
         match listed.status.is {
             State::NeedsYou => State::NeedsYou,
@@ -211,7 +243,15 @@ pub fn grouped_sections(
         }
         sections.push(Section::new(Group::Pinned, "Pinned".into(), rows));
     }
-    for (&project, shared) in index.state.real_projects() {
+    for project in showing.projects(index) {
+        let Some(shared) = index
+            .state
+            .projects
+            .get(&project)
+            .filter(|p| !p.is_for_chats)
+        else {
+            continue;
+        };
         let Some(threads) = by_project.remove(&project) else {
             continue;
         };
@@ -756,6 +796,68 @@ pub(crate) mod tests {
             changes_requested: false,
             status: PrStatus::of(state, checks, false),
         }
+    }
+
+    #[test]
+    fn moving_projects_keeps_families_folds_and_hidden_projects_in_order() {
+        let mut bench = Bench::new();
+        let a = bench.project;
+        let b = bench.another_project("B");
+        let c = bench.another_project("C");
+        let chats = bench.chats_in(None);
+        bench.chat(chats, "Chat");
+        bench.thread("Pin", |s| s.pinned = true);
+        let top = bench.thread("Top", |_| {});
+        bench.thread("Child", |s| {
+            s.parent = Some(top);
+            s.pretend("running", true);
+        });
+        bench.chat(c, "Third");
+        let mut showing = Showing::default();
+        showing.folded.insert(c);
+        assert!(showing.move_project(&bench.index, c, a));
+        let groups = |bench: &Bench, showing: &Showing| {
+            sections(&bench.index, showing)
+                .into_iter()
+                .map(|s| s.group)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            groups(&bench, &showing),
+            [
+                Group::Pinned,
+                Group::Project(c),
+                Group::Project(a),
+                Group::Chats
+            ]
+        );
+        let shown = sections(&bench.index, &showing);
+        assert!(shown[1].is_folded);
+        assert_eq!(
+            shown[2]
+                .rows
+                .iter()
+                .map(|row| row.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Top", "Child"]
+        );
+        bench.chat(b, "Second");
+        let d = bench.another_project("D");
+        bench.chat(d, "Fourth");
+        assert!(showing.move_project(&bench.index, c, b));
+        assert!(!showing.move_project(&bench.index, c, c));
+        assert!(!showing.move_project(&bench.index, a, chats));
+        assert_eq!(
+            groups(&bench, &showing),
+            [
+                Group::Pinned,
+                Group::Project(a),
+                Group::Project(b),
+                Group::Project(c),
+                Group::Project(d),
+                Group::Chats
+            ]
+        );
     }
 
     #[test]
