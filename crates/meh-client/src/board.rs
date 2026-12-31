@@ -626,7 +626,7 @@ impl Board {
             self.heard_ms = heard_ms;
             self.index.beneath(|known| *known = index);
             self.queue.shows_again(&mut self.index);
-            self.refresh_groups(None);
+            self.refresh_groups(None, false);
             self.follow_drawings();
         }
     }
@@ -862,7 +862,7 @@ impl Board {
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
         if refresh_groups {
-            self.refresh_groups(None);
+            self.refresh_groups(None, is_whole);
         }
         if is_whole {
             self.queue.shows_again(&mut self.index);

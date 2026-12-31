@@ -129,14 +129,15 @@ async fn chat_groups_keep_late_legacy_members_and_edits_on_an_older_gateway() {
         .unwrap();
     let mut a = App::open(&mock, &home);
     index.chat_groups = None;
-    let listed = index.threads.remove(&other).unwrap();
+    let listed = index.threads.remove(&child).unwrap();
     a.board.hears(News::All {
         index: Box::new(index),
     });
     assert!(a.board.chat_groups.contains(child));
-    assert!(!a.board.chat_groups.contains(other));
+    assert!(a.board.chat_groups.contains(other));
+    assert_eq!(a.board.groups.saved.projected().groups[&main], [other]);
     a.board.hears(News::Thread {
-        thread: other,
+        thread: child,
         listed: Box::new(listed),
     });
     assert_eq!(a.board.chat_groups, local);
@@ -175,4 +176,56 @@ async fn chat_groups_offline_removal_cannot_undo_a_new_attachment() {
     assert_eq!(a.board.chat_groups, b.board.chat_groups);
     assert!(b.board.chat_groups.contains(child));
     assert!(!b.board.chat_groups.contains(other));
+}
+
+#[tokio::test]
+async fn chat_groups_import_only_the_changes_made_by_an_older_app() {
+    let mock = Mock::new(Scenario::Chats, Pacing::Instant);
+    let home = Folder::new();
+    let index = mock.link(Handle::current()).index().await.unwrap();
+    let [main, child, other] = chats(&index);
+    let file = home.join("chat-groups-v1.json");
+    let mut old = ChatGroups::default();
+    old.group(main, &[child]);
+    old.save(&file, &ChatGroups::default()).unwrap();
+    let mut a = App::open(&mock, &home);
+    a.news().await;
+    a.sent().await;
+    drop(a);
+    let mut changed = old.clone();
+    changed.ungroup(child);
+    changed.group(main, &[other]);
+    changed.toggle(main);
+    changed.save(&file, &old).unwrap();
+    let mut a = App::open(&mock, &home);
+    a.news().await;
+    a.sent().await;
+    assert_eq!(a.board.chat_groups, changed);
+    let second = Folder::new();
+    let mut b = App::open(&mock, &second);
+    b.news().await;
+    changed.toggle(main);
+    assert_eq!(b.board.chat_groups, changed);
+}
+
+#[tokio::test]
+async fn chat_groups_resume_pending_edits_after_a_gateway_restore() {
+    let mock = Mock::new(Scenario::Chats, Pacing::Instant);
+    let home = Folder::new();
+    let mut a = App::open(&mock, &home);
+    a.news().await;
+    let [main, child, other] = chats(&a.board.index);
+    let backup = mock.link(Handle::current()).index().await.unwrap();
+    a.board.group_chats(main, &[child]).unwrap();
+    a.sent().await;
+    a.board.is_cut_off();
+    a.board.group_chats(main, &[other]).unwrap();
+    a.board.ungroup_chat(other).unwrap();
+    let replica = a.board.groups.saved.replica;
+    a.board.hears(News::All {
+        index: Box::new(backup),
+    });
+    assert_ne!(a.board.groups.saved.replica, replica);
+    assert!(!a.board.chat_groups.contains(other));
+    assert_eq!(a.board.groups.saved.pending.len(), 2);
 }

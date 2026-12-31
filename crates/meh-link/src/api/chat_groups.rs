@@ -12,6 +12,8 @@ pub struct Membership {
     attachments: BTreeMap<ThreadId, Attachment>,
     removed: BTreeSet<ThreadId>,
     accepted: BTreeMap<DeviceId, u64>,
+    #[serde(default)]
+    pub conflicts: BTreeSet<DeviceId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,6 +68,7 @@ impl Membership {
         }
         self.accepted.insert(asked.replica, asked.sequence);
         self.revision += 1;
+        self.conflicts.remove(&asked.replica);
         match &asked.edit {
             Edit::Remove { main, children } => {
                 if let Some(members) = self.groups.get_mut(main) {
@@ -92,6 +95,9 @@ impl Membership {
                     || self.attachments.contains_key(main)
                     || (importing && self.removed.contains(main) && !self.groups.contains_key(main))
                 {
+                    if !importing {
+                        self.conflicts.insert(asked.replica);
+                    }
                     return true;
                 }
                 let mut additions = Vec::new();
@@ -104,13 +110,13 @@ impl Membership {
                             && (self.removed.contains(&child)
                                 || self.attachments.contains_key(&child)))
                     {
-                        if importing {
-                            continue;
+                        if !importing {
+                            self.conflicts.insert(asked.replica);
                         }
-                        return true;
+                        continue;
                     }
                     if !moving.insert(child) {
-                        return true;
+                        continue;
                     }
                     if !self
                         .groups
@@ -137,7 +143,19 @@ impl Membership {
                     self.attachments
                         .insert(child, (asked.replica, asked.sequence));
                 }
-                self.groups.entry(*main).or_default().extend(additions);
+                let members = self.groups.entry(*main).or_default();
+                if importing && !members.is_empty() {
+                    let mut insert = members.len();
+                    for child in children.iter().rev() {
+                        if let Some(position) = members.iter().position(|id| id == child) {
+                            insert = position;
+                        } else if moving.contains(child) {
+                            members.insert(insert, *child);
+                        }
+                    }
+                } else {
+                    members.extend(additions);
+                }
             }
         }
         true

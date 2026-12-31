@@ -8,9 +8,10 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Index,
+        ErrorCode, Index,
         chat_groups::{Edit, EditGroups, Membership},
     },
+    client::ClientError,
     keys::{one_at_a_time, replace_private},
 };
 use meh_proto::id::{DeviceId, ThreadId};
@@ -30,6 +31,8 @@ struct Saved {
     pending: VecDeque<Edit>,
     folded: BTreeSet<ThreadId>,
     legacy: BTreeMap<ThreadId, Vec<ThreadId>>,
+    source: ChatGroups,
+    changed: BTreeMap<ThreadId, Vec<ThreadId>>,
 }
 
 impl Default for Saved {
@@ -40,23 +43,83 @@ impl Default for Saved {
             pending: VecDeque::new(),
             folded: BTreeSet::new(),
             legacy: BTreeMap::new(),
+            source: ChatGroups::default(),
+            changed: BTreeMap::new(),
         }
     }
 }
 
 impl Saved {
+    fn older_edits(&mut self, source: ChatGroups) {
+        if source == self.source {
+            return;
+        }
+        let (before, folded) = self.source.clone().into_parts();
+        let (after, now_folded) = source.clone().into_parts();
+        let projected = self.projected();
+        for main in folded.symmetric_difference(&now_folded) {
+            if now_folded.contains(main) {
+                self.folded.insert(*main);
+            } else {
+                self.folded.remove(main);
+            }
+        }
+        for (&main, members) in &before {
+            for &child in members {
+                if after.get(&main).is_some_and(|ids| ids.contains(&child)) {
+                    continue;
+                }
+                for unresolved in [&mut self.legacy, &mut self.changed] {
+                    if let Some(ids) = unresolved.get_mut(&main) {
+                        ids.retain(|id| *id != child);
+                    }
+                }
+                if projected
+                    .groups
+                    .get(&main)
+                    .is_some_and(|ids| ids.contains(&child))
+                    && let Some(edit) = projected.removal(child)
+                {
+                    self.pending.push_back(edit);
+                }
+            }
+        }
+        for (main, members) in after {
+            for child in members {
+                if !before.get(&main).is_some_and(|ids| ids.contains(&child)) {
+                    self.changed.entry(main).or_default().push(child);
+                }
+            }
+        }
+        self.source = source;
+    }
+
     fn import(&mut self, index: &Index) {
         let known = |id: &ThreadId| {
             index.threads.get(id).is_some_and(|listed| {
                 listed.summary.parent.is_none() && index.state.is_for_chats(listed.project)
             })
         };
-        self.legacy.retain(|&main, missing| {
+        self.changed.retain(|&main, missing| {
             if known(&main) {
                 let children: Vec<_> = missing.extract_if(.., |id| known(id)).collect();
                 if !children.is_empty() {
-                    self.pending.push_back(Edit::Import { main, children });
+                    self.pending.push_back(Edit::Group { main, children });
                 }
+            }
+            !missing.is_empty()
+        });
+        if self.legacy.is_empty() {
+            return;
+        }
+        let (original, _) = self.source.clone().into_parts();
+        self.legacy.retain(|&main, missing| {
+            if known(&main)
+                && missing.extract_if(.., |id| known(id)).count() > 0
+                && let Some(order) = original.get(&main)
+            {
+                let children = order.iter().copied().filter(known).collect();
+                self.pending.push_back(Edit::Import { main, children });
             }
             !missing.is_empty()
         });
@@ -76,6 +139,23 @@ impl Saved {
             membership.apply(&self.next(&membership, edit.clone()), |_| true);
         }
         membership
+    }
+
+    fn restore(&mut self, remote: &Membership) {
+        let previous = self.remote.ack(self.replica);
+        let replica = DeviceId::made_at(now_ms());
+        for edit in &mut self.pending {
+            if let Edit::Remove { children, .. } = edit {
+                for (author, sequence) in children.values_mut() {
+                    if *author == self.replica && *sequence > previous {
+                        *author = replica;
+                        *sequence -= previous;
+                    }
+                }
+            }
+        }
+        self.replica = replica;
+        self.remote = remote.clone();
     }
 
     fn receive(&mut self, remote: &Membership) {
@@ -108,9 +188,10 @@ impl Groups {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let before = ChatGroups::load(&home.join("chat-groups-v1.json"))?;
-                let (legacy, folded) = before.into_parts();
+                let (legacy, folded) = before.clone().into_parts();
                 let saved = Saved {
                     legacy,
+                    source: before,
                     folded,
                     ..Saved::default()
                 };
@@ -119,15 +200,25 @@ impl Groups {
             }
             Err(error) => Err(error),
         })?;
-        Ok(Self {
+        let mut groups = Self {
             saved,
             file: Some(file),
             ..Self::default()
-        })
+        };
+        let legacy = home.join("chat-groups-v1.json");
+        if legacy.try_exists()? {
+            let source = ChatGroups::load(&legacy)?;
+            if source != groups.saved.source {
+                let mut next = groups.saved.clone();
+                next.older_edits(source);
+                groups.keep(next)?;
+            }
+        }
+        Ok(groups)
     }
 
     pub(super) fn has_legacy(&self) -> bool {
-        !self.saved.legacy.is_empty()
+        !self.saved.legacy.is_empty() || !self.saved.changed.is_empty()
     }
 
     pub(super) fn reconnect(&mut self) {
@@ -168,7 +259,7 @@ impl Board {
         };
         self.chat_groups = ChatGroups::default();
         self.groups = Groups::open(home, device)?;
-        self.refresh_groups(None);
+        self.refresh_groups(None, false);
         Ok(())
     }
 
@@ -188,11 +279,19 @@ impl Board {
 
     fn show_groups(&mut self) {
         let saved = &self.groups.saved;
-        self.chat_groups = ChatGroups::from_parts(saved.projected().groups, &saved.folded);
+        let mut shown = saved.projected();
+        for (&main, missing) in &saved.legacy {
+            let edit = Edit::Import {
+                main,
+                children: missing.clone(),
+            };
+            shown.apply(&saved.next(&shown, edit), |_| true);
+        }
+        self.chat_groups = ChatGroups::from_parts(shown.groups, &saved.folded);
         self.has_changed = true;
     }
 
-    pub(super) fn refresh_groups(&mut self, response: Option<&Membership>) {
+    pub(super) fn refresh_groups(&mut self, response: Option<&Membership>, whole: bool) {
         if self.groups.blocked {
             return;
         }
@@ -203,7 +302,23 @@ impl Board {
             .as_ref()
             .filter(|_| self.is_up_to_date()))
         {
-            next.receive(remote);
+            if whole
+                && (remote.revision < next.remote.revision
+                    || remote.ack(next.replica) < next.remote.ack(next.replica))
+            {
+                self.groups.reconnect();
+                next.restore(remote);
+            } else {
+                if remote.ack(next.replica) > next.remote.ack(next.replica)
+                    && remote.conflicts.contains(&next.replica)
+                {
+                    self.notice(Notice::Problem(Problem::once(
+                        "Some chats couldn't be grouped",
+                        "A chat is unavailable or already belongs to another group.",
+                    )));
+                }
+                next.receive(remote);
+            }
         }
         next.import(&self.index);
         if next != self.groups.saved
@@ -240,11 +355,16 @@ impl Board {
         let mut next = self.groups.saved.clone();
         if let Some(edit) = next.projected().removal(id) {
             next.pending.push_back(edit);
-            next.legacy.remove(&id);
-            next.folded.remove(&id);
-            self.save_groups(next)?;
         }
-        Ok(())
+        for unresolved in [&mut next.legacy, &mut next.changed] {
+            unresolved.remove(&id);
+            unresolved.retain(|_, children| {
+                children.retain(|child| *child != id);
+                !children.is_empty()
+            });
+        }
+        next.folded.remove(&id);
+        self.save_groups(next)
     }
 
     pub fn toggle_group(&mut self, main: ThreadId) -> io::Result<()> {
@@ -305,8 +425,12 @@ impl Board {
                 board.groups.sending = None;
                 match result {
                     Ok(remote) if remote.ack(token.0) >= token.1 => {
-                        board.refresh_groups(Some(&remote))
+                        board.refresh_groups(Some(&remote), false)
                     }
+                    Err(ClientError::Refused {
+                        code: ErrorCode::Failed,
+                        ..
+                    }) => board.groups.retry = true,
                     Err(error) if queue::isnt_decided(&error) => board.groups.retry = true,
                     other => {
                         board.groups.sending = Some(token);

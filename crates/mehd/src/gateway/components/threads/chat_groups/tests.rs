@@ -76,6 +76,7 @@ async fn the_first_index_and_news_agree_even_after_a_restart() {
         let next = ask(sequence, id).await.unwrap();
         assert_eq!(next.groups, first.groups);
         assert_eq!(next.ack(replica), sequence);
+        assert!(next.conflicts.contains(&replica));
         index.apply(news.try_recv().unwrap().1);
         assert_eq!(index.chat_groups.as_ref(), Some(&next));
     }
@@ -165,4 +166,29 @@ async fn an_unreadable_snapshot_is_neither_advertised_nor_replaced() {
         )
         .unwrap();
     assert_eq!(held, "{");
+}
+
+#[test]
+fn a_conflict_does_not_discard_the_other_chats_or_block_following_edits() {
+    let [main, child, conflict, member] = [1, 2, 3, 4].map(ThreadId::made_at);
+    let mut membership = Membership::default();
+    let replica = DeviceId::made_at(1);
+    membership.apply(&group(DeviceId::made_at(2), 1, conflict, member), |_| true);
+    let edit = Edit::Group {
+        main,
+        children: vec![child, conflict],
+    };
+    let asked = EditGroups {
+        replica,
+        sequence: 1,
+        edit,
+    };
+    assert!(membership.apply(&asked, |_| true));
+    assert!(membership.conflicts.contains(&replica));
+    assert_eq!(membership.groups[&main], [child]);
+    assert_eq!(membership.groups[&conflict], [member]);
+    assert!(membership.apply(&group(replica, 2, main, member), |_| true));
+    assert!(!membership.conflicts.contains(&replica));
+    assert_eq!(membership.groups[&main], [child, member]);
+    assert!(!membership.groups.contains_key(&conflict));
 }

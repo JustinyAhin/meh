@@ -50,7 +50,7 @@ pub(super) async fn edit_groups(
             };
             if membership.apply(&asked, is_chat) {
                 keep(step.tx(), KIND, &ID, Some(&membership))?;
-                step.log("applied a chat group edit".into());
+                step.log("processed a chat group edit".into());
                 step.show(News::ChatGroups {
                     membership: membership.clone(),
                 });
