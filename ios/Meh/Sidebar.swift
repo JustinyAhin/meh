@@ -46,6 +46,8 @@ struct Sidebar: View {
     @Binding var isLooking: Bool
     let choose: (Place) -> Void
     @State private var selection: Set<String>?
+    @State private var drag: ProjectDrag?
+    @State private var listFrame: CGRect = .zero
     @State private var choosingMain = false
     @State private var looking = ""
     @FocusState private var searching: Bool
@@ -158,7 +160,10 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !hasTyped {
-                        ForEach(gateway.sections) { rows(of: $0) }
+                        let indices = Dictionary(uniqueKeysWithValues: projects.enumerated().map { ($1.id, $0) })
+                        ForEach(gateway.sections) { section in
+                            rows(of: section, index: indices[section.id], count: indices.count)
+                        }
                         if gateway.hasView && gateway.sections.isEmpty {
                             if gateway.isSynced {
                                 Text("No threads yet.")
@@ -192,6 +197,18 @@ struct Sidebar: View {
                 }
                 .padding(.bottom, Self.toIcon)
             }
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                listFrame = frame
+                drag = nil
+            }
+            .opacity(drag == nil ? 1 : 0)
+            .accessibilityHidden(drag != nil)
+            .overlay(alignment: .top) {
+                if let drag { compactProjects(drag) }
+            }
+            .clipped()
+            .onChange(of: projects.map(\.id)) { drag = nil }
+            .onDisappear { drag = nil }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             if !isLooking, !isPage {
@@ -229,13 +246,71 @@ struct Sidebar: View {
         }
     }
 
-    private func rows(of section: SidebarSection) -> some View {
+    private var projects: [SidebarSection] {
+        guard !isLooking, !hasTyped, selection == nil else { return [] }
+        return gateway.sections.filter { $0.draggable == true && $0.project != nil }
+    }
+
+    private func move(_ source: Int, to target: Int) {
+        let list = projects
+        guard list.indices.contains(source), list.indices.contains(target),
+              let from = list[source].project, let to = list[target].project else { return }
+        gateway.tell(["ask": "move_project", "source": from, "target": to, "after": target > source])
+    }
+
+    private func hold(_ index: Int, toggle: @escaping () -> Void) -> ProjectHold {
+        ProjectHold(frame: listFrame, tap: toggle) { point in
+            drag = ProjectDrag(source: index, count: projects.count, size: listFrame.size, height: scale.holds(44), at: point)
+        } changed: { point in
+            drag?.point = point
+        } ended: { point in
+            defer { drag = nil }
+            guard let point, var drop = drag else { return }
+            drop.point = point
+            if let target = drop.target { move(drop.source, to: target) }
+        }
+    }
+
+    private func compactProjects(_ held: ProjectDrag) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(projects.enumerated()), id: \.element.id) { index, section in
+                let selected = index == held.source
+                HStack(spacing: 6) {
+                    Icon(name: "chevron-right", size: 14)
+                    Text(section.name)
+                        .font(.sans(Size.besideTitle, .semibold))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if selected { Image(systemName: "line.3.horizontal") }
+                }
+                .foregroundStyle(selected ? look.text : look.quiet)
+                .padding(.horizontal, Self.toIcon)
+                .frame(height: held.height)
+                .background(selected ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
+                .overlay(alignment: index > held.source ? .bottom : .top) {
+                    if index == held.target { Rectangle().fill(look.news).frame(height: 2) }
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .offset(y: held.top)
+        .allowsHitTesting(false)
+        .task(id: held.scrollStep != 0) {
+            while let current = drag, current.scrollStep != 0 {
+                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+                drag?.top += current.scrollStep
+            }
+        }
+    }
+
+    private func rows(of section: SidebarSection, index: Int?, count: Int) -> some View {
         let isPinned = section.project == nil
         return VStack(alignment: .leading, spacing: Size.betweenThreads) {
             if let project = section.project, let folded = section.folded {
-                Button {
+                let toggle = {
                     gateway.tell(["ask": "fold_project", "project": project, "chats": section.draggable == false, "folded": !folded])
-                } label: {
+                }
+                let button = Button(action: toggle) {
                     HStack(spacing: 6) {
                         Icon(name: folded ? "chevron-right" : "chevron-down", size: 14)
                         heading(section.name)
@@ -254,6 +329,16 @@ struct Sidebar: View {
                 .accessibilityLabel(section.name)
                 .accessibilityValue((folded ? "Folded" : "Unfolded") + (section.hides.map { ", " + $0.says } ?? ""))
                 .named("Fold project " + section.name)
+                if let index, count > 1 {
+                    button
+                        .overlay { hold(index, toggle: toggle).accessibilityHidden(true) }
+                        .accessibilityActions {
+                            if index > 0 { Button("Move up") { move(index, to: index - 1) } }
+                            if index + 1 < count { Button("Move down") { move(index, to: index + 1) } }
+                        }
+                } else {
+                    button
+                }
             } else if !isPinned {
                 heading(section.name)
                     .padding(.horizontal, Self.toIcon)

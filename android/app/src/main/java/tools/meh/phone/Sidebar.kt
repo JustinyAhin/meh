@@ -3,12 +3,19 @@ package tools.meh.phone
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -21,7 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
@@ -32,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import org.json.JSONObject
 
 private object Edge {
@@ -130,12 +141,19 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
             SidebarAction("plus", "New thread", trail.place == Place.New) { go(Place.New) }
         }
         val sections = if (typed.isEmpty()) gateway.state.rows("sections") else groups
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = Edge.icon)) {
+        val projects = if (looking) emptyList() else sections.filter { it.bool("draggable") }
+        val ids = projects.map { it.str("project") }
+        fun move(source: Int, target: Int) {
+            gateway.ask("move_project", "source" to ids[source], "target" to ids[target], "after" to (source < target))
+        }
+        val indices = ids.withIndex().associate { it.value to it.index }
+        SidebarList(Modifier.fillMaxWidth().weight(1f), projects, ids, ::move) {
             for (section in sections) {
                 val pins = section.str("group") == "pinned"
-                item {
+                val index = if (section.bool("draggable")) indices[section.str("project")] ?: -1 else -1
+                item(key = if (index < 0) null else ids[index]) {
                     if (pins) Spacer(Modifier.height(Size.abovePins))
-                    else SectionHeading(section) {
+                    else SectionHeading(section, index, ids.size, ::move) {
                         gateway.ask(
                             "fold_project", "project" to section.str("project"),
                             "chats" to !section.bool("draggable"), "folded" to !section.bool("folded")
@@ -195,11 +213,150 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
     }
 }
 
+private class ProjectDrag(val source: Int, val start: Offset, val top: Int, val height: Int, val viewport: Int) {
+    private val scroll = (source * height - top).coerceAtLeast(0)
+    val list = LazyListState(scroll / height, scroll % height)
+    var position by mutableStateOf(start)
+    var moved by mutableStateOf(false)
+
+    private fun inside() = moved && position.x in 0f..list.layoutInfo.viewportSize.width.toFloat() &&
+        position.y in 0f..viewport.toFloat()
+
+    fun scrollSpeed(): Float {
+        if (!inside()) return 0f
+        val edge = minOf(height.toFloat(), viewport / 3f)
+        return when {
+            position.y < edge -> -edge * 8
+            position.y > viewport - edge -> edge * 8
+            else -> 0f
+        }
+    }
+
+    fun target(): Int? {
+        val layout = list.layoutInfo
+        if (!inside()) return null
+        val y = position.y - layout.beforeContentPadding
+        return layout.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }?.index?.takeUnless { it == source }
+    }
+}
+
 @Composable
-private fun SectionHeading(section: JSONObject, toggle: () -> Unit) {
+private fun SidebarList(
+    modifier: Modifier, projects: List<JSONObject>, ids: List<String>, move: (Int, Int) -> Unit, content: LazyListScope.() -> Unit
+) {
+    val list = rememberLazyListState()
+    var drag by remember(ids) { mutableStateOf<ProjectDrag?>(null) }
+    val currentMove by rememberUpdatedState(move)
+    BackHandler(drag != null) { drag = null }
+    val gestures = if (ids.size < 2) Modifier else Modifier.pointerInput(ids) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            fun headerAt(y: Float) = list.layoutInfo.visibleItemsInfo.firstOrNull {
+                y >= it.offset && y < it.offset + it.size
+            }
+            val key = headerAt(down.position.y)?.key as? String ?: return@awaitEachGesture
+            val source = ids.indexOf(key)
+            if (source < 0 || list.isScrollInProgress || currentEvent.changes.size != 1) return@awaitEachGesture
+            var held = down.position
+            val interrupted = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                    if (change.id != down.id || !change.pressed || change.isConsumed) break
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                    if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) break
+                    held = change.position
+                }
+                true
+            }
+            if (interrupted == true || list.isScrollInProgress) return@awaitEachGesture
+            val header = headerAt(held.y) ?: return@awaitEachGesture
+            if (header.key != key) return@awaitEachGesture
+            val active = ProjectDrag(source, held, header.offset, header.size, size.height)
+            drag = active
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.singleOrNull() ?: break
+                    if (drag !== active || change.id != down.id || change.isConsumed) break
+                    change.consume()
+                    active.position = change.position
+                    if ((change.position - active.start).getDistance() > viewConfiguration.touchSlop) active.moved = true
+                    if (!change.pressed) {
+                        active.target()?.let { currentMove(source, it) }
+                        break
+                    }
+                }
+            } finally {
+                drag = null
+            }
+        }
+    }
+    Box(modifier.then(gestures)) {
+        val active = drag
+        if (active == null) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = Edge.icon), content = content)
+        } else {
+            CompactProjects(projects, active)
+        }
+    }
+}
+
+@Composable
+private fun CompactProjects(projects: List<JSONObject>, drag: ProjectDrag) {
+    val look = LocalLook.current
+    val density = LocalDensity.current
+    val height = with(density) { drag.height.toDp() }
+    val padding = with(density) {
+        PaddingValues(
+            top = (drag.top - drag.source * drag.height).coerceAtLeast(0).toDp(),
+            bottom = (drag.viewport - drag.top - (projects.size - drag.source) * drag.height).coerceAtLeast(0).toDp()
+        )
+    }
+    val target by remember(drag) { derivedStateOf { drag.target() } }
+    LaunchedEffect(drag) {
+        snapshotFlow { drag.scrollSpeed() }.collectLatest { speed ->
+            if (speed == 0f) return@collectLatest
+            var previous = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                if (drag.list.scrollBy(speed * ((now - previous) / 1_000_000_000f)) == 0f) break
+                previous = now
+            }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = drag.list, contentPadding = padding, userScrollEnabled = false) {
+        items(projects.size, key = { projects[it].str("project") }) { index ->
+            val held = index == drag.source
+            Box(Modifier.fillMaxWidth().height(height).pick(held, look, Rounded.control)) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = Edge.icon),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (held) Canvas(Modifier.size(Edge.arrow)) {
+                        for (x in listOf(5, 9)) for (y in listOf(3, 7, 11)) {
+                            drawCircle(look.quiet, 1.dp.toPx(), Offset(x.dp.toPx(), y.dp.toPx()))
+                        }
+                    } else Spacer(Modifier.width(Edge.arrow))
+                    SectionName(projects[index], if (held) look.text else look.quiet)
+                }
+                if (index == target) {
+                    val edge = if (index > drag.source) Alignment.BottomCenter else Alignment.TopCenter
+                    Spacer(Modifier.align(edge).fillMaxWidth().height(2.dp).background(look.news))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(section: JSONObject, index: Int, count: Int, move: (Int, Int) -> Unit, toggle: () -> Unit) {
     val folded = if (section.isNull("folded")) null else section.bool("folded")
     val hidden = section.obj("hides")
     val action = if (folded == null) Modifier else Modifier.press(action = toggle).semantics {
+        if (index >= 0) customActions = buildList {
+            if (index > 0) add(CustomAccessibilityAction("Move up") { move(index, index - 1); true })
+            if (index + 1 < count) add(CustomAccessibilityAction("Move down") { move(index, index + 1); true })
+        }
         stateDescription = if (folded) "Folded" + (hidden?.let { ", " + it.str("says") } ?: "") else "Unfolded"
     }
     Row(
@@ -208,10 +365,15 @@ private fun SectionHeading(section: JSONObject, toggle: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (folded != null) Icon(if (folded) "chevron-right" else "chevron-down", Edge.arrow)
-        Text(section.str("name"), Modifier.weight(1f), color = LocalLook.current.quiet,
-            style = Type.sans(Size.besideTitle, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        SectionName(section, LocalLook.current.quiet)
         if (hidden != null) StateMark(hidden.str("state"), hidden.bool("working"))
     }
+}
+
+@Composable
+private fun RowScope.SectionName(section: JSONObject, color: Color) {
+    Text(section.str("name"), Modifier.weight(1f), color = color,
+        style = Type.sans(Size.besideTitle, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

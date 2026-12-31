@@ -10,6 +10,10 @@ On iPhone, iPad and Android, tap a project name to collapse its section. Tap aga
 
 ![On iPhone, collapsing acme-web keeps the open thread visible and moves the amber attention dot to the project header.](docs/customizations/iphone-project.png)
 
+To move a project on a phone or tablet, press and hold its name. The sidebar shows just the project headers. Drag to another header and release at the line. The threads return in their new position with the same sections collapsed. With VoiceOver or TalkBack, use **Move up** or **Move down**.
+
+![Holding calc on iPhone shows compact project headers. Dropping it below acme-web moves both calc threads and keeps acme-web collapsed.](docs/customizations/iphone-reorder.png)
+
 Tap **Chats** to hide the whole list except for the open chat. To hide just the chats under one main chat, tap the chevron beside that chat. Expanding **Chats** preserves which groups you collapsed.
 
 ![On iPhone, Launch plan expands to show Release notes. Collapsing that group leaves Design review visible. Collapsing Chats leaves only the open chat, Launch plan.](docs/customizations/iphone-chats.png)
@@ -25,7 +29,7 @@ The gateway keeps the first saved project order it receives and imports existing
 <details>
 <summary>Retake the sidebar screenshots</summary>
 
-For the iPhone captures, run `mise ios uitest LayoutTests/testAProjectFoldsAcrossItsHeadingAndKeepsWhatIsOpen ThreadTests/testFoldingChatsKeepsTheOpenChatAndThePickerCanStillSeeOthers ThreadTests/testGroupChatsAndChooseMain`. The screenshots are in `target/ios-uitest/shots`.
+For the iPhone captures, run `mise ios uitest LayoutTests/testDraggingAProjectMovesItsThreadsAndKeepsFolds LayoutTests/testAProjectFoldsAcrossItsHeadingAndKeepsWhatIsOpen ThreadTests/testFoldingChatsKeepsTheOpenChatAndThePickerCanStillSeeOthers ThreadTests/testGroupChatsAndChooseMain`. The screenshots are in `target/ios-uitest/shots`.
 
 For the desktop sequence, open a debug build with `--mock --instant --size 980x730`. Capture the sidebar while hovering over **acme-web**, while dragging its header over **calc**, and after dropping it.
 
@@ -49,7 +53,7 @@ On Mac, Command-click individual chats or Shift-click a range, then drag the sel
 
 Update the gateway and each app to sync group membership and child order across paired devices. Each app imports its existing groups as the chats become available. If two devices had grouped a chat differently, the first group the gateway accepts keeps it. Offline edits stay on the device through restarts and sync on reconnect. The gateway applies moves in the order it receives them. An ungroup action removes only the memberships that device saw. With an older gateway, edits stay local until the gateway update.
 
-Groups are flat. They organize existing chats without changing history, permissions, agent context or actual subthread relationships. The newest user send in any eligible member sets the position of the group. The main chat stays first and the children keep their order. If a child chat is open when you collapse its group, that chat stays visible.
+A group has one main chat and can’t contain another group. Adding a chat expands the group. Grouping organizes existing chats without changing history, permissions, agent context or actual subthread relationships. The newest user send in any eligible member sets the position of the group. The main chat stays first and the children keep their order. If a child chat is open when you collapse its group, that chat stays visible.
 
 **Check** Group B and C under A. Check the order on a second device. Move B offline, restart, reconnect and verify both devices agree. Move B back. Send in C and verify the group rises together. Collapse and restart. Check the fold state, keyboard navigation and the visible selection. Pin or archive a member and confirm it disappears from the group without duplicate rows. Ungroup and confirm each chat is still accessible. Reject cycles and nested groups. See [group rules](crates/meh-link/src/api/chat_groups.rs), [offline sync](crates/meh-client/src/board/groups.rs), [Mac selection](crates/meh-app/src/sidebar/selection.rs) and [phone tests](crates/meh-phone/src/phone/tests.rs).
 

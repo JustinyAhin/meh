@@ -54,6 +54,38 @@ final class LayoutTests: PhoneTests {
         phone.gone(sidebar, "the sidebar, swiped away after scrolling")
     }
 
+    func testDraggingAProjectMovesItsThreadsAndKeepsFolds() {
+        let phone = Phone(paired: true, look: "dark", mock: "typical")
+        let calc = phone.shown(phone.named("Fold project calc"), "the first project")
+        let web = phone.shown(phone.named("Fold project acme-web"), "the next project")
+        let thread = phone.row("Add unit conversions to calc")
+        let hidden = phone.row("Deploy preview site to staging")
+        web.tap()
+        phone.leaves(hidden, "the folded project")
+        let folded = web.value as? String
+        XCTAssertTrue(folded?.hasPrefix("Folded") == true)
+
+        func drag(_ distance: CGFloat) {
+            let start = calc.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.7, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+
+        drag(220)
+        XCTAssertLessThan(calc.frame.minY, web.frame.minY)
+        phone.shown(thread, "the threads after cancelling")
+        phone.shoot("projects-before")
+        drag(44)
+        Phone.comes("calc below acme-web") { calc.frame.minY > web.frame.minY }
+        XCTAssertEqual(web.value as? String, folded)
+        XCTAssertGreaterThan(phone.shown(thread, "a thread moved with calc").frame.minY, calc.frame.minY)
+        phone.shoot("projects-after")
+        drag(-44)
+        Phone.comes("calc back above acme-web") { calc.frame.minY < web.frame.minY }
+        XCTAssertLessThan(thread.frame.minY, web.frame.minY)
+        XCTAssertEqual(web.value as? String, folded)
+    }
+
     func testAProjectFoldsAcrossItsHeadingAndKeepsWhatIsOpen() {
         let phone = Phone(paired: true, look: "dark", mock: "typical")
         let open = "Renew sessions before they end"
