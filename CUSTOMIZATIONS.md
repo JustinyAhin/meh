@@ -33,6 +33,8 @@ For the desktop sequence, open a debug build with `--mock --instant --size 980x7
 
 Keep Chats as a separate sidebar section. Sort ordinary chats newest first by the latest message sent by a person from a device. A new chat starts at its creation time. A send on another paired device counts when its history reaches the client.
 
+![On Mac, opening Launch plan leaves it third in Chats. Sending a message moves it to the top.](docs/customizations/mac-chat-order.png)
+
 The [send cache](crates/meh-client/src/copies/sends.rs) tracks user messages with a device and no thread sender. The [sidebar](crates/meh-client/src/sidebar.rs) uses this time for the customized view. General activity time would move rows during agent steps, plans, replies and subthread updates.
 
 **Check** Send in A, then B. Open A and let its agent and subthreads finish. B should stay above A. Send in A and confirm it moves above B. Reopen the app and reconnect. Older history arriving late must not undo the latest send. Check that pinned chats and project threads stay in their own sections.
@@ -40,6 +42,8 @@ The [send cache](crates/meh-client/src/copies/sends.rs) tracks user messages wit
 ## Synced chat groups
 
 On Mac, Command-click individual chats or Shift-click a range, then drag the selection onto the main chat. On a phone, long press a chat, choose **Group chats**, select the chats, tap **Next** and choose the main chat. The main chat remains clickable. Use its chevron to collapse or expand, and the context menu to ungroup.
+
+![On iPhone, select Release notes and Launch plan, then tap Next (2). Choosing Launch plan as the main chat puts Release notes under it.](docs/customizations/iphone-group.png)
 
 Update the gateway and each app to sync group membership and child order across paired devices. Each app imports its existing groups as the chats become available. If two devices had grouped a chat differently, the first group the gateway accepts keeps it. Offline edits stay on the device through restarts and sync on reconnect. The gateway applies moves in the order it receives them. An ungroup action removes only the memberships that device saw. With an older gateway, edits stay local until the gateway update. Each device keeps its own collapse and sidebar preferences.
 
@@ -49,7 +53,9 @@ Groups are flat. They organize existing chats without changing history, permissi
 
 ## Send now
 
-On Mac, press **Control + Return** while the agent is busy to request immediate delivery. Ordinary Return still queues and Command + Return inserts a newline. On a phone, use **Send now** beside the busy composer. The normal arrow still queues.
+On Mac, press **Control + Return** while the agent is busy to request immediate delivery. Ordinary Return still queues and Command + Return inserts a newline. On a phone, use **Send now** above the draft while the agent is busy. The normal arrow still queues.
+
+![On iPhone, Send now appears above the draft while the agent is working. The arrow at the bottom right queues the message.](docs/customizations/iphone-send-now.png)
 
 Follow the existing interrupt behavior. Track the new message ID even when earlier messages are pending. Keep the queue in order and preserve running commands when the agent supports it. Never bypass attachment checks or turn a pending send into an answer to a newly arrived question.
 
@@ -59,7 +65,11 @@ Follow the existing interrupt behavior. Track the new message ID even when earli
 
 On Mac, right-click your message or an agent response and choose **Reply**. On iOS, swipe right on the message or hold its text and choose **Reply to message**. To quote only part of a message on either platform, select the text and choose **Reply**.
 
+![On Mac, Reply appears below Copy message when you right-click a message.](docs/customizations/mac-reply.png)
+
 The preview shows who wrote the text. **×** removes the quote and keeps what you typed. Each thread keeps its own quote until you send, cancel or quit the app. The agent receives the quoted text and your reply in one message.
+
+![On iPhone, choosing Reply with “why” selected quotes only that word above the draft.](docs/customizations/iphone-reply.png)
 
 **Check** Try a folded message and an excerpt. Switch threads and come back. Cancel a quote with a draft in place. Send a reply with an attachment, then use **Send now** with another message queued. If a question appears before you send, the composer keeps the reply until you answer or dismiss the question.
 
@@ -67,12 +77,25 @@ The preview shows who wrote the text. **×** removes the quote and keeps what yo
 
 Keep the teal and mint [Mac icon](crates/meh-app/icons/meh.icns) and [iPhone icons](ios/Meh/Assets.xcassets/AppIcon.appiconset). Check default, dark and tinted appearances after any asset regeneration.
 
+![Preview of the Mac icon and the default, dark and tinted iPhone artwork, from left to right.](docs/customizations/app-icons.png)
+
 These are local packaging choices. A stock build from this branch does not automatically reproduce them.
 
 | Platform | What to preserve |
 | --- | --- |
 | Mac | One custom app named **meh Justin**, bundle ID `com.justinyahin.meh.groups`. Compile with release optimizations on the dev update channel. Keep the official app separate. Both Mac copies share a running instance, so quit one before launching the other. |
 | iPhone | **meh Justin**, bundle ID `com.justinyahin.meh.phone` and extension suffix `.push`. Preserve the signing team and isolated keychain so updates retain pairing. The current local build has no APNs push notifications. It pairs separately from the official app. |
+
+<details>
+<summary>Retake the chat screenshots and refresh the icon preview</summary>
+
+On Mac, launch the debug build with `--mock --scenario chats --instant --theme meh_light --size 980x730`. Capture **Chats** after opening **Launch plan** and again after sending a message there. For **Reply**, open the desktop conversation test page with the `finished` fixture and right-click the first user message.
+
+For the iPhone screenshots, run `mise ios uitest ThreadTests/testGroupChatsAndChooseMain ThreadTests/testSendNowFromBusyComposer ThreadTests/testHoldingAMessageCopiesAllOfIt ThreadTests/testReplyToSelectionFocusesTheComposerAndCancelKeepsTheDraft`. Use the selection, group, busy composer, message menu and reply preview in `target/ios-uitest/shots`.
+
+For the icon preview, export the Mac icon with `sips -s format png crates/meh-app/icons/meh.icns --out /tmp/meh-mac.png`. Place it beside `icon.png`, `icon-dark.png` and `icon-tinted.png` from the iPhone icon set.
+
+</details>
 
 ## Before bringing in an upstream release
 
