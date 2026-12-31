@@ -723,13 +723,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_order_survives_activity_a_partial_copy_and_restart() {
+    async fn send_order_survives_activity_a_partial_copy_and_restart() {
+        check_send_order(true).await;
+        check_send_order(false).await;
+    }
+
+    async fn check_send_order(chats: bool) {
         use crate::{
             link::says::Says,
             sidebar::{Showing, sections_by, tests::Bench},
         };
         let mut bench = Bench::new();
-        let project = bench.chats_in(None);
+        let project = if chats {
+            bench.chats_in(None)
+        } else {
+            bench.project
+        };
         let chat = bench.chat(project, "Old");
         let newer = bench.chat(project, "New");
         let order = |copies: &Copies| {

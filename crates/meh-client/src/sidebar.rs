@@ -180,15 +180,15 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
 pub fn sections_by(
     index: &Index,
     showing: &Showing,
-    chat_time: impl Fn(ThreadId) -> u64,
+    sent_ms: impl Fn(ThreadId) -> u64,
 ) -> Vec<Section> {
-    grouped_sections(index, showing, chat_time, &ChatGroups::default())
+    grouped_sections(index, showing, sent_ms, &ChatGroups::default())
 }
 
 pub fn grouped_sections(
     index: &Index,
     showing: &Showing,
-    chat_time: impl Fn(ThreadId) -> u64,
+    sent_ms: impl Fn(ThreadId) -> u64,
     groups: &ChatGroups,
 ) -> Vec<Section> {
     let families = families(index, showing);
@@ -221,6 +221,10 @@ pub fn grouped_sections(
         }
         sections.push(Section::new(Group::Pinned, "Pinned".into(), rows));
     }
+    let ordered = |mut threads: Vec<ThreadId>| {
+        threads.sort_by_cached_key(|top| Reverse((sent_ms(*top), *top)));
+        threads
+    };
     for project in showing.projects(index) {
         let Some(shared) = index
             .state
@@ -233,7 +237,11 @@ pub fn grouped_sections(
         let Some(threads) = by_project.remove(&project) else {
             continue;
         };
-        let section = Section::new(Group::Project(project), shared.name.clone(), rows(threads));
+        let section = Section::new(
+            Group::Project(project),
+            shared.name.clone(),
+            rows(ordered(threads)),
+        );
         sections.push(match showing.folded.contains(&project) {
             true => section.folded(showing.open),
             false => section,
@@ -241,15 +249,14 @@ pub fn grouped_sections(
     }
     let chats: Vec<_> = index.state.chats().collect();
     let theirs = chats.iter().filter_map(|id| by_project.remove(id));
-    let mut threads: Vec<_> = theirs.flatten().collect();
+    let threads: Vec<_> = theirs.flatten().collect();
     if threads.is_empty() {
         return sections;
     }
-    threads.sort_by_cached_key(|top| Reverse((chat_time(*top), *top)));
     let section = Section::new(
         Group::Chats,
-        "Chats".to_owned(),
-        groups.rows(index, showing, threads, &families),
+        "Chats".into(),
+        groups.rows(index, showing, ordered(threads), &families),
     );
     sections.push(match chats.iter().any(|id| showing.folded.contains(id)) {
         true => section.folded(showing.open),
@@ -868,6 +875,29 @@ pub(crate) mod tests {
                 "  Retry on 502s #479",
             ],
         );
+    }
+
+    #[test]
+    fn only_top_level_sends_move_project_threads() {
+        let mut bench = Bench::new();
+        let parent = bench.thread("Parent", |_| {});
+        let newer = bench.thread("Newer", |_| {});
+        let sub = bench.thread("Subthread", |s| {
+            s.parent = Some(parent);
+            s.pretend("running", true);
+        });
+        let after_send = |sent| {
+            let sections = sections_by(&bench.index, &Showing::default(), |id| {
+                if id == sent { 999 } else { id.created_ms() }
+            });
+            sections[0]
+                .rows
+                .iter()
+                .map(|r| r.thread)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(after_send(sub), [newer, parent, sub]);
+        assert_eq!(after_send(parent), [parent, sub, newer]);
     }
 
     #[test]

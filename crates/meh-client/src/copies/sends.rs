@@ -159,7 +159,7 @@ impl Copies {
             .chats
             .retain(|id, _| index.threads.contains_key(id));
         for (&thread, listed) in &index.threads {
-            if !index.state.is_for_chats(listed.project)
+            if listed.summary.parent.is_some()
                 || (listed.summary.archived.is_some() && !unsent.contains(&thread))
             {
                 continue;
