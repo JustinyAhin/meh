@@ -208,6 +208,17 @@ fn bench() -> Bench {
 }
 
 impl Bench {
+    fn load_sidebar(&mut self) {
+        self.actor.board.load_chat_groups(&self.home).unwrap();
+        legacy_folds::load_layout(&mut self.actor.board, &self.home).unwrap();
+    }
+
+    fn layout_file(&self) -> std::path::PathBuf {
+        self.home
+            .join("layout-v1")
+            .join(format!("{}.json", self.actor.own().unwrap()))
+    }
+
     fn thread(&mut self, question: Option<QuestionId>) -> ThreadId {
         let thread = ThreadId::made_at(now_ms());
         let project = ProjectId::made_at(1);
@@ -1376,7 +1387,7 @@ fn sending_right_after_stopping_does_not_mark_the_message_as_queued() {
 #[test]
 fn phone_chat_groups_persist_offline_independently_of_thread_folding() {
     let mut bench = bench();
-    bench.actor.board.load_chat_groups(&bench.home).unwrap();
+    bench.load_sidebar();
     let mut chats = [bench.thread(None), bench.thread(None)];
     chats.sort();
     let [main, member] = chats;
@@ -1424,18 +1435,19 @@ fn phone_chat_groups_persist_offline_independently_of_thread_folding() {
     assert_eq!(shown[2]["chat_role"], "member");
     assert_eq!(shown[2]["depth"], 1);
     bench.ask(json!({"ask":"toggle_group", "thread":main}));
+    bench.ask(json!({"ask":"toggle_group", "thread":main, "folded":true}));
     let file = bench
         .home
         .join("chat-groups-v2")
         .join(format!("{}.json", bench.actor.own().unwrap()));
-    bench.actor.board.load_chat_groups(&bench.home).unwrap();
+    bench.load_sidebar();
     let folded = rows(&mut bench);
     assert_eq!(folded.as_array().unwrap().len(), 2);
     assert_eq!(folded[0]["folded"], false);
     assert_eq!(folded[0]["group_folded"], true);
     bench.ask(json!({"ask":"ungroup_chat", "thread":member}));
     assert_eq!(rows(&mut bench).as_array().unwrap().len(), 3);
-    bench.actor.board.load_chat_groups(&bench.home).unwrap();
+    bench.load_sidebar();
     assert!(!bench.actor.board.chat_groups.contains(main));
     std::fs::write(&file, "newer format").unwrap();
     assert!(bench.actor.board.load_chat_groups(&bench.home).is_err());
@@ -1566,8 +1578,74 @@ fn immediate_send_checks_attachments_and_keeps_the_earlier_queue() {
 }
 
 #[test]
+fn legacy_sidebar_folds_seed_the_layout_once() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    let project = bench.actor.board.index.threads[&thread].project;
+    let chat = bench.thread(None);
+    let chats = bench.actor.board.index.threads[&chat].project;
+    bench.actor.board.index.beneath(|index| {
+        index.state.projects.insert(project, Default::default());
+        index.state.projects.entry(chats).or_default().is_for_chats = true;
+    });
+    let threads = bench.home.join("folded.json");
+    let sections = bench.home.join("folded-sections.json");
+    std::fs::write(&threads, json!([thread]).to_string()).unwrap();
+    std::fs::write(&sections, json!([{"project":project}, "chats"]).to_string()).unwrap();
+    bench.load_sidebar();
+    let targets = [
+        Target::Thread(thread),
+        Target::Project(project),
+        Target::Chats,
+    ];
+    for target in targets {
+        assert!(bench.actor.board.is_folded(target));
+    }
+    bench.ask(json!({"ask":"fold","thread":thread,"folded":false}));
+    for id in [project, chats] {
+        bench.ask(json!({"ask":"fold_project","project":id,"folded":false}));
+    }
+    bench.load_sidebar();
+    for target in targets {
+        assert!(!bench.actor.board.is_folded(target));
+    }
+    bench.actor.finished(Done::Forgot(None));
+    assert!(!threads.exists());
+    assert!(!sections.exists());
+}
+
+#[test]
+fn moving_projects_before_and_after_survives_reloading_offline() {
+    let mut bench = bench();
+    let mut projects = [(); 3].map(|_| {
+        let thread = bench.thread(None);
+        bench.actor.board.index.threads[&thread].project
+    });
+    projects.sort();
+    let [a, b, c] = projects;
+    bench.actor.board.index.beneath(|index| {
+        for id in projects {
+            index.state.projects.insert(id, Default::default());
+        }
+    });
+    bench.load_sidebar();
+    let order = |bench: &mut Bench| {
+        let sections = viewed(bench)["sections"].take();
+        [0, 1, 2].map(|i: usize| sections[i]["project"].clone())
+    };
+    assert_eq!(order(&mut bench), projects.map(|id| json!(id)));
+    bench.ask(json!({"ask":"move_project","source":a,"target":b,"after":true}));
+    bench.load_sidebar();
+    assert_eq!(order(&mut bench), [json!(b), json!(a), json!(c)]);
+    bench.ask(json!({"ask":"move_project","source":c,"target":a,"after":false}));
+    bench.load_sidebar();
+    assert_eq!(order(&mut bench), [json!(b), json!(c), json!(a)]);
+}
+
+#[test]
 fn a_folded_thread_stays_folded_until_the_phone_is_forgotten() {
     let mut bench = bench();
+    bench.load_sidebar();
     let top = bench.thread(None);
     let child = bench.thread(None);
     bench.actor.board.index.beneath(|index| {
@@ -1601,14 +1679,12 @@ fn a_folded_thread_stays_folded_until_the_phone_is_forgotten() {
         (&shown[0]["folded"], &shown[0]["state"]),
         (&json!(true), &json!("working"))
     );
-    let file = bench.home.join("folded.json");
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        json!([top]).to_string()
-    );
-    let kept = Folds::load(&bench.home);
-    assert_eq!(kept.threads.ids(), &BTreeSet::from([top]));
-
+    bench.ask(json!({"ask":"fold","thread":top,"folded":true}));
+    bench.load_sidebar();
+    assert_eq!(rows(&mut bench), shown);
+    let file = bench.layout_file();
+    assert!(file.exists());
+    assert!(!bench.home.join("folded.json").exists());
     bench.actor.finished(Done::Forgot(None));
     assert!(!file.exists());
 }
@@ -1616,6 +1692,7 @@ fn a_folded_thread_stays_folded_until_the_phone_is_forgotten() {
 #[test]
 fn folding_a_project_keeps_the_open_thread_and_marks_hidden_work() {
     let mut bench = bench();
+    bench.load_sidebar();
     let open = bench.thread(None);
     let running = bench.thread(None);
     let pin = bench.thread(None);
@@ -1634,6 +1711,9 @@ fn folding_a_project_keeps_the_open_thread_and_marks_hidden_work() {
     });
     let sections = |bench: &mut Bench| viewed(bench)["sections"].take();
     let before = sections(&mut bench);
+    assert_eq!(before[0]["draggable"], false);
+    assert_eq!(before[1]["draggable"], true);
+    assert_eq!(before[2]["draggable"], false);
     assert!(before[0]["folded"].is_null());
     assert_eq!(before[1]["folded"], false);
     assert_eq!(before[2]["folded"], false);
@@ -1652,13 +1732,10 @@ fn folding_a_project_keeps_the_open_thread_and_marks_hidden_work() {
         json!({"state":"working","working":true,"says":"running"})
     );
 
-    let file = bench.home.join("folded-sections.json");
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        json!([{"project":project}]).to_string()
-    );
-    assert!(!bench.home.join("folded.json").exists());
-    bench.actor.folded = Folds::load(&bench.home);
+    let file = bench.layout_file();
+    assert!(file.exists());
+    assert!(!bench.home.join("folded-sections.json").exists());
+    bench.load_sidebar();
     bench.ask(json!({"ask":"close"}));
     assert_eq!(sections(&mut bench)[1]["rows"], json!([]));
     bench.ask(toggle);
@@ -1673,6 +1750,7 @@ fn folding_a_project_keeps_the_open_thread_and_marks_hidden_work() {
 #[test]
 fn chats_fold_together_across_projects_without_changing_groups_or_the_picker() {
     let mut bench = bench();
+    bench.load_sidebar();
     let main = bench.thread(None);
     let member = bench.thread(None);
     let other = bench.thread(None);
@@ -1690,11 +1768,8 @@ fn chats_fold_together_across_projects_without_changing_groups_or_the_picker() {
     let toggle = json!({"ask":"fold_project", "project":expanded["project"]});
     bench.ask(toggle.clone());
     assert_eq!(chats(&mut bench)["rows"], json!([]));
-    bench.actor.folded = Folds::load(&bench.home);
-    assert_eq!(
-        bench.actor.folded.sections.ids(),
-        &BTreeSet::from([Section::Chats])
-    );
+    bench.load_sidebar();
+    assert!(bench.actor.board.is_folded(Target::Chats));
 
     bench.show(main);
     let folded = chats(&mut bench);
@@ -1704,6 +1779,7 @@ fn chats_fold_together_across_projects_without_changing_groups_or_the_picker() {
     assert!(folded["rows"][0]["group_folded"].is_null());
     bench.ask(json!({"ask":"selecting_chats", "on":true}));
     assert_eq!(chats(&mut bench), expanded);
+    assert!(bench.actor.board.is_folded(Target::Chats));
     bench.ask(json!({"ask":"selecting_chats", "on":false}));
     assert_eq!(chats(&mut bench), folded);
 
@@ -1713,12 +1789,14 @@ fn chats_fold_together_across_projects_without_changing_groups_or_the_picker() {
     });
     bench.ask(toggle);
     assert_eq!(chats(&mut bench), expanded);
-    assert!(Folds::load(&bench.home).sections.ids().is_empty());
+    bench.load_sidebar();
+    assert!(!bench.actor.board.is_folded(Target::Chats));
 }
 
 #[test]
 fn chats_stay_folded_when_all_backing_projects_change() {
     let mut bench = bench();
+    bench.load_sidebar();
     let thread = bench.thread(None);
     let first = bench.actor.board.index.threads[&thread].project;
     bench.actor.board.index.beneath(|index| {
@@ -1731,21 +1809,24 @@ fn chats_stay_folded_when_all_backing_projects_change() {
         index.state.projects.entry(second).or_default().is_for_chats = true;
         index.threads.get_mut(&thread).unwrap().project = second;
     });
-    bench.actor.folded = Folds::load(&bench.home);
+    bench.load_sidebar();
     assert_eq!(viewed(&mut bench)["sections"][0]["folded"], true);
-    bench.ask(json!({"ask":"fold_project", "project":second}));
+    bench.ask(json!({"ask":"fold_project", "project":first, "chats":true, "folded":false}));
+    assert_eq!(viewed(&mut bench)["sections"][0]["folded"], false);
+    bench.ask(json!({"ask":"fold_project", "project":second, "folded":false}));
     assert_eq!(viewed(&mut bench)["sections"][0]["folded"], false);
 }
 
 #[test]
 fn a_failed_save_leaves_the_project_expanded() {
     let mut bench = bench();
+    bench.load_sidebar();
     let thread = bench.thread(None);
     let project = bench.actor.board.index.threads[&thread].project;
     bench.actor.board.index.beneath(|index| {
         index.state.projects.insert(project, Default::default());
     });
-    std::fs::create_dir(bench.home.join("folded-sections.json")).unwrap();
+    std::fs::write(bench.layout_file(), "newer format").unwrap();
     bench.ask(json!({"ask":"fold_project", "project":project}));
     assert!(bench.heard().iter().any(|said| {
         said["error"]
@@ -1966,8 +2047,12 @@ fn what_only_a_computer_can_do_says_so() {
 #[test]
 fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
     let mut bench = bench();
+    bench.load_sidebar();
     let project = bench.can_start();
     bench.ask(json!({"ask": "fold_project", "project": project}));
+    let link = bench.actor.board.link.clone().unwrap();
+    let file = bench.layout_file();
+    let real = std::fs::read(&file).unwrap();
     bench.ask(json!({"ask": "mock", "scenario": "typical", "instant": true}));
     let told = bench.actor.runtime.block_on(async {
         let news = bench.actor.news.as_mut().expect("mock news stream");
@@ -1978,7 +2063,7 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
     bench.actor.told(told);
     assert!(bench.actor.standing == Standing::Online);
     assert!(bench.actor.board.index.threads.len() >= 6);
-    assert!(bench.actor.folded.sections.ids().is_empty());
+    assert!(!bench.actor.board.is_folded(Target::Project(project)));
     let (&mock, _) = bench
         .actor
         .board
@@ -1988,14 +2073,7 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
         .next()
         .unwrap();
     bench.ask(json!({"ask": "fold_project", "project": mock}));
-    assert!(
-        bench
-            .actor
-            .folded
-            .sections
-            .ids()
-            .contains(&Section::Project(mock))
-    );
+    assert!(bench.actor.board.is_folded(Target::Project(mock)));
     bench.ask(json!({"ask": "draft", "key": "new", "text": "unsaved mock draft"}));
     assert_eq!(
         bench.on_disk("new"),
@@ -2009,10 +2087,11 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
     bench.ask(json!({"ask": "forget"}));
     assert!(bench.actor.mock.is_none());
     assert!(bench.actor.standing == Standing::Unpaired);
-    assert_eq!(
-        bench.actor.folded.sections.ids(),
-        &BTreeSet::from([Section::Project(project)])
-    );
+    assert_eq!(std::fs::read(file).unwrap(), real);
+    bench.actor.board.connects(link);
+    bench.load_sidebar();
+    assert!(bench.actor.board.is_folded(Target::Project(project)));
+    assert!(!bench.actor.board.is_folded(Target::Project(mock)));
 }
 
 mod lock;

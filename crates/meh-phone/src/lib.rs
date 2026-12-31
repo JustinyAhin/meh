@@ -1,10 +1,10 @@
 mod ask;
 mod credits;
 mod devices;
-mod folded;
 mod handed;
 mod keys;
 mod last;
+mod legacy_folds;
 mod load;
 mod lock;
 mod menu;

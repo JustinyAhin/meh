@@ -221,6 +221,7 @@ pub fn build(
                 "name": section.name,
                 "group": group,
                 "project": project,
+                "draggable": section.group.project().is_some(),
                 "folded": project.map(|_| section.is_folded),
                 "hides": section.hides.map(|hidden| json!({
                     "state": state(hidden.state),

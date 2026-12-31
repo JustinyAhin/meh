@@ -116,12 +116,25 @@ pub enum Ask {
     },
     ToggleGroup {
         thread: ThreadId,
+        #[serde(default)]
+        folded: Option<bool>,
     },
     Fold {
         thread: ThreadId,
+        #[serde(default)]
+        folded: Option<bool>,
     },
     FoldProject {
         project: ProjectId,
+        #[serde(default)]
+        chats: bool,
+        #[serde(default)]
+        folded: Option<bool>,
+    },
+    MoveProject {
+        source: ProjectId,
+        target: ProjectId,
+        after: bool,
     },
     PageSaid {
         said: Value,
@@ -460,6 +473,7 @@ impl Ask {
             | Self::ChooseLock { .. }
             | Self::GroupChats { .. }
             | Self::UngroupChat { .. }
+            | Self::MoveProject { .. }
             | Self::ToggleGroup { .. }
             | Self::Say { .. }
             | Self::Start { .. }
