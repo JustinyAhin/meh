@@ -628,6 +628,18 @@ impl Mock {
                     ..NotificationPage::default()
                 })
             }
+            meh_link::api::chat_groups::EditGroups::NAME => {
+                let asked = parse(body)?;
+                let mut membership = world.index.chat_groups.clone().unwrap_or_default();
+                if membership.apply(&asked, |_| true) {
+                    let news = News::ChatGroups {
+                        membership: membership.clone(),
+                    };
+                    world.index.apply(news.clone());
+                    world.broadcast(Told::News(news));
+                }
+                reply(&membership)
+            }
             NoteOpened::NAME => {
                 let asked: NoteOpened = parse(body)?;
                 let mut newest_first = world.index.panels_opened.clone().unwrap_or_default();

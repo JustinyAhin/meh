@@ -217,7 +217,10 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         certificate: Bytes(vec![0; 32]),
     };
 
-    let mut index = Index { ..Index::default() };
+    let mut index = Index {
+        chat_groups: Some(Default::default()),
+        ..Index::default()
+    };
 
     let mut macbook = Device::new("macbook".into(), DeviceKind::Computer, gateway_key.public());
     macbook.gateway = Some(Gateway {

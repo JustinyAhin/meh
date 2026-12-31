@@ -21,7 +21,7 @@ use meh_client::{
     on_page::OutOfReach,
     reach::Reach,
     settings::Wanted,
-    sidebar::{ChatGroups, is_archived},
+    sidebar::is_archived,
     sign_ins,
     tabs::Key,
     to_thread::ToThread,
@@ -89,7 +89,6 @@ pub struct MockLaunch {
 
 pub struct Hub {
     pub folder: Folder,
-    pub chat_groups: ChatGroups,
     mock: Option<Mock>,
     pub prefs: Prefs,
     pub key: DeviceKey,
@@ -179,20 +178,7 @@ impl Hub {
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let (board, mut happened) = Board::new(stores);
-        let mut untold = VecDeque::new();
-        let chat_groups = if cfg!(target_os = "macos") {
-            folder.chat_groups().unwrap_or_else(|error| {
-                untold.push_back(Problem::once(
-                    "Couldn't load chat groups",
-                    error.to_string(),
-                ));
-                ChatGroups::default()
-            })
-        } else {
-            ChatGroups::default()
-        };
         let hub = cx.new(|_| Self {
-            chat_groups,
             folder,
             mock: None,
             prefs,
@@ -204,7 +190,7 @@ impl Hub {
             hearing: None,
             copies,
             icons: Icons::default(),
-            untold,
+            untold: VecDeque::new(),
             crowd,
             status: Status::Connecting,
             updates,
@@ -278,7 +264,6 @@ impl Hub {
         let link = mock.link(network.handle());
         let mut following = link.follow();
         let hub = cx.new(|_| Self {
-            chat_groups: ChatGroups::default(),
             folder,
             mock: Some(mock),
             prefs,
@@ -347,7 +332,6 @@ impl Hub {
     pub fn enter_mock(&mut self, scenario: Scenario, cx: &mut Context<Self>) {
         let mock = Mock::new(scenario, Pacing::Interactive);
         let paired = mock.paired().clone();
-        self.chat_groups = ChatGroups::default();
         self.mock = Some(mock.clone());
         self.following = None;
         self.saving = None;
@@ -542,6 +526,14 @@ impl Hub {
         self.copies
             .refresh_sends(&link, &self.board.index, &self.not_sent(), false);
         self.board.connects(link);
+        if self.crowd.is_none()
+            && let Err(error) = self.board.load_chat_groups(&self.folder.0)
+        {
+            self.untold.push_back(Problem::once(
+                "Couldn't load chat groups",
+                error.to_string(),
+            ));
+        }
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
                 if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {

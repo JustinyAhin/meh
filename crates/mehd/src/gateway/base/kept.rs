@@ -39,6 +39,7 @@ kinds! {
     BroughtBy "brought_by" Stays,
     Build "build" Goes,
     Changed "changed" Goes,
+    ChatGroups "chat_groups" Stays,
     Click "click" Goes,
     ConnectorKey "connector_key" Stays,
     FlaggedThrough "flagged_through" Goes,

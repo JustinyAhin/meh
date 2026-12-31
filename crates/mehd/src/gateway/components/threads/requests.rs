@@ -1,4 +1,6 @@
-use super::{files, following::follow_thread, reading, screens, terminals::follow_terminal};
+use super::{
+    chat_groups, files, following::follow_thread, reading, screens, terminals::follow_terminal,
+};
 use crate::gateway::shared::api::{Routes, ThreadRelay};
 use meh_link::api::{
     SuggestionAct,
@@ -72,6 +74,7 @@ pub fn routes() -> Routes {
     relays()
         .relay::<ActOnSuggestion, _>()
         .relay::<GiveSecret, _>()
+        .on(chat_groups::edit_groups)
         .on(reading::list_threads)
         .on(reading::get_thread)
         .on(reading::search_titles)

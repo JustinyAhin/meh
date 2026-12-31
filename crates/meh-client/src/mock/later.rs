@@ -230,6 +230,7 @@ fn index_with_everything() -> Index {
     all["state"]["no_push_relay"] = json!(true);
     all["state"]["no_basic_telemetry"] = json!(true);
     all["can_share"] = json!(true);
+    all["chat_groups"] = json!(meh_link::api::chat_groups::Membership::default());
     all["panels_opened"] = json!(["terminal"]);
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
@@ -260,6 +261,7 @@ fn index_with_everything() -> Index {
             icons,
             drawings,
             views,
+            chat_groups,
             panels_opened,
             models,
             agent_sign_ins,

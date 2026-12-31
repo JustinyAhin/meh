@@ -1374,8 +1374,9 @@ fn sending_right_after_stopping_does_not_mark_the_message_as_queued() {
 }
 
 #[test]
-fn phone_chat_groups_are_local_and_independent_of_thread_folding() {
+fn phone_chat_groups_persist_offline_independently_of_thread_folding() {
     let mut bench = bench();
+    bench.actor.board.load_chat_groups(&bench.home).unwrap();
     let mut chats = [bench.thread(None), bench.thread(None)];
     chats.sort();
     let [main, member] = chats;
@@ -1414,7 +1415,7 @@ fn phone_chat_groups_are_local_and_independent_of_thread_folding() {
     });
     assert_eq!(before[0]["thread"], rows(&mut bench)[0]["thread"]);
     bench.ask(json!({"ask":"group_chats", "thread":main, "chats":[child]}));
-    assert!(!bench.actor.groups.contains(main));
+    assert!(!bench.actor.board.chat_groups.contains(main));
     bench.ask(json!({"ask":"group_chats", "thread":main, "chats":[member]}));
     let shown = rows(&mut bench);
     assert_eq!(shown[0]["group_folded"], false);
@@ -1423,21 +1424,23 @@ fn phone_chat_groups_are_local_and_independent_of_thread_folding() {
     assert_eq!(shown[2]["chat_role"], "member");
     assert_eq!(shown[2]["depth"], 1);
     bench.ask(json!({"ask":"toggle_group", "thread":main}));
-    let file = bench.home.join("chat-groups-v1.json");
-    bench.actor.groups = sidebar::ChatGroups::default();
-    bench.actor.load_groups();
+    let file = bench
+        .home
+        .join("chat-groups-v2")
+        .join(format!("{}.json", bench.actor.own().unwrap()));
+    bench.actor.board.load_chat_groups(&bench.home).unwrap();
     let folded = rows(&mut bench);
     assert_eq!(folded.as_array().unwrap().len(), 2);
     assert_eq!(folded[0]["folded"], false);
     assert_eq!(folded[0]["group_folded"], true);
     bench.ask(json!({"ask":"ungroup_chat", "thread":member}));
     assert_eq!(rows(&mut bench).as_array().unwrap().len(), 3);
-    assert!(!sidebar::ChatGroups::load(&file).unwrap().contains(main));
+    bench.actor.board.load_chat_groups(&bench.home).unwrap();
+    assert!(!bench.actor.board.chat_groups.contains(main));
     std::fs::write(&file, "newer format").unwrap();
-    bench.actor.load_groups();
-    assert!(bench.trouble().starts_with("Couldn't load chat groups"));
+    assert!(bench.actor.board.load_chat_groups(&bench.home).is_err());
     bench.ask(json!({"ask":"group_chats", "thread":main, "chats":[member]}));
-    assert!(!bench.actor.groups.contains(main));
+    assert!(!bench.actor.board.chat_groups.contains(main));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "newer format");
     bench.actor.finished(Done::Forgot(None));
     assert!(!file.exists());

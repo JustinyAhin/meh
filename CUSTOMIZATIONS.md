@@ -37,13 +37,15 @@ The [send cache](crates/meh-client/src/copies/sends.rs) tracks user messages wit
 
 **Check** Send in A, then B. Open A and let its agent and subthreads finish. B should stay above A. Send in A and confirm it moves above B. Reopen the app and reconnect. Older history arriving late must not undo the latest send. Check that pinned chats and project threads stay in their own sections.
 
-## Local chat groups
+## Synced chat groups
 
 On Mac, Command-click individual chats or Shift-click a range, then drag the selection onto the main chat. On a phone, long press a chat, choose **Group chats**, select the chats, tap **Next** and choose the main chat. The main chat remains clickable. Use its chevron to collapse or expand, and the context menu to ungroup.
 
-Groups are flat and local to the device. They organize existing chats without changing history, permissions, agent context or actual subthread relationships. The newest user send in any eligible member sets the position of the group. The main chat stays first and the children keep their order. If a child chat is open when you collapse its group, that chat stays visible.
+Update the gateway and each app to sync group membership and child order across paired devices. Each app imports its existing groups as the chats become available. If two devices had grouped a chat differently, the first group the gateway accepts keeps it. Offline edits stay on the device through restarts and sync on reconnect. The gateway applies moves in the order it receives them. An ungroup action removes only the memberships that device saw. With an older gateway, edits stay local until the gateway update. Each device keeps its own collapse and sidebar preferences.
 
-**Check** Group B and C under A. Send in C and verify the group rises together. Collapse and restart. Check the fold state, keyboard navigation and the visible selection. Pin or archive a member and confirm it disappears from the group without duplicate rows. Ungroup and confirm each chat is still accessible. Reject cycles and nested groups. See [group rules](crates/meh-client/src/sidebar/chat_groups.rs), [Mac selection](crates/meh-app/src/sidebar/selection.rs) and [phone tests](crates/meh-phone/src/phone/tests.rs).
+Groups are flat. They organize existing chats without changing history, permissions, agent context or actual subthread relationships. The newest user send in any eligible member sets the position of the group. The main chat stays first and the children keep their order. If a child chat is open when you collapse its group, that chat stays visible.
+
+**Check** Group B and C under A. Check the order on a second device. Move B offline, restart, reconnect and verify both devices agree. Move B back. Send in C and verify the group rises together. Collapse and restart. Check the fold state, keyboard navigation and the visible selection. Pin or archive a member and confirm it disappears from the group without duplicate rows. Ungroup and confirm each chat is still accessible. Reject cycles and nested groups. See [group rules](crates/meh-link/src/api/chat_groups.rs), [offline sync](crates/meh-client/src/board/groups.rs), [Mac selection](crates/meh-app/src/sidebar/selection.rs) and [phone tests](crates/meh-phone/src/phone/tests.rs).
 
 ## Send now
 
@@ -77,4 +79,4 @@ These are local packaging choices. A stock build from this branch does not autom
 1. Branch from the current `justin` tip and record the upstream release tag. Compare behavior even when Git reports a clean merge.
 2. Check the sidebar and composer on each platform. Run the focused client and phone tests, including group order, reconnect, queued delivery and attachment handling. Run the iOS UI tests `testGroupChatsAndChooseMain` and `testSendNowFromBusyComposer`.
 3. Repeat the checks above on optimized builds. Compare switching between short and long conversations. The initial fork uses release optimizations and does not include a separate backport of upstream's later long-thread paging work.
-4. Check icons, signing, pairing and local groups before replacing an installed copy. Record any skipped checks and update this guide when behavior changes.
+4. Check icons, signing, pairing and synced groups before replacing an installed copy. Record any skipped checks and update this guide when behavior changes.

@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod agents;
 pub mod ask;
+pub mod chat_groups;
 pub mod connector_skills;
 pub mod connectors;
 pub mod devices;
@@ -122,6 +123,12 @@ pub struct Moved {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Index {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meh_proto::readable::if_known"
+    )]
+    pub chat_groups: Option<chat_groups::Membership>,
     pub state: State,
     pub threads: Threads,
     pub workers: BTreeMap<DeviceId, WorkerInfo>,
@@ -624,6 +631,7 @@ impl Index {
             News::Flags { unread } => self.notifications.flags = unread,
             News::LastHere { last_here } => self.last_here = last_here,
             News::SlowMove { slow_move } => self.slow_move = slow_move,
+            News::ChatGroups { membership } => self.chat_groups = Some(membership),
             News::PanelsOpened { newest_first } => self.panels_opened = Some(newest_first),
             News::NotOnTheList { .. }
             | News::Alert { .. }
@@ -817,6 +825,9 @@ pub enum News {
     },
     SlowMove {
         slow_move: Option<moving::SlowMove>,
+    },
+    ChatGroups {
+        membership: chat_groups::Membership,
     },
     PanelsOpened {
         newest_first: Vec<String>,

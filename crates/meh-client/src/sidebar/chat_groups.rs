@@ -53,6 +53,41 @@ impl ChatGroups {
         meh_link::keys::replace_private(file, &serde_json::to_vec(self)?)
     }
 
+    pub(crate) fn into_parts(self) -> (BTreeMap<ThreadId, Vec<ThreadId>>, BTreeSet<ThreadId>) {
+        let folded = self
+            .groups
+            .iter()
+            .filter_map(|(&id, group)| group.folded.then_some(id))
+            .collect();
+        (
+            self.groups
+                .into_iter()
+                .map(|(id, group)| (id, group.children))
+                .collect(),
+            folded,
+        )
+    }
+
+    pub(crate) fn from_parts(
+        groups: BTreeMap<ThreadId, Vec<ThreadId>>,
+        folded: &BTreeSet<ThreadId>,
+    ) -> Self {
+        Self {
+            groups: groups
+                .into_iter()
+                .map(|(id, children)| {
+                    (
+                        id,
+                        ChatGroup {
+                            children,
+                            folded: folded.contains(&id),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
     pub fn is_main(&self, id: ThreadId) -> bool {
         self.groups.contains_key(&id)
     }
@@ -88,6 +123,7 @@ impl ChatGroups {
 
     pub fn can_group(&self, target: ThreadId, chats: &[ThreadId]) -> bool {
         !chats.is_empty()
+            && chats.iter().collect::<BTreeSet<_>>().len() == chats.len()
             && !chats.contains(&target)
             && !chats.iter().any(|id| self.groups.contains_key(id))
             && !self
@@ -97,9 +133,7 @@ impl ChatGroups {
     }
 
     pub fn group(&mut self, target: ThreadId, chats: &[ThreadId]) {
-        if !self.can_group(target, chats)
-            || chats.iter().collect::<BTreeSet<_>>().len() != chats.len()
-        {
+        if !self.can_group(target, chats) {
             return;
         }
         let additions: Vec<_> = chats

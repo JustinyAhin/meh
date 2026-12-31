@@ -183,18 +183,11 @@ impl Shell {
     fn change_groups(
         &mut self,
         cx: &mut Context<Self>,
-        change: impl FnOnce(&mut sidebar::ChatGroups),
+        change: impl FnOnce(&mut meh_client::board::Board) -> std::io::Result<()>,
     ) {
         let result = self.hub.update(cx, |hub, cx| {
-            let mut next = hub.chat_groups.clone();
-            change(&mut next);
-            if next != hub.chat_groups {
-                if !hub.is_mock() {
-                    hub.folder.save_chat_groups(&hub.chat_groups, &next)?;
-                }
-                hub.chat_groups = next;
-                cx.notify();
-            }
+            change(&mut hub.board)?;
+            cx.notify();
             Ok::<_, std::io::Error>(())
         });
         if let Err(error) = result {
@@ -223,7 +216,7 @@ impl Shell {
                 .chat_groups
                 .can_group(target, &dragged.chats)
         {
-            self.change_groups(cx, |groups| groups.group(target, &dragged.chats));
+            self.change_groups(cx, |board| board.group_chats(target, &dragged.chats));
         }
     }
 
@@ -606,7 +599,7 @@ impl Shell {
                 .child(arrow(folded, &look))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
-                    shell.change_groups(cx, |groups| groups.toggle(thread));
+                    shell.change_groups(cx, |board| board.toggle_group(thread));
                 }))
         });
         let group = SharedString::from(format!("row-{key}"));
@@ -965,7 +958,7 @@ impl Shell {
             lines.insert(
                 1,
                 Line::new("Ungroup", move |shell, _, cx| {
-                    shell.change_groups(cx, |groups| groups.ungroup(thread));
+                    shell.change_groups(cx, |board| board.ungroup_chat(thread));
                 }),
             );
         }

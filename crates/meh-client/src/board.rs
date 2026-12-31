@@ -1,5 +1,6 @@
 mod beside;
 mod does;
+mod groups;
 mod kept_index;
 mod waits;
 
@@ -123,6 +124,8 @@ impl Stores {
 
 pub struct Board {
     pub index: Shown,
+    pub chat_groups: crate::sidebar::ChatGroups,
+    groups: groups::Groups,
     pub link: Option<Link>,
     drafts: Drafts,
     outbox: Outbox,
@@ -259,6 +262,8 @@ impl Board {
         let drawings = Drawings::on(local.clone());
         let board = Self {
             index: Shown::default(),
+            chat_groups: Default::default(),
+            groups: Default::default(),
             link: None,
             drafts,
             outbox,
@@ -621,6 +626,7 @@ impl Board {
             self.heard_ms = heard_ms;
             self.index.beneath(|known| *known = index);
             self.queue.shows_again(&mut self.index);
+            self.refresh_groups(None);
             self.follow_drawings();
         }
     }
@@ -794,6 +800,7 @@ impl Board {
     }
 
     fn is_not_there(&mut self) {
+        self.groups.reconnect();
         (self.is_online, self.has_the_list) = (false, false);
         self.waits_for_whats_shown();
         self.queries.is_cut_off(None);
@@ -815,6 +822,10 @@ impl Board {
     pub fn hears(&mut self, news: News) {
         let news = news.at_the_door();
         let is_whole = matches!(news, News::All { .. });
+        let refresh_groups = is_whole
+            || matches!(news, News::ChatGroups { .. })
+            || (self.groups.has_legacy()
+                && matches!(news, News::Thread { .. } | News::State { .. }));
         let is_deleted = match news {
             News::ThreadGone { thread }
             | News::NotOnTheList {
@@ -850,6 +861,9 @@ impl Board {
         }
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
+        if refresh_groups {
+            self.refresh_groups(None);
+        }
         if is_whole {
             self.queue.shows_again(&mut self.index);
             self.follow_drawings();
@@ -938,6 +952,8 @@ impl Board {
 
     pub fn starts_over(&mut self) {
         self.drafts.quotes.clear();
+        self.groups = Default::default();
+        self.chat_groups = Default::default();
         self.index.start_over();
         self.heard_ms = 0;
         self.beside.start_over();
@@ -965,6 +981,8 @@ impl Board {
         self.is_not_there();
         self.leaves_what_its_doing();
         self.link = None;
+        self.groups = Default::default();
+        self.chat_groups = Default::default();
         self.index.start_over();
         self.beside.start_over();
         self.unread_again.clear();
@@ -1290,6 +1308,7 @@ impl Board {
             }
         }
         if let Some(link) = self.link.clone() {
+            self.send_groups();
             self.send_changes(&link);
             self.settle_answers(&link, &not_known);
             self.look_again_soon(&link);
@@ -1313,8 +1332,10 @@ impl Board {
     }
 
     fn look_again_soon(&mut self, link: &Link) {
-        let is_waiting =
-            self.outbox.is_waiting() || self.queue.is_waiting() || self.answers.is_waiting();
+        let is_waiting = self.groups.retry
+            || self.outbox.is_waiting()
+            || self.queue.is_waiting()
+            || self.answers.is_waiting();
         if self.is_looking || !self.is_online || !is_waiting {
             return;
         }
@@ -1437,6 +1458,7 @@ impl Board {
             What::Unheard(gateway, problem) => self.is_unheard(gateway, *problem),
             What::Looks => {
                 self.is_looking = false;
+                self.groups.retry = false;
                 self.queue.goes_on();
                 self.send_what_waits();
                 vec![]

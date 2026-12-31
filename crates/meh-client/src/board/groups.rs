@@ -1,0 +1,328 @@
+#[cfg(test)]
+mod tests;
+
+use super::{Board, Happened, Notice, Problem, What};
+use crate::{
+    now_ms, queue,
+    sidebar::{ChatGroups, ordinary_chat},
+};
+use meh_link::{
+    api::{
+        Index,
+        chat_groups::{Edit, EditGroups, Membership},
+    },
+    keys::{one_at_a_time, replace_private},
+};
+use meh_proto::id::{DeviceId, ThreadId};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    replica: DeviceId,
+    remote: Membership,
+    pending: VecDeque<Edit>,
+    folded: BTreeSet<ThreadId>,
+    legacy: BTreeMap<ThreadId, Vec<ThreadId>>,
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        Self {
+            replica: DeviceId::made_at(now_ms()),
+            remote: Membership::default(),
+            pending: VecDeque::new(),
+            folded: BTreeSet::new(),
+            legacy: BTreeMap::new(),
+        }
+    }
+}
+
+impl Saved {
+    fn import(&mut self, index: &Index) {
+        let known = |id: &ThreadId| {
+            index.threads.get(id).is_some_and(|listed| {
+                listed.summary.parent.is_none() && index.state.is_for_chats(listed.project)
+            })
+        };
+        self.legacy.retain(|&main, missing| {
+            if known(&main) {
+                let children: Vec<_> = missing.extract_if(.., |id| known(id)).collect();
+                if !children.is_empty() {
+                    self.pending.push_back(Edit::Import { main, children });
+                }
+            }
+            !missing.is_empty()
+        });
+    }
+
+    fn next(&self, remote: &Membership, edit: Edit) -> EditGroups {
+        EditGroups {
+            replica: self.replica,
+            sequence: remote.ack(self.replica) + 1,
+            edit,
+        }
+    }
+
+    fn projected(&self) -> Membership {
+        let mut membership = self.remote.clone();
+        for edit in &self.pending {
+            membership.apply(&self.next(&membership, edit.clone()), |_| true);
+        }
+        membership
+    }
+
+    fn receive(&mut self, remote: &Membership) {
+        let acknowledged = remote.ack(self.replica);
+        let previous = self.remote.ack(self.replica);
+        if remote.revision < self.remote.revision || acknowledged < previous {
+            return;
+        }
+        self.pending
+            .drain(..self.pending.len().min((acknowledged - previous) as usize));
+        self.remote = remote.clone();
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Groups {
+    saved: Saved,
+    file: Option<PathBuf>,
+    sending: Option<(DeviceId, u64)>,
+    blocked: bool,
+    pub(super) retry: bool,
+}
+
+impl Groups {
+    fn open(home: &Path, device: DeviceId) -> io::Result<Self> {
+        let dir = home.join("chat-groups-v2");
+        fs::create_dir_all(&dir)?;
+        let file = dir.join(format!("{device}.json"));
+        let saved: Saved = one_at_a_time(&file, || match fs::read(&file) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let before = ChatGroups::load(&home.join("chat-groups-v1.json"))?;
+                let (legacy, folded) = before.into_parts();
+                let saved = Saved {
+                    legacy,
+                    folded,
+                    ..Saved::default()
+                };
+                replace_private(&file, &serde_json::to_vec(&saved)?)?;
+                Ok(saved)
+            }
+            Err(error) => Err(error),
+        })?;
+        Ok(Self {
+            saved,
+            file: Some(file),
+            ..Self::default()
+        })
+    }
+
+    pub(super) fn has_legacy(&self) -> bool {
+        !self.saved.legacy.is_empty()
+    }
+
+    pub(super) fn reconnect(&mut self) {
+        self.sending = None;
+        self.retry = false;
+    }
+
+    fn keep(&mut self, next: Saved) -> io::Result<()> {
+        if self.blocked {
+            return Err(io::Error::other("Couldn't read the saved chat groups"));
+        }
+        if let Some(file) = &self.file {
+            one_at_a_time(file, || {
+                if serde_json::from_slice::<Saved>(&fs::read(file)?)? != self.saved {
+                    return Err(io::Error::other(
+                        "Chat groups changed in another app. Restart the app.",
+                    ));
+                }
+                replace_private(file, &serde_json::to_vec(&next)?)
+            })?;
+        }
+        self.saved = next;
+        Ok(())
+    }
+}
+
+impl Board {
+    pub fn load_chat_groups(&mut self, home: &Path) -> io::Result<()> {
+        let device = self
+            .link
+            .as_ref()
+            .ok_or_else(|| io::Error::other("No pairing"))?
+            .paired()
+            .device;
+        self.groups = Groups {
+            blocked: true,
+            ..Groups::default()
+        };
+        self.chat_groups = ChatGroups::default();
+        self.groups = Groups::open(home, device)?;
+        self.refresh_groups(None);
+        Ok(())
+    }
+
+    pub fn forget_chat_groups(home: &Path) -> io::Result<()> {
+        for result in [
+            fs::remove_file(home.join("chat-groups-v1.json")),
+            fs::remove_dir_all(home.join("chat-groups-v2")),
+        ] {
+            if let Err(error) = result
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn show_groups(&mut self) {
+        let saved = &self.groups.saved;
+        self.chat_groups = ChatGroups::from_parts(saved.projected().groups, &saved.folded);
+        self.has_changed = true;
+    }
+
+    pub(super) fn refresh_groups(&mut self, response: Option<&Membership>) {
+        if self.groups.blocked {
+            return;
+        }
+        let mut next = self.groups.saved.clone();
+        if let Some(remote) = response.or(self
+            .index
+            .chat_groups
+            .as_ref()
+            .filter(|_| self.is_up_to_date()))
+        {
+            next.receive(remote);
+        }
+        next.import(&self.index);
+        if next != self.groups.saved
+            && let Err(error) = self.groups.keep(next)
+        {
+            self.notice(Notice::Problem(Problem::once(
+                "Couldn't save chat groups",
+                error.to_string(),
+            )));
+            self.groups.blocked = true;
+        }
+        self.show_groups();
+    }
+
+    pub fn group_chats(&mut self, main: ThreadId, children: &[ThreadId]) -> io::Result<()> {
+        if !self.chat_groups.can_group(main, children)
+            || !ordinary_chat(&self.index, main)
+            || !children
+                .iter()
+                .all(|&child| ordinary_chat(&self.index, child))
+        {
+            return Err(io::Error::other("Select chats that can go together"));
+        }
+        let mut next = self.groups.saved.clone();
+        next.folded.remove(&main);
+        next.pending.push_back(Edit::Group {
+            main,
+            children: children.to_vec(),
+        });
+        self.save_groups(next)
+    }
+
+    pub fn ungroup_chat(&mut self, id: ThreadId) -> io::Result<()> {
+        let mut next = self.groups.saved.clone();
+        if let Some(edit) = next.projected().removal(id) {
+            next.pending.push_back(edit);
+            next.legacy.remove(&id);
+            next.folded.remove(&id);
+            self.save_groups(next)?;
+        }
+        Ok(())
+    }
+
+    pub fn toggle_group(&mut self, main: ThreadId) -> io::Result<()> {
+        if self.chat_groups.is_main(main) {
+            let mut next = self.groups.saved.clone();
+            if !next.folded.remove(&main) {
+                next.folded.insert(main);
+            }
+            self.save_groups(next)?;
+        }
+        Ok(())
+    }
+
+    fn save_groups(&mut self, next: Saved) -> io::Result<()> {
+        self.groups.keep(next)?;
+        self.show_groups();
+        self.send_groups();
+        Ok(())
+    }
+
+    pub(super) fn send_groups(&mut self) {
+        if !self.is_up_to_date()
+            || self.index.chat_groups.is_none()
+            || self.groups.blocked
+            || self.groups.sending.is_some()
+            || self.groups.retry
+        {
+            return;
+        }
+        let saved = &self.groups.saved;
+        let (Some(edit), Some(link)) = (saved.pending.front(), &self.link) else {
+            return;
+        };
+        if let Edit::Group { main, children } = edit
+            && std::iter::once(main).chain(children).any(|id| {
+                self.index
+                    .threads
+                    .get(id)
+                    .is_some_and(crate::outbox::is_starting)
+            })
+        {
+            return;
+        }
+        let asked = saved.next(&saved.remote, edit.clone());
+        let token = (asked.replica, asked.sequence);
+        self.groups.sending = Some(token);
+        let generation = self.gateways.load(Ordering::Acquire);
+        let answer = link.tell(asked);
+        let happens = self.happens.clone();
+        link.spawn(async move {
+            let result = answer.await;
+            let _ = happens.send(Happened(What::Acted(Box::new(move |board| {
+                if generation != board.gateways.load(Ordering::Acquire)
+                    || board.groups.sending != Some(token)
+                {
+                    return vec![];
+                }
+                board.groups.sending = None;
+                match result {
+                    Ok(remote) if remote.ack(token.0) >= token.1 => {
+                        board.refresh_groups(Some(&remote))
+                    }
+                    Err(error) if queue::isnt_decided(&error) => board.groups.retry = true,
+                    other => {
+                        board.groups.sending = Some(token);
+                        let why = other
+                            .err()
+                            .map(|error| board.why(&error))
+                            .unwrap_or_else(|| "The gateway is missing earlier edits".into());
+                        return vec![Notice::Problem(Problem::once(
+                            "Couldn't sync chat groups",
+                            why,
+                        ))];
+                    }
+                }
+                board.send_what_waits();
+                vec![]
+            }))));
+        });
+    }
+}

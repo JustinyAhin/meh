@@ -179,7 +179,7 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replaced
 }
 
-pub(crate) fn one_at_a_time<T>(path: &Path, make: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+pub fn one_at_a_time<T>(path: &Path, make: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
