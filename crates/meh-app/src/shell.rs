@@ -481,7 +481,6 @@ impl Shell {
             dragged_thread: None,
             chat_selection: Default::default(),
             showing: Showing {
-                project_order: kept.project_order.clone(),
                 folded: kept.folded.clone(),
                 folded_threads: kept.folded_threads.clone(),
                 ..Showing::default()

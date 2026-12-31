@@ -158,6 +158,9 @@ impl Shell {
         let hub = self.hub.read(cx);
         self.showing.open = self.at.thread();
         self.showing.unsent = hub.not_sent();
+        self.showing
+            .project_order
+            .clone_from(&hub.prefs.project_order);
         let sections = sidebar::grouped_sections(
             &hub.index,
             &self.showing,
@@ -409,7 +412,9 @@ impl Shell {
                             .move_project(&shell.hub.read(cx).index, dragged.id, target)
                         {
                             let order = shell.showing.project_order.clone();
-                            shell.keep(cx, |kept| kept.project_order = order);
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.remember(cx, |prefs| prefs.project_order = order);
+                            });
                         }
                     }))
             })

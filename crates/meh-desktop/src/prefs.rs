@@ -30,7 +30,6 @@ pub struct Window {
     pub panel_open: bool,
     pub panel_width: Option<f32>,
     pub details_open: bool,
-    pub project_order: Vec<ProjectId>,
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
     pub bounds: Option<[f32; 4]>,
@@ -53,6 +52,7 @@ pub struct Prefs {
     pub system_less_motion: bool,
     pub finishes_quietly: bool,
     pub window: Window,
+    pub project_order: Vec<ProjectId>,
     pub thread: Option<ThreadId>,
     pub was_over: bool,
     pub used_ms: Option<u64>,
@@ -170,17 +170,17 @@ mod tests {
     }
 
     #[test]
-    fn project_order_defaults_for_old_windows_and_survives_restart() {
+    fn project_order_survives_other_windows_saving_and_restart() {
         let folder = folder();
         std::fs::write(folder.file(), br#"{"window":{"folded":[]}}"#).unwrap();
         let mut prefs = folder.load().unwrap();
-        assert!(prefs.window.project_order.is_empty());
-        prefs.window.project_order = vec![ProjectId::made_at(2), ProjectId::made_at(1)];
+        assert!(prefs.project_order.is_empty());
+        let mut other = prefs.window.clone();
+        prefs.project_order = vec![ProjectId::made_at(2), ProjectId::made_at(1)];
+        other.sidebar_hidden = true;
+        prefs.window = other;
         folder.save(&prefs).unwrap();
-        assert_eq!(
-            folder.load().unwrap().window.project_order,
-            prefs.window.project_order
-        );
+        assert_eq!(folder.load().unwrap().project_order, prefs.project_order);
     }
 
     #[test]
