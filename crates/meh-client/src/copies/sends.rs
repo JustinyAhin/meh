@@ -201,7 +201,7 @@ impl Copies {
         };
         if load {
             let store = local.clone();
-            let (saved, last) = tokio::task::spawn_blocking(move || cached(&store, thread))
+            let (saved, last) = meh_telemetry::blocking(move || cached(&store, thread))
                 .await
                 .unwrap_or_default();
             let mut kept = self.lock();
