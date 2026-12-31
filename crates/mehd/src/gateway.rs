@@ -237,6 +237,7 @@ impl Gateway {
             state: settings.state().clone().with_facts(),
             threads: store.threads()?,
             chat_groups: store.read(components::threads::load_chat_groups)?,
+            layout: store.read(components::threads::load_layout)?,
             held_messages: store.read(components::threads::held_messages)?,
             held_answers: store.read(components::threads::held_answers)?,
             starting: store.read(components::threads::kept_starting)?,

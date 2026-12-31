@@ -192,3 +192,148 @@ fn a_conflict_does_not_discard_the_other_chats_or_block_following_edits() {
     assert_eq!(membership.groups[&main], [child, member]);
     assert!(!membership.groups.contains_key(&conflict));
 }
+
+#[tokio::test]
+async fn layout_and_membership_share_news_but_keep_independent_sequences() {
+    use meh_link::api::layout::{Edit as Change, Target};
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let replica = DeviceId::made_at(1);
+    let [main, child] = [1, 2].map(ThreadId::made_at);
+    let [a, b, c, chats] = [1, 2, 3, 4].map(ProjectId::made_at);
+    bench
+        .edits(|state| {
+            for project in [a, b, c] {
+                state.projects.entry(project).or_default().name = project.to_string();
+            }
+            state.projects.entry(chats).or_default().is_for_chats = true;
+        })
+        .unwrap();
+    let worker = Worker::joins(gateway, 2);
+    let threads = [main, child].map(|id| (id, (chats, summary(ProfileId::made_at(1)))));
+    worker.reports(gateway, hello(WorkerInfo::default(), threads));
+    let (mut index, mut news) = gateway.news();
+    assert_eq!(index.layout, Some(Layout::default()));
+    let membership = edit_groups(
+        gateway.clone(),
+        caller(gateway),
+        group(replica, 1, main, child),
+    )
+    .await
+    .unwrap();
+    index.apply(news.try_recv().unwrap().1);
+    let ask = |sequence, edit| {
+        edit_layout(
+            gateway.clone(),
+            caller(gateway),
+            EditLayout {
+                replica,
+                sequence,
+                edit,
+            },
+        )
+    };
+    let fold = Change::Fold {
+        target: Target::Group(main),
+        folded: true,
+    };
+    let db = bench.refuse("INSERT ON kept");
+    assert!(ask(1, fold.clone()).await.is_err());
+    allow(&db);
+    assert_eq!(gateway.index().layout, index.layout);
+    let first = ask(1, fold.clone()).await.unwrap();
+    assert!(first.folded(Target::Group(main)));
+    assert!(!first.folded(Target::Thread(main)));
+    assert_eq!(ask(1, fold.clone()).await.unwrap(), first);
+    assert_eq!(ask(3, fold).await.unwrap(), first);
+    index.apply(news.try_recv().unwrap().1);
+    assert_eq!(index.layout, Some(first));
+    assert_eq!(index.chat_groups, Some(membership.clone()));
+    assert!(news.try_recv().is_err());
+    let remove = EditGroups {
+        replica,
+        sequence: 2,
+        edit: membership.removal(main).unwrap(),
+    };
+    edit_groups(gateway.clone(), caller(gateway), remove)
+        .await
+        .unwrap();
+    let change = news.try_recv().unwrap().1;
+    assert!(
+        serde_json::to_value(&change)
+            .unwrap()
+            .get("layout")
+            .is_none()
+    );
+    index.apply(change);
+    assert!(index.layout.as_ref().unwrap().folded(Target::Group(main)));
+    let moved = ask(
+        2,
+        Change::Move {
+            source: a,
+            target: b,
+            after: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.order, [b, a, c]);
+    index.apply(news.try_recv().unwrap().1);
+    assert!(index.chat_groups.as_ref().unwrap().groups.is_empty());
+    let again = bench.opened_again();
+    assert_eq!(again.index().layout, Some(moved));
+    edit_groups(
+        again.clone(),
+        caller(&again),
+        group(replica, 3, main, child),
+    )
+    .await
+    .unwrap();
+    assert!(again.index().layout.unwrap().folded(Target::Group(main)));
+}
+
+#[tokio::test]
+async fn unreadable_layout_survives_membership_edits_and_rejects_replacement() {
+    use meh_link::api::layout::{Edit as Change, Target};
+    let bench = Bench::new();
+    let db = Connection::open(bench.database()).unwrap();
+    let key = [KeptKind::Layout.name(), ID];
+    db.execute(
+        "INSERT INTO kept (kind, id, held) VALUES (?1, ?2, '{')",
+        key,
+    )
+    .unwrap();
+    let gateway = bench.opened_again();
+    assert!(gateway.index().layout.is_none());
+    let replica = DeviceId::made_at(1);
+    let asked = EditLayout {
+        replica,
+        sequence: 1,
+        edit: Change::Fold {
+            target: Target::Chats,
+            folded: true,
+        },
+    };
+    assert!(
+        edit_layout(gateway.clone(), caller(&gateway), asked)
+            .await
+            .is_err()
+    );
+    let [main, child] = [1, 2].map(ThreadId::made_at);
+    let membership = edit_groups(
+        gateway.clone(),
+        caller(&gateway),
+        group(replica, 1, main, child),
+    )
+    .await
+    .unwrap();
+    assert_eq!(membership.ack(replica), 1);
+    let held: String = db
+        .query_row(
+            "SELECT held FROM kept WHERE kind = ?1 AND id = ?2",
+            key,
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, "{");
+}

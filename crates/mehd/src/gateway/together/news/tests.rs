@@ -67,7 +67,11 @@ async fn a_worker_gets_only_whats_its_own() {
     let mut whole = gateway.index();
     whole.state.only_facts();
     assert_eq!(asks(app).await, whole);
+    assert!(whole.layout.is_some());
     let its = asks(worker).await;
+    assert!(its.layout.is_none());
+    assert!(gateway.lets_in(worker, &[Scope::Operate]).is_err());
+    assert!(gateway.lets_in(worker, &[Scope::Read]).is_err());
     assert_eq!(its.threads.keys().collect::<Vec<_>>(), [&thread]);
     assert_eq!(its.workers.keys().collect::<Vec<_>>(), [&worker]);
     assert!(asks(other.id).await.threads.is_empty());

@@ -219,6 +219,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
 
     let mut index = Index {
         chat_groups: Some(Default::default()),
+        layout: Some(Default::default()),
         ..Index::default()
     };
 

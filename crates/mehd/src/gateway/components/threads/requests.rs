@@ -75,6 +75,7 @@ pub fn routes() -> Routes {
         .relay::<ActOnSuggestion, _>()
         .relay::<GiveSecret, _>()
         .on(chat_groups::edit_groups)
+        .on(chat_groups::edit_layout)
         .on(reading::list_threads)
         .on(reading::get_thread)
         .on(reading::search_titles)

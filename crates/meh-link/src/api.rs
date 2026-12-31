@@ -17,6 +17,7 @@ pub mod for_worker;
 pub mod github;
 pub mod guide;
 pub mod icons;
+pub mod layout;
 pub mod mcp;
 pub mod members;
 pub mod mismatches;
@@ -129,6 +130,12 @@ pub struct Index {
         deserialize_with = "meh_proto::readable::if_known"
     )]
     pub chat_groups: Option<chat_groups::Membership>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meh_proto::readable::if_known"
+    )]
+    pub layout: Option<layout::Layout>,
     pub state: State,
     pub threads: Threads,
     pub workers: BTreeMap<DeviceId, WorkerInfo>,
@@ -631,7 +638,12 @@ impl Index {
             News::Flags { unread } => self.notifications.flags = unread,
             News::LastHere { last_here } => self.last_here = last_here,
             News::SlowMove { slow_move } => self.slow_move = slow_move,
-            News::ChatGroups { membership } => self.chat_groups = Some(membership),
+            News::ChatGroups { membership, layout } => {
+                self.chat_groups = Some(membership);
+                if layout.is_some() {
+                    self.layout = layout;
+                }
+            }
             News::PanelsOpened { newest_first } => self.panels_opened = Some(newest_first),
             News::NotOnTheList { .. }
             | News::Alert { .. }
@@ -828,6 +840,12 @@ pub enum News {
     },
     ChatGroups {
         membership: chat_groups::Membership,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "meh_proto::readable::if_known"
+        )]
+        layout: Option<layout::Layout>,
     },
     PanelsOpened {
         newest_first: Vec<String>,

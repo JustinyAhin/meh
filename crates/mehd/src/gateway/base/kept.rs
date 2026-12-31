@@ -48,6 +48,7 @@ kinds! {
     HeldAnswer "held_answer" Goes,
     Icon "icon" Goes,
     LastHere "last_here" Goes,
+    Layout "layout" Stays,
     LeftoverAgents "leftover agents" Goes,
     MadeOn "made_on" Stays,
     Notifications "notifications" Goes,

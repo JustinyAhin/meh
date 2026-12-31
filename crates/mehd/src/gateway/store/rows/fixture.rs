@@ -5,7 +5,7 @@ use crate::{
     mcp_servers::ServerConfig,
 };
 use meh_link::{
-    api::{HeldMessage, Listed, chat_groups::Membership},
+    api::{HeldMessage, Listed, chat_groups::Membership, layout::Layout},
     keys::DeviceKey,
     pairing::DeviceKind,
     push::PushKeyPair,
@@ -108,6 +108,7 @@ pub fn fill(path: &Path, those: &[Those]) {
     let last_here = json!({"thread": those[0].thread, "device": those[0].device, "at_ms": 1});
     for (kind, id, held) in [
         (KeptKind::ChatGroups, "all", json!(Membership::default())),
+        (KeptKind::Layout, "all", json!(Layout::default())),
         (KeptKind::LastHere, "last", last_here),
         (KeptKind::PanelsOpened, "panels", json!(["terminal"])),
         (KeptKind::Notifications, "seen", json!(1)),

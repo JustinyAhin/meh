@@ -28,7 +28,7 @@ pub use changing::{
     Changed, changes, changes_after, changes_on, did_change, is_taken_back, is_too_late,
     still_changes, waits_with,
 };
-pub use chat_groups::load_chat_groups;
+pub use chat_groups::{load_chat_groups, load_layout};
 pub use deleting::{
     Due, delete, deletes_there, each_with_all_below, forget_start, has_deleted, has_to_delete,
     is_to_delete, with_all_below,

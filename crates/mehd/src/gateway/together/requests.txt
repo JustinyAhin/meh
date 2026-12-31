@@ -96,6 +96,7 @@ GET    /v2/keys/{key}/models            read     GetKeysModels
 PUT    /v2/keys/{key}/models            manage   TurnKeysModels
 POST   /v2/knocks                       anyone   Knock
 POST   /v2/knocks/{device}/turn-away    admin    TurnAway
+PUT    /v2/layout                       operate  EditLayout 1 MB
 POST   /v2/leave                        member   Leave
 GET    /v2/log                          admin    GetLog
 GET    /v2/news                         read     FollowNews
