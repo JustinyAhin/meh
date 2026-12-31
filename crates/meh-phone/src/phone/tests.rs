@@ -1579,10 +1579,10 @@ fn folding_a_project_keeps_the_open_thread_and_marks_hidden_work() {
         json!({"state":"working","working":true,"says":"running"})
     );
 
-    let file = bench.home.join("folded-projects.json");
+    let file = bench.home.join("folded-sections.json");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        json!([project]).to_string()
+        json!([{"project":project}]).to_string()
     );
     assert!(!bench.home.join("folded.json").exists());
     bench.actor.folded = Folds::load(&bench.home);
@@ -1618,7 +1618,10 @@ fn chats_fold_together_across_projects_without_changing_groups_or_the_picker() {
     bench.ask(toggle.clone());
     assert_eq!(chats(&mut bench)["rows"], json!([]));
     bench.actor.folded = Folds::load(&bench.home);
-    assert_eq!(bench.actor.folded.projects.ids(), &BTreeSet::from(projects));
+    assert_eq!(
+        bench.actor.folded.sections.ids(),
+        &BTreeSet::from([Section::Chats])
+    );
 
     bench.show(main);
     let folded = chats(&mut bench);
@@ -1637,7 +1640,28 @@ fn chats_fold_together_across_projects_without_changing_groups_or_the_picker() {
     });
     bench.ask(toggle);
     assert_eq!(chats(&mut bench), expanded);
-    assert!(Folds::load(&bench.home).projects.ids().is_empty());
+    assert!(Folds::load(&bench.home).sections.ids().is_empty());
+}
+
+#[test]
+fn chats_stay_folded_when_all_backing_projects_change() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    let first = bench.actor.board.index.threads[&thread].project;
+    bench.actor.board.index.beneath(|index| {
+        index.state.projects.entry(first).or_default().is_for_chats = true;
+    });
+    bench.ask(json!({"ask":"fold_project", "project":first}));
+    let second = ProjectId::made_at(42);
+    bench.actor.board.index.beneath(|index| {
+        index.state.projects.remove(&first);
+        index.state.projects.entry(second).or_default().is_for_chats = true;
+        index.threads.get_mut(&thread).unwrap().project = second;
+    });
+    bench.actor.folded = Folds::load(&bench.home);
+    assert_eq!(viewed(&mut bench)["sections"][0]["folded"], true);
+    bench.ask(json!({"ask":"fold_project", "project":second}));
+    assert_eq!(viewed(&mut bench)["sections"][0]["folded"], false);
 }
 
 #[test]
@@ -1648,7 +1672,7 @@ fn a_failed_save_leaves_the_project_expanded() {
     bench.actor.board.index.beneath(|index| {
         index.state.projects.insert(project, Default::default());
     });
-    std::fs::create_dir(bench.home.join("folded-projects.json")).unwrap();
+    std::fs::create_dir(bench.home.join("folded-sections.json")).unwrap();
     bench.ask(json!({"ask":"fold_project", "project":project}));
     assert!(bench.heard().iter().any(|said| {
         said["error"]
@@ -1881,7 +1905,7 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
     bench.actor.told(told);
     assert!(bench.actor.standing == Standing::Online);
     assert!(bench.actor.board.index.threads.len() >= 6);
-    assert!(bench.actor.folded.projects.ids().is_empty());
+    assert!(bench.actor.folded.sections.ids().is_empty());
     let (&mock, _) = bench
         .actor
         .board
@@ -1891,7 +1915,14 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
         .next()
         .unwrap();
     bench.ask(json!({"ask": "fold_project", "project": mock}));
-    assert!(bench.actor.folded.projects.ids().contains(&mock));
+    assert!(
+        bench
+            .actor
+            .folded
+            .sections
+            .ids()
+            .contains(&Section::Project(mock))
+    );
     bench.ask(json!({"ask": "draft", "key": "new", "text": "unsaved mock draft"}));
     assert_eq!(
         bench.on_disk("new"),
@@ -1906,8 +1937,8 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
     assert!(bench.actor.mock.is_none());
     assert!(bench.actor.standing == Standing::Unpaired);
     assert_eq!(
-        bench.actor.folded.projects.ids(),
-        &BTreeSet::from([project])
+        bench.actor.folded.sections.ids(),
+        &BTreeSet::from([Section::Project(project)])
     );
 }
 

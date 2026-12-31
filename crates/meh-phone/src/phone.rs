@@ -1,6 +1,6 @@
 use crate::{
     ask::{Ask, Asked, Does, PageOf, WhileLocked},
-    folded::Folds,
+    folded::{Folds, Section},
     handed::{AllHanded, Handed},
     keys::{self, Keys},
     last::{self, Last},
@@ -896,11 +896,16 @@ impl Actor {
             folded_threads: self.folded.threads.ids().clone(),
             ..sidebar::Showing::default()
         };
-        showing.folded.clone_from(self.folded.projects.ids());
-        if self.selecting_chats {
-            showing
-                .folded
-                .retain(|&id| !self.board.index.state.is_for_chats(id));
+        for section in self.folded.sections.ids() {
+            match section {
+                Section::Project(id) => {
+                    showing.folded.insert(*id);
+                }
+                Section::Chats if !self.selecting_chats => {
+                    showing.folded.extend(self.board.index.state.chats());
+                }
+                Section::Chats => {}
+            }
         }
         let view = view::build(
             &self.board,
@@ -1730,7 +1735,7 @@ impl Actor {
                 return self.save_groups(id, thread, next);
             }
             Ask::Fold { thread } => {
-                let turned = self.folded.threads.turn(&[thread]);
+                let turned = self.folded.threads.turn(thread);
                 return self.finish_fold(id, turned);
             }
             Ask::FoldProject { project } => {
@@ -1738,12 +1743,12 @@ impl Actor {
                 let Some(shared) = state.projects.get(&project) else {
                     return self.reply(id, Err("That project is no longer available".into()));
                 };
-                let projects = if shared.is_for_chats {
-                    state.chats().collect()
+                let section = if shared.is_for_chats {
+                    Section::Chats
                 } else {
-                    vec![project]
+                    Section::Project(project)
                 };
-                let turned = self.folded.projects.turn(&projects);
+                let turned = self.folded.sections.turn(section);
                 return self.finish_fold(id, turned);
             }
             Ask::OpenLink { url } => self.open_link(&url),

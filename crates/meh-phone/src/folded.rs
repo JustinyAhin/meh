@@ -1,29 +1,36 @@
 use meh_link::keys::replace_private;
 use meh_proto::id::{ProjectId, ThreadId};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
     io,
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    Project(ProjectId),
+    Chats,
+}
+
 #[derive(Default)]
 pub struct Folds {
     pub threads: Folded<ThreadId>,
-    pub projects: Folded<ProjectId>,
+    pub sections: Folded<Section>,
 }
 
 impl Folds {
     pub fn load(home: &Path) -> Self {
         Self {
             threads: Folded::load(home.join("folded.json")),
-            projects: Folded::load(home.join("folded-projects.json")),
+            sections: Folded::load(home.join("folded-sections.json")),
         }
     }
 
     pub fn forget(&mut self) {
         self.threads.forget();
-        self.projects.forget();
+        self.sections.forget();
     }
 }
 
@@ -55,14 +62,10 @@ impl<Id: Clone + Ord + Serialize + DeserializeOwned> Folded<Id> {
         &self.ids
     }
 
-    pub fn turn(&mut self, ids: &[Id]) -> io::Result<()> {
+    pub fn turn(&mut self, id: Id) -> io::Result<()> {
         let mut next = self.ids.clone();
-        if ids.iter().any(|id| next.contains(id)) {
-            for id in ids {
-                next.remove(id);
-            }
-        } else {
-            next.extend(ids.iter().cloned());
+        if !next.remove(&id) {
+            next.insert(id);
         }
         if let Some(file) = &self.file {
             replace_private(file, &serde_json::to_vec(&next)?)?;
