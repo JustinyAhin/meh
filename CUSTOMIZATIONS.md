@@ -35,15 +35,17 @@ For the desktop sequence, open a debug build with `--mock --instant --size 980x7
 
 </details>
 
-## Chats order
+## Thread order in projects and Chats
 
-Keep Chats as a separate sidebar section. Sort ordinary chats newest first by the latest message sent by a person from a device. A new chat starts at its creation time. A send on another paired device counts when its history reaches the client.
+Sending a message in a top-level thread moves it to the top of its project. Chats follow the same rule within **Chats**. Project headers and pinned threads stay in place. Subthreads stay under their parent, and sending in a subthread leaves the parent in place.
+
+Opening a thread or receiving an agent reply leaves the order unchanged. A new thread starts at its creation time. Messages sent from another paired device count when their history arrives.
 
 ![On Mac, opening Launch plan leaves it third in Chats. Sending a message moves it to the top.](docs/customizations/mac-chat-order.png)
 
 The [send cache](crates/meh-client/src/copies/sends.rs) tracks user messages with a device and no thread sender. The [sidebar](crates/meh-client/src/sidebar.rs) uses this time for the customized view. General activity time would move rows during agent steps, plans, replies and subthread updates.
 
-**Check** Send in A, then B. Open A and let its agent and subthreads finish. B should stay above A. Send in A and confirm it moves above B. Reopen the app and reconnect. Older history arriving late must not undo the latest send. Check that pinned chats and project threads stay in their own sections.
+**Check** Try this in a project and again in **Chats**. Send in A, then B. Open A, send in one of its subthreads and let the agent finish. B should stay above A. Send in A and confirm it moves above B. Reopen the app and reconnect. Older history arriving late must not undo the latest send. Check that pinned chats and project threads stay in their own sections.
 
 ## Synced chat groups
 
