@@ -822,6 +822,7 @@ impl Board {
     pub fn hears(&mut self, news: News) {
         let news = news.at_the_door();
         let is_whole = matches!(news, News::All { .. });
+        let first_snapshot = is_whole && !self.has_the_list;
         let refresh_groups = is_whole
             || matches!(news, News::ChatGroups { .. })
             || (self.groups.has_legacy()
@@ -862,7 +863,7 @@ impl Board {
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
         if refresh_groups {
-            self.refresh_groups(None, is_whole);
+            self.refresh_groups(None, first_snapshot);
         }
         if is_whole {
             self.queue.shows_again(&mut self.index);

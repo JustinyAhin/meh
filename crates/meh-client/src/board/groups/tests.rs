@@ -198,6 +198,7 @@ async fn chat_groups_import_only_the_changes_made_by_an_older_app() {
     changed.toggle(main);
     changed.save(&file, &old).unwrap();
     let mut a = App::open(&mock, &home);
+    assert_eq!(a.board.chat_groups, changed);
     a.news().await;
     a.sent().await;
     assert_eq!(a.board.chat_groups, changed);
@@ -218,6 +219,12 @@ async fn chat_groups_resume_pending_edits_after_a_gateway_restore() {
     let backup = mock.link(Handle::current()).index().await.unwrap();
     a.board.group_chats(main, &[child]).unwrap();
     a.sent().await;
+    let current = a.board.groups.saved.replica;
+    a.board.hears(News::All {
+        index: Box::new(backup.clone()),
+    });
+    assert_eq!(a.board.groups.saved.replica, current);
+    assert!(a.board.chat_groups.contains(child));
     a.board.is_cut_off();
     a.board.group_chats(main, &[other]).unwrap();
     a.board.ungroup_chat(other).unwrap();
@@ -228,4 +235,28 @@ async fn chat_groups_resume_pending_edits_after_a_gateway_restore() {
     assert_ne!(a.board.groups.saved.replica, replica);
     assert!(!a.board.chat_groups.contains(other));
     assert_eq!(a.board.groups.saved.pending.len(), 2);
+}
+
+#[tokio::test]
+async fn chat_groups_keep_an_older_apps_reordered_children() {
+    let mock = Mock::new(Scenario::Chats, Pacing::Instant);
+    let home = Folder::new();
+    let index = mock.link(Handle::current()).index().await.unwrap();
+    let [main, child, other] = chats(&index);
+    let file = home.join("chat-groups-v1.json");
+    let mut old = ChatGroups::default();
+    old.group(main, &[child, other]);
+    old.save(&file, &ChatGroups::default()).unwrap();
+    let mut a = App::open(&mock, &home);
+    a.news().await;
+    a.sent().await;
+    drop(a);
+    let mut reordered = old.clone();
+    reordered.ungroup(child);
+    reordered.group(main, &[child]);
+    reordered.save(&file, &old).unwrap();
+    let mut a = App::open(&mock, &home);
+    a.news().await;
+    a.sent().await;
+    assert_eq!(a.board.groups.saved.remote.groups[&main], [other, child]);
 }

@@ -38,6 +38,10 @@ pub enum Edit {
         main: ThreadId,
         children: Vec<ThreadId>,
     },
+    Order {
+        main: ThreadId,
+        children: Vec<ThreadId>,
+    },
     Remove {
         main: ThreadId,
         children: BTreeMap<ThreadId, Attachment>,
@@ -70,6 +74,24 @@ impl Membership {
         self.revision += 1;
         self.conflicts.remove(&asked.replica);
         match &asked.edit {
+            Edit::Order { main, children } => {
+                if let Some(members) = self.groups.get_mut(main) {
+                    let mut remaining: BTreeSet<_> = members.iter().copied().collect();
+                    let mut ordered = children
+                        .iter()
+                        .copied()
+                        .filter(|id| remaining.remove(id))
+                        .collect::<Vec<_>>()
+                        .into_iter();
+                    for member in members {
+                        if !remaining.contains(member)
+                            && let Some(next) = ordered.next()
+                        {
+                            *member = next;
+                        }
+                    }
+                }
+            }
             Edit::Remove { main, children } => {
                 if let Some(members) = self.groups.get_mut(main) {
                     members.retain(|child| {

@@ -31,7 +31,9 @@ struct Saved {
     pending: VecDeque<Edit>,
     folded: BTreeSet<ThreadId>,
     legacy: BTreeMap<ThreadId, Vec<ThreadId>>,
-    source: ChatGroups,
+    #[serde(default)]
+    source: Option<ChatGroups>,
+    #[serde(default)]
     changed: BTreeMap<ThreadId, Vec<ThreadId>>,
 }
 
@@ -43,7 +45,7 @@ impl Default for Saved {
             pending: VecDeque::new(),
             folded: BTreeSet::new(),
             legacy: BTreeMap::new(),
-            source: ChatGroups::default(),
+            source: None,
             changed: BTreeMap::new(),
         }
     }
@@ -51,10 +53,10 @@ impl Default for Saved {
 
 impl Saved {
     fn older_edits(&mut self, source: ChatGroups) {
-        if source == self.source {
+        let Some(previous) = self.source.replace(source.clone()) else {
             return;
-        }
-        let (before, folded) = self.source.clone().into_parts();
+        };
+        let (before, folded) = previous.into_parts();
         let (after, now_folded) = source.clone().into_parts();
         let projected = self.projected();
         for main in folded.symmetric_difference(&now_folded) {
@@ -85,13 +87,21 @@ impl Saved {
             }
         }
         for (main, members) in after {
+            if let Some(old) = before.get(&main) {
+                let kept = old.iter().filter(|id| members.contains(id));
+                if !kept.eq(members.iter().filter(|id| old.contains(id))) {
+                    self.pending.push_back(Edit::Order {
+                        main,
+                        children: members.clone(),
+                    });
+                }
+            }
             for child in members {
                 if !before.get(&main).is_some_and(|ids| ids.contains(&child)) {
                     self.changed.entry(main).or_default().push(child);
                 }
             }
         }
-        self.source = source;
     }
 
     fn import(&mut self, index: &Index) {
@@ -112,7 +122,7 @@ impl Saved {
         if self.legacy.is_empty() {
             return;
         }
-        let (original, _) = self.source.clone().into_parts();
+        let (original, _) = self.source.clone().unwrap_or_default().into_parts();
         self.legacy.retain(|&main, missing| {
             if known(&main)
                 && missing.extract_if(.., |id| known(id)).count() > 0
@@ -177,6 +187,7 @@ pub(super) struct Groups {
     sending: Option<(DeviceId, u64)>,
     blocked: bool,
     pub(super) retry: bool,
+    failure_reported: bool,
 }
 
 impl Groups {
@@ -191,7 +202,7 @@ impl Groups {
                 let (legacy, folded) = before.clone().into_parts();
                 let saved = Saved {
                     legacy,
-                    source: before,
+                    source: Some(before),
                     folded,
                     ..Saved::default()
                 };
@@ -208,7 +219,7 @@ impl Groups {
         let legacy = home.join("chat-groups-v1.json");
         if legacy.try_exists()? {
             let source = ChatGroups::load(&legacy)?;
-            if source != groups.saved.source {
+            if Some(&source) != groups.saved.source.as_ref() {
                 let mut next = groups.saved.clone();
                 next.older_edits(source);
                 groups.keep(next)?;
@@ -287,11 +298,18 @@ impl Board {
             };
             shown.apply(&saved.next(&shown, edit), |_| true);
         }
+        for (&main, missing) in &saved.changed {
+            let edit = Edit::Group {
+                main,
+                children: missing.clone(),
+            };
+            shown.apply(&saved.next(&shown, edit), |_| true);
+        }
         self.chat_groups = ChatGroups::from_parts(shown.groups, &saved.folded);
         self.has_changed = true;
     }
 
-    pub(super) fn refresh_groups(&mut self, response: Option<&Membership>, whole: bool) {
+    pub(super) fn refresh_groups(&mut self, response: Option<&Membership>, first_snapshot: bool) {
         if self.groups.blocked {
             return;
         }
@@ -302,7 +320,7 @@ impl Board {
             .as_ref()
             .filter(|_| self.is_up_to_date()))
         {
-            if whole
+            if first_snapshot
                 && (remote.revision < next.remote.revision
                     || remote.ack(next.replica) < next.remote.ack(next.replica))
             {
@@ -425,12 +443,22 @@ impl Board {
                 board.groups.sending = None;
                 match result {
                     Ok(remote) if remote.ack(token.0) >= token.1 => {
+                        board.groups.failure_reported = false;
                         board.refresh_groups(Some(&remote), false)
                     }
                     Err(ClientError::Refused {
                         code: ErrorCode::Failed,
                         ..
-                    }) => board.groups.retry = true,
+                    }) => {
+                        if !board.groups.failure_reported {
+                            board.notice(Notice::Problem(Problem::once(
+                                "Couldn't sync chat groups",
+                                "Edits are saved on this device. The app will try again.",
+                            )));
+                            board.groups.failure_reported = true;
+                        }
+                        board.groups.retry = true;
+                    }
                     Err(error) if queue::isnt_decided(&error) => board.groups.retry = true,
                     other => {
                         board.groups.sending = Some(token);
