@@ -119,3 +119,66 @@ fn layout_ignores_delayed_snapshots_and_rebases_pending_edits_after_restore() {
     assert!(board.is_folded(project));
     assert_eq!(board.projected_layout().ack(board.layout.saved.replica), 1);
 }
+
+#[test]
+fn cloned_layout_replays_its_own_offline_edits_after_a_sequence_collision() {
+    let (mut original, _) = Board::new(Stores::memory());
+    let (mut copy, _) = Board::new(Stores::memory());
+    copy.layout.saved = original.layout.saved.clone();
+    let replica = original.layout.saved.replica;
+    let project = Target::Project(ProjectId::made_at(1));
+    original.set_fold(Target::Chats, true).unwrap();
+    copy.set_fold(project, true).unwrap();
+    copy.set_fold(Target::Chats, false).unwrap();
+    let request = |saved: &Saved| saved.next(&saved.remote, saved.pending.front().unwrap());
+    let offline = request(&copy.layout.saved);
+    assert!(offline.operation.is_some());
+    let bytes = serde_json::to_vec(&copy.layout.saved).unwrap();
+    copy.layout.saved = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(request(&copy.layout.saved), offline);
+
+    let mut remote = original.projected_layout().into_owned();
+    assert!(!remote.apply(&offline, std::iter::empty()));
+    copy.refresh_layout(Some(&remote), true);
+    let retry = request(&copy.layout.saved);
+    assert_ne!(retry.replica, replica);
+    assert_eq!(retry.sequence, 1);
+    assert_eq!(retry.operation, offline.operation);
+    assert_eq!(copy.layout.saved.pending.len(), 2);
+    assert!(copy.is_folded(project));
+    assert!(!copy.is_folded(Target::Chats));
+
+    assert!(remote.apply(&retry, std::iter::empty()));
+    copy.refresh_layout(Some(&remote), false);
+    assert_eq!(copy.layout.saved.pending.len(), 1);
+    let second = request(&copy.layout.saved);
+    assert_eq!(second.sequence, 2);
+    assert!(remote.apply(&second, std::iter::empty()));
+    copy.refresh_layout(Some(&remote), false);
+    assert!(copy.layout.saved.pending.is_empty());
+    assert!(remote.folded(project));
+    assert!(!remote.folded(Target::Chats));
+}
+
+#[test]
+fn layout_upgrades_legacy_pending_edits_and_keeps_them_on_a_sequence_gap() {
+    let (mut board, _) = Board::new(Stores::memory());
+    let replica = board.layout.saved.replica;
+    let edit = Edit::Fold {
+        target: Target::Chats,
+        folded: true,
+    };
+    let mut wire = serde_json::json!(board.layout.saved);
+    wire["pending"] = serde_json::json!([edit, edit]);
+    board.layout.saved = serde_json::from_value(wire).unwrap();
+    board.refresh_layout(None, false);
+    let pending = board.layout.saved.pending.clone();
+    assert!(pending[0].operation.is_some());
+    assert_ne!(pending[0].operation, pending[1].operation);
+
+    let remote = board.projected_layout().into_owned();
+    assert_eq!(remote.ack(replica), 2);
+    board.refresh_layout(Some(&remote), false);
+    assert_ne!(board.layout.saved.replica, replica);
+    assert_eq!(board.layout.saved.pending, pending);
+}

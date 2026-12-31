@@ -12,6 +12,7 @@ fn imports_respect_explicit_unfolds_and_the_first_order() {
         assert!(layout.apply(
             &EditLayout {
                 replica,
+                operation: None,
                 sequence,
                 edit
             },
@@ -84,6 +85,7 @@ fn moves_use_the_latest_order_and_consume_missing_anchors() {
             assert!(layout.apply(
                 &EditLayout {
                     replica,
+                    operation: None,
                     sequence,
                     edit
                 },
@@ -125,4 +127,38 @@ fn layout_news_keeps_the_existing_tag_and_tolerates_unknown_layouts() {
     index.apply(serde_json::from_value(wire).unwrap());
     assert_eq!(index.layout, Some(Layout::default()));
     assert_eq!(index.chat_groups.unwrap().revision, 3);
+}
+
+#[test]
+fn layout_receipts_survive_restart_and_legacy_requests_replace_them() {
+    let replica = DeviceId::made_at(1);
+    let operation = EditId::made_at(1);
+    let mut layout = Layout::default();
+    let mut asked = EditLayout {
+        replica,
+        sequence: 1,
+        operation: Some(operation),
+        edit: Edit::Fold {
+            target: Target::Chats,
+            folded: true,
+        },
+    };
+    assert!(layout.apply(&asked, std::iter::empty()));
+    let mut wire = json!(layout);
+    let mut restored: Layout = serde_json::from_value(wire.clone()).unwrap();
+    assert!(restored.matches_receipt(replica, Some(operation)));
+    assert!(!restored.matches_receipt(replica, Some(EditId::made_at(2))));
+
+    wire.as_object_mut().unwrap().remove("receipts");
+    let older: Layout = serde_json::from_value(wire).unwrap();
+    assert_eq!(older.ack(replica), 1);
+    assert!(older.matches_receipt(replica, Some(operation)));
+
+    asked.sequence = 2;
+    let mut wire = json!(asked);
+    wire.as_object_mut().unwrap().remove("operation");
+    let legacy = serde_json::from_value(wire).unwrap();
+    assert!(restored.apply(&legacy, std::iter::empty()));
+    assert!(!restored.matches_receipt(replica, Some(operation)));
+    assert!(restored.matches_receipt(replica, None));
 }

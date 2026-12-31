@@ -2,7 +2,7 @@
 mod tests;
 
 use super::endpoint::endpoint;
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::id::{DeviceId, EditId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +13,8 @@ pub struct Layout {
     folded: BTreeSet<Target>,
     unfolded: BTreeSet<Target>,
     accepted: BTreeMap<DeviceId, u64>,
+    #[serde(default)]
+    receipts: BTreeMap<DeviceId, Option<EditId>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -28,6 +30,8 @@ pub enum Target {
 pub struct EditLayout {
     pub replica: DeviceId,
     pub sequence: u64,
+    #[serde(default)]
+    pub operation: Option<EditId>,
     pub edit: Edit,
 }
 
@@ -58,6 +62,12 @@ impl Layout {
         self.accepted.get(&replica).copied().unwrap_or_default()
     }
 
+    pub fn matches_receipt(&self, replica: DeviceId, operation: Option<EditId>) -> bool {
+        self.receipts
+            .get(&replica)
+            .is_none_or(|id| *id == operation)
+    }
+
     pub fn folded(&self, target: Target) -> bool {
         self.folded.contains(&target)
     }
@@ -67,6 +77,7 @@ impl Layout {
             return false;
         }
         self.accepted.insert(asked.replica, asked.sequence);
+        self.receipts.insert(asked.replica, asked.operation);
         self.revision += 1;
         match &asked.edit {
             Edit::Import { folded, order } => {

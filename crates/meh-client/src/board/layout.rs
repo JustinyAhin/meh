@@ -10,7 +10,7 @@ use meh_link::api::{
     Index,
     layout::{Edit, EditLayout, Layout, Target},
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::id::{DeviceId, EditId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -24,8 +24,25 @@ use std::{
 pub(super) struct Saved {
     replica: DeviceId,
     remote: Layout,
-    pending: VecDeque<Edit>,
+    pending: VecDeque<Pending>,
     unresolved: BTreeSet<ProjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Pending {
+    #[serde(default)]
+    operation: Option<EditId>,
+    #[serde(flatten)]
+    edit: Edit,
+}
+
+impl From<Edit> for Pending {
+    fn from(edit: Edit) -> Self {
+        Self {
+            operation: Some(EditId::made_at(now_ms())),
+            edit,
+        }
+    }
 }
 
 impl Default for Saved {
@@ -55,15 +72,17 @@ impl Saved {
         if !folded.is_empty() || !order.is_empty() {
             folded.sort_unstable();
             folded.dedup();
-            self.pending.push_back(Edit::Import { folded, order });
+            self.pending
+                .push_back(Edit::Import { folded, order }.into());
         }
     }
 
-    fn next(&self, remote: &Layout, edit: Edit) -> EditLayout {
+    fn next(&self, remote: &Layout, pending: &Pending) -> EditLayout {
         EditLayout {
             replica: self.replica,
             sequence: remote.ack(self.replica) + 1,
-            edit,
+            operation: pending.operation,
+            edit: pending.edit.clone(),
         }
     }
 
@@ -75,9 +94,17 @@ impl Saved {
                 return;
             }
             self.replica = DeviceId::made_at(now_ms());
-        } else {
-            self.pending
-                .drain(..self.pending.len().min((acknowledged - previous) as usize));
+        } else if acknowledged > previous {
+            if acknowledged == previous + 1
+                && self
+                    .pending
+                    .front()
+                    .is_some_and(|pending| remote.matches_receipt(self.replica, pending.operation))
+            {
+                self.pending.pop_front();
+            } else {
+                self.replica = DeviceId::made_at(now_ms());
+            }
         }
         self.remote = remote.clone();
     }
@@ -153,7 +180,7 @@ impl Board {
         let saved = &self.layout.saved;
         let mut layout = Cow::Borrowed(&saved.remote);
         for edit in &saved.pending {
-            let request = saved.next(&layout, edit.clone());
+            let request = saved.next(&layout, edit);
             layout.to_mut().apply(
                 &request,
                 self.index.state.real_projects().map(|(&id, _)| id),
@@ -206,7 +233,7 @@ impl Board {
 
     fn edit_layout(&mut self, edit: Edit) -> io::Result<()> {
         let mut next = self.layout.saved.clone();
-        next.pending.push_back(edit);
+        next.pending.push_back(edit.into());
         self.layout.keep(next)?;
         self.show_groups();
         self.send_layout();
@@ -225,6 +252,11 @@ impl Board {
             if next.replica != self.layout.saved.replica {
                 self.layout.reconnect();
             }
+        }
+        for pending in &mut next.pending {
+            pending
+                .operation
+                .get_or_insert_with(|| EditId::made_at(now_ms()));
         }
         next.import(&self.index, vec![], vec![]);
         if next == self.layout.saved {
@@ -247,7 +279,7 @@ impl Board {
         }
         let saved = &self.layout.saved;
         if let Some(edit) = saved.pending.front() {
-            let asked = saved.next(&saved.remote, edit.clone());
+            let asked = saved.next(&saved.remote, edit);
             let token = (asked.replica, asked.sequence);
             Layouts::send(self, asked, token);
         }

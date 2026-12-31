@@ -228,6 +228,7 @@ async fn layout_and_membership_share_news_but_keep_independent_sequences() {
             caller(gateway),
             EditLayout {
                 replica,
+                operation: None,
                 sequence,
                 edit,
             },
@@ -308,6 +309,7 @@ async fn unreadable_layout_survives_membership_edits_and_rejects_replacement() {
     let replica = DeviceId::made_at(1);
     let asked = EditLayout {
         replica,
+        operation: None,
         sequence: 1,
         edit: Change::Fold {
             target: Target::Chats,
