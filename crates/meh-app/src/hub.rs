@@ -534,6 +534,20 @@ impl Hub {
                 error.to_string(),
             ));
         }
+        if self.crowd.is_none() {
+            let legacy = meh_client::sidebar::Showing {
+                project_order: self.prefs.project_order.clone(),
+                folded: self.prefs.window.folded.clone(),
+                folded_threads: self.prefs.window.folded_threads.clone(),
+                ..Default::default()
+            };
+            if let Err(error) = self.board.load_layout(&self.folder.0, &legacy, false) {
+                self.untold.push_back(Problem::once(
+                    "Couldn't load sidebar layout",
+                    error.to_string(),
+                ));
+            }
+        }
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
                 if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {

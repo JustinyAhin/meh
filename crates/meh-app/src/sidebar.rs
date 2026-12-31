@@ -22,6 +22,7 @@ use meh_client::{
     sidebar::{self, Group, Marks, Page, Row, Section},
     skills, words,
 };
+use meh_link::api::layout::Target;
 use meh_link::api::threads::{ArchiveThread, DeleteThread, PinThread, RenameThread, RestoreThread};
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -156,14 +157,15 @@ impl Shell {
 
     pub fn listed(&mut self, cx: &App) -> Vec<Section> {
         let hub = self.hub.read(cx);
-        self.showing.open = self.at.thread();
-        self.showing.unsent = hub.not_sent();
-        self.showing
-            .project_order
-            .clone_from(&hub.prefs.project_order);
+        let mut showing = sidebar::Showing {
+            open: self.at.thread(),
+            unsent: hub.not_sent(),
+            ..Default::default()
+        };
+        hub.board.apply_layout(&mut showing);
         let sections = sidebar::grouped_sections(
             &hub.index,
-            &self.showing,
+            &showing,
             |thread| hub.copies.sent_ms(thread),
             &hub.chat_groups,
         );
@@ -180,7 +182,7 @@ impl Shell {
         sections
     }
 
-    fn change_groups(
+    fn change_sidebar(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut meh_client::board::Board) -> std::io::Result<()>,
@@ -191,9 +193,8 @@ impl Shell {
             Ok::<_, std::io::Error>(())
         });
         if let Err(error) = result {
-            self.failed("Couldn't save chat groups", &error.to_string(), cx);
+            self.failed("Couldn't save sidebar changes", &error.to_string(), cx);
         }
-        self.chat_selection.clear();
         cx.notify();
     }
 
@@ -216,7 +217,8 @@ impl Shell {
                 .chat_groups
                 .can_group(target, &dragged.chats)
         {
-            self.change_groups(cx, |board| board.group_chats(target, &dragged.chats));
+            self.chat_selection.clear();
+            self.change_sidebar(cx, |board| board.group_chats(target, &dragged.chats));
         }
     }
 
@@ -400,13 +402,9 @@ impl Shell {
                         }
                     })
                     .on_drop(cx.listener(move |shell, dragged: &DraggedProject, _, cx| {
-                        if shell
-                            .showing
-                            .move_project(&shell.hub.read(cx).index, dragged.id, target)
-                        {
-                            let order = shell.showing.project_order.clone();
-                            shell.hub.update(cx, |hub, cx| {
-                                hub.remember(cx, |prefs| prefs.project_order = order);
+                        if dragged.id != target {
+                            shell.change_sidebar(cx, |board| {
+                                board.move_project(dragged.id, target, dragged.position < position)
                             });
                         }
                     }))
@@ -521,7 +519,9 @@ impl Shell {
                             cx.new(|_| DragLabel(title.clone().into()))
                         })
                     })
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.fold(shown_in, cx))),
+                    .on_click(
+                        cx.listener(move |shell, _, _, cx| shell.fold(shown_in, !is_folded, cx)),
+                    ),
             )
             .child(
                 div()
@@ -545,30 +545,13 @@ impl Shell {
             )
     }
 
-    fn fold(&mut self, group: Group, cx: &mut Context<Self>) {
-        let its: Vec<_> = match group {
-            Group::Chats => self.hub.read(cx).index.state.chats().collect(),
-            _ => group.project().into_iter().collect(),
+    fn fold(&mut self, group: Group, folded: bool, cx: &mut Context<Self>) {
+        let target = match group {
+            Group::Chats => Target::Chats,
+            Group::Project(id) => Target::Project(id),
+            Group::Pinned => return,
         };
-        let folded = &mut self.showing.folded;
-        let is_folded = its.iter().any(|id| folded.contains(id));
-        for id in its {
-            match is_folded {
-                true => folded.remove(&id),
-                false => folded.insert(id),
-            };
-        }
-        let folded = folded.clone();
-        self.keep(cx, |kept| kept.folded = folded);
-    }
-
-    fn fold_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        let folded = &mut self.showing.folded_threads;
-        if !folded.remove(&thread) {
-            folded.insert(thread);
-        }
-        let folded = folded.clone();
-        self.keep(cx, |kept| kept.folded_threads = folded);
+        self.change_sidebar(cx, |board| board.set_fold(target, folded));
     }
 
     fn render_row(&self, row: Row, is_pin: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -599,7 +582,8 @@ impl Shell {
                 .child(arrow(folded, &look))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
-                    shell.change_groups(cx, |board| board.toggle_group(thread));
+                    shell
+                        .change_sidebar(cx, |board| board.set_fold(Target::Group(thread), !folded));
                 }))
         });
         let group = SharedString::from(format!("row-{key}"));
@@ -766,7 +750,9 @@ impl Shell {
                         };
                         if folds {
                             cx.stop_propagation();
-                            shell.fold_thread(thread, cx);
+                            shell.change_sidebar(cx, |board| {
+                                board.set_fold(Target::Thread(thread), !is_folded)
+                            });
                         }
                     },
                 ))
@@ -844,7 +830,8 @@ impl Shell {
     fn render_arrow(&self, row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
         let thread = row.thread;
-        let does = if row.is_folded { "Unfold" } else { "Fold" };
+        let is_folded = row.is_folded;
+        let does = if is_folded { "Unfold" } else { "Fold" };
         div()
             .id(SharedString::from(format!("fold-{thread}")))
             .role(Role::Button)
@@ -864,7 +851,9 @@ impl Shell {
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                shell.fold_thread(thread, cx);
+                shell.change_sidebar(cx, |board| {
+                    board.set_fold(Target::Thread(thread), !is_folded)
+                });
             }))
     }
 
@@ -958,7 +947,8 @@ impl Shell {
             lines.insert(
                 1,
                 Line::new("Ungroup", move |shell, _, cx| {
-                    shell.change_groups(cx, |board| board.ungroup_chat(thread));
+                    shell.chat_selection.clear();
+                    shell.change_sidebar(cx, |board| board.ungroup_chat(thread));
                 }),
             );
         }

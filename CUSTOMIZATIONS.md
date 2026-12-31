@@ -18,7 +18,9 @@ On desktop, drag a project header onto another project to move the entire sectio
 
 ![On Mac, dragging acme-web above calc moves all three threads with it. The pinned thread stays at the top.](docs/customizations/desktop-reorder.png)
 
-Each device remembers collapsed sections and chat groups across restarts. Each desktop also remembers its own project order.
+Update the gateway and each app to share project order and collapsed sections across paired devices. Collapsing or expanding a project, **Chats**, a chat group or a thread with subthreads changes it everywhere. Each device keeps its own open thread. Selecting chats temporarily reveals the list on that device.
+
+The gateway keeps the first saved project order it receives and imports existing folds where no one has made a choice yet. With an older gateway or while offline, the app saves changes locally across restarts. When it reconnects to an updated gateway, changes take effect in the order the gateway receives them.
 
 <details>
 <summary>Retake the sidebar screenshots</summary>
@@ -45,7 +47,7 @@ On Mac, Command-click individual chats or Shift-click a range, then drag the sel
 
 ![On iPhone, select Release notes and Launch plan, then tap Next (2). Choosing Launch plan as the main chat puts Release notes under it.](docs/customizations/iphone-group.png)
 
-Update the gateway and each app to sync group membership and child order across paired devices. Each app imports its existing groups as the chats become available. If two devices had grouped a chat differently, the first group the gateway accepts keeps it. Offline edits stay on the device through restarts and sync on reconnect. The gateway applies moves in the order it receives them. An ungroup action removes only the memberships that device saw. With an older gateway, edits stay local until the gateway update. Each device keeps its own collapse and sidebar preferences.
+Update the gateway and each app to sync group membership and child order across paired devices. Each app imports its existing groups as the chats become available. If two devices had grouped a chat differently, the first group the gateway accepts keeps it. Offline edits stay on the device through restarts and sync on reconnect. The gateway applies moves in the order it receives them. An ungroup action removes only the memberships that device saw. With an older gateway, edits stay local until the gateway update.
 
 Groups are flat. They organize existing chats without changing history, permissions, agent context or actual subthread relationships. The newest user send in any eligible member sets the position of the group. The main chat stays first and the children keep their order. If a child chat is open when you collapse its group, that chat stays visible.
 

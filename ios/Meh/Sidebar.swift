@@ -234,7 +234,7 @@ struct Sidebar: View {
         return VStack(alignment: .leading, spacing: Size.betweenThreads) {
             if let project = section.project, let folded = section.folded {
                 Button {
-                    gateway.tell(["ask": "fold_project", "project": project])
+                    gateway.tell(["ask": "fold_project", "project": project, "chats": section.draggable == false, "folded": !folded])
                 } label: {
                     HStack(spacing: 6) {
                         Icon(name: folded ? "chevron-right" : "chevron-down", size: 14)
@@ -263,7 +263,7 @@ struct Sidebar: View {
                 RowView(row: row, selectChat: { selection = [row.thread] }, isPin: isPinned && row.depth == 0, isOpen: place == .thread(row.thread)) {
                     go(.thread(row.thread))
                 } fold: {
-                    gateway.tell(["ask": "fold", "thread": row.thread])
+                    gateway.tell(["ask": "fold", "thread": row.thread, "folded": !row.folded])
                 }
             }
         }
@@ -702,7 +702,7 @@ private struct RowView: View {
         .overlay(alignment: .leading) {
             if let folded = row.groupFolded {
                 Button {
-                    gateway.tell(["ask": "toggle_group", "thread": row.thread])
+                    gateway.tell(["ask": "toggle_group", "thread": row.thread, "folded": !folded])
                 } label: {
                     Icon(name: folded ? "chevron-right" : "chevron-down", size: 14)
                         .foregroundStyle(look.quiet)

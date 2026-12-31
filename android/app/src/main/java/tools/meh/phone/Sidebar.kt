@@ -136,7 +136,10 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                 item {
                     if (pins) Spacer(Modifier.height(Size.abovePins))
                     else SectionHeading(section) {
-                        gateway.ask("fold_project", "project" to section.str("project"))
+                        gateway.ask(
+                            "fold_project", "project" to section.str("project"),
+                            "chats" to !section.bool("draggable"), "folded" to !section.bool("folded")
+                        )
                     }
                 }
                 if (typed.isEmpty()) {
@@ -314,7 +317,9 @@ private fun ThreadRow(
                     style = if (bold) Type.threadTitle.copy(fontWeight = FontWeight.SemiBold) else Type.threadTitle,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                if (row.bool("can_fold")) FoldButton(row) { gateway.ask("fold", "thread" to row.str("thread")) }
+                if (row.bool("can_fold")) FoldButton(row) {
+                    gateway.ask("fold", "thread" to row.str("thread"), "folded" to !row.bool("folded"))
+                }
             }
             Beside(row.str("beside"))
             if (row.str("detail").isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -334,7 +339,7 @@ private fun ThreadRow(
             val folded = row.bool("group_folded")
             IconButton(if (folded) "chevron-right" else "chevron-down",
                 (if (folded) "Expand " else "Collapse ") + row.str("title")) {
-                gateway.ask("toggle_group", "thread" to row.str("thread"))
+                gateway.ask("toggle_group", "thread" to row.str("thread"), "folded" to !folded)
             }
         }
         ThreadMenu(gateway, acts, row, menu, selectChat) { menu = false }

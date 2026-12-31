@@ -50,7 +50,7 @@ use meh_client::{
     notes,
     pleasantries::{Moment, say},
     said,
-    sidebar::{self, Page, Showing, Way},
+    sidebar::{self, Page, Way},
     skills,
     tabs::local_port,
     to_thread::ToThread,
@@ -218,7 +218,6 @@ pub struct Shell {
     pub fields: Fields,
     pub dragged_thread: Option<WeakEntity<crate::sidebar::DragLabel>>,
     pub chat_selection: crate::sidebar::ChatSelection,
-    pub showing: Showing,
     pub kept: prefs::Window,
     pub opened_while_narrow: bool,
     pub focus: FocusHandle,
@@ -480,11 +479,6 @@ impl Shell {
             fields: Fields::default(),
             dragged_thread: None,
             chat_selection: Default::default(),
-            showing: Showing {
-                folded: kept.folded.clone(),
-                folded_threads: kept.folded_threads.clone(),
-                ..Showing::default()
-            },
             kept,
             opened_while_narrow: false,
             focus: cx.focus_handle(),

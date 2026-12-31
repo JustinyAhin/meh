@@ -265,3 +265,43 @@ async fn chat_groups_keep_an_older_apps_reordered_children() {
     a.sent().await;
     assert_eq!(a.board.groups.saved.remote.groups[&main], [other, child]);
 }
+
+#[tokio::test]
+async fn a_phone_move_and_offline_desktop_folds_survive_reconnection() {
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let (mac, phone) = (Folder::new(), Folder::new());
+    let mut desktop = App::open(&mock, &mac);
+    let mut mobile = App::open(&mock, &phone);
+    desktop.news().await;
+    mobile.news().await;
+    let projects: Vec<_> = desktop
+        .board
+        .index
+        .state
+        .real_projects()
+        .map(|(&id, _)| id)
+        .collect();
+    let (first, second) = (projects[0], projects[1]);
+    desktop.board.is_cut_off();
+    desktop
+        .board
+        .set_fold(Target::Project(first), true)
+        .unwrap();
+    desktop.board.set_fold(Target::Chats, true).unwrap();
+    drop(desktop);
+    mobile.board.move_project(second, first, false).unwrap();
+    mobile.sent().await;
+    mobile.news().await;
+    let mut desktop = App::open(&mock, &mac);
+    desktop.news().await;
+    desktop.sent().await;
+    mobile.news().await;
+    mobile.news().await;
+    for app in [&desktop, &mobile] {
+        let mut showing = Showing::default();
+        app.board.apply_layout(&mut showing);
+        assert_eq!(&showing.project_order[..2], &[second, first]);
+        assert!(showing.folded.contains(&first));
+        assert!(app.board.is_folded(Target::Chats));
+    }
+}
