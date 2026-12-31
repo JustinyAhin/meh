@@ -132,7 +132,7 @@ impl Shown {
 fn sentrys() -> BTreeMap<&'static str, Value> {
     let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/sentry/test/main.ts");
     let test = fs::read_to_string(test).expect("its test has the samples");
-    let kit = Kit::of(&meh_bundle::package(SENTRY), &test).expect("it can be drawn");
+    let package = meh_bundle::package(SENTRY);
     let there = json!({});
     let states = [
         ("all", &there, json!([])),
@@ -147,6 +147,7 @@ fn sentrys() -> BTreeMap<&'static str, Value> {
         ("nobody", &json!({"user_id": null}), json!([])),
     ];
     let draws = |(name, but, steps)| {
+        let kit = Kit::of(&package, &test).expect("it can be drawn");
         let drawn = kit.sample(Part::Page, but, &steps);
         (name, drawn.expect(name).data)
     };
