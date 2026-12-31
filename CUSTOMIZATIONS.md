@@ -4,6 +4,31 @@ Use [`justin`](https://github.com/JustinyAhin/meh/tree/justin) for the customize
 
 The first baseline is [upstream v0.4.0](https://github.com/dcramer/meh/releases/tag/v0.4.0) plus [the fork changes through 96e9bf7e0](https://github.com/JustinyAhin/meh/compare/89d9d017821db5072d2b465ea4648b15324ef04f...96e9bf7e0fcc28de7e7bc8016e1949519053a1f3). The baseline includes Mac, iOS and Android source. Android still needs a build and device check.
 
+## Organize the sidebar
+
+On iPhone, iPad and Android, tap a project name to collapse its section. Tap again to expand it. The open thread stays visible. A dot on the header shows when a hidden thread needs your attention.
+
+![On iPhone, collapsing acme-web keeps the open thread visible and moves the amber attention dot to the project header.](docs/customizations/iphone-project.png)
+
+Tap **Chats** to hide the whole list except for the open chat. To hide just the chats under one main chat, tap the chevron beside that chat. Expanding **Chats** preserves which groups you collapsed.
+
+![On iPhone, Launch plan expands to show Release notes. Collapsing that group leaves Design review visible. Collapsing Chats leaves only the open chat, Launch plan.](docs/customizations/iphone-chats.png)
+
+On desktop, drag a project header onto another project to move the entire section. The line shows where it will land. Click the header to collapse or expand it. Pinned threads stay at the top and Chats stays below the projects.
+
+![On Mac, dragging acme-web above calc moves all three threads with it. The pinned thread stays at the top.](docs/customizations/desktop-reorder.png)
+
+Each device remembers collapsed sections and chat groups across restarts. Each desktop also remembers its own project order.
+
+<details>
+<summary>Retake the sidebar screenshots</summary>
+
+For the iPhone captures, run `mise ios uitest LayoutTests/testAProjectFoldsAcrossItsHeadingAndKeepsWhatIsOpen ThreadTests/testFoldingChatsKeepsTheOpenChatAndThePickerCanStillSeeOthers ThreadTests/testGroupChatsAndChooseMain`. The screenshots are in `target/ios-uitest/shots`.
+
+For the desktop sequence, open a debug build with `--mock --instant --size 980x730`. Capture the sidebar while hovering over **acme-web**, while dragging its header over **calc**, and after dropping it.
+
+</details>
+
 ## Chats order
 
 Keep Chats as a separate sidebar section. Sort ordinary chats newest first by the latest message sent by a person from a device. A new chat starts at its creation time. A send on another paired device counts when its history reaches the client.
@@ -16,7 +41,7 @@ The [send cache](crates/meh-client/src/copies/sends.rs) tracks user messages wit
 
 On Mac, Command-click individual chats or Shift-click a range, then drag the selection onto the main chat. On a phone, long press a chat, choose **Group chats**, select the chats, tap **Next** and choose the main chat. The main chat remains clickable. Use its chevron to collapse or expand, and the context menu to ungroup.
 
-Groups are flat and local to the device. They organize existing chats without changing history, permissions, agent context or actual subthread relationships. The newest user send in any eligible member sets the position of the group. The main chat stays first and the children keep their order. A selected child can remain visible while collapsed.
+Groups are flat and local to the device. They organize existing chats without changing history, permissions, agent context or actual subthread relationships. The newest user send in any eligible member sets the position of the group. The main chat stays first and the children keep their order. If a child chat is open when you collapse its group, that chat stays visible.
 
 **Check** Group B and C under A. Send in C and verify the group rises together. Collapse and restart. Check the fold state, keyboard navigation and the visible selection. Pin or archive a member and confirm it disappears from the group without duplicate rows. Ungroup and confirm each chat is still accessible. Reject cycles and nested groups. See [group rules](crates/meh-client/src/sidebar/chat_groups.rs), [Mac selection](crates/meh-app/src/sidebar/selection.rs) and [phone tests](crates/meh-phone/src/phone/tests.rs).
 
