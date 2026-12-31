@@ -532,7 +532,7 @@ mod tests {
                 &board(index),
                 DeviceId::made_at(9),
                 (
-                    sidebar::sections(&index, &showing),
+                    sidebar::sections(index, &showing),
                     &sidebar::ChatGroups::default(),
                 ),
                 None,
@@ -717,7 +717,7 @@ mod tests {
                 &board(index),
                 own,
                 (
-                    sidebar::sections(&index, &showing),
+                    sidebar::sections(index, &showing),
                     &sidebar::ChatGroups::default(),
                 ),
                 None,
