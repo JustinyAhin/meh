@@ -36,6 +36,7 @@ pub enum Platform {
 pub struct Host {
     pub platform: Platform,
     pub runs_pages: bool,
+    pub can_quote: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -188,6 +189,9 @@ pub enum Tells<'a> {
     },
     Latest,
     CopyMessage,
+    QuoteMessage {
+        selection: bool,
+    },
     Dismiss,
     SecretTold {
         request: SecretRequestId,

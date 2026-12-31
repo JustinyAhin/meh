@@ -937,6 +937,7 @@ impl Board {
     }
 
     pub fn starts_over(&mut self) {
+        self.drafts.quotes.clear();
         self.index.start_over();
         self.heard_ms = 0;
         self.beside.start_over();
@@ -982,6 +983,14 @@ impl Board {
         self.lets_drafts_go();
         self.queue.flush();
         self.local.flush();
+    }
+
+    pub fn set_quote(&mut self, thread: ThreadId, quote: Option<crate::conversation::Quote>) {
+        if let Some(quote) = quote {
+            self.drafts.quotes.insert(thread, quote);
+        } else {
+            self.drafts.quotes.remove(&thread);
+        }
     }
 
     pub fn drafts(&self) -> &Drafts {

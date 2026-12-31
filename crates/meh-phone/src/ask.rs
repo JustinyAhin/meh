@@ -133,6 +133,12 @@ pub enum Ask {
         of: Option<PageOf>,
     },
     CopyMessage,
+    QuoteMessage {
+        selection: bool,
+    },
+    CancelQuote {
+        thread: ThreadId,
+    },
     Dismiss,
     OpenLink {
         url: String,
@@ -467,6 +473,8 @@ impl Ask {
             | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
+            | Self::QuoteMessage { .. }
+            | Self::CancelQuote { .. }
             | Self::Dismiss
             | Self::Watch { .. }
             | Self::UseScreen { .. }

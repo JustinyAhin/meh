@@ -2,6 +2,21 @@ import { el, icon } from "./dom.ts";
 import type { Send } from "./markdown-view.ts";
 import { type MessageView, messageAt } from "./message-view.ts";
 import { open } from "./motion.ts";
+import type { Host } from "./proto.ts";
+
+type Excerpt = { message: MessageView; text: string };
+
+function excerpt(): Excerpt | null {
+  const selection = getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  const node = range.commonAncestorContainer;
+  const at = node instanceof Element ? node : node.parentElement;
+  const message = messageAt(at);
+  if (!message?.said || !at?.closest(".words")) return null;
+  const text = selection.toString();
+  return text.trim() ? { message, text } : null;
+}
 
 const HAS_ITS_OWN_MENU = "a, img, input, textarea";
 const COPIED_MS = 700;
@@ -11,19 +26,51 @@ export class MessageMenu {
   readonly el = el("div", { class: "menu", hidden: true });
   #send: Send;
   #changed: () => void;
-  #hasMouse: () => boolean;
+  #host: () => Host;
   #hadSelection = false;
+  #selected: Excerpt | null = null;
+  #swipe: { message: MessageView; x: number; y: number } | null = null;
   #closing: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(send: Send, changed: () => void, hasMouse: () => boolean) {
+  constructor(send: Send, changed: () => void, host: () => Host) {
     this.#send = send;
-    this.#hasMouse = hasMouse;
+    this.#host = host;
     this.#changed = changed;
     this.el.setAttribute("role", "menu");
     document.addEventListener("pointerdown", ({ target }) => {
+      if (this.el.contains(target as Node)) return;
       this.#hadSelection = !getSelection()?.isCollapsed;
-      if (!this.el.contains(target as Node)) this.close();
+      this.#selected = this.#hadSelection && this.#host().canQuote ? excerpt() : null;
+      this.close();
     }, { capture: true, passive: true });
+    document.addEventListener("selectionchange", () => {
+      if (this.#host().platform === "mobile" && this.#host().canQuote && !getSelection()?.isCollapsed) this.#selected = excerpt();
+    });
+    document.addEventListener("pointerup", (event) => {
+      if (!this.#host().canQuote || this.#host().platform === "mobile" || event.button !== 0 || this.el.contains(event.target as Node)) return;
+      const selected = excerpt();
+      if (selected) this.#show(selected.message, event.clientX, event.clientY, selected.text);
+    });
+    document.addEventListener("touchstart", (event) => {
+      this.#swipe = null;
+      const at = event.target as Element;
+      if (!this.#host().canQuote || this.#host().platform !== "mobile" || event.touches.length !== 1 || !getSelection()?.isCollapsed ||
+        at.closest(HAS_ITS_OWN_MENU + ", button, pre, .wide")) return;
+      const touch = event.touches[0]!;
+      const message = messageAt(at);
+      if (message?.said && touch.clientX > 24) this.#swipe = { message, x: touch.clientX, y: touch.clientY };
+    }, { passive: true });
+    document.addEventListener("touchmove", (event) => {
+      if (this.#swipe && Math.abs(event.touches[0]!.clientY - this.#swipe.y) > 36) this.#swipe = null;
+    }, { passive: true });
+    document.addEventListener("touchcancel", () => { this.#swipe = null; });
+    document.addEventListener("touchend", (event) => {
+      const swipe = this.#swipe;
+      this.#swipe = null;
+      const touch = event.changedTouches[0]!;
+      if (swipe && getSelection()?.isCollapsed && touch.clientX - swipe.x >= 64 &&
+        Math.abs(touch.clientY - swipe.y) <= 36) this.#quote(swipe.message);
+    });
     document.addEventListener("contextmenu", (event) => this.#asked(event));
     document.addEventListener("scroll", () => this.close(), { capture: true, passive: true });
     window.addEventListener("resize", () => this.close());
@@ -41,32 +88,60 @@ export class MessageMenu {
     this.#changed();
   }
 
+  reset() {
+    this.#swipe = null;
+    this.#hadSelection = false;
+    this.#selected = null;
+    this.close();
+  }
+
+  quoteSelection(selection: boolean) {
+    const selected = getSelection()?.isCollapsed ? this.#selected : excerpt();
+    if (selected) this.#quote(selected.message, selection ? selected.text : undefined);
+  }
+
+  #quote(message: MessageView, text?: string) {
+    this.#send({ call: "quote", yours: message.el.classList.contains("you"), selection: text !== undefined, text: text ?? message.said });
+    this.reset();
+    getSelection()?.removeAllRanges();
+  }
+
   #asked(event: MouseEvent) {
     const at = event.target as Element;
     if (this.el.contains(at)) return event.preventDefault();
+    if (this.#host().platform === "mobile" && this.#host().canQuote) return;
+    const selected = this.#selected;
+    if (selected && selected.message === messageAt(at)) {
+      event.preventDefault();
+      return this.#show(selected.message, event.clientX, event.clientY, selected.text);
+    }
     if (this.#hadSelection || at.closest(HAS_ITS_OWN_MENU)) return;
     const message = messageAt(at);
-    if (message?.said || this.#hasMouse()) event.preventDefault();
+    if (message?.said || this.#host().platform !== "mobile") event.preventDefault();
     if (!message?.said) return this.close();
     getSelection()?.removeAllRanges();
     this.#show(message, event.clientX, event.clientY);
   }
 
-  #show(message: MessageView, x: number, y: number) {
-    const copy = el("button", { onclick: () => this.#copy(message, copy) }, icon("copy"), "Copy message");
+  #show(message: MessageView, x: number, y: number, text?: string) {
+    const reply = el("button", { onclick: () => this.#quote(message, text) }, icon("reply"), "Reply");
+    reply.setAttribute("role", "menuitem");
+    const copy = el("button", { onclick: () => this.#copy(text ?? message.said, copy) }, icon("copy"), text ? "Copy" : "Copy message");
     copy.setAttribute("role", "menuitem");
-    this.el.replaceChildren(copy, el("div", { class: "when" }, message.when));
+    this.el.replaceChildren(copy);
+    if (this.#host().canQuote) this.el.append(reply);
+    if (!text) this.el.append(el("div", { class: "when" }, message.when));
     this.el.hidden = false;
     const { offsetWidth, offsetHeight } = this.el;
     this.el.style.left = `${Math.max(FROM_THE_EDGE, Math.min(x, innerWidth - offsetWidth - FROM_THE_EDGE))}px`;
     this.el.style.top = `${Math.max(FROM_THE_EDGE, Math.min(y, innerHeight - offsetHeight - FROM_THE_EDGE))}px`;
     open(this.el);
-    copy.focus({ preventScroll: true });
+    if (!text) copy.focus({ preventScroll: true });
     this.#changed();
   }
 
-  #copy(message: MessageView, button: HTMLButtonElement) {
-    this.#send({ call: "copy", text: message.said });
+  #copy(text: string, button: HTMLButtonElement) {
+    this.#send({ call: "copy", text });
     button.replaceChildren(icon("done"), "Copied");
     clearTimeout(this.#closing);
     this.#closing = setTimeout(() => this.close(), COPIED_MS);

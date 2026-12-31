@@ -135,8 +135,40 @@ pub enum Waiting {
     Crashed,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quote {
+    pub yours: bool,
+    pub selection: bool,
+    pub text: String,
+}
+
+impl Quote {
+    pub fn label(&self) -> &'static str {
+        match (self.yours, self.selection) {
+            (true, true) => "You · Selection",
+            (true, false) => "You · Full message",
+            (false, true) => "Agent · Selection",
+            (false, false) => "Agent · Full message",
+        }
+    }
+
+    pub fn with_reply(&self, text: &str) -> String {
+        use std::fmt::Write;
+
+        let author = if self.yours { "user" } else { "agent" };
+        let mut message = format!("Replying to the {author}:\n");
+        for line in self.text.lines() {
+            writeln!(message, "> {line}").unwrap();
+        }
+        message.push('\n');
+        message.push_str(text);
+        message
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Wants {
+    Quote(ThreadId, Quote),
     Unsent(Changed),
     Answers {
         question: QuestionId,
@@ -1681,6 +1713,23 @@ impl<V: View> Conversation<V> {
             Said::SignIn => Wants::SignIn,
             Said::TurnOn => Wants::TurnOn,
             Said::ChangeLimit => Wants::ChangeLimit,
+            Said::Quote {
+                yours,
+                selection,
+                text,
+            } => {
+                if !self.own.host.can_quote || text.trim().is_empty() {
+                    return None;
+                }
+                Wants::Quote(
+                    thread,
+                    Quote {
+                        yours,
+                        selection,
+                        text,
+                    },
+                )
+            }
             Said::Copy { text } => Wants::Copy(text),
             Said::CopyBlock { block } => Wants::CopyBlock(block),
             Said::SaveBlock { block } => Wants::SaveBlock(block),
@@ -1870,6 +1919,10 @@ impl<V: View> Conversation<V> {
         }
         self.tell(&Tells::Reply { text });
         Ok(())
+    }
+
+    pub fn quote_message(&self, selection: bool) {
+        self.tell(&Tells::QuoteMessage { selection });
     }
 
     pub fn copy_message(&self) {

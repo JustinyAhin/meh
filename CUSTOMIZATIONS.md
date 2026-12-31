@@ -53,6 +53,14 @@ Follow the existing interrupt behavior. Track the new message ID even when earli
 
 **Check** Try an idle chat, a busy chat with one earlier queued message, an attachment still loading, and a question arriving during a send. On Mac, focus the empty composer and press **Control + Return** twice quickly. With eligible messages queued, expect one **Send all now** action that keeps running commands when supported. With nothing queued, expect no action. Confirm no lost or duplicated messages. See [Mac composer](crates/meh-app/src/composer.rs), [shared send logic](crates/meh-client/src/board.rs), [phone actions](crates/meh-phone/src/phone.rs), [iOS tests](ios/UITests/ThreadTests.swift) and [Android composer](android/app/src/main/java/tools/meh/phone/Composer.kt).
 
+## Replies on Mac and iOS
+
+On Mac, right-click your message or an agent response and choose **Reply**. On iOS, swipe right on the message or hold its text and choose **Reply to message**. To quote only part of a message on either platform, select the text and choose **Reply**.
+
+The preview shows who wrote the text. **×** removes the quote and keeps what you typed. Each thread keeps its own quote until you send, cancel or quit the app. The agent receives the quoted text and your reply in one message.
+
+**Check** Try a folded message and an excerpt. Switch threads and come back. Cancel a quote with a draft in place. Send a reply with an attachment, then use **Send now** with another message queued. Check that a new question stays open.
+
 ## App identity and builds
 
 Keep the teal and mint [Mac icon](crates/meh-app/icons/meh.icns) and [iPhone icons](ios/Meh/Assets.xcassets/AppIcon.appiconset). Check default, dark and tinted appearances after any asset regeneration.

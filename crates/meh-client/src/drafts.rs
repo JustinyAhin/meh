@@ -1,4 +1,4 @@
-use crate::{attached, compose};
+use crate::{attached, compose, conversation::Quote};
 use meh_proto::{
     content::Block,
     goal,
@@ -271,6 +271,7 @@ pub struct Drafts {
     shelf: Shelf,
     trouble: Option<String>,
     all: BTreeMap<Of, Draft>,
+    pub(crate) quotes: BTreeMap<ThreadId, Quote>,
 }
 
 impl Drafts {
@@ -279,6 +280,7 @@ impl Drafts {
             shelf: Shelf::memory(),
             trouble: None,
             all: BTreeMap::new(),
+            quotes: BTreeMap::new(),
         }
     }
 
@@ -336,6 +338,7 @@ impl Drafts {
         Ok(Self {
             shelf,
             trouble: None,
+            quotes: BTreeMap::new(),
             all,
         })
     }
@@ -497,6 +500,10 @@ impl Drafts {
         true
     }
 
+    pub fn quote(&self, thread: ThreadId) -> Option<&Quote> {
+        self.quotes.get(&thread)
+    }
+
     pub fn written(&self, of: &Of, text: &str, files: &[FileId]) -> Result<Written, String> {
         let text = text.trim();
         let its = self.attached(of).iter();
@@ -509,12 +516,19 @@ impl Drafts {
         if blocks.len() != files.len() {
             return Err("a file you attached isn't there any more".into());
         }
-        let said = self
-            .of(of)
-            .map_or(text.to_owned(), |draft| draft.says(text));
-        if self.is_goal(of) && goal::in_words(&said) == said {
-            return Err("say what the goal is first".into());
-        }
+        let said = if let Of::Thread(thread) = of
+            && let Some(quote) = self.quote(*thread)
+        {
+            quote.with_reply(text)
+        } else {
+            let said = self
+                .of(of)
+                .map_or(text.to_owned(), |draft| draft.says(text));
+            if self.is_goal(of) && goal::in_words(&said) == said {
+                return Err("say what the goal is first".into());
+            }
+            said
+        };
         Ok(Written {
             content: attached::with_text(blocks, &said),
             origin: self.of(of).map(|draft| Origin {
@@ -582,6 +596,7 @@ impl Drafts {
     }
 
     pub fn is_deleted(&mut self, thread: ThreadId) {
+        self.quotes.remove(&thread);
         self.forget_if(|draft| draft.of.thread() == Some(thread));
     }
 
@@ -594,6 +609,7 @@ impl Drafts {
     }
 
     pub fn forget_all(&mut self) {
+        self.quotes.clear();
         self.all.clear();
         self.shelf.starts_over();
     }

@@ -291,6 +291,7 @@ fn page(to: ToApp, copies: Copies, gates: Gates) -> (Conversation<ToApp>, Unboun
         host: Host {
             platform: Platform::Mobile,
             runs_pages: true,
+            can_quote: cfg!(target_vendor = "apple"),
         },
         frames: "meh-app://frame/".into(),
         gates,
@@ -1753,6 +1754,8 @@ impl Actor {
             }
             Ask::OpenLink { url } => self.open_link(&url),
             Ask::CopyMessage => self.page.copy_message(),
+            Ask::QuoteMessage { selection } => self.page.quote_message(selection),
+            Ask::CancelQuote { thread } => self.cancel_quote(thread),
             Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
                 immediate,
@@ -2311,6 +2314,12 @@ impl Actor {
             Wants::ChangeLimit => {
                 self.says_trouble("Change it on your computer, under Settings, then Devices");
             }
+            Wants::Quote(thread, quote) => {
+                self.tell(json!({
+                    "heard": "quote", "key": thread, "label": quote.label(), "text": quote.text
+                }));
+                self.board.set_quote(thread, Some(quote));
+            }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::CopyBlock(block) => self.copy_block(of, block),
             Wants::SaveBlock(block) => self.save_block(of, block),
@@ -2594,6 +2603,13 @@ impl Actor {
         self.reply(id, Ok(Value::Null));
     }
 
+    fn cancel_quote(&mut self, thread: ThreadId) {
+        if self.board.drafts().quote(thread).is_some() {
+            self.board.set_quote(thread, None);
+            self.tell(json!({"heard": "quote", "key": thread}));
+        }
+    }
+
     fn say(
         &mut self,
         id: Option<u64>,
@@ -2615,9 +2631,12 @@ impl Actor {
             return self.reply(id, Err("This thread needs an answer first".into()));
         }
         let of = Of::Thread(thread);
-        let is_command = self.board.drafts().would_set_a_goal(&of, text)
-            || self.offers.names_a_command(&Whose::Thread { thread }, text);
-        if files.is_empty() && asks && !is_command {
+        if self.board.drafts().quote(thread).is_none()
+            && files.is_empty()
+            && asks
+            && !self.board.drafts().would_set_a_goal(&of, text)
+            && !self.offers.names_a_command(&Whose::Thread { thread }, text)
+        {
             let replied = self.page.reply(&self.board, text);
             self.you.is_written_in(thread);
             return self.reply(id, replied.map(|()| json!({"answered": true})));
@@ -2630,6 +2649,7 @@ impl Actor {
         let Some(message) = self.page.write(&mut self.board, thread, written) else {
             return self.reply(id, Err("That thread isn't there any more".into()));
         };
+        self.cancel_quote(thread);
         if immediate {
             self.board.interrupt_for(message);
         }

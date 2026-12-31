@@ -162,6 +162,11 @@ pub enum Said {
     AskToFix {
         seq: u64,
     },
+    Quote {
+        yours: bool,
+        selection: bool,
+        text: String,
+    },
     Copy {
         text: String,
     },
@@ -311,6 +316,7 @@ impl Said {
             | Self::LeaveEdit { .. }
             | Self::ChangeLimit
             | Self::Broke { .. }
+            | Self::Quote { .. }
             | Self::Copy { .. }
             | Self::CopyBlock { .. }
             | Self::SaveBlock { .. }

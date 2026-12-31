@@ -42,6 +42,7 @@ struct Composer: View {
                 YourWords(words: words, most: most, correct: correct).padding(.bottom, 14)
             }
             VStack(alignment: .leading, spacing: 8) {
+                if let quote = gateway.quotes[draft] { preview(quote) }
                 AttachedRow(draft: draft)
                 if let sendNow, !isTalking, !gateway.isEmpty(draft) {
                     PlainButton(words: "Send now") { speech.send(draft, sendNow) }
@@ -77,8 +78,27 @@ struct Composer: View {
         .follows(isTalking)
         .offersSpeech($asksForSpeech)
         .onChange(of: draft) { left, _ in speech.leave(left) }
+        .onChange(of: gateway.quotes) { before, after in
+            if let quote = after[draft], quote.id != before[draft]?.id { correct() }
+        }
         .onChange(of: speech.cursor) { putCursor() }
         .onDisappear { speech.leave(draft) }
+    }
+
+    private func preview(_ quote: Gateway.Quote) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: quote.label).font(.sans(Size.besideTitle, .semibold)).foregroundStyle(look.text)
+                Text(verbatim: quote.text).font(.besideTitle).foregroundStyle(look.quiet).lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) { Capsule().fill(look.news).frame(width: 3) }
+            IconButton(icon: "x", name: "Cancel reply") {
+                gateway.tell(["ask": "cancel_quote", "thread": draft])
+            }
+        }
+        .padding(.leading, 18)
     }
 
     @ViewBuilder

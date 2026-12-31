@@ -56,6 +56,7 @@ fn bench(threads: Threads) -> Bench {
         host: Host {
             platform: Platform::Desktop,
             runs_pages: true,
+            can_quote: true,
         },
         frames: "frames/".into(),
         gates: gates.clone(),

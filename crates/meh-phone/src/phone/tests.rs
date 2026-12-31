@@ -1,5 +1,6 @@
 use super::*;
 use meh_client::{
+    conversation::Quote,
     local::LocalStore,
     outbox::{self, Outbox},
     pleasantries::{Moment, say},
@@ -1443,6 +1444,49 @@ fn phone_chat_groups_are_local_and_independent_of_thread_folding() {
 }
 
 #[test]
+fn quoted_replies_stay_with_their_draft_and_never_answer_a_question() {
+    let mut bench = bench();
+    let thread = bench.thread(Some(QuestionId::made_at(1)));
+    let other = bench.thread(None);
+    bench.show(thread);
+    let quote = Quote {
+        yours: false,
+        selection: true,
+        text: "Which change?".into(),
+    };
+    bench
+        .actor
+        .wants(thread, Wants::Quote(thread, quote.clone()), None);
+    let preview = json!({
+        "heard": "quote", "key": thread, "label": "Agent · Selection", "text": quote.text
+    });
+    assert!(bench.heard().contains(&preview));
+    bench.ask(json!({"ask":"say","thread":thread,"text":" "}));
+    assert!(bench.actor.board.unsent(thread).is_empty());
+    bench.show(other);
+    bench.ask(json!({"ask":"draft","key":other,"text":"Other"}));
+    bench
+        .actor
+        .wants(other, Wants::Quote(other, quote.clone()), None);
+    bench.ask(json!({"ask":"cancel_quote","thread":other}));
+    assert_eq!(bench.typed(&other.to_string()), Some("Other"));
+    assert!(bench.actor.board.drafts().quote(other).is_none());
+    bench.show(thread);
+    bench.say(thread, "The first one");
+    let board = &bench.actor.board;
+    let id = board.unsent(thread)[0].id;
+    assert_eq!(
+        board.outbox().get(id).unwrap().content,
+        [Block::text(
+            "Replying to the agent:\n> Which change?\n\nThe first one"
+        )]
+    );
+    assert!(board.answering(thread).is_none());
+    assert!(bench.actor.board.drafts().quote(thread).is_none());
+    assert_eq!(bench.typed(&thread.to_string()), None);
+}
+
+#[test]
 fn an_immediate_send_cannot_answer_a_new_question() {
     let mut bench = bench();
     let thread = bench.thread(Some(QuestionId::made_at(1)));
@@ -1469,18 +1513,36 @@ fn immediate_send_checks_attachments_and_keeps_the_earlier_queue() {
     });
     bench.say(thread, "Earlier");
     let first = bench.actor.board.unsent(thread)[0].id;
-    let key = thread.to_string();
-    bench.ask(json!({"ask":"draft","key":key,"text":"Next"}));
-    let missing = meh_proto::id::FileId::made_at(1);
+    let quote = Quote {
+        yours: true,
+        selection: false,
+        text: "Original".into(),
+    };
     bench
-        .ask(json!({"ask":"say","thread":thread,"immediate":true,"text":"Next","files":[missing]}));
-    assert_eq!(bench.typed(&key), Some("Next"));
+        .actor
+        .wants(thread, Wants::Quote(thread, quote.clone()), None);
+    let key = thread.to_string();
+    bench.ask(json!({"ask":"draft","key":key,"text":"/goal Next"}));
+    let missing = meh_proto::id::FileId::made_at(1);
+    bench.ask(
+        json!({"ask":"say","thread":thread,"immediate":true,"text":"/goal Next","files":[missing]}),
+    );
+    assert_eq!(bench.typed(&key), Some("/goal Next"));
     assert_eq!(bench.actor.board.unsent(thread).len(), 1);
     let file = bench.attach(&key, "notes.md", b"notes")[0]["id"].clone();
-    bench.ask(json!({"ask":"say","thread":thread,"immediate":true,"text":"Next","files":[file]}));
+    bench.ask(
+        json!({"ask":"say","thread":thread,"immediate":true,"text":"/goal Next","files":[file]}),
+    );
     let pending = bench.actor.board.unsent(thread);
     assert_eq!(pending.len(), 2);
     assert_eq!(pending[0].id, first);
+    let sent = bench.actor.board.outbox().get(pending[1].id).unwrap();
+    assert_eq!(sent.content.len(), 2);
+    assert_eq!(
+        sent.content[1],
+        Block::text("Replying to the user:\n> Original\n\n/goal Next")
+    );
+    assert!(bench.actor.board.drafts().quote(thread).is_none());
     assert_eq!(bench.typed(&key), None);
     assert!(
         bench

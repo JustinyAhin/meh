@@ -428,6 +428,13 @@ final class Gateway {
     var hasQueue = false
     var trouble: String?
     var answered: Set<String> = []
+    struct Quote: Equatable {
+        let id = UUID()
+        let label: String
+        let text: String
+    }
+
+    private(set) var quotes: [String: Quote] = [:]
     var drafts: [String: String] = [:]
     private(set) var attached: [String: [Attached]] = [:]
     private(set) var goals: Set<String> = []
@@ -691,6 +698,7 @@ final class Gateway {
     }
 
     func offersGoal(_ key: String) -> Bool {
+        if quotes[key] != nil { return false }
         if goals.contains(key) { return true }
         return key == Self.newThread ? start?.offersGoal == true : threads[key]?.offersGoal == true
     }
@@ -860,7 +868,15 @@ final class Gateway {
                     question: said["question"] as? String,
                     choices: said["choices"] as? [String] ?? []
                 ))
+        case "quote":
+            guard let key = said["key"] as? String else { return }
+            if let label = said["label"] as? String, let text = said["text"] as? String {
+                quotes[key] = Quote(label: label, text: text)
+            } else {
+                quotes[key] = nil
+            }
         case "drafts":
+            quotes.removeAll()
             saving?.cancel()
             (saving, unsaved) = (nil, [:])
             draftsSet = (said["set"] as? NSNumber)?.intValue ?? 0

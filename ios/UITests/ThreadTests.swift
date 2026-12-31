@@ -176,6 +176,36 @@ final class ThreadTests: PhoneTests {
         phone.says(message, "the whole message isn't copied")
     }
 
+    func testReplyToSelectionFocusesTheComposerAndCancelKeepsTheDraft() {
+        let phone = Phone(paired: true)
+        let message = "quick: say why the sky is blue"
+        phone.tap("New thread")
+        phone.send(message)
+        phone.see(phone.app.webViews.staticTexts[message].firstMatch, "the message").press(forDuration: 1)
+        phone.see(phone.app.menuItems["Reply"].firstMatch, "reply to the selection").tap()
+        phone.see(phone.app.staticTexts["You · Selection"].firstMatch, "the selection preview")
+        phone.shown(phone.keyboard, "the keyboard for the reply")
+        phone.app.typeText("Keep this")
+        phone.shoot("reply-selection")
+        phone.tap("Cancel reply")
+        phone.says("Keep this")
+    }
+
+    func testSwipeToReplySendsTheWholeMessage() {
+        let phone = Phone(paired: true)
+        let message = "quick: say why the sky is blue"
+        phone.start(message)
+        let original = phone.see(phone.app.webViews.staticTexts[message].firstMatch, "the message")
+        original.swipeRight()
+        phone.see(phone.app.staticTexts["You · Full message"].firstMatch, "the full message preview")
+        phone.shown(phone.keyboard, "the keyboard for the reply")
+        phone.app.typeText("Explain further")
+        phone.shoot("reply-whole")
+        phone.tap("Send")
+        phone.see(phone.page(saying: "Explain further"), "the reply")
+        phone.see(phone.page(saying: "Replying to the user"), "the quote")
+    }
+
     func testAKeyIsGivenWithTheKeyboardUp() {
         let phone = Phone(paired: true)
         phone.start("secret")

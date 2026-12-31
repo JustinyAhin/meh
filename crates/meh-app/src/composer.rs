@@ -21,6 +21,7 @@ use meh_client::{
     board::FilledIn,
     column::Column,
     compose::{self, Start},
+    conversation::Quote,
     drafts::{Attached, Of, Origin, Written},
     limits,
     outbox::is_starting,
@@ -159,6 +160,24 @@ fn card(file: &Attached) -> Card {
 }
 
 impl Shell {
+    fn quote<'a>(&self, cx: &'a App) -> Option<&'a Quote> {
+        self.hub.read(cx).drafts().quote(self.at.thread()?)
+    }
+
+    pub fn set_quote(
+        &mut self,
+        thread: ThreadId,
+        quote: Option<Quote>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hub.update(cx, |hub, cx| {
+            hub.board.set_quote(thread, quote);
+            cx.notify();
+        });
+        self.composer.focus(window, cx);
+    }
+
     pub fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let field = self.composer.field.read(cx);
         let Some(of) = draft_of(self.at).filter(|_| !field.is_composing()) else {
@@ -327,6 +346,11 @@ impl Shell {
         let words = match listed {
             None => "What should we work on?".to_owned(),
             Some(its)
+                if its.status.your_message_goes_out_ms.is_none() && self.quote(cx).is_some() =>
+            {
+                "Reply".to_owned()
+            }
+            Some(its)
                 if its.status.your_message_goes_out_ms.is_none() && self.has_choice(1, cx) =>
             {
                 "Or answer in your own words".to_owned()
@@ -450,9 +474,11 @@ impl Shell {
             return;
         };
         let of = Of::Thread(thread);
-        let is_goal = hub.drafts().would_set_a_goal(&of, &text) || self.names_a_command(&text);
+        let quoted = hub.drafts().quote(thread).is_some();
+        let is_command =
+            !quoted && (hub.drafts().would_set_a_goal(&of, &text) || self.names_a_command(&text));
         let asks = listed.summary.question.is_some();
-        let is_answer = asks && !is_goal && self.attached(cx).is_empty();
+        let is_answer = asks && !quoted && !is_command && self.attached(cx).is_empty();
         let project = listed.project;
         if is_answer {
             let replied = self.page.update(cx, |page, cx| {
@@ -466,13 +492,19 @@ impl Shell {
         if !self.can_write_to(thread, window, cx) {
             return;
         }
-        let written = match self.written(&Of::Thread(thread), &text, cx) {
+        let written = match self.written(&of, &text, cx) {
             Ok(written) => written,
             Err(why) => return self.cant(sentence(&why), cx),
         };
-        self.say_to(thread, written, now && !is_goal, cx);
+        if !self.say_to(thread, written, now && !is_command, cx) {
+            return;
+        }
         self.remember_project(project, cx);
-        self.composer.focus(window, cx);
+        if quoted {
+            self.set_quote(thread, None, window, cx);
+        } else {
+            self.composer.focus(window, cx);
+        }
         self.follow_draft(window, cx);
     }
 
@@ -571,18 +603,30 @@ impl Shell {
         drafts.written(of, text, &files)
     }
 
-    fn say_to(&self, thread: ThreadId, written: Written, now: bool, cx: &mut Context<Self>) {
+    fn say_to(
+        &self,
+        thread: ThreadId,
+        written: Written,
+        now: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                let id = conversation.write(board, thread, written);
-                if now && let Some(id) = id {
+                let Some(id) = conversation.write(board, thread, written) else {
+                    return false;
+                };
+                if now {
                     board.interrupt_for(id);
                 }
-            });
-        });
+                true
+            })
+        })
     }
 
     fn render_goal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.quote(cx).is_some() {
+            return None;
+        }
         let of = draft_of(self.at)?;
         let hub = self.hub.read(cx);
         let on = hub.drafts().is_goal(&of);
@@ -609,7 +653,7 @@ impl Shell {
 
     fn number_typed(&self, cx: &App) -> Option<usize> {
         let is_goal = draft_of(self.at).is_some_and(|of| self.hub.read(cx).drafts().is_goal(&of));
-        if is_goal || !self.attached(cx).is_empty() {
+        if is_goal || self.quote(cx).is_some() || !self.attached(cx).is_empty() {
             return None;
         }
         let value = self.composer.field.read(cx).value();
@@ -1089,6 +1133,7 @@ impl Shell {
             .bg(look.raise)
             .p(px(11.))
             .children(self.render_attached(cx))
+            .children(self.render_quote(cx))
             .child(
                 div()
                     .mx(bleed - px(21.))
@@ -1249,6 +1294,46 @@ impl Shell {
                     .children(notice.map(|notice| notice.px(px(0.)).py(px(0.)))),
             )
             .children(peek)
+    }
+
+    fn render_quote(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.at.thread()?;
+        let quote = self.quote(cx)?;
+        let look = look(cx);
+        let preview = div()
+            .flex_1()
+            .min_w_0()
+            .border_l(px(2.))
+            .border_color(look.news)
+            .pl(px(9.))
+            .line_height(px(18.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(quote.label()),
+            )
+            .child(
+                div()
+                    .text_size(ui::CONTROL)
+                    .text_color(look.quiet)
+                    .text_ellipsis()
+                    .line_clamp(2)
+                    .child(quote.text.clone()),
+            );
+        let remove = ui::icon_button("remove-quote", "x", "Cancel reply", &self.holes, cx)
+            .size(px(22.))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.set_quote(thread, None, window, cx);
+            }));
+        Some(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(preview)
+                .child(remove)
+                .into_any_element(),
+        )
     }
 
     fn render_attached(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

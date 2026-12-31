@@ -63,7 +63,8 @@ impl Shell {
     }
 
     fn has_a_skill_menu(&self, cx: &App) -> bool {
-        self.skill_menu(cx).is_some() || self.why_no_skills(cx).is_some()
+        self.quote(cx).is_none()
+            && (self.skill_menu(cx).is_some() || self.why_no_skills(cx).is_some())
     }
 
     pub fn skill_lines(&self, cx: &App) -> Vec<Line> {

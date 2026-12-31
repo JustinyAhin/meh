@@ -46,7 +46,7 @@ const LINE_GAP_PX = 8;
 let token: string | null = null;
 let thread: Id | null = null;
 let look: Look = { isDark: true, colours: {} };
-let host: Host = { platform: "desktop", runsPages: true };
+let host: Host = { platform: "desktop", runsPages: true, canQuote: true };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
 let log = new Log();
@@ -121,7 +121,7 @@ const panel: Panel = {
   openWhole,
 };
 const viewer = new Viewer(send, panel, tellClosable);
-const menu = new MessageMenu(send, tellClosable, () => host.platform !== "mobile");
+const menu = new MessageMenu(send, tellClosable, () => host);
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
@@ -596,7 +596,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     frames.clear();
     leaveAll();
     if (id !== thread) tray.clear();
-    menu.close();
+    menu.reset();
     if (viewer.open) viewer.close();
     if (id !== thread) {
       opened.clear();
@@ -764,6 +764,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   latest() {
     scroll.toBottom();
+  },
+  quoteMessage({ selection }) {
+    menu.quoteSelection(selection);
   },
   copyMessage() {
     const said = messageNear(getSelection()?.anchorNode?.parentElement ?? document.activeElement)?.said;

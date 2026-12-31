@@ -83,6 +83,7 @@ impl Page {
             host: Host {
                 platform: Platform::Desktop,
                 runs_pages: true,
+                can_quote: cfg!(target_vendor = "apple"),
             },
             frames: format!("{}/", origin("meh-app", "frame")),
             gates: fence::gates(),

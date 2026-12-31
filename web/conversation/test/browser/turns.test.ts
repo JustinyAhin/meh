@@ -1923,11 +1923,64 @@ test("a right-click on a message copies all of it, and says when it came", async
   await tab.until("return document.querySelector('.menu').hidden");
 });
 
-test("a right-click on what you selected gets the system's own menu", async () => {
+async function quotes(tab: Tab) {
+  return (await calls(tab)).flatMap(call => call.call === "quote" ? [{ text: call.text, yours: call.yours, selection: call.selection }] : []);
+}
+
+test("Reply takes the whole folded message or just the selected words", async () => {
+  const { tab } = await host.open("finished", { edit: asksInFortyLines });
+  await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
+  await tab.run(`document.addEventListener("pointerdown", () => {
+    const node = document.querySelector(".you p").firstChild;
+    getSelection().setBaseAndExtent(node, 0, node, 4);
+  }, { once: true })`);
+  await tab.rightClick(".you .words");
+  await tab.mouse(".menu button:last-of-type");
+  assert.deepEqual(await quotes(tab), [
+    { text: lines, yours: true, selection: false },
+  ]);
+  await tab.run(`const p = document.querySelector('.stamped + .agent p');
+    p.scrollIntoView();
+    getSelection().setBaseAndExtent(p.firstChild, 0, p.firstChild, 7);
+    ${atRest}`);
+  await tab.rightClick(".stamped + .agent p");
+  await tab.mouse(".menu button:last-of-type");
+  assert.deepEqual((await quotes(tab)).at(-1),
+    { text: "Refresh", yours: false, selection: true });
+});
+
+test("desktop selection offers Reply only within a single message", async () => {
   const { tab } = await host.open("finished");
-  await tab.run("getSelection().selectAllChildren(document.querySelector('.agent .words'))");
-  await tab.rightClick(".agent .words");
-  assert.equal(await tab.run("return document.querySelector('.menu').hidden"), true);
+  const select = (to: string) => tab.run(`
+    const p = document.querySelector('.you p');
+    const end = document.querySelector('${to}');
+    getSelection().setBaseAndExtent(p.firstChild, 0, end.firstChild, 3);
+    p.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 80, clientY: 100 }));
+    return document.querySelector('.menu').hidden;
+  `);
+  assert.equal(await select(".stamped + .agent p"), true);
+  assert.equal(await select(".you p"), false);
+  await tab.mouse(".menu button:last-of-type");
+  assert.deepEqual(await quotes(tab), [{ text: "Two", yours: true, selection: true }]);
+});
+
+test("phone replies preserve selection when the native menu dismisses and support swiping", async () => {
+  const { tab } = await host.open("finished", { platform: "mobile", width: 390 });
+  await tab.run(`const p = document.querySelector('.stamped + .agent p');
+    getSelection().setBaseAndExtent(p.firstChild, 0, p.firstChild, 7);
+    ${frame}`);
+  await tab.run("getSelection().removeAllRanges(); meh.hear({ tell: 'quoteMessage', selection: true })");
+  await tab.run(`const p = document.querySelector('.you p');
+    getSelection().setBaseAndExtent(p.firstChild, 0, p.firstChild, 3);
+    meh.hear({ tell: 'quoteMessage', selection: false });
+    p.scrollIntoView();
+    ${atRest}`);
+  await tab.fingers(".you p", [{ x: 0, y: 0 }], [{ x: 90, y: 2 }]);
+  const replies = await quotes(tab);
+  assert.equal(replies.length, 3);
+  assert.deepEqual(replies[0], { text: "Refresh", yours: false, selection: true });
+  assert.match(replies[1]!.text, /^Two /);
+  assert.deepEqual(replies[2], { text: replies[1]!.text, yours: true, selection: false });
 });
 
 test("a right-click beside the messages opens no menu, also not the browser's", async () => {

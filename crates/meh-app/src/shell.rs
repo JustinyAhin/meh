@@ -1119,6 +1119,11 @@ impl Shell {
                 self.follow_draft(window, cx);
             }
             Wants::Queues { .. } => cx.notify(),
+            Wants::Quote(id, quote) => {
+                if *id == thread && self.at == At::Thread(thread) {
+                    self.set_quote(thread, Some(quote.clone()), window, cx);
+                }
+            }
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),

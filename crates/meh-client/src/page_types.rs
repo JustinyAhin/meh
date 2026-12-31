@@ -516,6 +516,7 @@ fn hosts() -> Vec<Host> {
     let host = |platform| Host {
         platform,
         runs_pages: true,
+        can_quote: true,
     };
     [Platform::Desktop, Platform::Mobile].map(host).into()
 }
@@ -694,6 +695,7 @@ fn tells() -> String {
         Tells::SendQueueNow { thread },
         Tells::Latest,
         Tells::CopyMessage,
+        Tells::QuoteMessage { selection: true },
         Tells::Dismiss,
         Tells::SecretTold {
             request: id(1),

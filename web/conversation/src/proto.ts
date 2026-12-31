@@ -65,6 +65,7 @@ export type Call =
   | { "call": "stopTask", task: string }
   | { "call": "broke", kind: string, error: string, stack: string }
   | { "call": "askToFix", seq: number }
+  | { "call": "quote", yours: boolean, selection: boolean, text: string }
   | { "call": "copy", text: string }
   | { "call": "copyBlock", block: BlockRef }
   | { "call": "saveBlock", block: BlockRef }
@@ -201,7 +202,7 @@ export type Held =
   | { "by": "limit", device: string, most: number, ahead: number }
   | { "by": "agent_off", words: string, undone_with: string | null };
 
-export type Host = { platform: Platform, runsPages: boolean };
+export type Host = { platform: Platform, runsPages: boolean, canQuote: boolean };
 
 export type Hosts = { asks: Array<string>, loads: Array<string> };
 
@@ -456,6 +457,7 @@ export type Tell =
   | { "tell": "sendQueueNow", thread: Id }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }
+  | { "tell": "quoteMessage", selection: boolean }
   | { "tell": "dismiss" }
   | { "tell": "secretTold", request: Id, error: string | null }
   | { "tell": "frame", id: number, address: string | null }
