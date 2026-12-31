@@ -474,6 +474,9 @@ impl Shell {
             return;
         };
         let of = Of::Thread(thread);
+        if let Err(why) = hub.board.check_quote(thread) {
+            return self.cant(why, cx);
+        }
         let quoted = hub.drafts().quote(thread).is_some();
         let is_command =
             !quoted && (hub.drafts().would_set_a_goal(&of, &text) || self.names_a_command(&text));

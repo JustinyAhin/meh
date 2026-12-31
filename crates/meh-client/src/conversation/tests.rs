@@ -849,7 +849,7 @@ async fn a_new_page_hears_the_start_first_and_then_what_it_shows() {
     bench.shows(thread, vec![skips(1, 1)]);
     bench.ready();
     let told = bench.told_all();
-    let host = json!({"platform": "desktop", "runsPages": true});
+    let host = json!({"platform": "desktop", "runsPages": true, "canQuote": true});
     assert_eq!(
         (&told[0]["tell"], &told[0]["host"]),
         (&json!("start"), &host)

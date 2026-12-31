@@ -1,4 +1,4 @@
-import { drawCard } from "./cards/card.ts";
+import { drawCard, nameOf } from "./cards/card.ts";
 import { el, icon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { Tiles } from "./gallery.ts";
@@ -34,6 +34,7 @@ export class MessageView implements ItemView {
   #rest: Tiles | null = null;
   #drawn = 0;
   #said = "";
+  #attachments: string[] = [];
   #when = "";
   #whose: "yours" | "theirs" | "agents";
   #more: HTMLElement | null = null;
@@ -55,6 +56,10 @@ export class MessageView implements ItemView {
 
   get said(): string {
     return this.#said;
+  }
+
+  get quote(): string {
+    return [this.#said, ...this.#attachments].filter(Boolean).join("\n");
   }
 
   get when(): string {
@@ -95,6 +100,11 @@ export class MessageView implements ItemView {
   #attach(content: Placed[]) {
     if (this.#drawn === content.length) return;
     this.#drawn = content.length;
+    this.#attachments = content.flatMap(({ block }) => {
+      if (block.type === "image") return [block.name ? `[Image: ${block.name}]` : "[Image]"];
+      if (isFile(block) || (block.type === "resource" && /^file:/i.test(block.uri))) return [`[File: ${nameOf(block)}]`];
+      return [];
+    });
     const what = this.#what;
     const pictures = content.filter(({ block }) => isPicture(block)).map((placed) => ({ ...placed, key: String(placed.ref.index), by: "" }));
     if (pictures.length) {

@@ -1949,6 +1949,19 @@ test("Reply takes the whole folded message or just the selected words", async ()
     { text: "Refresh", yours: false, selection: true });
 });
 
+test("a whole reply names an attached file without copying its path", async () => {
+  const { tab } = await host.open("finished", { edit(scene) {
+    const event = scene.events.find((one) => one.kind === "user_message");
+    if (event?.kind === "user_message") event.content = [
+      { type: "resource_link", uri: "file:///tmp/report.txt", name: "report.txt" },
+      { type: "resource", uri: "file:///notes.md", mime: "text/plain", data: { text: "private contents" } },
+    ];
+  } });
+  await tab.rightClick(".you .file");
+  await tab.mouse(".menu button:last-of-type");
+  assert.deepEqual(await quotes(tab), [{ text: "[File: report.txt]\n[File: notes.md]", yours: true, selection: false }]);
+});
+
 test("desktop selection offers Reply only within a single message", async () => {
   const { tab } = await host.open("finished");
   const select = (to: string) => tab.run(`
@@ -1978,6 +1991,10 @@ test("phone replies preserve selection when the native menu dismisses and suppor
   await tab.fingers(".you p", [{ x: 0, y: 0 }], [{ x: 90, y: 2 }]);
   const replies = await quotes(tab);
   assert.equal(replies.length, 3);
+  await tab.run(`getSelection().selectAllChildren(document.querySelector('.made'));
+    meh.hear({ tell: 'quoteMessage', selection: true })`);
+  assert.equal(await tab.run("return document.querySelector('.menu').innerText"), "Select text in one message to reply");
+  assert.equal((await quotes(tab)).length, 3);
   assert.deepEqual(replies[0], { text: "Refresh", yours: false, selection: true });
   assert.match(replies[1]!.text, /^Two /);
   assert.deepEqual(replies[2], { text: replies[1]!.text, yours: true, selection: false });

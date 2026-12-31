@@ -985,6 +985,17 @@ impl Board {
         self.local.flush();
     }
 
+    pub fn check_quote(&self, thread: ThreadId) -> Result<(), &'static str> {
+        if self.drafts.quote(thread).is_some()
+            && self.index.threads.get(&thread).is_some_and(|listed| {
+                listed.summary.question.is_some() || listed.summary.secret.is_some()
+            })
+        {
+            return Err("Answer or dismiss the request before sending your reply");
+        }
+        Ok(())
+    }
+
     pub fn set_quote(&mut self, thread: ThreadId, quote: Option<crate::conversation::Quote>) {
         if let Some(quote) = quote {
             self.drafts.quotes.insert(thread, quote);

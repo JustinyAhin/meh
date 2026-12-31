@@ -1473,6 +1473,14 @@ fn quoted_replies_stay_with_their_draft_and_never_answer_a_question() {
     assert!(bench.actor.board.drafts().quote(other).is_none());
     bench.show(thread);
     bench.say(thread, "The first one");
+    assert!(bench.actor.board.unsent(thread).is_empty());
+    assert!(bench.actor.board.answering(thread).is_none());
+    assert_eq!(bench.typed(&thread.to_string()), Some("The first one"));
+    assert_eq!(bench.actor.board.drafts().quote(thread), Some(&quote));
+    bench.actor.board.index.beneath(|index| {
+        index.threads.get_mut(&thread).unwrap().summary.question = None;
+    });
+    bench.say(thread, "The first one");
     let board = &bench.actor.board;
     let id = board.unsent(thread)[0].id;
     assert_eq!(

@@ -59,7 +59,7 @@ On Mac, right-click your message or an agent response and choose **Reply**. On i
 
 The preview shows who wrote the text. **×** removes the quote and keeps what you typed. Each thread keeps its own quote until you send, cancel or quit the app. The agent receives the quoted text and your reply in one message.
 
-**Check** Try a folded message and an excerpt. Switch threads and come back. Cancel a quote with a draft in place. Send a reply with an attachment, then use **Send now** with another message queued. Check that a new question stays open.
+**Check** Try a folded message and an excerpt. Switch threads and come back. Cancel a quote with a draft in place. Send a reply with an attachment, then use **Send now** with another message queued. If a question appears before you send, the composer keeps the reply until you answer or dismiss the question.
 
 ## App identity and builds
 

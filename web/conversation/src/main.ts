@@ -121,7 +121,7 @@ const panel: Panel = {
   openWhole,
 };
 const viewer = new Viewer(send, panel, tellClosable);
-const menu = new MessageMenu(send, tellClosable, () => host);
+const menu = new MessageMenu(send, tellClosable, () => ({ ...host, canQuote: host.canQuote && !summary?.has_expired }));
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));

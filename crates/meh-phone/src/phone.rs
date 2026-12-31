@@ -2631,6 +2631,9 @@ impl Actor {
             return self.reply(id, Err("This thread needs an answer first".into()));
         }
         let of = Of::Thread(thread);
+        if let Err(why) = self.board.check_quote(thread) {
+            return self.reply(id, Err(why.into()));
+        }
         if self.board.drafts().quote(thread).is_none()
             && files.is_empty()
             && asks

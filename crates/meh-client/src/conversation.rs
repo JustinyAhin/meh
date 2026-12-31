@@ -1718,7 +1718,7 @@ impl<V: View> Conversation<V> {
                 selection,
                 text,
             } => {
-                if !self.own.host.can_quote || text.trim().is_empty() {
+                if !self.own.host.can_quote || self.has_expired || text.trim().is_empty() {
                     return None;
                 }
                 Wants::Quote(
